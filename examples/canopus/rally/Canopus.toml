@@ -1,0 +1,14 @@
+schema = 1
+
+[module]
+id = "lab_rally"
+version = "1.0.0"
+version_code = 1
+kind = "portable"
+language = "rust"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "Two-player point tracker with undo, deuce and a 21-point cap"
+
+[build]
+sources = ["Cargo.toml"]

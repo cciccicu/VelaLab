@@ -1,0 +1,227 @@
+//! Native provisioning of *new* virtual development devices.
+//! Storage conventions: MirageKit fda2da9, BindInfo / BindSeed. No copied
+//! device databases, Bluetooth bonds, external provisioning tools or guest changes.
+mod unqlite;
+
+use crate::{Config, Host, Model, firmware, provision, write_json};
+use anyhow::{Context, Result, ensure};
+use std::{collections::BTreeMap, fs, path::Path};
+use unqlite::database;
+
+impl Host {
+    /// Prepare a development image transactionally. This never starts a device.
+    /// The first Bluetooth connection still requires the firmware's confirmation.
+    pub async fn create(
+        &self,
+        board: &str,
+        version: Option<&str>,
+        name: &str,
+        ota: Option<&Path>,
+        skip_preload: &[String],
+    ) -> Result<Config> {
+        let selected = Model::select(board, version)?;
+        let dest = self.path(name)?;
+        ensure!(
+            skip_preload.is_empty() || selected.model.is_xring(),
+            "只有 XRING 支持选择预装快应用"
+        );
+        let skip_preload = skip_preload.to_vec();
+        let local = ota.map(std::path::absolute).transpose()?;
+        let cache = self
+            .executable
+            .parent()
+            .and_then(Path::parent)
+            .map(|root| root.join(".local").join("firmware"));
+        tokio::task::spawn_blocking(move || {
+            provision::create(&dest, |dir| {
+                let source = match local {
+                    Some(path) => path,
+                    None => firmware::fetch(
+                        &cache.context("无法确定固件缓存目录")?,
+                        selected.firmware.url,
+                    )?,
+                };
+                ensure!(
+                    source.is_file(),
+                    "请提供原厂全量 OTA 文件 {}",
+                    source.display()
+                );
+                provision::from_ota(dir, &source, selected, &skip_preload).with_context(|| {
+                    format!("从 {} 创建开发实例 {}", source.display(), dest.display())
+                })
+            })
+        })
+        .await?
+    }
+
+    /// Import an unused Mirage development device, without modifying its library.
+    pub async fn import_mirage(
+        &self,
+        board: &str,
+        version: Option<&str>,
+        name: &str,
+        source: &Path,
+    ) -> Result<Config> {
+        let selected = Model::select(board, version)?;
+        let dest = self.path(name)?;
+        let source = std::path::absolute(source)?;
+        tokio::task::spawn_blocking(move || {
+            provision::create(&dest, |dir| provision::from_mirage(dir, &source, selected))
+        })
+        .await?
+    }
+}
+
+// Deliberately not Debug/Serialize. Only the one value needed by the virtual
+// companion leaves the guest images, in the private instance directory.
+pub(super) struct Binding {
+    token: [u8; 16],
+    beacon: [u8; 16],
+    ir: [u8; 16],
+    user: String,
+}
+
+impl Binding {
+    pub(super) fn generate() -> Result<Self> {
+        let mut binding = Self {
+            token: [0; 16],
+            beacon: [0; 16],
+            ir: [0; 16],
+            user: String::new(),
+        };
+        getrandom::fill(&mut binding.token)?;
+        getrandom::fill(&mut binding.beacon)?;
+        getrandom::fill(&mut binding.ir)?;
+        // The record database stores an eight-digit virtual user in packed BCD.
+        binding.user = (10_000_000 + getrandom::u32()? % 90_000_000).to_string();
+        Ok(binding)
+    }
+
+    fn properties(&self) -> [(&'static str, String); 8] {
+        [
+            ("persist.miwear_token_key", hex::encode(self.token)),
+            ("persist.miwear_user_id", self.user.clone()),
+            ("persist.miwear_beacon_key", hex::encode(self.beacon)),
+            ("persist.miwear_ir_key", hex::encode(self.ir)),
+            ("persist.miwear_seqnum", "1".into()),
+            ("persist.setup_wizard", "1".into()),
+            ("persist.miwear_companion_device_type", "0".into()),
+            // The emulated HCI bridge's local BD_ADDR, in guest byte order.
+            ("persist.miwear_companion_device_mac", "010000eeffc0".into()),
+        ]
+    }
+
+    pub(super) fn append_factory(&self, text: &mut String) {
+        for (key, value) in self.properties() {
+            text.push_str(key);
+            text.push('=');
+            text.push_str(&value);
+            text.push('\n');
+        }
+    }
+
+    pub(super) fn data_files(&self) -> Result<BTreeMap<&'static str, Vec<u8>>> {
+        // Properties include both terminators. MiWear records are binary and
+        // use unterminated keys. Neither database contains a BT link key.
+        self.data_files_with(&[])
+    }
+
+    pub(super) fn data_files_with(
+        &self,
+        platform: &[(&str, &str)],
+    ) -> Result<BTreeMap<&'static str, Vec<u8>>> {
+        let props: Vec<_> = self
+            .properties()
+            .into_iter()
+            .chain(platform.iter().map(|&(k, v)| (k, v.to_owned())))
+            .map(|(k, v)| (format!("{k}\0"), v + "\0"))
+            .collect();
+
+        let persist = database(props.iter().map(|(k, v)| (k.as_bytes(), v.as_bytes())))?;
+        let user = hex::decode(&self.user)?;
+        let record = database([
+            ("miwear_token_key".as_bytes(), self.token.as_slice()),
+            (b"miwear_beacon_key", &self.beacon),
+            (b"miwear_ir_key", &self.ir),
+            (b"miwear_user_id", &user),
+        ])?;
+        Ok(BTreeMap::from([
+            ("persist.db", persist),
+            ("misc/bt/miwear_record.db", record),
+        ]))
+    }
+
+    pub(super) fn write_companion(&self, dir: &Path) -> Result<()> {
+        let path = dir.join("companion");
+        fs::create_dir(&path)?;
+        write_json(
+            &path.join("companion.json"),
+            &serde_json::json!({"authkey":hex::encode(self.token)}),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use memchr::memmem::find;
+
+    #[test]
+    fn private_records_match_only_the_new_virtual_device() -> Result<()> {
+        let first = Binding::generate()?;
+        let second = Binding::generate()?;
+        let images = first.data_files()?;
+        let mut text = String::new();
+        first.append_factory(&mut text);
+        let dir = tempfile::tempdir()?;
+        first.write_companion(dir.path())?;
+        let host: serde_json::Value =
+            crate::read_json(&dir.path().join("companion/companion.json"))?;
+        assert!(host["authkey"] == hex::encode(first.token));
+        assert!(!dir.path().join("companion/link-keys").exists());
+        let persist = &images["persist.db"];
+        let record = &images["misc/bt/miwear_record.db"];
+        for key in [first.token, first.beacon, first.ir] {
+            let hex = hex::encode(key);
+            assert!(text.contains(&hex));
+            assert!(find(persist, hex.as_bytes()).is_some());
+            assert!(find(record, &key).is_some());
+        }
+        assert!(find(record, &hex::decode(first.user)?).is_some());
+        for key in [second.token, second.beacon, second.ir] {
+            assert!(find(record, &key).is_none());
+            assert!(find(persist, hex::encode(key).as_bytes()).is_none());
+        }
+        assert!(database([(b"x".as_slice(), vec![0; 4096].as_slice())]).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_create_leaves_no_instance_or_modified_input() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let instances = dir.path().join("instances");
+        let host = Host::new("unused-worker", "unused-qemu", &instances);
+        let ota = dir.path().join("bad.bin");
+        let original = b"PK\x03\x04incomplete";
+        fs::write(&ota, original)?;
+        assert!(
+            host.create("o66", None, "broken", Some(&ota), &[])
+                .await
+                .is_err()
+        );
+        assert!(
+            host.create("o66", None, "bad-name", Some(dir.path()), &[])
+                .await
+                .is_err()
+        );
+        assert!(
+            host.create("o66", None, "../outside", Some(&ota), &[])
+                .await
+                .is_err()
+        );
+        assert!(host.devices()?.is_empty());
+        assert!(fs::read_dir(instances)?.next().is_none());
+        assert_eq!(fs::read(ota)?, original);
+        Ok(())
+    }
+}

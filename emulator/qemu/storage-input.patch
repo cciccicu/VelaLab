@@ -1,0 +1,1215 @@
+diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
+index e7f073e..d5a0dfa 100644
+--- a/hw/arm/Kconfig
++++ b/hw/arm/Kconfig
+@@ -1,6 +1,8 @@
+ config BES_BOARD
+     bool
+     select GPIO_KEYS
++    select PL022
++    select DPS310
+ 
+ config BEST1503
+     bool
+@@ -31,6 +33,7 @@ config BEST1503
+     select NCI_NFCC
+     select ZINITIX_TS
+     select HYNITRON_TS
++    select TMA525_TS
+     select VSI_VGLITE
+ 
+ config BEST1700
+@@ -793,3 +796,17 @@ config ARMSSE
+     select UNIMP
+     select SSE_COUNTER
+     select SSE_TIMER
++
++config XRING_T1
++    bool
++    default y
++    depends on ARM && TCG
++    select ARM_V7M
++    select SDHCI
++    select I2C
++    select VSI_VGLITE
++    select BES_BTSS
++    select HYNITRON_TS
++    select GPIO_KEYS
++    select BES_LCDC
++    select NCI_NFCC
+diff --git a/hw/arm/meson.build b/hw/arm/meson.build
+index be42311..ae89114 100644
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -1,7 +1,15 @@
+ arm_common_ss = ss.source_set()
++arm_common_ss.add(when: 'CONFIG_XRING_T1', if_true: files(
++  'xring/t1.c', 'xring/peripherals.c', 'xring/timer.c', 'xring/crown.c',
++  'xring/i2c.c', 'xring/panel.c', 'xring/pmic.c', 'xring/gpio.c',
++  'xring/uart.c', 'xring/hci.c', 'xring/merak.c', 'xring/adsp.c',
++  'xring/sensor.c', 'xring/ssi.c', 'xring/imu.c', 'xring/haptic.c',
++  'xring/light.c', 'xring/charger.c', 'xring/magnet.c',
++  'xring/barometer.c', 'xring/pvt.c', 'xring/gnss.c',
++))
+ arm_common_ss.add(when: 'CONFIG_BES_BOARD', if_true: files('bes_board.c', 'mirage_profile.c'))
+ arm_common_ss.add(when: 'CONFIG_BEST1503', if_true: files('best1503.c'))
+-arm_common_ss.add(when: 'CONFIG_BEST1700', if_true: files('best1700.c'))
++arm_common_ss.add(when: 'CONFIG_BEST1700', if_true: files('bes_m55.c', 'best1600.c', 'best1700.c'))
+ arm_common_ss.add(when: 'CONFIG_ARM_VIRT', if_true: files('virt.c'))
+ arm_common_ss.add(when: 'CONFIG_ACPI', if_true: files('virt-acpi-build.c'))
+ arm_common_ss.add(when: 'CONFIG_DIGIC', if_true: files('digic_boards.c'))
+diff --git a/hw/input/hynitron_ts.c b/hw/input/hynitron_ts.c
+index 6a1ce47..d70e59f 100644
+--- a/hw/input/hynitron_ts.c
++++ b/hw/input/hynitron_ts.c
+@@ -7,7 +7,8 @@
+  * Every transfer starts with a 16-bit command, high byte first; a read
+  * returns the data of the last command written.
+  *   - bootloader (enter_bootloader sub_C6E65A8 / sub_C153E94): after a
+- *     reset, A0 01 AA enters it and A0 02 reads 55 B0; A0 01 00 leaves
++ *     reset, A0 01 AA enters it and A0 02 reads 55 B0; A0 01 00 or
++ *     the hyn92xx resume sequence A0 04 E8 leaves it
+  *   - chip id (read_chip_id sub_C8EECF4 / sub_C154790), bootloader memory
+  *     read sub_C6E5BC4: A0 10 <bank>, A0 0C <addr, little-endian>,
+  *     A0 04 E4 starts it, A0 04 reads 0 when done, A0 18 reads the word.
+@@ -117,14 +118,17 @@ typedef struct {
+ struct HynitronTsState {
+     I2CSlave parent_obj;
+     qemu_irq irq;
++    qemu_irq wheel[2]; /* optional host wheel route to the crown */
+     QemuInputHandlerState *input;
+ 
+     /* properties */
++    bool native_gestures;
+     uint32_t part_no;
+     uint32_t module_id;
+     uint32_t project_id;
+     uint32_t fw_version;
+     uint32_t fw_checksum;
++    uint32_t info_header;
+     uint32_t tx_num;
+     uint32_t rx_num;
+     uint32_t width;
+@@ -149,8 +153,10 @@ struct HynitronTsState {
+     HynitronEvent q[HYN_QUEUE];
+     unsigned q_head, q_count;
+     uint8_t gesture;            /* pending wake gesture, 0 = none */
++    bool swap_xy;               /* sensor axes relative to the panel */
+     bool hyn92xx;               /* acked with D0 00 AB: hyn92xx driver */
+     int down_x, down_y;
++    int64_t down_ms;
+     int64_t last_tap_ms;
+     int last_tap_x, last_tap_y;
+ 
+@@ -204,6 +210,13 @@ static void hyn_push(HynitronTsState *s, uint8_t state, int x, int y)
+ {
+     HynitronEvent *tail;
+ 
++    /* Keep gesture detection in panel coordinates. Only the sample
++     * packets carry the raw electrode axes. */
++    if (s->swap_xy) {
++        int tmp = x;
++        x = y;
++        y = tmp;
++    }
+     if (s->q_count) {
+         tail = &s->q[(s->q_head + s->q_count - 1) % HYN_QUEUE];
+         /* coalesce moves the guest has not fetched yet */
+@@ -322,6 +335,14 @@ static void hyn_write(HynitronTsState *s)
+             s->boot = d[0] == 0xAA;
+         }
+         break;
++    case HYN_CMD_MEM_CTRL:
++        /* hyn92xx soft_exit_bootloader (observed on o66). Waiting for
++         * the next D0 48 ESD poll instead drops touches for seconds after
++         * the panel lights up. E4 is a memory read, not a mode change. */
++        if (n && d[0] == 0xE8) {
++            s->boot = false;
++        }
++        break;
+     case HYN_CMD_MEM_BANK:
+         if (n) {
+             s->mem_bank = d[0];
+@@ -360,10 +381,10 @@ static uint32_t hyn_mem_word(HynitronTsState *s)
+     return 0;
+ }
+ 
+-/* Xiaomi hyn92xx/cst92xx drivers accept double tap as 1 (shifted << 4 = 0x10) */
++/* The older host drivers use 1, native CST9217 double tap is 2. */
+ static uint8_t hyn_gesture_code(HynitronTsState *s)
+ {
+-    if (s->gesture == HYN_GESTURE_DOUBLE_TAP) {
++    if (!s->native_gestures && s->gesture == HYN_GESTURE_DOUBLE_TAP) {
+         return 1;
+     }
+     return s->gesture;
+@@ -425,7 +446,7 @@ static uint8_t hyn_read_byte(HynitronTsState *s, unsigned off)
+         w = info0;
+         break;
+     case HYN_INFO_0:
+-        w = 0;
++        w = s->info_header;
+         break;
+     case HYN_INFO_IC:
+         w = ic;
+@@ -434,7 +455,7 @@ static uint8_t hyn_read_byte(HynitronTsState *s, unsigned off)
+         w = s->fw_version;
+         break;
+     case HYN_INFO_SUM:
+-        w = info0 + ic + s->fw_version;
++        w = info0 + s->info_header + ic + s->fw_version;
+         break;
+     case HYN_INFO_CHECKSUM:
+         w = s->fw_checksum;
+@@ -518,6 +539,10 @@ static void hyn_input_event(DeviceState *dev, QemuConsole *src,
+ 
+         if (b->button == INPUT_BUTTON_LEFT) {
+             s->btn = b->down;
++        } else if (b->down && b->button == INPUT_BUTTON_WHEEL_UP) {
++            qemu_irq_pulse(s->wheel[0]);
++        } else if (b->down && b->button == INPUT_BUTTON_WHEEL_DOWN) {
++            qemu_irq_pulse(s->wheel[1]);
+         }
+         break;
+     }
+@@ -529,12 +554,14 @@ static void hyn_input_event(DeviceState *dev, QemuConsole *src,
+ /* gesture sleep: only a finished double tap or slide up wakes the host */
+ static void hyn_gesture_sync(HynitronTsState *s, int x, int y)
+ {
++    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+ 
+     if (s->btn == s->btn_reported) {
+         return;
+     }
+     s->btn_reported = s->btn;
+     if (s->btn) {
++        s->down_ms = now;
+         s->down_x = x;
+         s->down_y = y;
+         return;
+@@ -546,10 +573,24 @@ static void hyn_gesture_sync(HynitronTsState *s, int x, int y)
+         s->gesture = HYN_GESTURE_SLIDE_UP;
+     } else if (ABS(x - s->down_x) <= HYN_TAP_SLOP &&
+                ABS(y - s->down_y) <= HYN_TAP_SLOP) {
+-        /* In emulator, any tap on the sleeping screen triggers the wake gesture */
++        if (s->native_gestures) {
++            if (now - s->down_ms > HYN_DOUBLE_TAP_MS) {
++                s->last_tap_ms = INT64_MIN;
++                return;
++            }
++            if (s->last_tap_ms == INT64_MIN ||
++                now - s->last_tap_ms > HYN_DOUBLE_TAP_MS ||
++                ABS(x - s->last_tap_x) > HYN_TAP_SLOP ||
++                ABS(y - s->last_tap_y) > HYN_TAP_SLOP) {
++                s->last_tap_ms = now;
++                s->last_tap_x = x;
++                s->last_tap_y = y;
++                return;
++            }
++        }
+         s->gesture = HYN_GESTURE_DOUBLE_TAP;
+-        s->last_tap_ms = INT64_MIN;
+     }
++    s->last_tap_ms = INT64_MIN;
+     if (s->gesture) {
+         trace_hynitron_ts_gesture(s->gesture);
+         hyn_int_assert(s);
+@@ -567,6 +608,11 @@ static void hyn_input_sync(DeviceState *dev)
+         return;
+     }
+     if (s->deep) {
++        if (s->native_gestures) {
++            /* Only gesture sleep leaves the touch detector armed. */
++            s->btn_reported = s->btn;
++            return;
++        }
+         /* The real controller leaves idle/deep sleep when the panel is
+          * touched and asserts INT from the wake gesture, so a press must not
+          * be dropped here: without it a sleeping guest can never be woken by
+@@ -587,7 +633,7 @@ static void hyn_input_sync(DeviceState *dev)
+          * touch points again, so the next tap reaches the UI instead of being
+          * swallowed by a controller that never leaves sleep. */
+         hyn_gesture_sync(s, x, y);
+-        if (!s->btn && s->gesture == 0) {
++        if (!s->native_gestures && !s->btn && s->gesture == 0) {
+             hyn_sleep(s, false, false);
+             s->mode = HYN_MODE_NORMAL;
+         }
+@@ -662,17 +708,22 @@ static void hyn_init(Object *obj)
+     HynitronTsState *s = HYNITRON_TS(obj);
+ 
+     qdev_init_gpio_out_named(DEVICE(obj), &s->irq, "irq", 1);
++    qdev_init_gpio_out_named(DEVICE(obj), s->wheel, "wheel", 2);
+     qdev_init_gpio_in_named(DEVICE(obj), hyn_reset_gpio, "reset", 1);
+     s->irq_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, hyn_irq_timer, s);
+ }
+ 
+ static const Property hyn_props[] = {
++    DEFINE_PROP_BOOL("swap-xy", HynitronTsState, swap_xy, false),
++    DEFINE_PROP_BOOL("native-gestures", HynitronTsState, native_gestures,
++                     false),
+     DEFINE_PROP_BOOL("hyn92xx", HynitronTsState, hyn92xx, false),
+     DEFINE_PROP_UINT32("part-no", HynitronTsState, part_no, 0x9217),
+     DEFINE_PROP_UINT32("module-id", HynitronTsState, module_id, 0x03660014),
+     DEFINE_PROP_UINT32("project-id", HynitronTsState, project_id, 0x0001),
+     DEFINE_PROP_UINT32("fw-version", HynitronTsState, fw_version, 0x0100),
+     DEFINE_PROP_UINT32("fw-checksum", HynitronTsState, fw_checksum, 0),
++    DEFINE_PROP_UINT32("info-header", HynitronTsState, info_header, 0),
+     DEFINE_PROP_UINT32("tx-num", HynitronTsState, tx_num, 12),
+     DEFINE_PROP_UINT32("rx-num", HynitronTsState, rx_num, 24),
+     DEFINE_PROP_UINT32("width", HynitronTsState, width, 212),
+diff --git a/hw/misc/nci_nfcc.c b/hw/misc/nci_nfcc.c
+index b75d6a5..8958695 100644
+--- a/hw/misc/nci_nfcc.c
++++ b/hw/misc/nci_nfcc.c
+@@ -209,6 +209,9 @@ struct NciNfccState {
+ 
+     uint32_t hw_major;          /* identification byte of CORE_RESET_NTF */
+     uint32_t fw_version;        /* 16 bit, in the manufacturer info */
++    bool strict_data_length;
++    bool sn220;
++    uint16_t txldo_ma;
+     bool power_on_ntf;          /* announce power-on with CORE_RESET_NTF */
+ 
+     bool in_reset;              /* VEN low */
+@@ -310,9 +313,10 @@ static void nci_core_reset(NciNfccState *s, const uint8_t *pl, unsigned len)
+      * NTF: reason (command), config status kept, NCI version,
+      * manufacturer id, manufacturer specific info length + info
+      */
+-    const uint8_t ntf[] = { 0x02, 0x00, 0x20, 0x00, 0x05, 0x00, 0x00,
+-                            s->hw_major, s->fw_version >> 8,
+-                            s->fw_version & 0xFF };
++    const uint8_t ntf[] = {
++        0x02, 0x00, 0x20, s->sn220 ? 0x04 : 0x00, 0x05, 0x00, 0x00,
++        s->hw_major, s->fw_version >> 8, s->fw_version & 0xFF
++    };
+ 
+     nci_rsp(s, NCI_GID_CORE, NCI_OID_CORE_RESET, rsp, 1);
+     nci_ntf(s, NCI_GID_CORE, NCI_OID_CORE_RESET, ntf, sizeof(ntf));
+@@ -452,6 +456,28 @@ static void nci_command(NciNfccState *s, const uint8_t *pkt, unsigned len)
+     uint8_t status = NCI_STATUS_OK;
+ 
+     trace_nci_nfcc_command(gid, oid, plen);
++    if (s->sn220 && gid == 0x0f && oid == 0x32) {
++        /*
++         * Local antenna diagnostics, with an adjustable DC load and
++         * no external RF field. Only the two observed measurement
++         * modes are implemented. No firmware programming or card I/O.
++         */
++        uint8_t rsp[11] = { NCI_STATUS_OK };
++        size_t count;
++
++        if (plen == 2 && pl[0] == 0x08 && pl[1] == 0x80) {
++            stw_le_p(rsp + 1, s->txldo_ma);
++            count = 3;
++        } else if (plen == 2 && pl[0] == 0x20 && pl[1] == 0xc8) {
++            /* Both receiver channels read zero in the absence of RF. */
++            count = sizeof(rsp);
++        } else {
++            rsp[0] = NCI_STATUS_REJECTED;
++            count = 1;
++        }
++        nci_rsp(s, gid, oid, rsp, count);
++        return;
++    }
+     switch (gid << 8 | oid) {
+     case NCI_GID_CORE << 8 | NCI_OID_CORE_RESET:
+         nci_core_reset(s, pl, plen);
+@@ -973,7 +999,15 @@ static int nci_event(I2CSlave *i2c, enum i2c_event event)
+             } else if ((s->wbuf[0] >> 5) == NCI_MT_CMD) {
+                 nci_command(s, s->wbuf, s->wlen);
+             } else if ((s->wbuf[0] >> 5) == NCI_MT_DATA) {
+-                nci_data(s, s->wbuf, s->wlen);
++                /*
++                 * A controller on the same bus may also receive
++                 * non-NCI transfers, e.g. boot ROM requests. Never
++                 * issue data credits for incomplete packets in the
++                 * one-packet-per-transfer framing mode.
++                 */
++                if (!s->strict_data_length || s->wlen == 3u + s->wbuf[2]) {
++                    nci_data(s, s->wbuf, s->wlen);
++                }
+             }
+         }
+         s->wlen = 0;
+@@ -1126,6 +1160,10 @@ static void nci_init(Object *obj)
+ static const Property nci_props[] = {
+     DEFINE_PROP_UINT32("hw-major", NciNfccState, hw_major, 0xD1),
+     DEFINE_PROP_UINT32("fw-version", NciNfccState, fw_version, 0x1C00),
++    DEFINE_PROP_BOOL("sn220", NciNfccState, sn220, false),
++    DEFINE_PROP_UINT16("txldo-ma", NciNfccState, txldo_ma, 75),
++    DEFINE_PROP_BOOL("strict-data-length", NciNfccState, strict_data_length,
++                     false),
+     DEFINE_PROP_BOOL("power-on-ntf", NciNfccState, power_on_ntf, false),
+ };
+ 
+diff --git a/hw/sd/sd.c b/hw/sd/sd.c
+index 0a6ec5e..e407b9e 100644
+--- a/hw/sd/sd.c
++++ b/hw/sd/sd.c
+@@ -166,6 +166,8 @@ struct SDState {
+     uint32_t psn;           /* eMMC product serial number (CID) */
+     uint64_t rpmb_part_size;
+     BlockBackend *blk;
++    BlockBackend *rpmb_state;
++    bool rpmb_io_error;
+     uint8_t boot_config;
+ 
+     const SDProto *proto;
+@@ -197,6 +199,12 @@ struct SDState {
+     uint32_t data_offset;
+     size_t data_size;
+     uint8_t data[512];
++    /* Read-only staging for a single eMMC CMD18. */
++    struct {
++        uint8_t *data;
++        uint32_t offset;
++        uint32_t left;
++    } burst;
+     struct {
+         uint32_t write_counter;
+         uint8_t key[RPMB_KEY_MAC_LEN];
+@@ -354,6 +362,7 @@ static enum SDCardModes sd_mode(SDState *sd)
+     case sd_ready_state:
+     case sd_identification_state:
+         return sd_card_identification_mode;
++    case sd_sleep_state: /* eMMC, entered from standby via CMD5 */
+     case sd_standby_state:
+     case sd_transfer_state:
+     case sd_sendingdata_state:
+@@ -747,6 +756,26 @@ static const uint8_t sd_tuning_block_pattern4[64] = {
+     0xbb, 0xff, 0xf7, 0xff,     0xf7, 0x7f, 0x7b, 0xde
+ };
+ 
++/* JESD84-B51, tuning block for 8-bit HS200. */
++static const uint8_t emmc_tuning_block_pattern8[128] = {
++    0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00,
++    0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc, 0xcc,
++    0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff, 0xff,
++    0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee, 0xff,
++    0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd, 0xdd,
++    0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff, 0xbb,
++    0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff, 0xff,
++    0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee, 0xff,
++    0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00,
++    0x00, 0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc,
++    0xcc, 0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff,
++    0xff, 0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee,
++    0xff, 0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd,
++    0xdd, 0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff,
++    0xbb, 0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff,
++    0xff, 0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee,
++};
++
+ static int sd_req_crc_validate(SDRequest *req)
+ {
+     uint8_t buffer[5];
+@@ -957,6 +986,7 @@ static void sd_reset(DeviceState *dev)
+     sd->dat_lines = 0xf;
+     sd->cmd_line = true;
+     sd->multi_blk_cnt = 0;
++    sd->burst.left = 0;
+ }
+ 
+ static bool sd_get_inserted(SDState *sd)
+@@ -1065,6 +1095,9 @@ static int sd_vmstate_pre_load(void *opaque)
+ {
+     SDState *sd = opaque;
+ 
++    /* Buffered sectors are derived data. Resume at the migrated cursor. */
++    sd->burst.left = 0;
++
+     /* If the OCR state is not included (prior versions, or not
+      * needed), then the OCR must be set as powered up. If the OCR state
+      * is included, this will be replaced by the state restore.
+@@ -1123,6 +1156,48 @@ static void sd_blk_read(SDState *sd, uint64_t addr, uint32_t len)
+     }
+ }
+ 
++/*
++ * CMD23 declares the exact length of the next transaction. A typical
++ * Vela exFAT read is 64 sectors. Submit consecutive user-area sectors
++ * together, but retain the card's block boundaries, counters and stop
++ * command semantics. No data is reused by a later command, across media
++ * changes or for boot partitions or RPMB.
++ */
++static bool emmc_read_burst(SDState *sd, uint32_t len)
++{
++    const uint32_t limit = 64 * KiB;
++    uint32_t count;
++    int ret;
++
++    if (!sd->burst.left) {
++        count = MIN(sd->multi_blk_cnt, limit / len);
++        count = MIN(count, (sd->size - sd->data_start) / len);
++        if (count <= 1) {
++            sd_blk_read(sd, sd->data_start, len);
++            return true;
++        }
++        if (!sd->burst.data) {
++            sd->burst.data = g_malloc(limit);
++        }
++        trace_sdcard_read_block(sd->data_start, count * len);
++        ret = blk_pread(sd->blk, sd->data_start + sd_part_offset(sd),
++                        count * len, sd->burst.data, 0);
++        if (ret < 0) {
++            error_report("eMMC CMD18 at 0x%" PRIx64 " (%u bytes): %s",
++                         sd->data_start, count * len, strerror(-ret));
++            sd->card_status |= CC_ERROR;
++            sd->state = sd_transfer_state;
++            return false;
++        }
++        sd->burst.offset = 0;
++        sd->burst.left = count;
++    }
++    memcpy(sd->data, sd->burst.data + sd->burst.offset, len);
++    sd->burst.offset += len;
++    sd->burst.left--;
++    return true;
++}
++
+ static void sd_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+ {
+     trace_sdcard_write_block(addr, len);
+@@ -1240,6 +1315,80 @@ static void emmc_rpmb_blk_read(SDState *sd, uint64_t addr, uint32_t len)
+                                  lduw_be_p(&sd->rpmb.result.result));
+ }
+ 
++/*
++ * Optional private backing for programmed eMMC state. Sector zero does
++ * not belong to any guest partition. An erased sector denotes a blank
++ * device. No preset keys, no change to guest authentication or checks.
++ * Preserve the last single-block write with the counter, so that the
++ * data can be completed after an interruption between the two writes.
++ */
++#define RPMB_NV_TAG "QEMURPM1"
++#define RPMB_NV_KEY 16
++#define RPMB_NV_DATA 64
++
++static bool rpmb_store_state(SDState *sd, const uint8_t *key,
++                             uint32_t counter, uint16_t block,
++                             const uint8_t *data)
++{
++    uint8_t buf[512] = { 0 };
++
++    if (!sd->rpmb_state) {
++        return true;
++    }
++    memcpy(buf, RPMB_NV_TAG, 8);
++    stl_le_p(buf + 8, counter);
++    stw_le_p(buf + 12, block);
++    memcpy(buf + RPMB_NV_KEY, key, RPMB_KEY_MAC_LEN);
++    if (data) {
++        memcpy(buf + RPMB_NV_DATA, data, RPMB_DATA_LEN);
++    }
++    if (blk_pwrite(sd->rpmb_state, 0, sizeof(buf), buf, BDRV_REQ_FUA) < 0) {
++        sd->rpmb_io_error = true;
++        return false;
++    }
++    return true;
++}
++
++static void rpmb_load_state(SDState *sd, Error **errp)
++{
++    BlockBackend *nv = sd->rpmb_state;
++    uint8_t buf[512];
++    uint32_t counter;
++    uint64_t pos;
++
++    if (!sd->blk || !sd->rpmb_part_size || sd->preset_auth_key) {
++        error_setg(errp, "rpmb-state needs a backed RPMB without auth-key");
++        return;
++    }
++    if (blk_set_perm(nv, BLK_PERM_CONSISTENT_READ | BLK_PERM_WRITE,
++                     BLK_PERM_CONSISTENT_READ, errp) < 0) {
++        return;
++    }
++    if (blk_getlength(nv) < (int64_t)sizeof(buf) ||
++        blk_pread(nv, 0, sizeof(buf), buf, 0) < 0) {
++        error_setg(errp, "cannot read private RPMB state");
++        return;
++    }
++    if (buffer_is_zero(buf, sizeof(buf))) {
++        return;
++    }
++    pos = (uint64_t)lduw_le_p(buf + 12) * RPMB_DATA_LEN;
++    counter = ldl_le_p(buf + 8);
++    if (memcmp(buf, RPMB_NV_TAG, 8) || pos >= sd->rpmb_part_size) {
++        error_setg(errp, "invalid private RPMB state");
++        return;
++    }
++    if (counter && blk_pwrite(sd->blk, 2 * sd->boot_part_size + pos,
++                              RPMB_DATA_LEN, buf + RPMB_NV_DATA,
++                              BDRV_REQ_FUA) < 0) {
++        error_setg(errp, "could not complete RPMB write");
++        return;
++    }
++    memcpy(sd->rpmb.key, buf + RPMB_NV_KEY, RPMB_KEY_MAC_LEN);
++    sd->rpmb.write_counter = counter;
++    sd->rpmb.key_set = 1;
++}
++
+ static void emmc_rpmb_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+ {
+     RPMBDataFrame *frame = (RPMBDataFrame *)sd->data;
+@@ -1255,6 +1404,15 @@ static void emmc_rpmb_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+     stw_be_p(&sd->rpmb.result.result, RPMB_RESULT_OK);
+     stw_be_p(&sd->rpmb.result.req_resp, RPMB_RESP(req));
+ 
++    /*
++     * A failed host write may already have committed a new counter.
++     * Do not continue serving requests against stale state. The next
++     * realization either replays the journal or fails to open it.
++     */
++    if (sd->rpmb_io_error) {
++        stw_be_p(&sd->rpmb.result.result, RPMB_RESULT_GENERAL_FAILURE);
++        goto exit;
++    }
+     if (!sd->rpmb.key_set && req != RPMB_REQ_PROGRAM_AUTH_KEY) {
+         stw_be_p(&sd->rpmb.result.result, RPMB_RESULT_NO_AUTH_KEY);
+         goto exit;
+@@ -1266,6 +1424,10 @@ static void emmc_rpmb_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+             stw_be_p(&sd->rpmb.result.result, RPMB_RESULT_WRITE_FAILURE);
+             break;
+         }
++        if (!rpmb_store_state(sd, frame->key_mac, 0, 0, NULL)) {
++            stw_be_p(&sd->rpmb.result.result, RPMB_RESULT_WRITE_FAILURE);
++            break;
++        }
+         memcpy(sd->rpmb.key, frame->key_mac, sizeof(sd->rpmb.key));
+         sd->rpmb.key_set = 1;
+         break;
+@@ -1292,8 +1454,17 @@ static void emmc_rpmb_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+             break;
+         }
+         sd->rpmb.result.address = frame->address;
+-        addr = lduw_be_p(&frame->address) * RPMB_DATA_LEN + sd_part_offset(sd);
+-        if (blk_pwrite(sd->blk, addr, RPMB_DATA_LEN, frame->data, 0) < 0) {
++        addr = lduw_be_p(&frame->address) * RPMB_DATA_LEN;
++        if (addr >= sd->rpmb_part_size ||
++            !rpmb_store_state(sd, sd->rpmb.key, sd->rpmb.write_counter + 1,
++                              lduw_be_p(&frame->address), frame->data)) {
++            stw_be_p(&sd->rpmb.result.result, RPMB_RESULT_WRITE_FAILURE);
++            break;
++        }
++        addr += sd_part_offset(sd);
++        if (blk_pwrite(sd->blk, addr, RPMB_DATA_LEN, frame->data,
++                       sd->rpmb_state ? BDRV_REQ_FUA : 0) < 0) {
++            sd->rpmb_io_error = sd->rpmb_state != NULL;
+             error_report("sd_blk_write: write error on host side");
+             stw_be_p(&sd->rpmb.result.result, RPMB_RESULT_WRITE_FAILURE);
+         } else {
+@@ -1962,7 +2133,7 @@ static sd_rsp_type_t sd_cmd_SET_BLOCKLEN(SDState *sd, SDRequest req)
+     if (sd->state != sd_transfer_state) {
+         return sd_invalid_state_for_cmd(sd, req);
+     }
+-    if (req.arg > (1 << HWBLOCK_SHIFT)) {
++    if (!req.arg || req.arg > (1 << HWBLOCK_SHIFT)) {
+         sd->card_status |= BLOCK_LEN_ERROR;
+     } else {
+         trace_sdcard_set_blocklen(req.arg);
+@@ -2002,6 +2173,25 @@ static sd_rsp_type_t sd_cmd_SEND_TUNING_BLOCK(SDState *sd, SDRequest req)
+                                  sizeof(sd_tuning_block_pattern4));
+ }
+ 
++/* CMD21. The bus width is selected via SWITCH, not the SD RCA. */
++static sd_rsp_type_t emmc_cmd_SEND_TUNING_BLOCK(SDState *sd, SDRequest req)
++{
++    if (sd->state != sd_transfer_state) {
++        return sd_invalid_state_for_cmd(sd, req);
++    }
++
++    switch (sd->ext_csd[EXT_CSD_BUS_WIDTH]) {
++    case 1:
++        return sd_cmd_to_sendingdata(sd, req, 0, sd_tuning_block_pattern4,
++                                     sizeof(sd_tuning_block_pattern4));
++    case 2:
++        return sd_cmd_to_sendingdata(sd, req, 0, emmc_tuning_block_pattern8,
++                                     sizeof(emmc_tuning_block_pattern8));
++    default:
++        return sd_cmd_illegal(sd, req);
++    }
++}
++
+ /* CMD23 */
+ static sd_rsp_type_t sd_cmd_SET_BLOCK_COUNT(SDState *sd, SDRequest req)
+ {
+@@ -2378,6 +2568,7 @@ static sd_rsp_type_t sd_normal_command(SDState *sd, SDRequest req)
+             }
+ 
+             sd->state = sd_sendingdata_state;
++            sd->burst.left = 0;
+             sd->data_start = addr;
+             sd->data_offset = 0;
+             return sd_r1;
+@@ -2515,7 +2706,13 @@ static size_t sd_do_command(SDState *sd, SDRequest *req,
+         req->cmd &= 0x3f;
+     }
+ 
+-    if (sd->state == sd_sleep_state && req->cmd) {
++    /*
++     * Do not discard an addressed eMMC AWAKE before it can reach
++     * emmc_cmd_sleep_awake(). All other non-reset commands stay silent.
++     */
++    if (sd->state == sd_sleep_state && req->cmd &&
++        !(sd_is_emmc(sd) && req->cmd == 5 && !(req->arg & BIT(15)) &&
++          sd_req_rca_same(sd, *req))) {
+         qemu_log_mask(LOG_GUEST_ERROR, "SD: Card is sleeping\n");
+         rtype = sd_r0;
+         goto send_response;
+@@ -2664,7 +2861,6 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
+ {
+     unsigned int partition_access;
+     int i;
+-    const uint8_t *value = buf;
+ 
+     if (!sd->blk || !blk_is_inserted(sd->blk)) {
+         return length;
+@@ -2696,11 +2892,13 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
+         break;
+ 
+     case 25:  /* CMD25:  WRITE_MULTIPLE_BLOCK */
+-        /*
+-         * Only read one byte at a time. We will be called again with the
+-         * remaining.
+-         */
+-        length = 1;
++        /* Consume at most one card block per bus callback. Preserve
++         * partial writes, per-block protection checks and CMD23 count. */
++        if (sd->data_offset >= sd->blk_len || sd->blk_len > sizeof(sd->data)) {
++            sd->card_status |= BLOCK_LEN_ERROR;
++            return length;
++        }
++        length = MIN(length, sd->blk_len - sd->data_offset);
+ 
+         if (sd->data_offset == 0) {
+             /* Start of the block - let's check the address is valid */
+@@ -2715,7 +2913,8 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
+                 }
+             }
+         }
+-        sd->data[sd->data_offset++] = value[0];
++        memcpy(sd->data + sd->data_offset, buf, length);
++        sd->data_offset += length;
+         if (sd->data_offset >= sd->blk_len) {
+             /* TODO: Check CRC before committing */
+             sd->state = sd_programming_state;
+@@ -2812,7 +3011,6 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
+     const uint8_t dummy_byte = 0x00;
+     unsigned int partition_access;
+     uint32_t io_len;
+-    uint8_t *value = buf;
+ 
+     if (!sd->blk || !blk_is_inserted(sd->blk)) {
+         memset(buf, dummy_byte, length);
+@@ -2844,6 +3042,7 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
+     case 13: /* ACMD13: SD_STATUS */
+     case 17: /* CMD17:  READ_SINGLE_BLOCK */
+     case 19: /* CMD19:  SEND_TUNING_BLOCK (SD) */
++    case 21: /* CMD21:  SEND_TUNING_BLOCK (eMMC) */
+     case 22: /* ACMD22: SEND_NUM_WR_BLOCKS */
+     case 30: /* CMD30:  SEND_WRITE_PROT */
+     case 51: /* ACMD51: SEND_SCR */
+@@ -2852,27 +3051,36 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
+         break;
+ 
+     case 18:  /* CMD18:  READ_MULTIPLE_BLOCK */
+-        /*
+-         * We will only read one byte at a time. We will be called again with
+-         * the remaining buffer.
+-         */
+-        length = 1;
++        if (sd->data_offset >= io_len || io_len > sizeof(sd->data)) {
++            sd->card_status |= BLOCK_LEN_ERROR;
++            memset(buf, dummy_byte, length);
++            return length;
++        }
++        length = MIN(length, io_len - sd->data_offset);
+ 
+         if (sd->data_offset == 0) {
+             if (!address_in_range(sd, "READ_MULTIPLE_BLOCK",
+                                   sd->data_start, io_len)) {
+-                *value = dummy_byte;
++                memset(buf, dummy_byte, length);
+                 return length;
+             }
+             partition_access = sd->ext_csd[EXT_CSD_PART_CONFIG]
+                     & EXT_CSD_PART_CONFIG_ACC_MASK;
+             if (partition_access == EXT_CSD_PART_CONFIG_ACC_RPMB) {
+                 emmc_rpmb_blk_read(sd, sd->data_start, io_len);
++            } else if (sd_is_emmc(sd) && sd->multi_blk_cnt &&
++                       io_len == sizeof(sd->data) &&
++                       partition_access == EXT_CSD_PART_CONFIG_ACC_DEFAULT) {
++                if (!emmc_read_burst(sd, io_len)) {
++                    memset(buf, dummy_byte, length);
++                    return length;
++                }
+             } else {
+                 sd_blk_read(sd, sd->data_start, io_len);
+             }
+         }
+-        *value = sd->data[sd->data_offset++];
++        memcpy(buf, sd->data + sd->data_offset, length);
++        sd->data_offset += length;
+ 
+         if (sd->data_offset >= io_len) {
+             sd->data_start += io_len;
+@@ -3039,6 +3247,7 @@ static const SDProto sd_proto_emmc = {
+         [17] = {2,  sd_adtc, "READ_SINGLE_BLOCK", sd_cmd_READ_SINGLE_BLOCK},
+         [19] = {0,  sd_adtc, "BUSTEST_W", sd_cmd_unimplemented},
+         [20] = {3,  sd_adtc, "WRITE_DAT_UNTIL_STOP", sd_cmd_unimplemented},
++        [21] = {2,  sd_adtc, "SEND_TUNING_BLOCK", emmc_cmd_SEND_TUNING_BLOCK},
+         [23] = {2,  sd_ac,   "SET_BLOCK_COUNT", sd_cmd_SET_BLOCK_COUNT},
+         [24] = {4,  sd_adtc, "WRITE_SINGLE_BLOCK", sd_cmd_WRITE_SINGLE_BLOCK},
+         [26] = {4,  sd_adtc, "PROGRAM_CID", emmc_cmd_PROGRAM_CID},
+@@ -3073,6 +3282,7 @@ static void sd_instance_finalize(Object *obj)
+ {
+     SDState *sd = SDMMC_COMMON(obj);
+ 
++    g_free(sd->burst.data);
+     timer_free(sd->ocr_power_timer);
+ }
+ 
+@@ -3161,16 +3371,22 @@ static void sd_realize(DeviceState *dev, Error **errp)
+         error_append_hint(errp,
+                           "The boot partition size must be multiples of 128K"
+                           "and not larger than 32640K.\n");
++        return;
+     }
+     if (!QEMU_IS_ALIGNED(sd->rpmb_part_size, 128 * KiB) ||
+         sd->rpmb_part_size > 128 * 128 * KiB) {
+-        char *size_str = size_to_str(sd->boot_part_size);
++        char *size_str = size_to_str(sd->rpmb_part_size);
+ 
+         error_setg(errp, "Invalid RPMB partition size: %s", size_str);
+         g_free(size_str);
+         error_append_hint(errp,
+                           "The RPMB partition size must be multiples of 128K"
+                           "and not larger than 16384K.\n");
++        return;
++    }
++    if (sd_is_emmc(sd) && sd->rpmb_state) {
++        rpmb_load_state(sd, errp);
++        return;
+     }
+     if (sd_is_emmc(sd) && sd->preset_auth_key) {
+         if (strlen(sd->preset_auth_key) != 64) {
+@@ -3214,6 +3430,7 @@ static const Property sd_properties[] = {
+ };
+ 
+ static const Property emmc_properties[] = {
++    DEFINE_PROP_DRIVE("rpmb-state", SDState, rpmb_state),
+     DEFINE_PROP_UINT64("boot-partition-size", SDState, boot_part_size, 0),
+     DEFINE_PROP_UINT8("boot-config", SDState, boot_config, 0x0),
+     DEFINE_PROP_UINT64("rpmb-partition-size", SDState, rpmb_part_size, 0),
+diff --git a/hw/sd/sdhci-internal.h b/hw/sd/sdhci-internal.h
+index 4aeed12..df13f6f 100644
+--- a/hw/sd/sdhci-internal.h
++++ b/hw/sd/sdhci-internal.h
+@@ -308,6 +308,10 @@ extern const VMStateDescription sdhci_vmstate;
+ 
+ #define DEFINE_SDHCI_COMMON_PROPERTIES(_state) \
+     DEFINE_PROP_UINT8("sd-spec-version", _state, sd_spec_version, 2), \
++    DEFINE_PROP_BOOL("auto-clock", _state, auto_clock, false), \
++    DEFINE_PROP_BOOL("dma-v4", _state, dma_v4, false), \
++    DEFINE_PROP_UINT32("dma-rate", _state, dma_rate, 0), \
++    DEFINE_PROP_UINT32("dma-latency-us", _state, dma_latency_us, 0), \
+     DEFINE_PROP_UINT8("uhs", _state, uhs_mode, UHS_NOT_SUPPORTED), \
+     \
+     /* Capabilities registers provide information on supported
+diff --git a/hw/sd/sdhci.c b/hw/sd/sdhci.c
+index a9a7400..b39efd1 100644
+--- a/hw/sd/sdhci.c
++++ b/hw/sd/sdhci.c
+@@ -331,6 +331,7 @@ static void sdhci_poweron_reset(DeviceState *dev)
+ }
+ 
+ static void sdhci_data_transfer(void *opaque);
++static uint32_t sdhci_dma_count(SDHCIState *s);
+ 
+ #define BLOCK_SIZE_MASK (4 * KiB - 1)
+ 
+@@ -387,7 +388,27 @@ static void sdhci_send_command(SDHCIState *s)
+     if (!timeout && (s->blksize & BLOCK_SIZE_MASK) &&
+         (s->cmdreg & SDHC_CMD_DATA_PRESENT)) {
+         s->data_count = 0;
+-        sdhci_data_transfer(s);
++        if (s->dma_rate && (s->trnmod & SDHC_TRNS_DMA)) {
++            /* The command IRQ must arrive before the data IRQ. Host v4
++             * uses a 32-bit block count and may add a fixed media delay. */
++            uint32_t blocks = (s->trnmod & SDHC_TRNS_MULTI) &&
++                              (s->trnmod & SDHC_TRNS_BLK_CNT_EN) ?
++                              sdhci_dma_count(s) : 1;
++            uint64_t bytes = (uint64_t)blocks * (s->blksize & BLOCK_SIZE_MASK);
++            int64_t delay = (uint64_t)s->dma_latency_us * 1000 +
++                            DIV_ROUND_UP(MIN(bytes, 16 * MiB) *
++                                         NANOSECONDS_PER_SECOND, s->dma_rate);
++
++            s->prnsts |= SDHC_DATA_INHIBIT | SDHC_DAT_LINE_ACTIVE;
++            if (!s->dma_v4) {
++                s->prnsts |= (s->trnmod & SDHC_TRNS_READ) ?
++                             SDHC_DOING_READ : SDHC_DOING_WRITE;
++            }
++            timer_mod(s->transfer_timer,
++                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + delay);
++        } else {
++            sdhci_data_transfer(s);
++        }
+     }
+ }
+ 
+@@ -596,16 +617,56 @@ static void sdhci_write_dataport(SDHCIState *s, uint32_t value, unsigned size)
+  * Single DMA data transfer
+  */
+ 
++/*
++ * With Host Version 4 enabled, register 0x00 is the 32-bit
++ * block count. Both DMA modes use 0x58 for the system address.
++ */
++static bool sdhci_dma_v4(SDHCIState *s)
++{
++    return s->dma_v4 &&
++           FIELD_EX32(s->hostctl2, SDHC_HOSTCTL2, VERSION4);
++}
++
++static uint32_t sdhci_dma_count(SDHCIState *s)
++{
++    return sdhci_dma_v4(s) ? s->sdmasysad : s->blkcnt;
++}
++
++static void sdhci_dma_next_block(SDHCIState *s)
++{
++    if (sdhci_dma_v4(s)) {
++        if (s->sdmasysad) {
++            s->sdmasysad--;
++        }
++    } else {
++        s->blkcnt--;
++    }
++}
++
++static uint32_t sdma_address(SDHCIState *s)
++{
++    return sdhci_dma_v4(s) ? (uint32_t)s->admasysaddr : s->sdmasysad;
++}
++
++static void sdma_advance(SDHCIState *s, unsigned bytes)
++{
++    if (sdhci_dma_v4(s)) {
++        s->admasysaddr = (uint32_t)(s->admasysaddr + bytes);
++    } else {
++        s->sdmasysad += bytes;
++    }
++}
++
+ /* Multi block SDMA transfer */
+ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
+ {
+-    bool page_aligned = false;
++    bool page_aligned = sdhci_dma_v4(s);
+     unsigned int begin;
+     const uint16_t block_size = s->blksize & BLOCK_SIZE_MASK;
+     uint32_t boundary_chk = 1 << (((s->blksize & ~BLOCK_SIZE_MASK) >> 12) + 12);
+-    uint32_t boundary_count = boundary_chk - (s->sdmasysad % boundary_chk);
++    uint32_t boundary_count = boundary_chk - (sdma_address(s) % boundary_chk);
+ 
+-    if (!(s->trnmod & SDHC_TRNS_BLK_CNT_EN) || !s->blkcnt) {
++    if (!(s->trnmod & SDHC_TRNS_BLK_CNT_EN) || !sdhci_dma_count(s)) {
+         qemu_log_mask(LOG_UNIMP, "infinite transfer is not supported\n");
+         return;
+     }
+@@ -615,14 +676,14 @@ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
+      * possible stop at page boundary if initial address is not page aligned,
+      * allow them to work properly
+      */
+-    if ((s->sdmasysad % boundary_chk) == 0) {
++    if ((sdma_address(s) % boundary_chk) == 0) {
+         page_aligned = true;
+     }
+ 
+     s->prnsts |= SDHC_DATA_INHIBIT | SDHC_DAT_LINE_ACTIVE;
+     if (s->trnmod & SDHC_TRNS_READ) {
+         s->prnsts |= SDHC_DOING_READ;
+-        while (s->blkcnt) {
++        while (sdhci_dma_count(s)) {
+             if (s->data_count == 0) {
+                 sdbus_read_data(&s->sdbus, s->fifo_buffer, block_size);
+             }
+@@ -634,12 +695,12 @@ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
+                 s->data_count = block_size;
+                 boundary_count -= block_size - begin;
+                 if (s->trnmod & SDHC_TRNS_BLK_CNT_EN) {
+-                    s->blkcnt--;
++                    sdhci_dma_next_block(s);
+                 }
+             }
+-            dma_memory_write(s->dma_as, s->sdmasysad, &s->fifo_buffer[begin],
++            dma_memory_write(s->dma_as, sdma_address(s), &s->fifo_buffer[begin],
+                              s->data_count - begin, MEMTXATTRS_UNSPECIFIED);
+-            s->sdmasysad += s->data_count - begin;
++            sdma_advance(s, s->data_count - begin);
+             if (s->data_count == block_size) {
+                 s->data_count = 0;
+             }
+@@ -649,7 +710,7 @@ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
+         }
+     } else {
+         s->prnsts |= SDHC_DOING_WRITE;
+-        while (s->blkcnt) {
++        while (sdhci_dma_count(s)) {
+             begin = s->data_count;
+             if (((boundary_count + begin) < block_size) && page_aligned) {
+                 s->data_count = boundary_count + begin;
+@@ -658,14 +719,14 @@ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
+                 s->data_count = block_size;
+                 boundary_count -= block_size - begin;
+             }
+-            dma_memory_read(s->dma_as, s->sdmasysad, &s->fifo_buffer[begin],
++            dma_memory_read(s->dma_as, sdma_address(s), &s->fifo_buffer[begin],
+                             s->data_count - begin, MEMTXATTRS_UNSPECIFIED);
+-            s->sdmasysad += s->data_count - begin;
++            sdma_advance(s, s->data_count - begin);
+             if (s->data_count == block_size) {
+                 sdbus_write_data(&s->sdbus, s->fifo_buffer, block_size);
+                 s->data_count = 0;
+                 if (s->trnmod & SDHC_TRNS_BLK_CNT_EN) {
+-                    s->blkcnt--;
++                    sdhci_dma_next_block(s);
+                 }
+             }
+             if (page_aligned && boundary_count == 0) {
+@@ -678,7 +739,7 @@ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
+         s->norintsts |= SDHC_NIS_DMA;
+     }
+ 
+-    if (s->blkcnt == 0) {
++    if (sdhci_dma_count(s) == 0) {
+         sdhci_end_transfer(s);
+     } else {
+         sdhci_update_irq(s);
+@@ -692,14 +753,14 @@ static void sdhci_sdma_transfer_single_block(SDHCIState *s)
+ 
+     if (s->trnmod & SDHC_TRNS_READ) {
+         sdbus_read_data(&s->sdbus, s->fifo_buffer, datacnt);
+-        dma_memory_write(s->dma_as, s->sdmasysad, s->fifo_buffer, datacnt,
++        dma_memory_write(s->dma_as, sdma_address(s), s->fifo_buffer, datacnt,
+                          MEMTXATTRS_UNSPECIFIED);
+     } else {
+-        dma_memory_read(s->dma_as, s->sdmasysad, s->fifo_buffer, datacnt,
++        dma_memory_read(s->dma_as, sdma_address(s), s->fifo_buffer, datacnt,
+                         MEMTXATTRS_UNSPECIFIED);
+         sdbus_write_data(&s->sdbus, s->fifo_buffer, datacnt);
+     }
+-    s->blkcnt--;
++    sdhci_dma_next_block(s);
+ 
+     if (s->norintstsen & SDHC_NISEN_DMA) {
+         s->norintsts |= SDHC_NIS_DMA;
+@@ -710,7 +771,13 @@ static void sdhci_sdma_transfer_single_block(SDHCIState *s)
+ 
+ static void sdhci_sdma_transfer(SDHCIState *s)
+ {
+-    if ((s->blkcnt == 1) || !(s->trnmod & SDHC_TRNS_MULTI)) {
++    /*
++     * A v4 transfer may stop partway into the last block, e.g. a
++     * 32 KiB read to 0x...78020 with a 512 KiB SDMA boundary. Use
++     * the existing FIFO cursor instead of fetching an extra block.
++     */
++    if (!(s->trnmod & SDHC_TRNS_MULTI) ||
++        (sdhci_dma_count(s) == 1 && !sdhci_dma_v4(s))) {
+         sdhci_sdma_transfer_single_block(s);
+     } else {
+         sdhci_sdma_transfer_multi_blocks(s);
+@@ -719,7 +786,7 @@ static void sdhci_sdma_transfer(SDHCIState *s)
+ 
+ typedef struct ADMADescr {
+     hwaddr addr;
+-    uint16_t length;
++    uint32_t length;
+     uint8_t attr;
+     uint8_t incr;
+ } ADMADescr;
+@@ -739,8 +806,20 @@ static void get_adma_description(SDHCIState *s, ADMADescr *dscr)
+          * We currently assume that it is LE.
+          */
+         dscr->addr = (hwaddr)extract64(adma2, 32, 32) & ~0x3ull;
+-        dscr->length = (uint16_t)extract64(adma2, 16, 16);
+-        dscr->attr = (uint8_t)extract64(adma2, 0, 7);
++        dscr->length = extract64(adma2, 16, 16);
++        dscr->attr = extract64(adma2, 0, 7);
++        if (s->dma_v4 &&
++            FIELD_EX32(s->hostctl2, SDHC_HOSTCTL2, ADMA2_LENGTH)) {
++            /*
++             * ADMA2 length mode: bits 15:6 extend the low 16 bits.
++             * Zero denotes a full descriptor, as in 16-bit mode.
++             */
++            dscr->attr &= 0x3f;
++            dscr->length |= extract64(adma2, 6, 10) << 16;
++            if (!dscr->length) {
++                dscr->length = 64 * MiB;
++            }
++        }
+         dscr->incr = 8;
+         break;
+     case SDHC_CTRL_ADMA1_32:
+@@ -782,7 +861,7 @@ static void sdhci_do_adma(SDHCIState *s)
+     MemTxResult res = MEMTX_ERROR;
+     int i;
+ 
+-    if (s->trnmod & SDHC_TRNS_BLK_CNT_EN && !s->blkcnt) {
++    if (s->trnmod & SDHC_TRNS_BLK_CNT_EN && !sdhci_dma_count(s)) {
+         /* Stop Multiple Transfer */
+         sdhci_end_transfer(s);
+         return;
+@@ -841,8 +920,8 @@ static void sdhci_do_adma(SDHCIState *s)
+                     if (s->data_count == block_size) {
+                         s->data_count = 0;
+                         if (s->trnmod & SDHC_TRNS_BLK_CNT_EN) {
+-                            s->blkcnt--;
+-                            if (s->blkcnt == 0) {
++                            sdhci_dma_next_block(s);
++                            if (sdhci_dma_count(s) == 0) {
+                                 break;
+                             }
+                         }
+@@ -871,8 +950,8 @@ static void sdhci_do_adma(SDHCIState *s)
+                         sdbus_write_data(&s->sdbus, s->fifo_buffer, block_size);
+                         s->data_count = 0;
+                         if (s->trnmod & SDHC_TRNS_BLK_CNT_EN) {
+-                            s->blkcnt--;
+-                            if (s->blkcnt == 0) {
++                            sdhci_dma_next_block(s);
++                            if (sdhci_dma_count(s) == 0) {
+                                 break;
+                             }
+                         }
+@@ -914,11 +993,11 @@ static void sdhci_do_adma(SDHCIState *s)
+ 
+         /* ADMA transfer terminates if blkcnt == 0 or by END attribute */
+         if (((s->trnmod & SDHC_TRNS_BLK_CNT_EN) &&
+-                    (s->blkcnt == 0)) || (dscr.attr & SDHC_ADMA_ATTR_END)) {
++             sdhci_dma_count(s) == 0) || (dscr.attr & SDHC_ADMA_ATTR_END)) {
+             trace_sdhci_adma_transfer_completed();
+             if (length || ((dscr.attr & SDHC_ADMA_ATTR_END) &&
+                 (s->trnmod & SDHC_TRNS_BLK_CNT_EN) &&
+-                s->blkcnt != 0)) {
++                sdhci_dma_count(s) != 0)) {
+                 trace_sdhci_error("SD/MMC host ADMA length mismatch");
+                 s->admaerr |= SDHC_ADMAERR_LENGTH_MISMATCH |
+                         SDHC_ADMAERR_STATE_ST_TFR;
+@@ -996,7 +1075,15 @@ static void sdhci_data_transfer(void *opaque)
+ 
+ static bool sdhci_can_issue_command(SDHCIState *s)
+ {
+-    if (!SDHC_CLOCK_IS_ON(s->clkcon) ||
++    /*
++     * An auto-gated host can supply a transient internal clock for
++     * commands while SDCLK is still enabled. This does not change the
++     * software clock request, or bypass a disabled card clock.
++     */
++    bool clock_on = SDHC_CLOCK_IS_ON(s->clkcon) ||
++                    (s->auto_clock && (s->clkcon & SDHC_CLOCK_SDCLK_EN));
++
++    if (!clock_on ||
+         (((s->prnsts & SDHC_DATA_INHIBIT) || s->stopped_state) &&
+         ((s->cmdreg & SDHC_CMD_DATA_PRESENT) ||
+         ((s->cmdreg & SDHC_CMD_RESPONSE) == SDHC_CMD_RSP_WITH_BUSY &&
+@@ -1034,7 +1121,7 @@ static uint64_t sdhci_read(void *opaque, hwaddr offset, unsigned size)
+     SDHCIState *s = (SDHCIState *)opaque;
+     uint32_t ret = 0;
+ 
+-    if (timer_pending(s->transfer_timer)) {
++    if (!s->dma_rate && timer_pending(s->transfer_timer)) {
+         sdhci_resume_pending_transfer(s);
+     }
+ 
+@@ -1160,6 +1247,7 @@ static inline void sdhci_reset_write(SDHCIState *s, uint8_t value)
+         s->norintsts &= ~SDHC_NIS_CMDCMP;
+         break;
+     case SDHC_RESET_DATA:
++        timer_del(s->transfer_timer);
+         s->data_count = 0;
+         s->prnsts &= ~(SDHC_SPACE_AVAILABLE | SDHC_DATA_AVAILABLE |
+                 SDHC_DOING_READ | SDHC_DOING_WRITE |
+@@ -1181,7 +1269,7 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
+     uint32_t value = val;
+     value <<= shift;
+ 
+-    if (timer_pending(s->transfer_timer)) {
++    if (!s->dma_rate && timer_pending(s->transfer_timer)) {
+         sdhci_resume_pending_transfer(s);
+     }
+ 
+@@ -1196,10 +1284,10 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
+              * address before issuing the command, when blkcnt may still hold
+              * a stale value from an earlier transfer.
+              */
+-            if (!(mask & 0xFF000000) && s->blkcnt &&
++            if (!sdhci_dma_v4(s) && !(mask & 0xFF000000) &&
++                SDHC_DMA_TYPE(s->hostctl1) == SDHC_CTRL_SDMA &&
+                 (s->prnsts & SDHC_DATA_INHIBIT) &&
+-                (s->blksize & BLOCK_SIZE_MASK) &&
+-                SDHC_DMA_TYPE(s->hostctl1) == SDHC_CTRL_SDMA) {
++                s->blkcnt && (s->blksize & BLOCK_SIZE_MASK)) {
+                 sdhci_sdma_transfer(s);
+             }
+         }
+@@ -1337,6 +1425,13 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
+     case SDHC_ADMASYSADDR:
+         s->admasysaddr = (s->admasysaddr & (0xFFFFFFFF00000000ULL |
+                 (uint64_t)mask)) | (uint64_t)value;
++        if (sdhci_dma_v4(s) && !timer_pending(s->transfer_timer) &&
++            !(mask & 0xff000000) &&
++            (s->prnsts & SDHC_DATA_INHIBIT) &&
++            SDHC_DMA_TYPE(s->hostctl1) == SDHC_CTRL_SDMA &&
++            sdhci_dma_count(s) && (s->blksize & BLOCK_SIZE_MASK)) {
++            sdhci_sdma_transfer(s);
++        }
+         break;
+     case SDHC_ADMASYSADDR + 4:
+         s->admasysaddr = (s->admasysaddr & (0x00000000FFFFFFFFULL |
+@@ -1360,11 +1455,15 @@ sdhci_write(void *opaque, hwaddr offset, uint64_t val, unsigned size)
+         MASKED_WRITE(s->acmd12errsts, mask, value & UINT16_MAX);
+         if (s->uhs_mode < UHS_I) {
+             /*
+-             * VERSION4 is writable even without UHS-I. Preserve all other
++             * VERSION4 and optional 26-bit lengths are independent of
++             * signaling speed. Preserve all other
+              * Host Control 2 bits when UHS-I is not supported.
+              */
+             uint16_t independent = R_SDHC_HOSTCTL2_VERSION4_MASK;
+ 
++            if (s->dma_v4) {
++                independent |= R_SDHC_HOSTCTL2_ADMA2_LENGTH_MASK;
++            }
+             hostctl2_mask |= ~independent;
+             hostctl2_value &= independent;
+         }
+diff --git a/hw/sd/trace-events b/hw/sd/trace-events
+index c6811f3..cf02d32 100644
+--- a/hw/sd/trace-events
++++ b/hw/sd/trace-events
+@@ -29,7 +29,7 @@ sdhci_response4(uint32_t r0) "RSPREG[31..0]=0x%08x"
+ sdhci_response16(uint32_t r3, uint32_t r2, uint32_t r1, uint32_t r0) "RSPREG[127..96]=0x%08x, RSPREG[95..64]=0x%08x, RSPREG[63..32]=0x%08x, RSPREG[31..0]=0x%08x"
+ sdhci_end_transfer(uint8_t cmd, uint32_t arg) "Automatically issue CMD%02u 0x%08x"
+ sdhci_adma(const char *desc, uint32_t sysad) "%s: admasysaddr=0x%" PRIx32
+-sdhci_adma_loop(uint64_t addr, uint16_t length, uint8_t attr) "addr=0x%08" PRIx64 ", len=%d, attr=0x%x"
++sdhci_adma_loop(uint64_t addr, uint32_t length, uint8_t attr) "addr=0x%08" PRIx64 ", len=%u, attr=0x%x"
+ sdhci_adma_transfer_completed(void) ""
+ sdhci_access(const char *access, unsigned int size, uint64_t offset, const char *dir, uint64_t val, uint64_t val2) "%s%u: addr[0x%04" PRIx64 "] %s 0x%08" PRIx64 " (%" PRIu64 ")"
+ sdhci_read_dataport(uint16_t data_count) "all %u bytes of data have been read from input buffer"
+diff --git a/include/hw/sd/sdhci.h b/include/hw/sd/sdhci.h
+index a9da620..bdd9ddd 100644
+--- a/include/hw/sd/sdhci.h
++++ b/include/hw/sd/sdhci.h
+@@ -98,6 +98,10 @@ struct SDHCIState {
+     uint32_t quirks;
+     uint8_t sd_spec_version;
+     uint8_t uhs_mode;
++    bool auto_clock; /* Controller may ungate the core clock on demand */
++    bool dma_v4; /* Host v4 address, count and ADMA length modes */
++    uint32_t dma_rate; /* bytes/s, 0 keeps the existing synchronous model */
++    uint32_t dma_latency_us;
+     /*
+      * Write Protect pin default active low for detecting SD card
+      * to be protected. Set wp_inverted to invert the signal.

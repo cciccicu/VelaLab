@@ -1,0 +1,8 @@
+TITLE = "Rally"
+A = "Point A"
+B = "Point B"
+SCORE = "Score"
+WIN_A = "A wins"
+WIN_B = "B wins"
+UNDO = "Undo"
+RESTART = "New game"

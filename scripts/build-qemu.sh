@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Run in MSYS2 UCRT64 with gcc, pkgconf, python, glib2, pixman, ninja, meson,
+# make, diffutils and Git. Only the ARM system emulator is built.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+src=$root/.local/qemu-miwear
+dest=$root/libexec/qemu
+# shellcheck source=scripts/qemu-source.sh
+source "$root/scripts/qemu-source.sh"
+[[ $MSYSTEM == UCRT64 ]] || { echo 'Use MSYS2 UCRT64' >&2; exit 1; }
+export PATH="$PATH:/c/Program Files/Git/cmd"
+deps=$root/.local/deps
+if [[ -d $deps/ucrt64 ]]; then
+    export PATH="$deps/ucrt64/bin:$deps/usr/bin:$PATH"
+    PKG_CONFIG_PATH=$(cygpath -m "$deps/ucrt64/lib/pkgconfig")
+    PYTHONPATH=$(cygpath -m "$(echo "$deps"/ucrt64/lib/python*/site-packages)")
+    export PKG_CONFIG_PATH PYTHONPATH
+fi
+
+if [[ ! -d $src/.git ]]; then
+    git init -q "$src"
+    git -C "$src" config core.autocrlf false
+    git -C "$src" fetch --depth=1 https://github.com/AstralSightStudios/qemu-miwear.git "$qemu_rev"
+    git -C "$src" checkout --detach FETCH_HEAD
+fi
+[[ $(git -C "$src" rev-parse HEAD) == "$qemu_rev" ]] || { echo "Expected qemu-miwear $qemu_rev" >&2; exit 1; }
+if ! qemu_patches_applied "$src" 2>/dev/null; then
+    apply_qemu_patches "$src"
+fi
+mkdir -p "$src/build"
+cd "$src/build"
+if [[ ! -f build.ninja ]]; then
+    ../configure --target-list=arm-softmmu --without-default-features \
+        --enable-system --enable-tcg --enable-vnc --enable-pixman \
+        --disable-werror --disable-debug-info --enable-strip
+fi
+ninja -j"$(( $(nproc) > 16 ? 16 : $(nproc) ))" qemu-system-arm.exe
+mkdir -p "$dest/keymaps"
+cp "$src/pc-bios/keymaps/en-us" "$dest/keymaps/"
+cp qemu-system-arm.exe "$dest/"
+ldd qemu-system-arm.exe | awk '{print $3}' | while read -r dll; do
+    case "$dll" in
+        /ucrt64/bin/*|"$deps"/ucrt64/bin/*) cp "$dll" "$dest/" ;;
+    esac
+done
+"$dest/qemu-system-arm.exe" --version

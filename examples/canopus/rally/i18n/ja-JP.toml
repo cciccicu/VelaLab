@@ -1,0 +1,8 @@
+TITLE = "スコア"
+A = "A の得点"
+B = "B の得点"
+SCORE = "得点"
+WIN_A = "A の勝ち"
+WIN_B = "B の勝ち"
+UNDO = "取り消す"
+RESTART = "新しい試合"

@@ -1,0 +1,7 @@
+TITLE = "Water log"
+CUPS = "Cups"
+ADD = "Add a cup"
+UNDO = "Undo"
+RESET = "Reset"
+DONE = "Goal reached"
+UNSAVED = "Not saved"

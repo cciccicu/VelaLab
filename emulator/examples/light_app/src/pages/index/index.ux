@@ -1,0 +1,71 @@
+<template>
+  <div class="screen">
+    <text class="title">Light Lab</text>
+    <text class="label">Display brightness</text>
+    <text class="panel">{{panel}}</text>
+    <text class="mode">{{mode}}</text>
+    <div class="divider"></div>
+    <text class="label">Ambient light</text>
+    <text class="lux">{{lux}}</text>
+    <text class="status">{{state}}</text>
+  </div>
+</template>
+<script>
+import sensor from '@system.sensor'
+import brightness from '@system.brightness'
+
+export default {
+  private: {
+    panel: '--', mode: '--', lux: '-- lux', state: 'Waiting', count: 0
+  },
+  readPanel() {
+    brightness.getValue({
+      success: ({ value }) => { this.panel = String(value) },
+      fail: (_, code) => { this.panel = 'Error ' + code }
+    })
+  },
+  onShow() {
+    brightness.setKeepScreenOn({ keepScreenOn: true })
+    brightness.getMode({
+      success: ({ mode }) => {
+        this.mode = mode === 1 ? 'Automatic' : mode === 0 ? 'Manual' : 'Mode ' + mode
+      },
+      fail: (_, code) => { this.mode = 'Mode error ' + code }
+    })
+    this.readPanel()
+    this.timer = setInterval(() => this.readPanel(), 1000)
+    this.count = 0
+    this.state = 'Waiting'
+    this.lux = '-- lux'
+    sensor.subscribeLight({
+      callback: ({ intensity }) => {
+        this.lux = intensity.toFixed(2) + ' lux'
+        this.state = 'Sample ' + (++this.count)
+      },
+      fail: (_, code) => { this.state = 'Sensor error ' + code }
+    })
+  },
+  onHide() {
+    clearInterval(this.timer)
+    sensor.unsubscribeLight()
+    brightness.setKeepScreenOn({ keepScreenOn: false })
+  }
+}
+</script>
+<style>
+.screen {
+  width: 432px;
+  height: 432px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background-color: #0a1820;
+}
+.title { color: #ffe1a3; font-size: 26px; height: 52px; }
+.label { color: #aec4cb; font-size: 21px; height: 32px; }
+.panel { color: #ffca64; font-size: 68px; height: 78px; }
+.mode { color: #ffe1a3; font-size: 20px; height: 28px; }
+.divider { width: 202px; height: 2px; margin: 18px; background-color: #304451; }
+.lux { color: #74dfd3; font-size: 35px; height: 50px; }
+.status { color: #a6d5d2; font-size: 19px; height: 32px; }
+</style>

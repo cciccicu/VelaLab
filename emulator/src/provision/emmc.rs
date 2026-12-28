@@ -1,0 +1,156 @@
+//! BES and XRING eMMC. Partition names are used by the guest's mount scripts.
+mod exfat;
+use super::{manifest::Images, put, words};
+use anyhow::{Context, Result, ensure};
+use crc::{CRC_32_ISO_HDLC, Crc};
+use std::{
+    fs::File,
+    io::{Seek, SeekFrom, Write},
+    path::Path,
+};
+use uuid::Uuid;
+use zip::ZipArchive;
+
+const SECTOR: u64 = 512;
+const MIB: u64 = 1 << 20;
+const CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISO_HDLC);
+const BASIC_DATA: Uuid = Uuid::from_u128(0xebd0a0a2_b9e5_4433_87c0_68b6b72699c7);
+// Names follow the updater and the AP mount script.
+const ROMFS: &[&str] = &[
+    "vendor",
+    "system",
+    "app",
+    "misc",
+    "i18n",
+    "font",
+    "watchface",
+    "quickapp",
+];
+const S5_IMAGES: &[&str] = &[
+    "vendor",
+    "system",
+    "app",
+    "health",
+    "misc",
+    "i18n",
+    "font",
+    "watchface",
+    "quickapp",
+    "cp_image",
+    "audio_image",
+    "sensor",
+    "store",
+];
+// Formatted by the firmware on first boot. Quick-app installation needs
+// more than a GiB of free space on /data.
+const EMPTY: &[(&str, u64)] = &[("nv", 32), ("data", 2048), ("userlog", 64)];
+
+pub(super) fn build(
+    dir: &Path,
+    zip: &mut ZipArchive<File>,
+    images: &Images,
+    gib: u32,
+    model: &crate::Model,
+) -> Result<()> {
+    write_gpt(dir, gib, 0, |disk, add| {
+        let dual_nor = matches!(model.storage, crate::Storage::DualNorEmmc { .. });
+        let volumes = if dual_nor { ROMFS } else { S5_IMAGES };
+        let factory = matches!(
+            model.storage,
+            crate::Storage::Emmc {
+                factory_partition: true,
+                ..
+            }
+        )
+        .then_some("factory");
+        let recovery = matches!(
+            model.storage,
+            crate::Storage::DualNorEmmc { recovery: true, .. }
+        )
+        .then_some("recovery");
+        for name in volumes.iter().copied().chain(factory).chain(recovery) {
+            let file = format!("vela_{name}.bin");
+            let part = images.open(zip, &file, u64::from(gib) << 30)?;
+            let offset = add(name, part.size())?;
+            disk.seek(SeekFrom::Start(offset))?;
+            part.copy_to(&mut *disk, name != "sensor")?;
+        }
+        for &(name, mib) in EMPTY {
+            let name = match (name, model.storage) {
+                ("userlog", crate::Storage::DualNorEmmc { log_partition, .. }) => log_partition,
+                _ => name,
+            };
+            let offset = add(name, mib * MIB)?;
+            if name == "data" && dual_nor {
+                exfat::format(&mut *disk, offset, mib * MIB)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// GPT LBAs are relative to the eMMC user area. The closure receives
+/// absolute file offsets after any boot/RPMB partitions in the backing file.
+pub(crate) fn write_gpt(
+    dir: &Path,
+    gib: u32,
+    user_offset: u64,
+    fill: impl FnOnce(&mut File, &mut dyn FnMut(&str, u64) -> Result<u64>) -> Result<()>,
+) -> Result<()> {
+    let size = u64::from(gib) << 30;
+    let sectors = size / SECTOR;
+    let mut disk = File::create(dir.join("emmc.img"))?;
+    disk.set_len(user_offset.checked_add(size).context("eMMC 容量溢出")?)?;
+    let mut table = [0u8; 128 * 128];
+    let mut start = MIB;
+    let mut entries = table.chunks_exact_mut(128);
+    let mut add = |name: &str, len: u64| -> Result<u64> {
+        ensure!(len > 0 && len <= size, "无效的 eMMC 分区大小 {name}");
+        let end = start + len.next_multiple_of(MIB);
+        ensure!(end <= size - 34 * SECTOR, "eMMC 分区 {name} 超出磁盘容量");
+        let entry = entries.next().context("GPT 分区过多")?;
+        put(entry, 0, &BASIC_DATA.to_bytes_le());
+        put(entry, 16, &Uuid::new_v4().to_bytes_le());
+        put(entry, 32, &(start / SECTOR).to_le_bytes());
+        put(entry, 40, &(end / SECTOR - 1).to_le_bytes());
+        for (dest, unit) in entry[56..].chunks_exact_mut(2).zip(name.encode_utf16()) {
+            dest.copy_from_slice(&unit.to_le_bytes());
+        }
+        Ok(user_offset + std::mem::replace(&mut start, end))
+    };
+    fill(&mut disk, &mut add)?;
+
+    let mut mbr = [0u8; 512];
+    put(&mut mbr, 446, &[0, 0, 2, 0, 0xee, 0xff, 0xff, 0xff]);
+    words(
+        &mut mbr,
+        454,
+        &[1, (sectors - 1).min(u32::MAX.into()) as u32],
+    );
+    put(&mut mbr, 510, &[0x55, 0xaa]);
+    let guid = Uuid::new_v4();
+    let table_crc = CRC.checksum(&table);
+    let header = |current: u64, other: u64, entries: u64| {
+        let mut h = [0u8; 512];
+        put(&mut h, 0, b"EFI PART");
+        words(&mut h, 8, &[0x10000, 92]);
+        put(&mut h, 24, &current.to_le_bytes());
+        put(&mut h, 32, &other.to_le_bytes());
+        put(&mut h, 40, &34u64.to_le_bytes());
+        put(&mut h, 48, &(sectors - 34).to_le_bytes());
+        put(&mut h, 56, &guid.to_bytes_le());
+        put(&mut h, 72, &entries.to_le_bytes());
+        words(&mut h, 80, &[128, 128, table_crc]);
+        let crc = CRC.checksum(&h[..92]);
+        words(&mut h, 16, &[crc]);
+        h
+    };
+    disk.seek(SeekFrom::Start(user_offset))?;
+    disk.write_all(&mbr)?;
+    disk.write_all(&header(1, sectors - 1, 2))?;
+    disk.write_all(&table)?;
+    disk.seek(SeekFrom::Start(user_offset + (sectors - 33) * SECTOR))?;
+    disk.write_all(&table)?;
+    disk.write_all(&header(sectors - 1, 1, sectors - 33))?;
+    Ok(())
+}

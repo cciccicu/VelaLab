@@ -1,0 +1,5 @@
+<FaceProject DeviceType="567">
+  <Screen Title="Kite Night">
+    <Widget Shape="34" Name="app_lua%2Fnight.lua"/>
+  </Screen>
+</FaceProject>

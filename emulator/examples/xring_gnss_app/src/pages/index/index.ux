@@ -1,0 +1,126 @@
+<template>
+  <div class="screen">
+    <text class="title">Fix Lab</text>
+    <text class="state">{{state}}</text>
+    <div class="row">
+      <text class="label">LAT</text>
+      <text class="number">{{latitude}}</text>
+    </div>
+    <div class="row">
+      <text class="label">LON</text>
+      <text class="number">{{longitude}}</text>
+    </div>
+    <text class="extra">{{detail}}</text>
+    <div class="buttons">
+      <div class="control" @click="toggle">
+        <text class="action">{{label}}</text>
+      </div>
+      <div class="control" @click="once">
+        <text class="action">Once</text>
+      </div>
+    </div>
+  </div>
+</template>
+<script>
+import geolocation from '@system.geolocation'
+import brightness from '@system.brightness'
+
+export default {
+  private: {
+    state: 'Offline test', latitude: '--', longitude: '--', detail: 'No sample',
+    active: false, single: false, count: 0, label: 'Start', timer: 0, request: 0
+  },
+  begin(single) {
+    this.request++
+    this.active = true
+    this.single = single
+    this.label = 'Stop'
+    this.state = single ? 'Single fix' : 'Waiting'
+    this.latitude = '--'
+    this.longitude = '--'
+    this.detail = 'No sample'
+    brightness.setKeepScreenOn({keepScreenOn: true})
+    this.timer = setTimeout(() => this.stop(), single ? 16000 : 45000)
+    return this.request
+  },
+  show(data, request) {
+    if (!this.active || request !== this.request) return
+    if (this.single) this.stop()
+    this.latitude = data.latitude.toFixed(5)
+    this.longitude = data.longitude.toFixed(5)
+    this.count++
+    this.state = 'Sample ' + this.count
+    this.detail = data.altitude.toFixed(1) + ' m    ' + data.speed.toFixed(1) + ' m/s'
+  },
+  error(msg, code, request) {
+    if (!this.active || request !== this.request) return
+    this.stop()
+    this.state = 'Error ' + (code || (msg && msg.code) || '?')
+  },
+  once() {
+    if (this.active) return
+    const request = this.begin(true)
+    geolocation.getLocation({
+      timeout: 12000,
+      success: (data) => this.show(data, request),
+      fail: (msg, code) => this.error(msg, code, request)
+    })
+  },
+  toggle() {
+    if (this.active) {
+      this.stop()
+      return
+    }
+    const request = this.begin(false)
+    geolocation.subscribe({
+      callback: (data) => this.show(data, request),
+      fail: (msg, code) => this.error(msg, code, request)
+    })
+  },
+  stop() {
+    if (!this.active) return
+    this.active = false
+    this.state = 'Stopped'
+    this.label = 'Start'
+    clearTimeout(this.timer)
+    brightness.setKeepScreenOn({keepScreenOn: false})
+    if (!this.single) geolocation.unsubscribe()
+  },
+  onHide() { this.stop() },
+  onDestroy() { this.stop() }
+}
+</script>
+<style>
+.screen {
+  width: 432px;
+  height: 432px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background-color: #09172c;
+}
+.title { font-size: 34px; color: #f9fcff; }
+.state { font-size: 25px; color: #ffce73; margin-bottom: 12px; }
+.row {
+  width: 332px;
+  height: 55px;
+  border-radius: 15px;
+  margin-bottom: 6px;
+  background-color: #112944;
+  align-items: center;
+  justify-content: center;
+}
+.label { width: 66px; font-size: 22px; color: #85cbff; }
+.number { width: 230px; font-size: 37px; color: white; text-align: right; }
+.extra { color: #c4def5; font-size: 24px; margin-bottom: 12px; }
+.buttons { width: 302px; justify-content: space-between; }
+.control {
+  width: 142px;
+  height: 54px;
+  justify-content: center;
+  align-items: center;
+  border-radius: 27px;
+  background-color: #7ac6ff;
+}
+.action { font-size: 26px; color: #0a1a31; }
+</style>

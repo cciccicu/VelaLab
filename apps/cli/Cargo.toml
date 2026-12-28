@@ -1,0 +1,20 @@
+[package]
+name = "velalab-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "velalab"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+unicode-width = "0.1"
+tokio.workspace = true
+emulator = { workspace = true, features = ["api"] }
+artifacts.workspace = true
+velalab-project.workspace = true
+velalab-watchface.workspace = true

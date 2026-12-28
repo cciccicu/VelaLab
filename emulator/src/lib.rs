@@ -1,0 +1,381 @@
+//! VelaLab headless emulator control API.
+mod console;
+pub use console::{FirmwareLog, LogEntry, LogSource};
+mod development;
+mod firmware;
+mod host;
+pub use host::local_host;
+mod input;
+mod inspection;
+pub mod install;
+mod lifecycle;
+mod model;
+mod nsh;
+mod provision;
+mod qmp;
+mod screen;
+mod sensors;
+mod worker;
+mod xring;
+pub use sensors::{GnssFix, MotionReadings, SensorInput, SensorInputs};
+pub use xring::Diagnostics as XringDiagnostics;
+
+pub use companion::{App, CanopusInfo, Deployment, Module, State as BluetoothState, Watchface};
+pub use input::{Gesture, Touch, Wake};
+pub use inspection::{WidgetNode, WidgetTree};
+pub use lifecycle::{DebugPorts, DeviceInfo, Exit, Logs, Probe, StartOptions, Status, Stopped};
+pub use model::{
+    Button, Firmware, MODELS, MiragePairing, Model, Platform, QuickAppNote, ScreenShape, Storage,
+    WakeMethod,
+};
+pub use screen::{Frame, Screenshot};
+
+use anyhow::{Context, Result, ensure};
+use chrono::{
+    DateTime, FixedOffset, Local, NaiveDateTime, NaiveTime, SecondsFormat, TimeZone, Utc,
+};
+use companion::{Operation, Outcome};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    fs::{self, File},
+    io::Write,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+use tokio::{sync::watch, time::timeout};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Config {
+    pub board: String,
+    pub product: String,
+    pub version: String,
+    pub mac: String,
+    pub firmware: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_files: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub system_pages: Option<u32>,
+}
+
+/// Parse a local wall time, local date and time, or an explicit RFC 3339 instant.
+pub fn parse_time(value: &str) -> Result<DateTime<FixedOffset>> {
+    if let Ok(time) = DateTime::parse_from_rfc3339(value) {
+        return Ok(time);
+    }
+    let local = ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"]
+        .iter()
+        .find_map(|fmt| NaiveDateTime::parse_from_str(value, fmt).ok())
+        .or_else(|| {
+            ["%H:%M:%S", "%H:%M"]
+                .iter()
+                .find_map(|fmt| NaiveTime::parse_from_str(value, fmt).ok())
+                .map(|time| Local::now().date_naive().and_time(time))
+        })
+        .context(
+            "时间格式无效，例如 09:30、\"2026-12-01 09:30:00\" 或 2026-12-01T09:30:00+08:00",
+        )?;
+    let time = Local
+        .from_local_datetime(&local)
+        .single()
+        .context("该本地时间不存在或有歧义，请指定带时区的 RFC 3339 时间")?;
+    Ok(time.fixed_offset())
+}
+
+fn format_time(t: SystemTime) -> String {
+    DateTime::<Utc>::from(t).to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+fn stamp() -> String {
+    format_time(SystemTime::now())
+}
+fn timestamp(ms: i64) -> Result<String> {
+    Ok(DateTime::from_timestamp_millis(ms)
+        .context("时间戳无效")?
+        .to_rfc3339_opts(SecondsFormat::Millis, true))
+}
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    let bytes = fs::read(path).with_context(|| path.display().to_string())?;
+    serde_json::from_slice(&bytes).with_context(|| path.display().to_string())
+}
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("无效路径")?)?;
+    tmp.write_all(bytes)?;
+    tmp.persist(path)
+        .with_context(|| format!("写入 {}", path.display()))?;
+    Ok(())
+}
+fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    replace(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// A single latest value is held, even when the UI renders slowly.
+/// Closing all receivers stops the producer. A terminal error is explicit.
+pub type Subscription<T> = watch::Receiver<Result<T, String>>;
+
+/// Paths are explicit so that a desktop client can use the same host binary
+/// and disk images as the CLI without invoking a command for each operation.
+#[derive(Clone, Debug)]
+pub struct Host {
+    instances: PathBuf,
+    executable: PathBuf,
+    qemu: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub struct Device {
+    host: Host,
+    path: PathBuf,
+    name: String,
+    config: Config,
+    model: &'static Model,
+    raw_screen: bool,
+}
+
+/// A lifecycle failure that callers can handle without parsing diagnostics.
+#[derive(Debug)]
+pub enum InstanceError {
+    InvalidName,
+    NotFound,
+    AlreadyExists,
+    NotRunning,
+    Running(u32),
+    QuickAppUnavailable(&'static str, QuickAppNote),
+}
+
+impl std::fmt::Display for InstanceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidName => f.write_str(
+                "实例名需以字母或数字开头，只能含字母、数字、下划线和短横线，最长 48 字符",
+            ),
+            Self::NotFound => f.write_str("实例不存在"),
+            Self::AlreadyExists => f.write_str("实例已存在"),
+            Self::NotRunning => f.write_str("实例未运行"),
+            Self::Running(pid) => write!(f, "实例正在运行，PID {pid}"),
+            Self::QuickAppUnavailable(board, note) => write!(f, "{board} {note}"),
+        }
+    }
+}
+
+impl std::error::Error for InstanceError {}
+
+/// Shared by single operations and individual outcomes in a deployment batch.
+pub fn operation_error(
+    error: &anyhow::Error,
+    default_code: &'static str,
+) -> (&'static str, String) {
+    if let Some(reason) = error.downcast_ref::<InstanceError>() {
+        let code = match reason {
+            InstanceError::InvalidName => "invalid_instance_name",
+            InstanceError::NotFound => "instance_not_found",
+            InstanceError::AlreadyExists => "instance_already_exists",
+            InstanceError::NotRunning => "instance_not_running",
+            InstanceError::Running(_) => "instance_running",
+            InstanceError::QuickAppUnavailable(..) => "quickapp_unavailable",
+        };
+        return (code, reason.to_string());
+    }
+    let code = if error.is::<install::ReadbackFailure>() {
+        "readback_failed"
+    } else if error.is::<install::ModuleFailure>() {
+        "module_failed"
+    } else if error.is::<tokio::time::error::Elapsed>() {
+        "timeout"
+    } else if let Some(io) = error.downcast_ref::<std::io::Error>() {
+        match io.kind() {
+            std::io::ErrorKind::NotFound => "path_not_found",
+            std::io::ErrorKind::PermissionDenied => "permission_denied",
+            std::io::ErrorKind::AlreadyExists => "path_already_exists",
+            std::io::ErrorKind::TimedOut => "timeout",
+            _ => default_code,
+        }
+    } else {
+        default_code
+    };
+    (code, format!("{error:#}"))
+}
+
+impl Host {
+    pub fn new(
+        executable: impl Into<PathBuf>,
+        qemu: impl Into<PathBuf>,
+        instances: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            executable: executable.into(),
+            qemu: qemu.into(),
+            instances: instances.into(),
+        }
+    }
+
+    fn path(&self, name: &str) -> Result<PathBuf> {
+        ensure!(
+            (1..=48).contains(&name.len())
+                && name.as_bytes()[0].is_ascii_alphanumeric()
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+            InstanceError::InvalidName
+        );
+        Ok(self.instances.join(name))
+    }
+
+    pub fn device(&self, name: &str) -> Result<Device> {
+        let path = self.path(name)?;
+        let config: Config = read_json(&path.join("device.json")).map_err(|e| {
+            if e.downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+            {
+                anyhow::Error::new(InstanceError::NotFound).context(name.to_owned())
+            } else {
+                e
+            }
+        })?;
+        let model = Model::from_config(&config)?;
+        Ok(Device {
+            host: self.clone(),
+            name: name.to_owned(),
+            path,
+            config,
+            model,
+            raw_screen: false,
+        })
+    }
+
+    pub fn devices(&self) -> Result<Vec<DeviceInfo>> {
+        let mut list = Vec::new();
+        if !self.instances.try_exists()? {
+            return Ok(list);
+        }
+        for entry in fs::read_dir(&self.instances)? {
+            let entry = entry?;
+            let name = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("实例名无效"))?;
+            if name.starts_with('.') || !entry.path().join("device.json").is_file() {
+                continue;
+            }
+            let d = self.device(&name)?;
+            list.push(d.info(d.running()?));
+        }
+        list.sort_by(|a, b| a.instance.cmp(&b.instance));
+        Ok(list)
+    }
+
+    #[doc(hidden)]
+    pub async fn run_worker(&self, name: &str, session: &str, debug: bool) -> Result<()> {
+        ensure!(
+            !session.is_empty() && session.bytes().all(|b| b.is_ascii_digit() || b == b'-'),
+            "运行编号无效"
+        );
+        worker::run(self.device(name)?, session, debug).await
+    }
+}
+
+impl Device {
+    /// Use the entire framebuffer for PNGs and touch input on this handle only.
+    pub fn with_raw_screen(mut self, raw: bool) -> Self {
+        self.raw_screen = raw;
+        self
+    }
+
+    pub fn model(&self) -> &'static Model {
+        self.model
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+    pub fn paired(&self) -> bool {
+        self.path.join("companion/companion.json").is_file()
+    }
+
+    async fn radio(&self, op: Operation) -> Result<Outcome> {
+        ensure!(
+            self.paired(),
+            "{} 未配置虚拟伴侣，请使用独立的开发实例",
+            self.name
+        );
+        let run = self.active()?;
+        let mut limit = op.timeout()
+            + companion::CONNECT_TIMEOUT
+            + Operation::SyncTime(None).timeout()
+            + self.boot_wait_limit();
+        if self.model.is_xring() {
+            limit += xring::CONTROLLER_TIMEOUT;
+        }
+        let note = match (self.model.quick_app_note, &op) {
+            (
+                Some(note @ QuickAppNote::NoService(v)),
+                Operation::Apps
+                | Operation::Uninstall { .. }
+                | Operation::Install { .. }
+                | Operation::DeployApp { .. }
+                | Operation::Launch { .. },
+            )
+            | (Some(note @ QuickAppNote::LaunchCrash(v)), Operation::Launch { .. })
+                if self.config.version == v =>
+            {
+                return Err(InstanceError::QuickAppUnavailable(self.model.board, note).into());
+            }
+            (
+                Some(QuickAppNote::InstallHint(hint)),
+                Operation::Install { .. } | Operation::DeployApp { .. },
+            ) => Some(hint),
+            _ => None,
+        };
+        let result = timeout(limit, worker::request(&run, worker::Request::Radio(op)))
+            .await
+            .context("等待蓝牙管理进程超时")?;
+        match note {
+            Some(note) => result.with_context(|| format!("{} {note}", self.model.product)),
+            None => result,
+        }
+    }
+
+    pub async fn apps(&self) -> Result<Vec<App>> {
+        let Outcome::Apps { apps } = self.radio(Operation::Apps).await? else {
+            anyhow::bail!("应用列表响应无效")
+        };
+        Ok(apps)
+    }
+    pub async fn install(&self, rpk: impl AsRef<Path>) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Manifest {
+            package: String,
+        }
+        let rpk = std::path::absolute(rpk)?;
+        let mut archive = zip::ZipArchive::new(File::open(&rpk)?)?;
+        let manifest: Manifest = serde_json::from_reader(archive.by_name("manifest.json")?)
+            .context("RPK manifest.json 无效")?;
+        let Outcome::Install { installed } = self
+            .radio(Operation::Install {
+                rpk,
+                package: manifest.package,
+            })
+            .await?
+        else {
+            anyhow::bail!("安装响应无效")
+        };
+        Ok(installed)
+    }
+    pub async fn launch(&self, package: &str, page: &str) -> Result<()> {
+        self.radio(Operation::Launch {
+            package: package.to_owned(),
+            page: page.to_owned(),
+        })
+        .await?;
+        Ok(())
+    }
+    /// Set an instant while keeping the same host time zone as boot synchronization.
+    pub async fn set_time(&self, time: DateTime<FixedOffset>) -> Result<String> {
+        let Outcome::Time { time_sent } = self.radio(Operation::SyncTime(Some(time))).await? else {
+            anyhow::bail!("校时响应无效")
+        };
+        Ok(time_sent)
+    }
+}

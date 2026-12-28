@@ -1,0 +1,142 @@
+# VelaLab Rust 表盘编译器
+
+从 EasyFace `.fprj`、Vela 表盘 `manifest.xml` 或 GMF `wfDef.json` 生成小米 Vela 表盘。在 Linux、Windows 上共用同一个 Rust 库。生成表盘不需要运行 Windows 编译器、模拟器、Python 或外部图片转换工具。VelaLab 仍可在 Windows 显式选择 EasyFace。
+
+## 先做一个能运行的表盘
+
+以下命令从 VelaLab 工程根目录执行，Rust 1.95 或更新版本。先编译手环 11 的 Journal。它也适用于手环 10。
+
+```sh
+cargo build --locked --release -p velalab-watchface
+wf=target/release/velalab-watchface
+"$wf" targets
+"$wf" compile --target xmb11 -p examples/watchface/journal/Journal.fprj \
+  --id 009217364427 -o output/Journal.face
+"$wf" inspect output/Journal.face
+"$wf" unpack output/Journal.face -o output/journal-files
+```
+
+VelaLab 主命令默认调用相同的 Rust 库。`--output` 指定产物目录，下面的命令生成 `output/host/Journal.face`。
+
+```sh
+bin/velalab targets watchface
+bin/velalab build examples/watchface/journal/Journal.fprj \
+  --target xmb11 --id 009217364427 --output output/host
+bin/velalab inspect output/host/Journal.face
+```
+
+新建工程时，在准备好的目录中执行 `velalab init watchface --target xmb11`。它会生成动态时钟模板和预览图，将目标和表盘 ID 写入 `velalab.json`。省略目标时默认使用 `xmb10`。之后在该目录运行 `velalab build` 即可，`--target` 和 `--id` 可临时覆盖默认值。Windows 上可给 `build` 传入 `--compiler easyface --path <Compiler.exe路径>`，用于支持 EasyFace 的 `.fprj` 工程。
+
+在 Windows 上可使用 `target\release\velalab-watchface.exe` 或构建脚本生成的 `libexec\velalab-watchface.exe`。设置过 `CARGO_TARGET_DIR` 时相应调整路径。解包目录需要是新目录。查看 `manifest.json` 可定位预览、页面、控件、资源编号、帧和文件偏移。解包不还原原始工程。`inspect` 检查结构，不能代替设备安装和动态验证。
+
+- `--target` 是 [资源 ID](PROFILES.md)，例如 `xmb11`。`DeviceType` 是 XML 文件中记录的创作格式。即使画布相同，也应使用对应的工程。
+- `--id` 是用来安装的 1 至 12 位十进制字符串，保留开头的零。为自己的作品选择不冲突的 ID。发布更新时保持同一 ID，并增大根节点的 `v:version`。更换格式时也要核对新旧版本号。
+- 只有 `.fprj` 能省略 `--target`。另两种输入必须明确指定。`compile_for_target` 会额外验证机型。当同一种工程格式所涵盖的设备支持情况不同，使用有差异的功能时须指定资源 ID。`target_capabilities` 和 `targets` 返回编译选项。
+- `compile --output-dir 路径` 可一次生成同名表盘和字节相同的 `resource.bin`。这两个文件都不包含商店资料。打包、安装、切换表盘和重启设备是独立操作。
+
+## 从项目开始
+
+| 示例 | 可直接使用的目标 | 可以修改的内容 |
+|---|---|---|
+| [Metro](../../examples/watchface/metro/resources/manifest.xml) | xmb11 | 两个样式及息屏、配色、组件位置、计时或电量、快捷方式与动画 |
+| [Journal](../../examples/watchface/journal/Journal.fprj) | xmb10、xmb11 | 实时英文星期弧线、时间、农历与公历轮播、步数 |
+| [Kite](../../examples/watchface/kite/Kite.fprj) | xmb10p | Lua 秒表、分段记录、独立息屏时钟与共用图片 |
+| [Drift](../../examples/watchface/drift/Drift.fprj) | xmws541 | Rive 矢量动效、系统时间、电量、计时器按钮 |
+| [Pulse](../../examples/watchface/pulse/Pulse.fprj) | xmb10、xmb11 | 基础 Lua 计数器 |
+
+```sh
+"$wf" compile -p examples/watchface/metro/resources/manifest.xml --target xmb11 \
+  --id 009217364465 --output-dir output/Metro
+"$wf" compile -p examples/watchface/kite/Kite.fprj --target xmb10p \
+  --id 009217364412 -o output/Kite.face
+"$wf" compile -p examples/watchface/drift/Drift.fprj --target xmws541 \
+  --id 009217364428 -o output/Drift.face
+"$wf" sources --pretty
+```
+
+[Meridian](examples/meridian.rs) 能根据工程编号生成对应画布的完整示例。另有 [Orbit](examples/orbit.rs) 指针表盘、[Relay](examples/relay.rs) 和 [Prism](examples/prism.rs) 多样式工程。后两项需提供本机有权使用的粗体 TTF。生成器要求新建目录。
+
+```sh
+cargo run --locked -p velalab-watchface --example meridian -- output/sunset 565 00170620
+cargo run --locked -p velalab-watchface --example orbit -- output/orbit 00170621
+cargo run --locked -p velalab-watchface --example prism -- output/prism xmb10p /path/to/Bold.ttf
+```
+
+## 在 Rust 中调用
+
+```rust
+use anyhow::{Result, ensure};
+use std::path::{Path, PathBuf};
+use velalab_watchface::{CompileRequest, compile_for_target, inspect, resolve_target};
+
+fn build(source: &Path, output: PathBuf, id: String, resource: &str) -> Result<()> {
+    let request = CompileRequest {
+        project: std::path::absolute(source)?,
+        output,
+        watchface_id: id,
+    };
+    let artifact = compile_for_target(&request, resolve_target(resource)?)?;
+    let info = inspect(&artifact.path)?;
+    ensure!(info.watchface_id == request.watchface_id && info.bytes == artifact.bytes);
+    Ok(())
+}
+```
+
+工程路径应为绝对路径。输出 `.face` 或 `resource.bin`，写入前先回读校验，成功才替换目标。`validate_project` 用于工程发现。`project_device_type` 只读取 EasyFace 声明。未指定资源目标的 `.fprj` 可以调用 `compile`。`CompileArtifact` 返回原始 `device_type`（只有 .fprj 有）、资源 `target`、安装 ID、版本、字节数和路径。成品没有原工程型号字段，`inspect` 不推测原始设备。
+
+## 创作约定
+
+- [设备与格式](PROFILES.md) 列出画布、预览、机型限制和实测边界。
+- [控件和资源](AUTHORING.md) 说明三种工程入口、实时文字与数据、动画、主题、点击和 Lua。
+- [二进制说明](FORMAT.md) 记录表盘、LVGL 图片与分发容器的校验约定。
+- 独立程序 `velalab-watchface` 成功向 stdout 写 JSON。业务错误向 stderr 写 JSON，退出码为 1，参数错误为 2。库返回 `anyhow::Result`。主命令 `velalab` 使用终端文本输出。
+
+### 检查和解包
+
+以下命令假设已将程序放入 `PATH`。`inspect` 读取并校验整个文件。`--details` 提供目录、偏移、长度、控件属性、来源编号和引用目标。常规格式的 `unpack` 写出同样的 `manifest.json`、`preview.png`、`normal/images/0000.png`、`normal/atlases/0000/000.png`、`app/…` 及对应的息屏或主题资源。具体路径见清单。解包保留 Lua 字节。RGB565 等有损格式输出按记录还原的 RGBA。不会虚构原工程的文件名或已丢弃的图层。
+
+```sh
+velalab-watchface inspect watch.mwz --package --pretty
+velalab-watchface unpack watch.mwz --package -o distribution
+```
+
+`--package` 显式选择 ZIP 分发层，返回 `package` 和 `runtime` 两部分，并在解包时保存内层 `resource.bin`。只支持[已识别的有限布局](FORMAT.md#分发容器)，不验证商店许可、签名或安装资格，不生成分发包。
+
+### 字形与 LVGL 图片
+
+```sh
+velalab-watchface glyphs ./MyDigits.ttf --size 48 --color FFD061FF -o images/clock
+velalab-watchface lvgl encode assets/frames -f i8 -o app/images/frames
+velalab-watchface lvgl encode assets/alpha.png --target xmb9 -o app/native.bin
+velalab-watchface lvgl encode assets/alpha.png --v9 -f argb8888 --lz4 -o app/v9.bin
+velalab-watchface lvgl encode assets/alpha.png -f i8 --helper-palette -o app/images/alpha.bin
+velalab-watchface lvgl encode assets/alpha.png -f i8 --rle -o app/images/alpha.rle
+velalab-watchface lvgl inspect app/images/alpha.bin
+velalab-watchface lvgl transcode app/images/alpha.rle -o expanded.bin
+velalab-watchface lvgl transcode expanded.bin -o packed.rle
+velalab-watchface lvgl decode packed.rle -o check.png
+```
+
+`glyphs` 使用自己有权使用的 TTF 或 OTF 轮廓字体。默认字符 `0123456789-`，可通过 `--chars` 指定顺序。输出等宽、共基线的透明 PNG，JSON 中的 `bitmap_list` 可在输出位于 `images/` 下时直接用于数字控件。
+
+```xml
+<Widget Shape="32" Name="minute" X="120" Y="110" Digits="2"
+  Alignment="1" Spacing="1" Blanking="0" Value_Src="1011"
+  BitmapList="clock/000.png|clock/001.png|clock/002.png|clock/003.png|clock/004.png|clock/005.png|clock/006.png|clock/007.png|clock/008.png|clock/009.png|clock/010.png"/>
+```
+
+`lvgl encode` 对目录递归处理 PNG，保持相对子目录。目标须为新目录，单文件须给出完整扩展名。默认 I8，`-f auto` 按颜色数选索引位深，`--helper-palette` 可选择 Helper 的 Pillow 量化规则，运行仍只需 Rust 二进制。`transcode` 在 I8 的 `.bin` 与 `.rle` 间转换，保留索引和未使用的色表项。通过 RGBA PNG 重编码可能重新分配色表。
+
+## 验证与边界
+
+GMF 指针、动态数字组和点击区域的输入说明见[工程格式](AUTHORING.md#gmf-wfdefjson)。[实测记录](../../docs/WATCHFACE.md)包含 Watch S3 和小米手环 11 的工程来源、编译命令及原厂固件上的画面与交互结果。
+
+```sh
+cargo test --locked -p velalab-watchface
+cargo clippy --locked -p velalab-watchface --all-targets -- -D warnings
+cargo fmt -p velalab-watchface -- --check
+```
+
+普通测试自建数据。使用外部样本集时可另行设置 `VELALAB_FACE_FIXTURES` 为包含 `index.json`、`pairs/` 和 `helper-release/` 的目录，再执行 `cargo test --locked -p velalab-watchface --test reference -- --ignored --nocapture`。这两项测试单独验证原始文件、发布规则以及仅从源 PNG 重建 Helper。构建和默认测试均不需要该目录。
+
+[THIRD_PARTY.md](THIRD_PARTY.md) 列出依赖和算法来源。

@@ -1,0 +1,19 @@
+{
+  "package": "org.velalab.pulsepad",
+  "name": "PulsePad",
+  "versionName": "1.0",
+  "versionCode": 1,
+  "minPlatformVersion": 1000,
+  "icon": "/common/logo.png",
+  "deviceTypeList": ["watch"],
+  "features": [{ "name": "system.router" }],
+  "permissions": [],
+  "config": { "designWidth": 480 },
+  "router": {
+    "entry": "pages/index",
+    "pages": {
+      "pages/index": { "component": "index" },
+      "pages/stats": { "component": "stats" }
+    }
+  }
+}

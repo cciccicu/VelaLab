@@ -1,0 +1,193 @@
+//! Successful structuredContent advertised by tools/list. Images stay in content.
+mod packages;
+
+use serde_json::{Map, Value, json};
+
+fn object(required: &[(&str, Value)], optional: &[(&str, Value)]) -> Value {
+    let properties: Map<_, _> = required
+        .iter()
+        .chain(optional)
+        .map(|(key, schema)| (key.to_string(), schema.clone()))
+        .collect();
+    let keys: Vec<_> = required.iter().map(|(key, _)| key).collect();
+    json!({"type":"object","properties":properties,"required":keys})
+}
+
+fn array(items: Value) -> Value {
+    json!({"type":"array","items":items})
+}
+
+fn string() -> Value {
+    json!({"type":"string"})
+}
+fn integer() -> Value {
+    json!({"type":"integer"})
+}
+fn boolean() -> Value {
+    json!({"type":"boolean"})
+}
+fn nullable(item: Value) -> Value {
+    json!({"anyOf":[item,{"type":"null"}]})
+}
+
+fn dimensions(size: usize) -> Value {
+    json!({"type":"array","items":integer(),"minItems":size,"maxItems":size})
+}
+
+fn preset() -> Value {
+    object(
+        &[
+            ("preset", string()),
+            ("model", string()),
+            ("default_version", string()),
+            ("versions", array(string())),
+            ("screen", dimensions(2)),
+            (
+                "shape",
+                json!({"type":"string", "enum":["pill", "rounded_rect", "round"]}),
+            ),
+            ("corner_radius", integer()),
+            ("buttons", array(string())),
+            ("crown", boolean()),
+            ("watchface_target", string()),
+            ("experimental", boolean()),
+        ],
+        &[("quick_app_note", string())],
+    )
+}
+
+fn instance(status: bool) -> Value {
+    let mut fields = vec![
+        ("instance", string()),
+        ("preset", string()),
+        ("model", string()),
+        ("version", string()),
+        ("screen", dimensions(2)),
+        ("watchface_target", string()),
+        ("running", boolean()),
+    ];
+    if !status {
+        return object(&fields, &[]);
+    }
+    fields.extend([
+        (
+            "bluetooth",
+            nullable(
+                json!({"type":"string","enum":["disconnected","connecting","connected","lost"]}),
+            ),
+        ),
+        ("panel_visible", nullable(boolean())),
+        ("time_sent", nullable(string())),
+    ]);
+    let exit = object(
+        &[
+            ("code", nullable(integer())),
+            ("reason", nullable(string())),
+            ("at", nullable(string())),
+        ],
+        &[("requested", string())],
+    );
+    object(
+        &fields,
+        &[
+            ("clock_error", string()),
+            ("device_error", string()),
+            ("exit", exit),
+            ("diagnostics", json!({"type":"object"})),
+        ],
+    )
+}
+
+fn widget() -> Value {
+    object(
+        &[
+            ("id", integer()),
+            ("parent", nullable(integer())),
+            ("kind", string()),
+            ("text", nullable(string())),
+            ("bounds", dimensions(4)),
+            ("visible", nullable(boolean())),
+        ],
+        &[],
+    )
+}
+
+fn device(name: &str) -> Option<Value> {
+    let mut fields = vec![("instance", string())];
+    match name {
+        "emulator_list_presets" => return Some(object(&[("presets", array(preset()))], &[])),
+        "emulator_list_instances" => {
+            return Some(object(&[("instances", array(instance(false)))], &[]));
+        }
+        "emulator_create_instance" => return Some(instance(false)),
+        "emulator_delete_instance" => fields.push(("deleted", boolean())),
+        "device_start" | "device_restart" | "device_status" => return Some(instance(true)),
+        "device_stop" => fields.extend([("stopped", boolean()), ("reason", string())]),
+        "device_logs" => {
+            let entry = object(
+                &[
+                    ("time", string()),
+                    ("task", json!({"type":"integer"})),
+                    ("level", nullable(string())),
+                    ("core", string()),
+                    ("tag", nullable(string())),
+                    ("message", string()),
+                ],
+                &[],
+            );
+            let mut schema = object(
+                &fields,
+                &[
+                    ("firmware", string()),
+                    ("emulator", string()),
+                    ("bluetooth", string()),
+                    ("source", json!({"enum":["quickapp","system"]})),
+                    ("path", string()),
+                    ("entries", array(entry)),
+                ],
+            );
+            schema["oneOf"] = json!([
+                {"required":["firmware","emulator","bluetooth"]},
+                {"required":["source","path","entries"]}
+            ]);
+            return Some(schema);
+        }
+        "device_screenshot" => fields.extend([
+            ("path", string()),
+            ("screen", dimensions(2)),
+            ("captured", string()),
+            ("raw", boolean()),
+        ]),
+        "device_widget_tree" => fields.extend([
+            ("screen", dimensions(2)),
+            ("total", integer()),
+            ("offset", integer()),
+            ("next_offset", nullable(integer())),
+            ("nodes", array(widget())),
+        ]),
+        "device_input" => {
+            let step = object(
+                &[(
+                    "type",
+                    json!({"type":"string","enum":["wake","tap","swipe","button","crown"]}),
+                )],
+                &[("panel_visible", boolean())],
+            );
+            fields.extend([("sent", integer()), ("results", array(step))]);
+        }
+        "device_set_time" => fields.push(("time_sent", string())),
+        "device_sensors" => {
+            return Some(json!(schemars::schema_for!(crate::device::SensorReply)));
+        }
+        "device_set_sensor" => fields.push(("accepted", boolean())),
+        _ => return None,
+    }
+    Some(object(&fields, &[]))
+}
+
+pub(super) fn schema(name: &str) -> Map<String, Value> {
+    let Some(Value::Object(schema)) = device(name).or_else(|| packages::schema(name)) else {
+        panic!("工具 {name} 缺少输出结构")
+    };
+    schema
+}

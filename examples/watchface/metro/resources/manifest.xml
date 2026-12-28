@@ -1,0 +1,148 @@
+<Watchface id="009217364465" name="@title" editable="true" recolorTable="#74F7D9,#FF7954,#D4A6FF" width="212" height="520">
+    <Resources>
+        <Translation name="title">
+            <Item language="en_US" str="Metro" />
+            <Item language="zh_CN" str="地铁" />
+        </Translation>
+        <Translation name="walk">
+            <Item language="en_US" str="Steps" />
+            <Item language="zh_CN" str="步数" />
+        </Translation>
+        <Translation name="distance">
+            <Item language="en_US" str="Distance" />
+            <Item language="zh_CN" str="里程" />
+        </Translation>
+        <Translation name="chargeLabel">
+            <Item language="en_US" str="Battery" />
+            <Item language="zh_CN" str="电量" />
+        </Translation>
+        <Translation name="tripLabel">
+            <Item language="en_US" str="Minutes and seconds" />
+            <Item language="zh_CN" str="分秒" />
+        </Translation>
+        <Image name="cover" src="art/cover.png" format="indexed8" compressMethod="RLEReversed" />
+        <Image name="express" src="art/express.png" format="indexed8" compressMethod="RLEReversed" />
+        <Image name="car" src="art/car.png" format="RGBA32" compressMethod="RLEReversed" />
+        <Image name="route" src="art/route.png" format="indexed8" compressMethod="RLEReversed" />
+        <Image name="fill" src="art/fill.png" format="indexed8" compressMethod="RLEReversed" recolorEnable="true" />
+        <Image name="ticket" src="art/ticket.png" format="indexed8" compressMethod="RLEReversed" />
+        <Image name="ring" src="art/ring.png" format="indexed8" compressMethod="RLEReversed" recolorEnable="true" />
+        <Image name="disc" src="art/disc.png" format="RGBA32" compressMethod="RLEReversed" />
+        <Image name="dial" src="art/dial.png" format="RGBA32" compressMethod="RLEReversed" />
+        <Image name="charge" src="art/charge.png" format="indexed8" compressMethod="RLEReversed" />
+        <Image name="trip" src="art/trip.png" format="indexed8" compressMethod="RLEReversed" />
+        <Image name="ticketFocus" src="art/ticket-focus.png" format="indexed8" compressMethod="RLEReversed" />
+        <Image name="step" src="art/step.png" format="indexed8" compressMethod="RLEReversed" />
+        <Image name="km" src="art/km.png" format="indexed8" compressMethod="RLEReversed" />
+        <Image name="focus" src="art/focus.png" format="indexed8" compressMethod="RLEReversed" />
+        <ImageArray name="lights" format="indexed8" compressMethod="RLEReversed">
+            <Image src="art/signal-0.png" />
+            <Image src="art/signal-1.png" />
+            <Image src="art/signal-2.png" />
+            <Image src="art/signal-3.png" />
+            <Image src="art/signal-4.png" />
+        </ImageArray>
+        <Sprite name="signal" ref="@lights" repeatCount="0" interval="340" />
+        <DataItemLineProgressBar name="rail" source="timeSecond" ref="@fill" bg="@route" valueStart="0" valueRange="59" startX="14" startY="21" endX="162" endY="21" barWidth="4" endingStyle="round" indicatorImage="@car" offsetX="0" offsetY="-6" supportRecolor="true" />
+        <DataItemArcProgressBar name="battery" source="systemStatusBattery" ref="@ring" bg="@disc" valueStart="0" valueRange="100" pivotX="27" pivotY="27" angleStart="0" angleRange="360" barRadius="22" barWidth="4" endingStyle="round" supportRecolor="true" />
+        <DataItemArcProgressBar name="sweep" source="timeSecond" ref="@ring" bg="@dial" valueStart="0" valueRange="59" pivotX="27" pivotY="27" angleStart="0" angleRange="360" barRadius="22" barWidth="4" endingStyle="round" supportRecolor="true" />
+        <DataItemText name="heading" string="METRO" fontId="misans" fontSize="18" fontWeight="bold" color="#FF7954" align="left" w="100" h="30" letterSpace="2" />
+        <DataItemText name="clock" string="%02d:%02d" fontId="misans" fontSize="56" fontWeight="bold" color="#F6F1DB" align="center" w="184" h="74" letterSpace="-1">
+            <Content source="timeHour" />
+            <Content source="timeMinute" />
+        </DataItemText>
+        <DataItemText name="date" string="%s   /   %02d.%02d" fontId="misans" fontSize="19" fontWeight="medium" color="#F6F1DB" align="center" w="168" h="30" letterSpace="1" opacity="80">
+            <Content source="dateWeekStringShortUpperEN" />
+            <Content source="dateDay" />
+            <Content source="dateMonth" />
+        </DataItemText>
+        <DataItemText name="count" string="%d" fontId="misans" fontSize="27" fontWeight="bold" color="#F6F1DB" align="center" w="138" h="34">
+            <Content source="healthStepCount" />
+        </DataItemText>
+        <DataItemText name="total" string="%.1f KM" fontId="misans" fontSize="26" fontWeight="bold" color="#F6F1DB" align="center" w="138" h="34">
+            <Content source="healthStepKiloMeter" />
+        </DataItemText>
+        <DataItemText name="stepsText" string="STEPS" fontId="misans" fontSize="13" fontWeight="normal" color="#74F7D9" align="center" w="138" h="22" letterSpace="3" />
+        <DataItemText name="kmText" string="DISTANCE" fontId="misans" fontSize="13" fontWeight="normal" color="#74F7D9" align="center" w="138" h="22" letterSpace="3" />
+        <DataItemText name="power" string="%d%%" fontId="misans" fontSize="23" fontWeight="bold" color="#F6F1DB" align="center" w="86" h="36">
+            <Content source="systemStatusBattery" />
+        </DataItemText>
+        <DataItemText name="minuteSecond" string="%02d:%02d" fontId="misans" fontSize="23" fontWeight="bold" color="#F6F1DB" align="center" w="86" h="36">
+            <Content source="timeMinute" />
+            <Content source="timeSecond" />
+        </DataItemText>
+        <DataItemText name="scale" string="MIN / SEC" fontId="misans" fontSize="13" fontWeight="normal" color="#F6F1DB" align="center" w="86" h="26" opacity="57" letterSpace="1" />
+        <DataItemText name="status" string="POWER" fontId="misans" fontSize="13" fontWeight="normal" color="#F6F1DB" align="center" w="86" h="26" opacity="57" letterSpace="2" />
+        <DataItemText name="terminal" string="CITY LINE     /     NEXT STOP     /     %s     /     PLATFORM  1" fontId="misans" fontSize="15" fontWeight="normal" color="#FF7954" align="center" w="162" h="27" longMode="scroll_circular" letterSpace="1">
+            <Content source="dateWeekStringFullUpperEN" />
+        </DataItemText>
+        <DataItemText name="night" string="%02d:%02d" fontId="misans" fontSize="43" fontWeight="normal" color="#F6F1DB" align="center" w="176" h="65" opacity="56">
+            <Content source="1108" />
+            <Content source="1110" />
+        </DataItemText>
+        <Widget name="calendar" jumpApp="perpetualcalendar" w="168" h="36">
+            <Item ref="@date" x="0" y="0" />
+        </Widget>
+        <Widget name="ride" jumpApp="timer" w="176" h="49">
+            <Item ref="@rail" x="0" y="6" />
+        </Widget>
+        <Widget name="tripInfo" jumpApp="chronograph" w="176" h="66" widgetName="@tripLabel" preview="@trip" editBox="@ticketFocus">
+            <Item ref="@sweep" x="16" y="5" />
+            <Item ref="@minuteSecond" x="74" y="8" />
+            <Item ref="@scale" x="74" y="37" />
+        </Widget>
+        <Widget name="batteryInfo" jumpApp="settings" w="176" h="66" widgetName="@chargeLabel" preview="@charge" editBox="@ticketFocus">
+            <Item ref="@battery" x="16" y="5" />
+            <Item ref="@power" x="74" y="8" />
+            <Item ref="@status" x="74" y="37" />
+        </Widget>
+        <Widget name="steps" jumpApp="activities" w="138" h="58" widgetName="@walk" preview="@step" editBox="@focus">
+            <Item ref="@count" x="0" y="0" />
+            <Item ref="@stepsText" x="0" y="33" />
+        </Widget>
+        <Widget name="kilometers" jumpApp="activities" w="138" h="58" widgetName="@distance" preview="@km" editBox="@focus">
+            <Item ref="@total" x="0" y="0" />
+            <Item ref="@kmText" x="0" y="33" />
+        </Widget>
+        <Slot name="meter" type="widget" movable="true">
+            <Item ref="@batteryInfo" />
+            <Item ref="@tripInfo" />
+            <Position x="18" y="308" />
+            <Position x="18" y="377" />
+        </Slot>
+        <Slot name="stats" type="widget" movable="true">
+            <Item ref="@steps" />
+            <Item ref="@kilometers" />
+            <Position x="37" y="379" />
+            <Position x="37" y="310" />
+        </Slot>
+        <Slot name="floatingStats" type="widget" movable="true">
+            <Item ref="@steps" />
+            <Item ref="@kilometers" />
+            <Position x="37" y="379" />
+            <Position x="37" y="96" />
+        </Slot>
+    </Resources>
+    <Theme name="Metro" type="normal" preview="@cover" bgColor="#080F1B">
+        <Layout ref="@heading" x="41" y="66" />
+        <Layout ref="@signal" x="138" y="66" />
+        <Layout ref="@clock" x="14" y="103" />
+        <Layout ref="@calendar" x="22" y="172" />
+        <Layout ref="@ride" x="18" y="209" />
+        <Layout ref="@terminal" x="25" y="262" />
+        <Layout ref="@ticket" x="17" y="306" />
+        <Layout ref="@meter" x="18" y="308" />
+        <Layout ref="@stats" x="37" y="379" />
+    </Theme>
+    <Theme name="Express" type="normal" preview="@express" bgColor="#080F1B">
+        <Layout ref="@heading" x="41" y="172" />
+        <Layout ref="@signal" x="138" y="172" />
+        <Layout ref="@clock" x="14" y="205" />
+        <Layout ref="@calendar" x="22" y="272" />
+        <Layout ref="@ride" x="18" y="309" />
+        <Layout ref="@floatingStats" x="37" y="379" />
+    </Theme>
+    <Theme name="Night" type="AOD">
+        <Layout ref="@night" x="18" y="226" />
+    </Theme>
+</Watchface>

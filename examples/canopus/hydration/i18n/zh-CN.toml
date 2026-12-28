@@ -1,0 +1,7 @@
+TITLE = "喝水记录"
+CUPS = "已喝杯数"
+ADD = "记录一杯"
+UNDO = "减一杯"
+RESET = "清零"
+DONE = "已达目标"
+UNSAVED = "保存失败"

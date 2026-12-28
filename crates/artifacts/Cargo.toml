@@ -1,0 +1,18 @@
+[package]
+name = "velalab-artifacts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Offline package inspection for Xiaomi wearable applications, modules and watchfaces"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+corelib.workspace = true
+dunce.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+zip.workspace = true
+object = { version = "0.36", default-features = false, features = ["read_core", "elf", "std"] }

@@ -1,0 +1,25 @@
+[package]
+name = "velalab-project"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Vela project discovery and explicit build operations"
+
+[dependencies]
+anyhow.workspace = true
+artifacts.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+velalab-canopus.workspace = true
+velalab-images.workspace = true
+velalab-toolchain.workspace = true
+velalab-watchface.workspace = true
+walkdir.workspace = true
+jsonc-parser = { version = "0.34", features = ["serde"] }
+
+[dev-dependencies]
+dunce.workspace = true
+canopus-package = "=0.2.1"

@@ -1,0 +1,15 @@
+diff --git a/protos/xiaomi/wear_common.proto b/protos/xiaomi/wear_common.proto
+index 7887e11..c803a22 100755
+--- a/protos/xiaomi/wear_common.proto
++++ b/protos/xiaomi/wear_common.proto
+@@ -543,8 +543,8 @@ message ClockHoliday {
+ }
+ 
+ message Timezone {
+-    required int32 offset = 1;
+-    optional int32 dst_saving = 2;
++    required sint32 offset = 1;
++    optional sint32 dst_saving = 2;
+     required string id = 3;
+     required string id_spec = 4;
+ }

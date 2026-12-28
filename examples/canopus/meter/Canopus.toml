@@ -1,0 +1,12 @@
+schema = 1
+[module]
+id = "lab_meter"
+version = "1.0.0"
+version_code = 1
+kind = "portable"
+language = "c"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "Count module activations using the Supervisor file service"
+[build]
+sources = ["src/meter.c"]

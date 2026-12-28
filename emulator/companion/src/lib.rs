@@ -1,0 +1,622 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Emulator integration based on AstroBox-NG-Module-Bluetooth/examples/emulator.rs.
+// One virtual HCI host per running emulator. No desktop or physical adapters.
+#[path = "../../../.local/AstroBox-NG/src-tauri/modules/bluetooth/src/emu/codec.rs"]
+mod codec;
+#[path = "../../../.local/AstroBox-NG/src-tauri/modules/bluetooth/src/emu/session.rs"]
+#[allow(dead_code)]
+mod session;
+
+mod modules;
+mod receipt;
+mod watchfaces;
+pub use modules::{CanopusInfo, Deployment, Module, ModuleAck, ModuleError, ModuleFailure};
+use receipt::Progress;
+pub use receipt::ReadbackFailure;
+pub use watchfaces::Watchface;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use chrono::{DateTime, Datelike, FixedOffset, Local, SecondsFormat, Timelike};
+use corelib::{
+    device::{
+        self, DeviceKind,
+        xiaomi::{
+            SendError,
+            components::{install::InstallSystem, resource::ResourceSystem},
+            packet::{dispatcher, mass::MassDataType},
+            r#type::ConnectType,
+        },
+    },
+    ecs,
+    models::sync::{Date, Time, TimeSyncProps, TimeZone},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use session::Session;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    sync::{Mutex, watch},
+    time::timeout,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    Connect,
+    Disconnect,
+    Apps,
+    Uninstall {
+        package: String,
+    },
+    Install {
+        rpk: PathBuf,
+        package: String,
+    },
+    DeployApp {
+        rpk: PathBuf,
+        package: String,
+        version_code: i64,
+    },
+    Launch {
+        package: String,
+        page: String,
+    },
+    /// None samples the host clock only after the connection is ready.
+    SyncTime(Option<DateTime<FixedOffset>>),
+    Watchfaces,
+    InstallWatchface {
+        path: PathBuf,
+    },
+    SetWatchface {
+        id: String,
+    },
+    UninstallWatchface {
+        id: String,
+    },
+    CanopusInfo,
+    CanopusModules,
+    InstallModule {
+        package: PathBuf,
+    },
+    SetModuleEnabled {
+        id: String,
+        enabled: bool,
+    },
+    ActivateModule {
+        id: String,
+    },
+    RollbackModule {
+        id: String,
+        cancel_pending: bool,
+    },
+    RemoveModule {
+        id: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct App {
+    pub package: String,
+    pub name: String,
+    pub version: i64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Outcome {
+    Connection {
+        connected: bool,
+    },
+    Apps {
+        apps: Vec<App>,
+    },
+    Uninstall {
+        removed_package: String,
+    },
+    Install {
+        installed: String,
+    },
+    AppReadback {
+        installed_package: String,
+        observed_app: Option<App>,
+    },
+    Launch {
+        launch_sent: String,
+    },
+    Time {
+        time_sent: String,
+    },
+    Watchfaces {
+        watchfaces: Vec<Watchface>,
+    },
+    WatchfaceInstalled {
+        installed_watchface: Watchface,
+    },
+    WatchfaceSelected {
+        selected_watchface: String,
+    },
+    WatchfaceRemoved {
+        removed_watchface: String,
+    },
+    CanopusInfo {
+        canopus_info: CanopusInfo,
+    },
+    CanopusModules {
+        modules: Vec<Module>,
+    },
+    ModuleDeployment {
+        deployment: Deployment,
+    },
+    ModuleFailed {
+        module_failed: ModuleFailure,
+    },
+    ReadbackFailed {
+        readback_failed: ReadbackFailure,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Disconnected,
+    Connecting,
+    Connected,
+    Lost,
+}
+
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
+
+impl Operation {
+    pub fn timeout(&self) -> Duration {
+        match self {
+            Self::Install { .. } => Duration::from_secs(200),
+            Self::Uninstall { .. } => Duration::from_secs(45),
+            Self::DeployApp { .. } => Duration::from_secs(220),
+            Self::InstallWatchface { .. } => Duration::from_secs(240),
+            Self::SetWatchface { .. } | Self::UninstallWatchface { .. } => Duration::from_secs(60),
+            // Up to 16 separate five-second slot RPCs follow a mutation.
+            Self::CanopusModules
+            | Self::SetModuleEnabled { .. }
+            | Self::ActivateModule { .. }
+            | Self::RollbackModule { .. }
+            | Self::RemoveModule { .. } => Duration::from_secs(135),
+            // A resource-heavy UI can exceed 10,000 sequential StageWrite
+            // ACKs. Budget 2 KiB/s plus commit and readback. Individual CPC2
+            // commands keep their original 5/10/30 s failure deadlines.
+            Self::InstallModule { package } => {
+                let bytes = package.metadata().map_or(0, |m| m.len());
+                Duration::from_secs((180 + bytes.div_ceil(2048)).clamp(900, 10_800))
+            }
+            Self::Disconnect => Duration::from_secs(6),
+            _ => Duration::from_secs(20),
+        }
+    }
+}
+
+struct BridgeLog;
+
+impl log::Log for BridgeLog {
+    fn enabled(&self, meta: &log::Metadata) -> bool {
+        meta.target() == "emubt" && meta.level() <= log::Level::Info
+    }
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{}", record.args());
+        }
+    }
+    fn flush(&self) {}
+}
+
+async fn connect(
+    session: Arc<Session>,
+    addr: &str,
+    dir: &Path,
+    state: watch::Sender<State>,
+) -> Result<()> {
+    let id = codec::parse_bdaddr(addr).context("Invalid emulator Bluetooth address")?;
+    let auth = dir.join("companion.json");
+    let data: Value = serde_json::from_slice(&fs::read(auth)?)?;
+    let key = data["authkey"]
+        .as_str()
+        .context("Missing development pair")?
+        .to_owned();
+    let radio = session.clone();
+    tokio::task::spawn_blocking(move || {
+        radio.add_device(id);
+        // Mi Wear SPP is channel 5. A watch may advertise an unrelated
+        // serial service first (e.g. REDMI Watch 6 returns [6, 5]).
+        radio.connect(id, &[5], false)
+    })
+    .await?
+    .map_err(|e| anyhow!("SPP: {e}"))?;
+    let handle = tokio::runtime::Handle::current();
+    let target = addr.to_owned();
+    session.set_data_callback(Some(Arc::new(move |msg| match msg {
+        Ok(data) => dispatcher::on_packet(handle.clone(), target.clone(), data),
+        Err(e) => {
+            state.send_replace(State::Lost);
+            log::warn!(target: "emubt", "HCI: {e}");
+        }
+    })));
+    let name = session
+        .status()
+        .devices
+        .into_iter()
+        .find(|d| d.addr == addr)
+        .context("Device absent from virtual radio")?
+        .name;
+    device::create_device(
+        tokio::runtime::Handle::current(),
+        DeviceKind::Xiaomi,
+        name,
+        addr.to_owned(),
+        key,
+        2,
+        ConnectType::SPP,
+        Some(6),
+        session.max_send_len(),
+        None,
+        false,
+        move |packets| {
+            let link = session.clone();
+            async move {
+                tokio::task::spawn_blocking(move || packets.iter().try_for_each(|p| link.send(p)))
+                    .await
+                    .map_err(|e| SendError::Io(e.to_string()))?
+                    .map_err(SendError::Io)
+            }
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+async fn apps(addr: String) -> Result<Vec<App>> {
+    let rx = ecs::with_rt_mut(move |rt| {
+        rt.with_device_mut(&addr, |world, entity| {
+            world
+                .get_mut::<ResourceSystem>(entity)
+                .map(|mut sys| sys.request_quick_app_list())
+        })
+        .flatten()
+    })
+    .await
+    .context("No app list service")?;
+    let apps = timeout(Duration::from_secs(12), rx)
+        .await
+        .context("App list timeout")???;
+    Ok(apps
+        .iter()
+        .map(|a| App {
+            package: a.package_name.clone(),
+            name: a.app_name.clone(),
+            version: a.version_code.into(),
+        })
+        .collect())
+}
+
+async fn install_app(addr: String, data: Vec<u8>, package: String) -> Result<()> {
+    let request = ecs::with_rt_mut(move |rt| {
+        rt.with_device_mut(&addr, |world, entity| {
+            world
+                .get_mut::<InstallSystem>(entity)
+                .context("没有快应用安装服务")?
+                .send_install_request(MassDataType::ThirdPartyApp, data, Some(&package))
+        })
+    })
+    .await
+    .context("虚拟蓝牙设备不存在")??;
+    request.await.context("快应用安装未获成功回执")
+}
+
+fn observed_app(rows: Vec<App>, package: &str) -> Result<Option<App>> {
+    let mut matches = rows.into_iter().filter(|app| app.package == package);
+    let first = matches.next();
+    ensure!(
+        matches.next().is_none(),
+        "设备列表中有多个同名应用 {package}"
+    );
+    Ok(first)
+}
+
+#[cfg(test)]
+#[test]
+fn app_readback_must_be_unique() {
+    let app = App {
+        package: "test.one".into(),
+        name: String::new(),
+        version: 1,
+    };
+    assert!(
+        observed_app(vec![app.clone()], "test.other")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        observed_app(vec![app.clone()], "test.one")
+            .unwrap()
+            .unwrap()
+            .version,
+        1
+    );
+    assert!(observed_app(vec![app.clone(), app], "test.one").is_err());
+}
+
+async fn execute(addr: String, op: Operation, progress: &mut Progress) -> Result<Outcome> {
+    match op {
+        Operation::Connect => Ok(Outcome::Connection { connected: true }),
+        Operation::Disconnect => unreachable!("disconnect is handled by the session owner"),
+        Operation::Apps => Ok(Outcome::Apps {
+            apps: apps(addr).await?,
+        }),
+        Operation::Uninstall { package } => {
+            ensure!(
+                observed_app(apps(addr.clone()).await?, &package)?.is_some(),
+                "未安装快应用 {package}"
+            );
+            device::thirdparty_app::uninstall(addr.clone(), package.clone()).await?;
+            // The firmware acknowledges receipt before the package list changes.
+            for _ in 0..15 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                if observed_app(apps(addr.clone()).await?, &package)?.is_none() {
+                    return Ok(Outcome::Uninstall {
+                        removed_package: package,
+                    });
+                }
+            }
+            bail!("已请求卸载，设备列表中仍有快应用 {package}")
+        }
+        Operation::Watchfaces => Ok(Outcome::Watchfaces {
+            watchfaces: watchfaces::list(&addr).await?,
+        }),
+        Operation::InstallWatchface { path } => Ok(Outcome::WatchfaceInstalled {
+            installed_watchface: watchfaces::install(&addr, path, progress).await?,
+        }),
+        Operation::SetWatchface { id } => {
+            watchfaces::change(&addr, &id, true, progress).await?;
+            Ok(Outcome::WatchfaceSelected {
+                selected_watchface: id,
+            })
+        }
+        Operation::UninstallWatchface { id } => {
+            watchfaces::change(&addr, &id, false, progress).await?;
+            Ok(Outcome::WatchfaceRemoved {
+                removed_watchface: id,
+            })
+        }
+        Operation::CanopusInfo => Ok(Outcome::CanopusInfo {
+            canopus_info: modules::info(&addr).await?,
+        }),
+        Operation::CanopusModules => Ok(Outcome::CanopusModules {
+            modules: modules::list(&addr).await?,
+        }),
+        Operation::InstallModule { package } => Ok(Outcome::ModuleDeployment {
+            deployment: modules::install(&addr, package, progress).await?,
+        }),
+        Operation::SetModuleEnabled { id, enabled } => Ok(Outcome::ModuleDeployment {
+            deployment: modules::change(&addr, id, modules::Change::Enable(enabled), progress)
+                .await?,
+        }),
+        Operation::ActivateModule { id } => Ok(Outcome::ModuleDeployment {
+            deployment: modules::change(&addr, id, modules::Change::Activate, progress).await?,
+        }),
+        Operation::RollbackModule { id, cancel_pending } => Ok(Outcome::ModuleDeployment {
+            deployment: modules::change(
+                &addr,
+                id,
+                modules::Change::Rollback { cancel_pending },
+                progress,
+            )
+            .await?,
+        }),
+        Operation::RemoveModule { id } => Ok(Outcome::ModuleDeployment {
+            deployment: modules::change(&addr, id, modules::Change::Remove, progress).await?,
+        }),
+        Operation::Install { rpk, package } => {
+            let data = tokio::task::spawn_blocking(move || fs::read(rpk)).await??;
+            install_app(addr, data, package.clone()).await?;
+            Ok(Outcome::Install { installed: package })
+        }
+        Operation::DeployApp {
+            rpk,
+            package,
+            version_code,
+        } => {
+            // The original Install operation keeps its ACK-only contract. In
+            // a deployment the readback must be from this very same session.
+            let (data, info) = tokio::task::spawn_blocking(move || {
+                let data = artifacts::read_file(&rpk)?;
+                let info = artifacts::rpk(&data)?;
+                Ok::<_, anyhow::Error>((data, info))
+            })
+            .await??;
+            ensure!(
+                info.package == package && info.version_code == version_code,
+                "RPK 的包名或版本与部署前的检查结果不符"
+            );
+            install_app(addr.clone(), data, package.clone()).await?;
+            progress.accepted(&package, None);
+            let rows = apps(addr).await.context("读回应用列表失败")?;
+            Ok(Outcome::AppReadback {
+                observed_app: observed_app(rows, &package)?,
+                installed_package: package,
+            })
+        }
+        Operation::Launch { package, page } => {
+            let list = apps(addr.clone()).await?;
+            if !list.iter().any(|a| a.package == package) {
+                bail!("Package not installed: {package}");
+            }
+            device::thirdparty_app::launch(addr, package.clone(), page).await?;
+            // The launch command is queued and has no guest acknowledgement.
+            Ok(Outcome::Launch {
+                launch_sent: package,
+            })
+        }
+        Operation::SyncTime(time) => {
+            // Firmware persists this ID and loads its zone database at boot.
+            // A synthetic "GMT+08:00" makes n67 display UTC after restarting.
+            let id = iana_time_zone::get_timezone()?;
+            let now = time.map_or_else(Local::now, |instant| instant.with_timezone(&Local));
+            let offset = now.offset().local_minus_utc();
+            ensure!(offset % 900 == 0, "设备时区偏移必须是 15 分钟的整数倍");
+            ensure!((1..=9999).contains(&now.year()), "年份超出范围");
+            ensure!(now.timestamp_subsec_millis() < 1000, "设备不支持闰秒");
+            let props = TimeSyncProps {
+                date: Date {
+                    year: now.year() as u32,
+                    month: now.month(),
+                    day: now.day(),
+                },
+                time: Time {
+                    hour: now.hour(),
+                    minute: now.minute(),
+                    second: now.second(),
+                    millisecond: now.timestamp_subsec_millis(),
+                },
+                // The Xiaomi clock message uses 15-minute units. Send a fixed
+                // offset for this instant, which already includes any DST.
+                timezone: TimeZone {
+                    offset: offset / 900,
+                    dst_offset: 0,
+                    id,
+                },
+                is_12_hour_format: false,
+            };
+            device::sync::sync_time(addr, props).await?;
+            Ok(Outcome::Time {
+                time_sent: now.to_rfc3339_opts(SecondsFormat::Millis, false),
+            })
+        }
+    }
+}
+
+/// One per emulator process. The SDK runtime is process-global, the SPP
+/// connection persists until the user disconnects or this emulator exits.
+pub struct Radio {
+    addr: String,
+    dir: PathBuf,
+    port: u16,
+    state: watch::Sender<State>,
+    link: Mutex<Option<Arc<Session>>>,
+}
+
+impl Radio {
+    pub fn new(addr: String, dir: PathBuf, port: u16) -> Result<Self> {
+        log::set_logger(&BridgeLog).map_err(|e| anyhow!("{e}"))?;
+        log::set_max_level(log::LevelFilter::Info);
+        ecs::init_runtime_default();
+        Ok(Self {
+            addr,
+            dir,
+            port,
+            state: watch::channel(State::Disconnected).0,
+            link: Mutex::new(None),
+        })
+    }
+
+    pub fn state(&self) -> State {
+        *self.state.borrow()
+    }
+
+    async fn clear(&self, link: &mut Option<Arc<Session>>) {
+        if let Some(session) = link.take() {
+            session.set_data_callback(None);
+            session.close();
+            let addr = self.addr.clone();
+            device::cleanup_device_state(DeviceKind::Xiaomi, &addr);
+            ecs::with_rt_mut(move |rt| {
+                rt.remove_device(&addr);
+            })
+            .await;
+        }
+        self.state.send_replace(State::Disconnected);
+    }
+
+    pub async fn run(&self, op: Operation) -> Result<Outcome> {
+        self.run_after(op, std::future::ready(Ok(()))).await
+    }
+
+    /// Check the controller only when opening a new link, under the same
+    /// lock as cleanup and connection so another request cannot claim it.
+    pub async fn run_after(
+        &self,
+        op: Operation,
+        controller_ready: impl Future<Output = Result<()>>,
+    ) -> Result<Outcome> {
+        let mut link = self.link.try_lock().context("蓝牙正在执行其他操作")?;
+        let limit = op.timeout();
+        if matches!(op, Operation::Disconnect) {
+            if let Some(s) = link.as_ref().cloned() {
+                let result =
+                    timeout(limit, tokio::task::spawn_blocking(move || s.disconnect())).await;
+                self.clear(&mut link).await;
+                result.context("断开蓝牙超时")??;
+            }
+            return Ok(Outcome::Connection { connected: false });
+        }
+        if self.state() == State::Lost {
+            // Only a new request starts another connection. Never replay an
+            // operation interrupted by a link failure.
+            self.clear(&mut link).await;
+        }
+        if link.is_none() {
+            controller_ready.await?;
+            let session = Session::open("127.0.0.1", self.port, Some(self.dir.join("link-keys")))
+                .map_err(|e| anyhow!("虚拟蓝牙: {e}"))?;
+            *link = Some(session.clone());
+            self.state.send_replace(State::Connecting);
+            let result = timeout(
+                CONNECT_TIMEOUT,
+                connect(session, &self.addr, &self.dir, self.state.clone()),
+            )
+            .await;
+            if let Err(e) = result.context("蓝牙连接超时（90 秒）").and_then(|r| r) {
+                self.clear(&mut link).await;
+                return Err(e);
+            }
+            self.state.send_if_modified(|state| {
+                if *state == State::Lost {
+                    return false;
+                }
+                *state = State::Connected;
+                true
+            });
+        }
+        let mut state = self.state.subscribe();
+        if *state.borrow_and_update() != State::Connected {
+            bail!("SPP 已断开");
+        }
+        let mut progress = Progress::default();
+        let start = std::time::Instant::now();
+        let result = tokio::select! {
+            _ = state.changed() => Err(anyhow!("执行期间蓝牙已断开")),
+            result = timeout(limit, execute(self.addr.clone(), op, &mut progress)) => match result {
+                Ok(r) => r,
+                Err(_) => Err(anyhow!("蓝牙操作超时（{} 秒），请核对设备状态", limit.as_secs())),
+            }
+        };
+        match result {
+            Ok(outcome) => Ok(outcome),
+            Err(error) if error.is::<ModuleFailure>() => {
+                // Preserve the actual negative ACK before attempting any
+                // diagnostic query. Respect this operation's original budget.
+                let mut module_failed = error.downcast::<ModuleFailure>()?;
+                let budget = limit
+                    .saturating_sub(start.elapsed())
+                    .min(Duration::from_secs(10));
+                let _ = timeout(budget, module_failed.diagnose(&self.addr)).await;
+                log::info!(target: "emubt", "CPC2 {module_failed}");
+                Ok(Outcome::ModuleFailed { module_failed })
+            }
+            Err(error) => Ok(Outcome::ReadbackFailed {
+                readback_failed: progress.failure(error)?,
+            }),
+        }
+    }
+}

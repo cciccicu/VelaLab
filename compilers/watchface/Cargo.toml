@@ -1,0 +1,21 @@
+[package]
+name = "velalab-watchface"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "VelaLab watchface compiler and resource tools"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+ab_glyph = "0.2"
+clap.workspace = true
+encoding_rs = "0.8"
+gif = { version = "0.14", default-features = false, features = ["std", "raii_no_panic"] }
+velalab-images.workspace = true
+png.workspace = true
+roxmltree = "0.21"
+serde_json.workspace = true
+tempfile.workspace = true
+zip.workspace = true

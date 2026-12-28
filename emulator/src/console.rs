@@ -1,0 +1,190 @@
+//! Read the firmware's own saved log, independently of the serial port or guest services.
+mod exfat;
+mod nand;
+
+use crate::{Device, Storage};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::VecDeque,
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(clap::ValueEnum, schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum LogSource {
+    /// 快应用 Console、运行时与 JS 异常
+    Quickapp,
+    /// 固件保存的全部系统日志
+    System,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FirmwareLog {
+    pub instance: String,
+    pub source: LogSource,
+    pub path: String,
+    pub entries: VecDeque<LogEntry>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LogEntry {
+    pub time: String,
+    pub task: i32,
+    pub level: Option<String>,
+    pub core: String,
+    pub tag: Option<String>,
+    pub message: String,
+}
+
+const MAX_BYTES: usize = 16 << 20;
+
+fn word(data: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
+}
+
+fn read_at(file: &mut File, pos: u64, buf: &mut [u8]) -> Result<()> {
+    file.seek(SeekFrom::Start(pos))?;
+    file.read_exact(buf)?;
+    Ok(())
+}
+
+impl Device {
+    /// Snapshot in file order. A device clock adjustment can move timestamps backwards.
+    pub fn firmware_log(&self, source: LogSource, lines: usize) -> Result<FirmwareLog> {
+        ensure!((1..=500).contains(&lines), "日志条数应在 1 到 500 之间");
+        let emmc = |base, partition, folder, name| {
+            let path = format!("{partition}:/{folder}/{name}");
+            let mut file = File::open(self.path.join("emmc.img"))?;
+            let data = exfat::read(&mut file, base, partition, folder, name)
+                .with_context(|| format!("读取固件日志 {path} 失败"))?;
+            Ok::<_, anyhow::Error>((path, data))
+        };
+        let (path, data) = match self.model.storage {
+            Storage::Yaffs { pages, .. }
+            | Storage::IndexedYaffs { pages, .. }
+            | Storage::Resource { pages } => {
+                let mut file = File::open(self.path.join("nand.img"))?;
+                (
+                    "/data/log/tmp.log".into(),
+                    nand::read(&mut file, pages).context("读取固件日志 /data/log/tmp.log 失败")?,
+                )
+            }
+            Storage::XringEmmc { .. } => {
+                let board = self.model.xring.as_ref().context("缺少玄戒分区表")?;
+                if board.writable_mib.iter().any(|&(p, _)| p == "ramlog") {
+                    emmc(crate::xring::RPMB, "ramlog", "offlinelog", "tmp.log")?
+                } else {
+                    emmc(crate::xring::RPMB, "user_data", "log", "last.log")?
+                }
+            }
+            Storage::DualNorEmmc { log_partition, .. } => {
+                emmc(0, log_partition, "offlinelog", "tmp.log")?
+            }
+            Storage::Emmc { .. } => emmc(0, "userlog", "offlinelog", "tmp.log")?,
+        };
+        let entries = parse(&data, source, lines)?;
+        Ok(FirmwareLog {
+            instance: self.name.clone(),
+            source,
+            path,
+            entries,
+        })
+    }
+}
+
+fn field(line: &str) -> Option<(&str, &str)> {
+    let (value, rest) = line.strip_prefix('[')?.split_once(']')?;
+    Some((value.trim(), rest.strip_prefix(' ').unwrap_or(rest)))
+}
+
+fn token(line: &str) -> Option<(&str, &str)> {
+    line.trim_start().split_once(' ')
+}
+
+fn header(line: &str) -> Option<LogEntry> {
+    let (time, task, level, core, rest) = if line.starts_with('[') {
+        let (time, rest) = field(line)?;
+        let (task, rest) = field(rest)?;
+        let (first, rest) = field(rest)?;
+        // Older builds omit severity between the task number and CPU name.
+        if matches!(
+            first,
+            "DEBUG" | "INFO" | "WARN" | "ERROR" | "FATAL" | "ALERT" | "NOTICE" | "CRIT" | "EMERG"
+        ) {
+            let (core, rest) = field(rest)?;
+            (time, task, Some(first.to_owned()), core, rest)
+        } else {
+            (time, task, None, first, rest)
+        }
+    } else {
+        // Watch S5 also uses "MM/DD HH:MM:SS.ffffff  PID CPU [tag] message".
+        let (date, rest) = token(line)?;
+        let (clock, rest) = token(rest)?;
+        let time = line.trim_start().get(..date.len() + 1 + clock.len())?;
+        let (task, rest) = token(rest)?;
+        let (core, rest) = token(rest)?;
+        (time, task, None, core, rest)
+    };
+    // The TEE can emit negative clock fields before its clock has been set.
+    if !time.contains('/') || !time.contains(' ') || time.matches(':').count() != 2 {
+        return None;
+    }
+    let (tag, message) = match field(rest) {
+        Some((tag, msg)) if !tag.contains('[') => {
+            (Some(tag.to_owned()), msg.strip_prefix(": ").unwrap_or(msg))
+        }
+        _ => (None, rest),
+    };
+    Some(LogEntry {
+        time: time.into(),
+        task: task.parse().ok()?,
+        level,
+        core: core.into(),
+        tag,
+        message: message.into(),
+    })
+}
+
+fn parse(data: &[u8], source: LogSource, limit: usize) -> Result<VecDeque<LogEntry>> {
+    let mut entries = VecDeque::<LogEntry>::new();
+    let mut recognized = false;
+    let mut keep = false;
+    for line in String::from_utf8_lossy(data).lines() {
+        if let Some(entry) = header(line) {
+            recognized = true;
+            if keep
+                && entry.tag.as_deref() == Some("AIOTJS")
+                && let Some((origin, frame)) = field(&entry.message)
+                && origin.starts_with("jse_dump_obj:")
+                && frame.trim_start().starts_with("at ")
+                && let Some(error) = entries.back_mut()
+                && error.tag == entry.tag
+                && error.task == entry.task
+                && error.core == entry.core
+                && error.message.starts_with("[jse_dump_obj:")
+            {
+                error.message.push('\n');
+                error.message.push_str(frame);
+                continue;
+            }
+            keep = matches!(source, LogSource::System)
+                || matches!(entry.tag.as_deref(), Some("quickapp" | "AIOTJS" | "qapp"));
+            if keep {
+                if entries.len() == limit {
+                    entries.pop_front();
+                }
+                entries.push_back(entry);
+            }
+        } else if keep && !line.is_empty() {
+            // A JS backtrace can have several unprefixed lines.
+            let message = &mut entries.back_mut().unwrap().message;
+            message.push('\n');
+            message.push_str(line);
+        }
+    }
+    ensure!(recognized || data.is_empty(), "未识别出固件日志格式");
+    Ok(entries)
+}

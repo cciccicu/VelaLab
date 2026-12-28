@@ -1,0 +1,69 @@
+diff --git a/src/device/canopus.rs b/src/device/canopus.rs
+--- a/src/device/canopus.rs
++++ b/src/device/canopus.rs
+@@ -1109,14 +1109,6 @@
+     Ok(())
+ }
+
+-#[derive(Debug, Clone, serde::Serialize)]
+-#[serde(rename_all = "camelCase")]
+-pub struct CanopusInstallOutcome {
+-    pub module_id: String,
+-    pub target_id: String,
+-    pub reboot_required: bool,
+-}
+-
+ /// Coarse install phase reported alongside progress. The device streams no
+ /// finer progress, so the UI labels the commit tail with this.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -1152,8 +1144,9 @@
+ pub async fn install_native_package(
+     addr: &str,
+     data: &[u8],
++    expected_target: &str,
+     on_progress: Arc<dyn Fn(f32, CanopusInstallPhase) + Send + Sync>,
+-) -> Result<CanopusInstallOutcome, String> {
++) -> Result<Cpc2Response, String> {
+     use crate::ecs::access::with_device_component_mut;
+     let lock = with_device_component_mut::<CanopusSystem, _, _>(addr.to_string(), |sys| {
+         Arc::clone(&sys.install_lock)
+@@ -1165,6 +1158,14 @@
+     let target_id = info
+         .target_id
+         .ok_or("Canopus native install unsupported: supervisor has no exact target_id")?;
++    // Recheck the same target and policy under the install lock. The host
++    // inspected exactly one artifact, even for a multi-target package.
++    if info.safe_mode || target_id != expected_target {
++        return Err(format!(
++            "Canopus install preflight changed: {target_id}, safe mode {}, staging cancelled",
++            info.safe_mode
++        ));
++    }
+     let max_payload = info
+         .max_l2_payload
+         .map(|v| (v as usize).clamp(CANOPUS_PROTO_MAX_PAYLOAD, CANOPUS_L2_MAX_PAYLOAD))
+@@ -1199,18 +1200,15 @@
+         std::time::Duration::from_secs(30),
+     )
+     .await?;
+-    if !matches!(
++    if matches!(
+         response.result,
+         CanopusResult::Completed | CanopusResult::RebootRequired
+     ) {
+-        return Err(format!("Canopus install returned {:?}", response.result));
+-    }
+-    on_progress(1.0, CanopusInstallPhase::Commit);
+-    Ok(CanopusInstallOutcome {
+-        module_id: package.module_id,
+-        target_id,
+-        reboot_required: response.result == CanopusResult::RebootRequired,
+-    })
++        on_progress(1.0, CanopusInstallPhase::Commit);
++    }
++    // The host distinguishes queued, terminal and negative acknowledgements
++    // and owns CQM1 readback. Preserve the original Install result for it.
++    Ok(response)
+ }
+
+ async fn stage_package_with<F, Fut>(

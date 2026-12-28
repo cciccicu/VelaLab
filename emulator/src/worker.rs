@@ -1,0 +1,522 @@
+//! One local supervisor per running band. Bluetooth and touch stay independent
+//! of the QMP quit socket and direct host process control.
+use crate::{
+    Device, Probe,
+    inspection::Inspector,
+    lifecycle::{Endpoints, Exit, Run, process_time},
+    qmp, stamp, write_json,
+};
+use anyhow::{Context, Result, ensure};
+use companion::{Operation, Outcome, Radio, State};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{fs::File, net::Ipv4Addr, path::Path, process::Stdio, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::{TcpListener, TcpStream},
+    process::Command,
+    sync::{Mutex, watch},
+    time::timeout,
+};
+
+const LOCAL: Ipv4Addr = Ipv4Addr::LOCALHOST;
+const IO_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) type Channel = BufReader<TcpStream>;
+
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Request {
+    Status { timeout_secs: u8 },
+    WaitBoot,
+    Inspect,
+    Radio(Operation),
+    Button(crate::Button, u32),
+    Crown(i16),
+    Physical(crate::sensors::Physical),
+    Down([u16; 2]),
+}
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Motion {
+    Move([u16; 2]),
+    Up,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Health {
+    pub bluetooth: Option<State>,
+    pub clock: Option<Result<String, String>>,
+    pub probe: Result<Probe, String>,
+}
+
+pub(crate) async fn send(io: &mut Channel, value: impl Serialize) -> Result<()> {
+    let mut line = serde_json::to_vec(&value)?;
+    line.push(b'\n');
+    io.get_mut().write_all(&line).await?;
+    Ok(())
+}
+
+async fn receive<T: DeserializeOwned>(io: &mut Channel) -> Result<T> {
+    let mut line = String::new();
+    ensure!(io.read_line(&mut line).await? != 0, "管理连接已关闭");
+    Ok(serde_json::from_str(&line)?)
+}
+
+pub(crate) async fn response<T: DeserializeOwned>(io: &mut Channel) -> Result<T> {
+    receive::<Result<T, String>>(io)
+        .await?
+        .map_err(anyhow::Error::msg)
+}
+
+pub(crate) async fn open(run: &Run, req: Request) -> Result<Channel> {
+    let stream = TcpStream::connect((LOCAL, run.endpoints()?.service))
+        .await
+        .context("管理进程无响应")?;
+    stream.set_nodelay(true)?;
+    let mut io = BufReader::new(stream);
+    send(&mut io, (&run.session, req)).await?;
+    Ok(io)
+}
+pub(crate) async fn request<T: DeserializeOwned>(run: &Run, req: Request) -> Result<T> {
+    response(&mut open(run, req).await?).await
+}
+
+pub(super) struct Service {
+    model: &'static crate::Model,
+    session: String,
+    radio: Option<Radio>,
+    boot: watch::Sender<Option<Result<(), String>>>,
+    clock: watch::Sender<Option<Result<String, String>>>,
+    probe: Mutex<qmp::Endpoint>,
+    input: Mutex<qmp::Endpoint>,
+    inspector: Inspector,
+}
+
+async fn wait_for<T: Clone>(value: &watch::Sender<Option<Result<T, String>>>) -> Result<T> {
+    let mut rx = value.subscribe();
+    let ready = rx.wait_for(Option::is_some).await?;
+    ready.as_ref().unwrap().clone().map_err(anyhow::Error::msg)
+}
+
+fn finish_input(action: Result<()>, release: Result<()>) -> Result<()> {
+    match (action, release) {
+        (Err(cause), Err(up)) => Err(cause.context(format!("输入失败且无法松开（{up:#}）"))),
+        (result, up) => result.and(up),
+    }
+}
+
+impl Service {
+    pub(super) fn connected(&self) -> bool {
+        self.radio
+            .as_ref()
+            .is_some_and(|r| r.state() == State::Connected)
+    }
+
+    pub(super) async fn inspect(&self) -> Result<Vec<crate::WidgetNode>> {
+        self.inspector.inspect(self.connected()).await
+    }
+
+    async fn radio(&self, op: Operation) -> Result<Outcome> {
+        let radio = self.radio.as_ref().context("未配置开发配对")?;
+        radio
+            .run_after(op, async {
+                if self.model.is_xring() {
+                    crate::xring::controller_ready(&self.probe, true).await?;
+                }
+                Ok(())
+            })
+            .await
+    }
+
+    async fn initialize(&self, device: &Device, logs: &Path) {
+        let boot = device
+            .wait_for_firmware(self, logs)
+            .await
+            .map_err(|e| format!("{e:#}"));
+        if let Err(error) = &boot {
+            eprintln!("固件启动检查失败，{error}");
+        }
+        // The client may need the screen to confirm first pairing. Waiting
+        // for the boot page must never also wait for a Bluetooth connection.
+        self.boot.send_replace(Some(boot.clone()));
+        if self.radio.is_none() {
+            return;
+        }
+        let result = match boot {
+            Err(error) => Err(error),
+            Ok(()) => {
+                eprintln!("正在连接设备，若出现配对请求请在设备上确认");
+                match self.radio(Operation::SyncTime(None)).await {
+                    Ok(Outcome::Time { time_sent }) => Ok(time_sent),
+                    Ok(_) => Err("校时响应无效".to_owned()),
+                    Err(e) => Err(format!("{e:#}")),
+                }
+            }
+        };
+        match &result {
+            Ok(time) => eprintln!("已发送开机校时 {time}"),
+            Err(error) => eprintln!("开机校时失败，{error}"),
+        }
+        self.clock.send_replace(Some(result));
+    }
+
+    pub(super) async fn probe(&self, timeout_secs: u8) -> Result<Probe> {
+        timeout(Duration::from_secs(timeout_secs.into()), async {
+            let mut endpoint = self.probe.lock().await;
+            let mut monitor = endpoint.take().await?;
+            let result = monitor.probe(self.model).await?;
+            endpoint.release(monitor);
+            Ok(result)
+        })
+        .await
+        .with_context(|| format!("QMP 状态查询超时 ({timeout_secs}s)"))?
+    }
+
+    async fn crown(&self, steps: i16) -> Result<()> {
+        let duration = crate::input::crown_duration(steps)?;
+        let mut endpoint = self.input.try_lock().context("设备正在处理其他输入")?;
+        let mut sent = 0;
+        timeout(IO_TIMEOUT + duration, async {
+            let mut monitor = endpoint.take().await.context("连接 QMP 表冠端口")?;
+            for i in 0..steps.unsigned_abs() {
+                if i != 0 {
+                    tokio::time::sleep(crate::input::CROWN_INTERVAL).await;
+                }
+                let step = if self.model.is_xring() {
+                    crate::sensors::Physical::Crown(steps.signum() * 32)
+                        .submit(self.model, &mut monitor)
+                        .await
+                        .map(|_| ())
+                } else {
+                    monitor.wheel(steps > 0).await
+                };
+                step.with_context(|| format!("表冠旋转中断，已发送 {sent} 步"))?;
+                sent += 1;
+            }
+            endpoint.release(monitor);
+            Ok(())
+        })
+        .await
+        .with_context(|| format!("表冠旋转超时，已发送 {sent} 步"))?
+    }
+
+    async fn button(&self, key: crate::Button, ms: u32) -> Result<()> {
+        ensure!((1..=10000).contains(&ms), "按键时长超出范围");
+        let mut endpoint = self.input.try_lock().context("设备正在处理其他输入")?;
+        let mut q = timeout(IO_TIMEOUT, endpoint.take())
+            .await
+            .context("连接 QMP 按键端口超时")??;
+        // send-key queues key-up on QEMU's virtual clock. When TCG
+        // wakes from WFI that clock may advance past the deadline before
+        // the firmware services key-down. Match the host touch clock and
+        // hold the input lock until both changes have been acknowledged.
+        let press = timeout(IO_TIMEOUT, q.key(key, true))
+            .await
+            .context("QMP 按键按下超时")
+            .and_then(|r| r);
+        if press.is_ok() {
+            tokio::time::sleep(Duration::from_millis(ms.into())).await;
+        }
+        let release = timeout(IO_TIMEOUT, q.key(key, false))
+            .await
+            .context("QMP 按键松开超时")
+            .and_then(|r| r);
+        finish_input(press, release)?;
+        endpoint.release(q);
+        Ok(())
+    }
+
+    async fn touch(&self, stream: &mut Channel, start: [u16; 2]) -> Result<()> {
+        let mut endpoint = self.input.try_lock().context("设备正在处理另一个触摸")?;
+        let screen = self.model.screen;
+        let mut monitor = timeout(IO_TIMEOUT, endpoint.take())
+            .await
+            .context("连接 QMP 触摸端口超时")??;
+        // A dropped client or a missing acknowledgement still needs an up.
+        let drag: Result<()> = async {
+            timeout(IO_TIMEOUT, monitor.input(screen, Some(start), Some(true)))
+                .await
+                .context("QMP 按下超时")??;
+            loop {
+                send(stream, Ok::<(), String>(())).await?;
+                match receive(stream).await? {
+                    Motion::Move(pos) => {
+                        timeout(IO_TIMEOUT, monitor.input(screen, Some(pos), None))
+                            .await
+                            .context("QMP 移动超时")??
+                    }
+                    Motion::Up => return Ok(()),
+                }
+            }
+        }
+        .await;
+        let release = timeout(IO_TIMEOUT, monitor.input(screen, None, Some(false)))
+            .await
+            .context("QMP 抬起超时")
+            .and_then(|r| r);
+        finish_input(drag, release)?;
+        endpoint.release(monitor);
+        Ok(())
+    }
+
+    async fn handle(&self, io: &mut Channel) -> Result<()> {
+        let (session, req): (String, Request) = timeout(IO_TIMEOUT, receive(io))
+            .await
+            .context("等待管理请求超时")??;
+        ensure!(session == self.session, "实例已重启");
+        match req {
+            Request::WaitBoot => {
+                wait_for(&self.boot).await?;
+                send(io, Ok::<_, String>(())).await
+            }
+            Request::Inspect => {
+                let nodes = self.inspect().await?;
+                send(io, Ok::<_, String>(nodes)).await
+            }
+            Request::Status { timeout_secs } => {
+                let health = Health {
+                    probe: self.probe(timeout_secs).await.map_err(|e| format!("{e:#}")),
+                    bluetooth: self.radio.as_ref().map(Radio::state),
+                    clock: self.clock.borrow().clone(),
+                };
+                send(io, Ok::<_, String>(health)).await
+            }
+            Request::Radio(op) => {
+                // Only radio operations wait behind the single automatic
+                // sync. Never let a late sync overwrite a manual clock.
+                let starting = self.radio.is_some() && self.clock.borrow().is_none();
+                if starting
+                    && let Err(error) = wait_for(&self.clock).await
+                    && !self.connected()
+                    && !matches!(op, Operation::Disconnect)
+                {
+                    return Err(error);
+                }
+                let result = self.radio(op).await?;
+                if let Outcome::Time { time_sent } = &result {
+                    self.clock.send_replace(Some(Ok(time_sent.clone())));
+                    eprintln!("已发送手动校时 {time_sent}");
+                }
+                send(io, Ok::<_, String>(result)).await
+            }
+            Request::Button(key, ms) => {
+                self.button(key, ms).await?;
+                send(io, Ok::<_, String>(())).await
+            }
+            Request::Crown(steps) => {
+                self.crown(steps).await?;
+                send(io, Ok::<_, String>(())).await
+            }
+            Request::Physical(event) => {
+                let mut endpoint = self.input.try_lock().context("设备正在处理其他输入")?;
+                let result = timeout(IO_TIMEOUT, async {
+                    let mut q = endpoint.take().await?;
+                    let result = event.submit(self.model, &mut q).await?;
+                    endpoint.release(q);
+                    Ok::<_, anyhow::Error>(result)
+                })
+                .await
+                .context("设备传感器请求超时")??;
+                send(io, Ok::<_, String>(result)).await
+            }
+            Request::Down(pos) => {
+                self.touch(io, pos).await?;
+                send(io, Ok::<_, String>(())).await
+            }
+        }
+    }
+}
+
+async fn reserve() -> Result<TcpListener> {
+    Ok(TcpListener::bind((LOCAL, 0)).await?)
+}
+
+pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
+    let starting = d.startup_lock()?;
+    let logs = d.path.join("runs").join(session);
+    let api = reserve().await?;
+    let service = api.local_addr()?.port();
+    let ports = [
+        reserve().await?,
+        reserve().await?,
+        reserve().await?,
+        reserve().await?,
+        reserve().await?,
+    ];
+    let [control, probe, input, bt, inspect] =
+        ports.each_ref().map(|s| s.local_addr().unwrap().port());
+    let radio = if d.paired() {
+        Some(Radio::new(
+            d.config.mac.clone(),
+            d.path.join("companion"),
+            bt,
+        )?)
+    } else {
+        None
+    };
+    let mut cmd = Command::new(&d.host.qemu);
+    cmd.current_dir(&d.path)
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(File::create(logs.join("qemu.log"))?)
+        .arg("-L")
+        .arg(d.host.qemu.parent().context("QEMU 路径无效")?)
+        .args([
+            "-name",
+            &format!("VelaLab-{}", d.name),
+            "-M",
+            &d.model.machine(),
+            "-kernel",
+            "vela_ap.bin",
+            "-display",
+            "none",
+            "-monitor",
+            "none",
+            "-vnc",
+            "127.0.0.1:10100,to=10199,share=force-shared",
+            "-qmp",
+            "stdio",
+        ]);
+    if d.model.is_xring() {
+        cmd.args(crate::xring::QEMU_ARGS);
+    }
+    cmd.args([
+        "-global",
+        &format!("driver=bes.btss,property=bdaddr,value={}", d.config.mac),
+        "-chardev",
+        // Like the companion end, send the controller's short HCI
+        // replies promptly, without waiting for a previous TCP ACK.
+        &format!("socket,id=bt,host=127.0.0.1,port={bt},server=on,wait=off,nodelay=on"),
+        "-global",
+        "driver=bes.btss,property=chardev,value=bt",
+    ]);
+    if d.model.single_thread_tcg {
+        cmd.args(["-accel", "tcg,thread=single"]);
+        // Host scheduling must not advance guest timers during boot.
+        if d.model.is_xring() || cfg!(target_os = "linux") {
+            cmd.args(["-icount", "shift=4"]);
+        }
+    }
+    // Under Linux TCG contention the default 1 ms HCI_Reset reply can
+    // overtake the sender taking TX-done (bes_serial_hci2 assertion).
+    // Give best1503 the reset time used by the other two BES machines.
+    #[cfg(target_os = "linux")]
+    if d.model.chip == "best1503" {
+        cmd.args([
+            "-global",
+            "driver=bes.btss,property=reset-latency-us,value=100000",
+        ]);
+    }
+    if matches!(
+        d.model.storage,
+        crate::Storage::Emmc { .. }
+            | crate::Storage::DualNorEmmc { .. }
+            | crate::Storage::XringEmmc { .. }
+    ) {
+        cmd.args(["-drive", "if=sd,index=0,format=raw,file=emmc.img"]);
+    }
+    for port in [control, probe, input, inspect] {
+        cmd.args([
+            "-qmp",
+            &format!("tcp:127.0.0.1:{port},server=on,wait=off,nodelay=on"),
+        ]);
+    }
+    let debug_sockets = if debug {
+        Some([reserve().await?, reserve().await?])
+    } else {
+        None
+    };
+    let debug = debug_sockets.as_ref().map(|pair| {
+        let [gdb, uart] = pair.each_ref().map(|s| s.local_addr().unwrap().port());
+        cmd.args(["-gdb", &format!("tcp:127.0.0.1:{gdb}")]);
+        crate::DebugPorts { gdb, uart }
+    });
+    for i in 0..3 {
+        let file = format!("runs/{session}/uart{i}.log");
+        if let Some(ports) = debug.filter(|_| i == d.model.uart) {
+            cmd.args(["-chardev", &format!(
+                "socket,id=console,host=127.0.0.1,port={},server=on,wait=off,nodelay=on,logfile={file}", ports.uart
+            ), "-serial", "chardev:console"]);
+        } else {
+            cmd.args(["-serial", &format!("file:{file}")]);
+        }
+    }
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    drop(ports);
+    drop(debug_sockets);
+    let mut child = cmd.spawn().context("启动 QEMU 失败")?;
+    let pid = child.id().context("QEMU 已退出")?;
+    let created = process_time(pid)?.context("QEMU 启动后立即退出")? as f64;
+    let (monitor, vnc) = timeout(Duration::from_secs(10), async {
+        let mut monitor =
+            qmp::Monitor::init(child.stdout.take().unwrap(), child.stdin.take().unwrap()).await?;
+        let vnc = monitor.execute("query-vnc", serde_json::json!({})).await?;
+        let port = vnc["service"]
+            .as_str()
+            .context("QEMU 没有开启 VNC")?
+            .parse::<u16>()?;
+        Ok::<_, anyhow::Error>((monitor, port))
+    })
+    .await
+    .context("QEMU 初始化超时")??;
+    let state = Arc::new(Service {
+        model: d.model,
+        session: session.to_string(),
+        radio,
+        boot: watch::channel(None).0,
+        clock: watch::channel(None).0,
+        probe: Mutex::new(qmp::Endpoint::new(probe)),
+        input: Mutex::new(qmp::Endpoint::new(input)),
+        inspector: Inspector::new(&d, inspect, vnc),
+    });
+    let watch = Arc::clone(&state);
+    let events = tokio::spawn(monitor.events(move || watch.inspector.on_reset()));
+    let run = Run {
+        session: session.to_owned(),
+        pid,
+        created,
+        endpoints: Some(Endpoints {
+            debug,
+            control,
+            service,
+            vnc,
+        }),
+    };
+    write_json(&d.path.join("current.json"), &run)?;
+    drop(starting);
+    File::create(logs.join("ready"))?;
+    let startup = state.clone();
+    let startup_logs = logs.clone();
+    tokio::spawn(async move { startup.initialize(&d, &startup_logs).await });
+    let result = loop {
+        tokio::select! {
+            result=child.wait()=>break result?,
+            client=api.accept()=>{
+                let (stream,_)=client?;
+                stream.set_nodelay(true)?;
+                let shared=state.clone();
+                tokio::spawn(async move {
+                    let mut io=BufReader::new(stream);
+                    if let Err(e)=shared.handle(&mut io).await {
+                        let _=send(&mut io,Err::<(),_>(format!("{e:#}"))).await;
+                    }
+                });
+            }
+        }
+    };
+    let reason = events.await?;
+    // QEMU can abort before sending SHUTDOWN. ExitStatus::code is
+    // absent for a signal, so keep the kernel's cause in that case.
+    #[cfg(unix)]
+    let reason = {
+        use std::os::unix::process::ExitStatusExt;
+        reason.or_else(|| result.signal().map(|n| format!("signal-{n}")))
+    };
+    let exit = Exit {
+        code: result.code(),
+        reason,
+        at: Some(stamp()),
+        requested: None,
+    };
+    write_json(&logs.join("exit.json"), &exit)?;
+    Ok(())
+}

@@ -1,0 +1,147 @@
+# 构建与导入
+
+首次使用从项目根目录构建宿主和 QEMU，再用机型对应的全量 OTA 创建实例。已有 `bin/` 和完整的 `libexec/` 时可以直接[新建开发设备](#新建开发设备)或[使用已有实例](../README.md#从哪里开始)。
+
+## Windows 宿主
+
+在项目根目录使用 PowerShell 7、Git、Rust 1.95 或更高版本的 MSVC 工具链及 Visual Studio C++ 构建工具。本机使用 Rust 1.97.1。更新程序前先停止正在使用该程序的实例和模拟器 MCP 服务。
+
+```powershell
+.\scripts\build.ps1
+```
+
+脚本准备固定版本的 AstroBox 模块，应用项目补丁，并按根目录的 `Cargo.lock` 构建 Rust 程序。QEMU 单独构建，见下节。
+
+## 程序与数据目录
+
+从源码构建时，项目根目录也是本地运行根目录。分发时保留 `bin/` 和 `libexec/` 的相对位置。只有 `bin/` 需要加入 PATH。
+
+| 相对路径 | 内容 | 用法 |
+|---|---|---|
+| `bin/velalab.exe` | [命令行](../apps/cli/) | 例如 `velalab emulator list` |
+| `libexec/velalab-emulator.exe` | [模拟器管理进程](../emulator/src/main.rs) | 每个运行中的实例独立启动一个，随设备退出 |
+| `libexec/qemu/` | QEMU、动态库与键盘映射 | 由管理进程启动 `qemu-system-arm.exe` |
+| `libexec/velalab-emulator-mcp.exe` | [模拟器 MCP](../apps/emulator-mcp/) | 配置绝对路径，默认使用 stdio，加 `--http 17867` 启用本机 HTTP |
+| `libexec/velalab-watchface.exe` | [独立表盘编译器](../compilers/watchface/README.md) | 可直接调用 `compile`、`inspect` 或 `unpack` |
+
+运行时默认在根目录下的 `instances/` 保存实例，在 `.local/firmware/` 缓存 OTA。两者均为本机数据。设置 `VELALAB_INSTANCES` 可指定其他存档根目录，`VELALAB_QEMU` 可指定 QEMU 可执行文件。构建缓存和上游源码也位于 `.local/`，无需加入 PATH。
+
+`velalab toolchain list` 列出受管工具版本。共享工具存放在 Windows 的 `%LOCALAPPDATA%\velalab` 或 Linux 的 `$XDG_DATA_HOME/velalab`（通常为 `~/.local/share/velalab`）。其中 `toolchains/quickapp/` 按版本保存 AIoT Toolkit，`canopus/` 保存 [Canopus SDK 和编译工具](CANOPUS.md#工具来源与离线构建)。
+
+首次准备好 `.local/AstroBox-NG` 后，可以在 [Cargo 工作区](../Cargo.toml) 单独检查[模拟器库](../emulator/Cargo.toml)，复用构建缓存。
+
+```powershell
+cargo check --locked -p velalab-emulator --lib --target-dir .local/companion-target
+```
+
+## Windows QEMU
+
+在 MSYS2 UCRT64 终端进入项目根目录。构建需要 make、diffutils、Git 和 UCRT64 的 gcc、pkgconf、python、glib2、pixman、ninja、meson。生成的 Windows 程序运行时无需 Python 或 WSL。先停止正在使用本项目 QEMU 的实例，再执行以下命令。
+
+```bash
+bash scripts/build-qemu.sh
+```
+
+脚本使用固定源码提交，构建 ARM 系统模拟器，收集 Windows 程序和运行依赖至 `libexec/qemu`。源码克隆保持 LF。此电脑的 MSYS2 软件包数据库原有锁，部分依赖单独解压到 `.local/deps`，保留了系统数据库和锁。首次构建用到的 dtc、keycodemapdb、berkeley-softfloat-3 和 berkeley-testfloat-3 按 QEMU 的 `subprojects/*.wrap` 取对应提交。后两者使用同名 `packagefiles` 的构建文件。
+
+## Linux
+
+在 Linux x86_64 上准备 Rust 1.95 或更高版本。Debian 需要 `build-essential git ninja-build pkg-config python3-venv libglib2.0-dev libpixman-1-dev zlib1g-dev`。首次获取指定版本的上游源码并构建宿主与 QEMU，执行以下命令。
+
+```bash
+bash scripts/build-linux.sh --release --fetch
+./bin/velalab emulator presets
+```
+
+后续只改 Rust 代码时执行 `bash scripts/build-linux.sh --release --rust-only`。省略 `--release` 使用开发配置。`JOBS` 控制并行度。Linux 版程序与 Windows 版的目录布局和命令参数一致，文件名没有 `.exe` 后缀。两端只在构建 QEMU 时需要 Python。
+
+## 新建开发设备
+
+从[预设表](DEVICES.md)中选择小米设备代号。创建时传入预设和一个未占用的实例名。这里以手环 10 为例，创建后用实例名启动。后续可将 README 示例中的 `band10` 替换为 `dev10`。
+
+```powershell
+.\bin\velalab.exe emulator create o66 dev10
+.\bin\velalab.exe device dev10 start
+```
+
+`emulator create` 初始化独立的开发镜像和本地伴侣，无需运行 Mirage、Swift 或 WSL。创建后设备保持关机。`device dev10 start` 默认等待固件就绪，按机型检查送帧、蓝牙和开机页面。超时会保留进程和日志。加 `--no-wait` 可提前返回，后台仍会检查开机状态。手表首次启动可能需要完成或跳过引导。出现配对请求时请按[首次连接](#首次连接)操作。
+
+### 选择固件
+
+`emulator create <预设[@版本]> <实例名>` 省略版本时，使用 `emulator presets` 中该预设列出的第一个固件。CLI 也接受 [AstroBox 资源 ID](DEVICES.md#cli-预设别名) 作为预设别名。例如，以下两条命令分别用手环 11 的标准版和 NFC 版创建不同实例，固件都指定为 4.100.211。
+
+```powershell
+.\bin\velalab.exe emulator create xmb11@4.100.211 band11
+.\bin\velalab.exe emulator create q66nfc@4.100.211 band11nfc
+```
+
+默认先在 `.local/firmware/` 查找对应文件。未命中时调用系统 `curl` 下载预设指定的完整 OTA，按下载地址末尾的文件名缓存。已有全量包时用 `--ota` 直接读取本地文件，不联网。指定版本须与包内版本匹配。
+
+```powershell
+$ota = '.local\firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
+.\bin\velalab.exe emulator create o66nfc@3.1.33 dev10nfc --ota $ota
+```
+
+手环 10 普通版和 NFC 版共用该版本的固件。预设决定具体机型，导入器按内容识别索引式 OTA 或 ZIP，保留原始文件。每台实例单独保存镜像和日志。
+
+| 机型 | 读取的数据 | 每个实例的可写镜像 |
+|---|---|---|
+| 手环 9、10 | ZIP 中的 `ota.json` 和 `main_res` 文件 | 8 MiB NOR、YAFFS2 NAND |
+| 手环 9 Pro | 索引式全量包的 AP 和系统文件 | 8 MiB NOR，`0x7C000` 处写入 SER_FLASH，YAFFS2 NAND |
+| 手环 10 Pro、11、REDMI Watch 6 | ZIP 中的 `vela_resource.bin`，Watch 6 还要加载 `vela_sensor.bin` | 16 MiB NOR、ROMFS 资源分区所在的 NAND |
+| Watch S5 41mm | AP、TEE、传感器固件及分区镜像 | 传感器 NOR、GPT eMMC |
+| Watch S3 / S4 系列的 BES 机型 | 固件内的 AP、资源和板级分区 | 按各机型配置初始化 eMMC 和数据分区 |
+| 玄戒 T1 | AP、TEE、分区布局与外设数据 | eMMC 与独立的非易失状态 |
+
+采用 YAFFS2 的实例按机型保留数据页和备用区。部分手表首次挂载时由固件初始化可写分区，等待时间较长。存储及启动参数可通过 [Rust 接口](RUST.md#实例管理)查看。
+
+### 玄戒预装应用
+
+REDMI Watch 5 eSIM 3.110.078 的完整开发盘有 21 个预装应用，实测拒绝安装新 RPK。以下命令在创建时跳过两个预装包，保留 19 个，已在 Windows 验证可安装。`--skip-preload` 只用于新建玄戒开发盘，可重复指定。它不修改 OTA 或已有实例。
+
+```powershell
+.\bin\velalab.exe emulator create o65m@3.110.078 redmi --skip-preload com.watch.qq.vela --skip-preload com.vela.minigame.2048
+.\bin\velalab.exe device redmi start
+```
+
+### 首次连接
+
+固件就绪后模拟器自动连接虚拟蓝牙。`start` 无需等到配对完成即可返回。在首次使用的实例上，查看截图，核对 AstroBox 的配对请求并点勾。
+
+```powershell
+.\bin\velalab.exe device dev10 wake
+.\bin\velalab.exe device dev10 screenshot .local\pair.png
+```
+
+仅当手环 10 的截图中确认按钮位于 `(106, 474)` 时使用以下坐标。其他设备以截图为准，例如 [10 Pro 的确认框](screens/p67-pair.png)。
+
+```powershell
+.\bin\velalab.exe device dev10 tap 106 474 --duration 110
+```
+
+模拟器在每次开机连接成功后按宿主机时间和时区自动校时一次。用 `status` 查看连接及校时结果。不同客户端复用该实例的虚拟蓝牙连接，关机后保留配对状态。
+
+```powershell
+.\bin\velalab.exe device dev10 status
+.\bin\velalab.exe device dev10 quickapp list
+.\bin\velalab.exe device dev10 stop
+```
+
+### 已有 Mirage 设备
+
+用 `--mirage` 指定 [Mirage CLI](https://abox.run/docs/canopus-dev/mirage/cli) 创建且尚未启动的开发设备目录。VelaLab 会复制镜像及配对配置。`n66` 和 `n67` 可使用导入的配对，`n67` 导入时会补写相应的 SER_FLASH 记录。各预设的配对方式见 [Rust 接口](RUST.md#实例管理)中的 `mirage_pairing`。`--mirage` 不能与 `--ota` 或 `--skip-preload` 同时使用。
+
+```powershell
+.\bin\velalab.exe emulator create n67@3.1.190 lab9 --mirage .\mirage\lab9
+```
+
+本机 `lab10` 来自 [DDlhy 的分段存档](https://github.com/DDlhy/Miband-qemu-simulator/tree/aa2af3d2ce9d3d053c3ed939fc191a41b8a15eb7/firmware/band10pro)，库 ID 为 `miwear.watch.p67cn_v3.101.043_full_9308ae13`。同版本档案馆中的 `a4ce8564` 全量包另已用于直接导入与原厂首次设置。
+
+## 源码与改动
+
+- AstralSight Studios 的 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear/tree/0d8b784cbeb521c83111a19d5b2906bc22b23f02) 按其 [COPYING](https://github.com/AstralSightStudios/qemu-miwear/blob/0d8b784cbeb521c83111a19d5b2906bc22b23f02/COPYING) 和各源码文件许可使用。Windows 与 Linux 读取同一份 [QEMU 版本及补丁清单](../scripts/qemu-source.sh)。
+- [存储与输入](../emulator/qemu/storage-input.patch) 共用 eMMC、SDHCI 和触摸外设。[BES 板型](../emulator/qemu/bes-boards.patch) 调整板级配置、显示、输入和状态查询。[玄戒 T1](../emulator/qemu/xring-t1.patch) 注册实验性机器及外设。两类机器由同一个 `qemu-system-arm` 提供。
+- AstralSight Studios 的 [MirageKit](https://github.com/AstralSightStudios/Mirage/tree/fda2da9dd40507590f12f9ffc62b072aca91c244/Packages/MirageKit) 使用 AGPL-3.0。Rust 开发实例参考其 BindInfo 和 BindSeed 存储约定。表盘编译器的资料和许可见[第三方说明](../compilers/watchface/THIRD_PARTY.md)。
+- [伴侣代码](../emulator/companion/src/lib.rs) 基于 AstralSight Studios / AstroBox 开发团队的 [Bluetooth 示例](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/examples/emulator.rs)，使用 [AGPL-3.0](../emulator/companion/LICENSE)。[构建脚本](../scripts/build.ps1) 固定了 [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core/tree/2e47df1f3f553c08c37d440d99748e13ade24d82)、[Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/tree/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597)、[Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb/tree/03a92010056dd41af114f6f46fd612104b27bd7b) 和 [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack/tree/baa814b3d90454c127008a85ac307acf92b4914f)。
+- [Core 补丁](../emulator/companion/astrobox-headless.patch) 让桌面 RPC 随未使用的网络栈一起关闭。[时区补丁](../emulator/companion/astrobox-time.patch) 将两项偏移改成 protobuf 的 `sint32`，以 15 分钟为单位。对照 [Gadgetbridge 的 TimeZone 定义](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/branch/master/GBProtobufGenerator/src/main/proto/xiaomi/wear_common.proto) 后，在两款设备均实测修复了东八区慢四小时的问题。
+- [Canopus 通信补丁](../emulator/companion/astrobox-canopus.patch) 接入 CPC2 传输和设备回执。模块开发步骤见 [Canopus](CANOPUS.md)。

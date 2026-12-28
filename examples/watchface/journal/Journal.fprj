@@ -1,0 +1,36 @@
+<FaceProject xmlns:v="urn:velalab:watchface" DeviceType="466"
+             v:format="auto" v:version="4" v:lang-zh-cn="日历">
+  <Screen Title="Journal" Bitmap="cover.png">
+    <Widget Shape="30" Bitmap="base.png"/>
+    <Widget Shape="33" X="18" Y="80" Radius="64" StartAngle="-82" EndAngle="82"
+            Format="{0}" Data_Src_List="@weekday_en_upper"
+            Alignment="1" v:font="system" v:size="18" v:weight="medium" Color="5de4ce"/>
+    <Widget Shape="34" X="13" Y="142" v:choose="1">
+      <Widget Shape="34" v:when="@second_ones &lt; 5">
+        <Widget Shape="33" Width="186" Height="33" Alignment="1" Color="fff2db"
+                Format="{0}年  {1}{2}" Data_Src_List="@lunar_year_text|@lunar_month_text|@lunar_day_text"
+                v:font="system" v:size="19"/>
+      </Widget>
+      <Widget Shape="34" v:when="else">
+        <Widget Shape="33" Width="186" Height="33" Alignment="1" Color="fff2db"
+                Format="{0} / {1:D2} / {2:D2}" Data_Src_List="@year|@month|@day"
+                v:font="system" v:size="19"/>
+      </Widget>
+    </Widget>
+    <Widget Shape="33" X="13" Y="195" Width="186" Height="65"
+            Format="{0:D2}:{1:D2}" Data_Src_List="@hour|@minute"
+            Alignment="1" v:font="system" v:size="51" v:weight="bold" Color="fff2db"/>
+    <Widget Shape="33" X="13" Y="256" Width="186" Height="34"
+            Format="{0} · {1:D2} s" Data_Src_List="@month_en|@second"
+            Alignment="1" v:font="system" v:size="18" Color="98aeff"/>
+    <Widget Shape="34" X="13" Y="296" Name="Activity" Width="186" Height="78" v:action="steps">
+      <Widget Shape="33" Width="186" Height="35" Format="{0} %    {1:F1} km"
+              Data_Src_List="@battery|@distance_km" Alignment="1"
+              v:font="system" v:size="21" Color="5de4ce"/>
+      <Widget Shape="33" Y="39" Width="186" Height="34" Format="{0} / {1} 步"
+              Data_Src_List="@steps|@step_target" Alignment="1" v:font="system" v:size="18" Color="fff2db"/>
+    </Widget>
+    <Widget Shape="33" X="13" Y="398" Width="186" Height="31"
+            Format="JOURNAL" Alignment="1" v:font="system" v:size="17" Color="ff946a"/>
+  </Screen>
+</FaceProject>

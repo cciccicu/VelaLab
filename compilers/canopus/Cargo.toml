@@ -1,0 +1,28 @@
+[package]
+name = "velalab-canopus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Native Canopus compiler, SDK support and packaging"
+
+[dependencies]
+anyhow.workspace = true
+artifacts.workspace = true
+node-semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+velalab-toolchain.workspace = true
+velalab-images.workspace = true
+walkdir.workspace = true
+zip.workspace = true
+tokio = { workspace = true, features = ["process", "time", "io-util"] }
+canopus-core = "=0.2.1"
+canopus-elf = "=0.2.1"
+canopus-package = "=0.2.1"
+flate2 = "1"
+sha2 = "0.10"
+

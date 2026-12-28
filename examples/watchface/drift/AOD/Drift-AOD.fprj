@@ -1,0 +1,10 @@
+<FaceProject xmlns:v="urn:velalab:watchface" DeviceType="462">
+  <Screen Title="Drift">
+    <Widget Shape="33" X="91" Y="189" Width="284" Height="66" Alignment="1"
+            Format="{0:D2}:{1:D2}" Data_Src_List="@hour|@minute"
+            v:font="system" v:size="52" Color="647481"/>
+    <Widget Shape="33" X="127" Y="257" Width="212" Height="34" Alignment="1"
+            Format="{0}   {1:D2}" Data_Src_List="@weekday_en_upper|@day"
+            v:font="system" v:size="18" Color="39736c"/>
+  </Screen>
+</FaceProject>

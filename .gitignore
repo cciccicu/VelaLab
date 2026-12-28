@@ -1,0 +1,6 @@
+.local/
+target/
+/bin/
+/libexec/
+instances/
+/cloud-tasks/

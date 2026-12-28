@@ -1,0 +1,100 @@
+<template>
+  <div class="screen">
+    <text class="title">Motion Lab</text>
+    <div class="row">
+      <text class="axis x">X</text>
+      <text class="reading">{{x}}</text>
+    </div>
+    <div class="row">
+      <text class="axis y">Y</text>
+      <text class="reading">{{y}}</text>
+    </div>
+    <div class="row">
+      <text class="axis z">Z</text>
+      <text class="reading">{{z}}</text>
+    </div>
+    <div class="control" @click="toggle">
+      <text class="state">{{state}}</text>
+    </div>
+  </div>
+</template>
+<script>
+import sensor from '@system.sensor'
+import vibrator from '@system.vibrator'
+
+export default {
+  private: {
+    x: '--', y: '--', z: '--',
+    state: 'Waiting', count: 0, active: false
+  },
+  start() {
+    if (this.active) return
+    this.active = true
+    this.state = 'Waiting'
+    sensor.subscribeAccelerometer({
+      interval: 'normal',
+      callback: (result) => {
+        if (!this.active) return
+        this.x = result.x.toFixed(2)
+        this.y = result.y.toFixed(2)
+        this.z = result.z.toFixed(2)
+        this.count++
+        this.state = 'Live  ' + this.count
+      },
+      fail: (msg, code) => {
+        this.active = false
+        this.state = 'Error ' + code
+      }
+    })
+  },
+  stop() {
+    if (!this.active) return
+    this.active = false
+    sensor.unsubscribeAccelerometer()
+    this.state = 'Paused'
+  },
+  toggle() {
+    if (this.active) this.stop()
+    else this.start()
+    vibrator.vibrate({ mode: 'short' })
+  },
+  onShow() { this.start() },
+  onHide() { this.stop() },
+  onDestroy() { this.stop() }
+}
+</script>
+<style>
+.screen {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 432px;
+  height: 432px;
+  background-color: #08191e;
+}
+.title { color: #f3fff9; font-size: 32px; margin-bottom: 14px; }
+.row {
+  width: 278px;
+  height: 61px;
+  margin-bottom: 6px;
+  border-radius: 16px;
+  background-color: #112c33;
+  align-items: center;
+  justify-content: center;
+}
+.axis { font-size: 29px; width: 48px; }
+.x { color: #62e5c1; }
+.y { color: #94bcff; }
+.z { color: #ffc983; }
+.reading { width: 170px; text-align: right; color: #f2fffc; font-size: 42px; }
+.control {
+  width: 192px;
+  height: 52px;
+  background-color: #62e5c1;
+  border-radius: 26px;
+  margin-top: 10px;
+  align-items: center;
+  justify-content: center;
+}
+.state { color: #08191e; font-size: 24px; }
+</style>

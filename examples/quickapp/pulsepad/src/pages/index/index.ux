@@ -1,0 +1,61 @@
+<template>
+  <div class="screen">
+    <text class="counter">PulsePad  /  {{count}}</text>
+    <text class="entry">{{value || 'Type'}}</text>
+    <div class="keys">
+      <div for="{{keys}}" class="key" @click="press($item)">
+        <text class="label">{{$item}}</text>
+        <div class="pip"></div>
+      </div>
+    </div>
+    <div class="actions">
+      <text class="action" @click="change">{{lower ? 'ABC' : 'abc'}}</text>
+      <text class="action alt" @click="clear">Clear</text>
+      <text class="action" @click="stats">Stats</text>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from '@system.router'
+
+const digits = '1234567890'
+const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+
+export default {
+  private: {
+    count: 0,
+    value: '',
+    lower: false,
+    keys: (digits + letters).split('')
+  },
+  press(key) {
+    this.value = (this.value + key).slice(-10)
+    this.count++
+  },
+  clear() {
+    this.value = ''
+    this.count = 0
+  },
+  change() {
+    this.lower = !this.lower
+    this.keys = (digits + (this.lower ? letters.toLowerCase() : letters)).split('')
+  },
+  stats() {
+    router.push({ uri: '/pages/stats', params: { total: String(this.count), tail: this.value } })
+  }
+}
+</script>
+
+<style>
+.screen { width: 100%; height: 100%; background-color: #071821; flex-direction: column; align-items: center; justify-content: center; }
+.counter { height: 30px; font-size: 19px; color: #68d6c4; }
+.entry { height: 49px; font-size: 34px; color: #ffffff; }
+.keys { width: 348px; height: 282px; flex-wrap: wrap; }
+.key { width: 54px; height: 43px; margin: 2px; background-color: #1e3746; border-radius: 10px; align-items: center; justify-content: center; flex-direction: column; }
+.label { height: 32px; color: #ffffff; font-size: 24px; }
+.pip { width: 12px; height: 2px; background-color: #497187; border-radius: 1px; }
+.actions { height: 54px; align-items: center; }
+.action { width: 78px; height: 46px; margin: 3px; font-size: 22px; text-align: center; color: #06151e; background-color: #63dfc8; border-radius: 18px; }
+.alt { background-color: #ffc981; }
+</style>

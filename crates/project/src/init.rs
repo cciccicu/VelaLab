@@ -1,0 +1,244 @@
+//! Initialize a project inside an existing directory without running build tools.
+use crate::{Project, ProjectKind, absolute, from_entry, writer};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    fs,
+    hash::{BuildHasher, RandomState},
+    io::{self, Write},
+    path::Path,
+};
+use walkdir::WalkDir;
+
+/// The caller chooses the working directory. IDs are metadata, never paths.
+pub fn init(
+    root: &Path,
+    kind: ProjectKind,
+    id: Option<&str>,
+    template: Option<&str>,
+    target: Option<&str>,
+    version: Option<&str>,
+    path: Option<&Path>,
+) -> Result<Project> {
+    let root = absolute(root)?;
+    let name = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("需要有效的工程目录名称")?;
+    ensure!(root.is_dir(), "请在现有目录中初始化工程");
+    ensure!(
+        kind == ProjectKind::Canopus || (template.is_none() && version.is_none() && path.is_none()),
+        "模板和 SDK 参数仅适用于 Canopus"
+    );
+    ensure!(
+        kind != ProjectKind::QuickApp || target.is_none(),
+        "快应用初始化无需指定编译目标"
+    );
+    let _lock = writer(&root)?;
+    let staging = tempfile::tempdir_in(&root)?;
+    let source = staging.path().join("project");
+    let slug = name.to_ascii_lowercase().replace(['-', ' '], "_");
+    let entry = match kind {
+        ProjectKind::QuickApp => {
+            let default = format!("com.example.{slug}");
+            quickapp(&source, name, id.unwrap_or(&default))?;
+            "src/manifest.json"
+        }
+        ProjectKind::Watchface => {
+            watchface(&source, name, id, target.unwrap_or("xmb10"))?;
+            "watchface.fprj"
+        }
+        ProjectKind::Canopus => {
+            let id = id.unwrap_or(&slug);
+            ensure!(
+                artifacts::valid_module_id(id),
+                "请指定有效的模块 ID，须匹配 ^[a-z][a-z0-9_]{{0,15}}$"
+            );
+            velalab_canopus::create(id, &source, template.unwrap_or("c"), target, version, path)?;
+            "Canopus.toml"
+        }
+    };
+    publish(&source, &root, entry)
+}
+
+// Check the entire template before touching the working tree. Use exclusive
+// creation even after preflight, and remove only our own additions on failure.
+fn publish(source: &Path, root: &Path, entry: &str) -> Result<Project> {
+    let mut pending = Vec::new();
+    for item in WalkDir::new(source).min_depth(1) {
+        let item = item?;
+        let rel = item.path().strip_prefix(source)?;
+        let dest = root.join(rel);
+        let dir = item.file_type().is_dir();
+        match dest.symlink_metadata() {
+            Ok(meta) if dir && meta.is_dir() => continue,
+            Ok(meta) if rel == Path::new(".gitignore") && meta.is_file() => continue,
+            Ok(_) => bail!("初始化冲突，已存在 {}", dest.display()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        pending.push((item.into_path(), dest, dir));
+    }
+    let mut created = Vec::new();
+    let result = (|| -> Result<Project> {
+        for (src, dest, dir) in &pending {
+            if *dir {
+                fs::create_dir(dest)?;
+                created.push((dest, true));
+            } else {
+                let mut file = fs::File::create_new(dest)?;
+                created.push((dest, false));
+                file.write_all(&fs::read(src)?)?;
+            }
+        }
+        from_entry(&root.join(entry))
+    })();
+    if let Err(error) = &result {
+        for (dest, dir) in created.into_iter().rev() {
+            let removal = if dir {
+                fs::remove_dir(dest)
+            } else {
+                fs::remove_file(dest)
+            };
+            removal
+                .with_context(|| format!("初始化失败（{error:#}），无法移除 {}", dest.display()))?;
+        }
+    }
+    result
+}
+
+fn quickapp(root: &Path, name: &str, id: &str) -> Result<()> {
+    ensure!(
+        id.contains('.')
+            && id.split('.').all(|part| {
+                part.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+            }),
+        "请指定有效的快应用包名，例如 com.example.hello"
+    );
+    let src = root.join("src");
+    fs::create_dir_all(src.join("pages/index"))?;
+    fs::create_dir_all(src.join("common"))?;
+    let package = json!({
+        "name": id.to_ascii_lowercase(),
+        "version": "1.0.0",
+        "private": true,
+        "scripts": {"build": "aiot build", "release": "aiot release"},
+        "devDependencies": {"aiot-toolkit": "2.0.5"}
+    });
+    let manifest = json!({
+        "package": id, "name": name, "versionName": "1.0", "versionCode": 1,
+        "minPlatformVersion": 1000, "icon": "/common/logo.png",
+        "deviceTypeList": ["watch"], "features": [], "permissions": [],
+        "config": {"designWidth": 480},
+        "router": {"entry": "pages/index", "pages": {"pages/index": {"component": "index"}}}
+    });
+    fs::write(
+        root.join("package.json"),
+        serde_json::to_vec_pretty(&package)?,
+    )?;
+    fs::write(
+        src.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest)?,
+    )?;
+    fs::write(
+        src.join("app.ux"),
+        "<script>\nexport default {}\n</script>\n",
+    )?;
+    fs::write(
+        src.join("common/logo.png"),
+        include_bytes!("../../../examples/quickapp/pulsepad/src/common/logo.png"),
+    )?;
+    fs::write(
+        src.join("pages/index/index.ux"),
+        include_str!("init/index.ux"),
+    )?;
+    fs::write(root.join(".gitignore"), "node_modules/\nbuild/\ndist/\n")?;
+    Ok(())
+}
+
+/// CLI overrides take precedence. An existing .fprj may have no VelaLab settings.
+pub fn watchface_defaults(root: &Path) -> Result<(Option<String>, Option<String>)> {
+    #[derive(Deserialize)]
+    struct Defaults {
+        id: Option<String>,
+        target: Option<String>,
+    }
+    let file = root.join("velalab.json");
+    if !file.try_exists()? {
+        return Ok((None, None));
+    }
+    let defaults: Defaults = serde_json::from_slice(&fs::read(&file)?)
+        .with_context(|| format!("表盘配置无效 {}", file.display()))?;
+    Ok((defaults.id, defaults.target))
+}
+
+fn watchface(root: &Path, name: &str, id: Option<&str>, target: &str) -> Result<()> {
+    let target = velalab_watchface::resolve_target(target)?;
+    let profile = velalab_watchface::target_capabilities(target)?.profile;
+    let valid_id = |s: &str| (1..=12).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
+    let id = match id {
+        Some(value) => {
+            ensure!(valid_id(value), "表盘 ID 需要 1 至 12 位十进制数字");
+            value.to_owned()
+        }
+        None if valid_id(name) => name.to_owned(),
+        None => (100_000_000 + RandomState::new().hash_one(name) % 900_000_000).to_string(),
+    };
+    let config = json!({"id": id, "target": target.id});
+    fs::create_dir_all(root.join("images"))?;
+    fs::write(
+        root.join("velalab.json"),
+        serde_json::to_vec_pretty(&config)?,
+    )?;
+    let title = name[..name.floor_char_boundary(64)]
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('"', "&quot;");
+    let (width, height) = profile.canvas;
+    let device = profile.device_type;
+    let size = (width / 4).min(96);
+    let line = size + 18;
+    let y = (height - line) / 2;
+    let project = format!(
+        r#"<FaceProject DeviceType="{device}" xmlns:v="urn:velalab:watchface" v:format="auto" v:version="65537">
+  <Screen Title="{title}" Bitmap="cover.png">
+    <Widget Shape="33" Y="{y}" Width="{width}" Height="{line}"
+            Data_Src_List="@hour|@minute" Format="{{0:D2}}:{{1:D2}}"
+            v:font="system" v:size="{size}" Alignment="1" Color="7EE6C5"/>
+  </Screen>
+</FaceProject>
+"#
+    );
+    fs::write(root.join("images/cover.png"), cover(width, height)?)?;
+    fs::write(root.join("watchface.fprj"), project)?;
+    Ok(())
+}
+
+// Preview the clock at 10:08 without requiring a font on the host.
+fn cover(width: u16, height: u16) -> Result<Vec<u8>> {
+    let digits = [
+        " #  ###   ### ###",
+        "##  # # # # # # #",
+        " #  # #   # # ###",
+        " #  # # # # # # #",
+        "### ###   ### ###",
+    ];
+    let (w, h) = (usize::from(width), usize::from(height));
+    let unit = w / 24;
+    let left = (w - digits[0].len() * unit) / 2;
+    let top = (h - digits.len() * unit) / 2;
+    let mut pixels = [0, 0, 0, 255].repeat(w * h);
+    for (row, line) in digits.iter().enumerate() {
+        for (col, _) in line.match_indices('#') {
+            for y in top + row * unit..top + (row + 1) * unit {
+                let start = (y * w + left + col * unit) * 4;
+                for pixel in pixels[start..start + 4 * unit].chunks_exact_mut(4) {
+                    pixel.copy_from_slice(&[0x7e, 0xe6, 0xc5, 255]);
+                }
+            }
+        }
+    }
+    velalab_images::picture::png_bytes(width, height, &pixels)
+}

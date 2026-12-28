@@ -1,0 +1,147 @@
+<template>
+  <div class="screen">
+    <text class="title">Pressure Lab</text>
+    <div class="scale">
+      <text class="reading">{{reading}}</text>
+      <text class="units">hPa</text>
+    </div>
+    <div class="ticket">
+      <text class="caption">Request</text>
+      <text class="id">{{ticket}}</text>
+    </div>
+    <text class="state">{{state}}</text>
+  </div>
+</template>
+<script>
+import brightness from '@system.brightness'
+import sensor from '@system.sensor'
+import interconnect from '@system.interconnect'
+
+export default {
+  private: {
+    state: 'Connecting', reading: '--', ticket: '--------',
+    announced: false, active: false, samples: 0, pending: false,
+    statusTimer: 0, screenTimer: 0
+  },
+  send(payload) {
+    interconnect.instance().send({
+      data: payload,
+      success: () => { this.state = payload.kind === 'ready' ? 'Listening' : 'Sent' },
+      fail: (event, code) => { this.state = 'Send ' + (code || (event && event.code) || 'error') }
+    })
+  },
+  checkStatus() {
+    if (this.announced || !this.active || this.statusTimer) return
+    // On S4 the open callback can run before the native status changes.
+    this.statusTimer = setTimeout(() => {
+      this.statusTimer = 0
+      if (!this.active) return
+      interconnect.instance().getReadyState({
+        success: (event) => {
+          if (!this.active || this.announced || event.status !== 1) return
+          this.announced = true
+          this.send({kind: 'ready'})
+        },
+        fail: (event, code) => { this.state = 'Link ' + (code || (event && event.code) || 'error') }
+      })
+    }, 120)
+  },
+  request(event) {
+    let message
+    try {
+      message = typeof event.data === 'string' ? JSON.parse(event.data) : event.data
+    } catch (error) {
+      this.state = 'Bad message'
+      return
+    }
+    if (!message || message.kind !== 'read' || typeof message.ticket !== 'string' ||
+        !/^[0-9a-f]{8}$/.test(message.ticket)) return
+    this.ticket = message.ticket
+    this.pending = true
+    this.state = 'Sampling'
+  },
+  releaseScreen() {
+    if (!this.screenTimer) return
+    clearTimeout(this.screenTimer)
+    this.screenTimer = 0
+    brightness.setKeepScreenOn({keepScreenOn: false})
+  },
+  onShow() {
+    if (this.active) return
+    this.active = true
+    brightness.setKeepScreenOn({
+      keepScreenOn: true,
+      fail: (event, code) => { this.state = 'Screen ' + code }
+    })
+    this.screenTimer = setTimeout(() => { this.releaseScreen() }, 20000)
+    const link = interconnect.instance()
+    link.onmessage = (event) => { if (this.active) this.request(event) }
+    link.onopen = () => { this.checkStatus() }
+    link.onclose = () => {
+      this.state = 'Disconnected'
+      this.announced = false
+      this.pending = false
+      this.releaseScreen()
+    }
+    link.onerror = (event) => { this.state = 'Link ' + event.code }
+    this.checkStatus()
+    sensor.subscribePressure({
+      interval: 'normal',
+      callback: (event) => {
+        if (!this.active) return
+        this.samples++
+        this.reading = event.pressure.toFixed(2)
+        if (this.pending) {
+          this.pending = false
+          this.send({kind: 'sample', ticket: this.ticket,
+                     hpa: event.pressure, count: this.samples})
+        }
+      },
+      fail: (message, code) => { this.state = 'Sensor ' + code }
+    })
+  },
+  stop() {
+    if (!this.active) return
+    this.active = false
+    this.releaseScreen()
+    if (this.statusTimer) clearTimeout(this.statusTimer)
+    this.statusTimer = 0
+    this.announced = false
+    this.pending = false
+    sensor.unsubscribePressure()
+  },
+  onHide() { this.stop() },
+  onDestroy() { this.stop() }
+}
+</script>
+<style>
+.screen {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 432px;
+  height: 432px;
+  background-color: #10182f;
+}
+.title { color: #70cbff; font-size: 33px; margin-bottom: 19px; }
+.scale {
+  width: 365px;
+  height: 92px;
+  align-items: center;
+  justify-content: center;
+}
+.reading { font-size: 66px; color: #f4f9ff; }
+.units { font-size: 27px; color: #70cbff; margin-left: 12px; margin-top: 22px; }
+.ticket {
+  width: 306px;
+  height: 62px;
+  margin-top: 12px;
+  border-radius: 18px;
+  background-color: #1b2a4a;
+  align-items: center;
+  justify-content: center;
+}
+.caption { color: #aeccdf; font-size: 23px; }
+.id { color: #fcab71; font-size: 28px; width: 160px; text-align: right; }
+.state { font-size: 24px; color: #f4f9ff; margin-top: 22px; }
+</style>

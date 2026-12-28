@@ -1,0 +1,5 @@
+<FaceProject DeviceType="466">
+  <Screen Title="Pulse" Bitmap="cover.png">
+    <Widget Shape="34" Name="app_lua%2Fmain.lua" X="0" Y="0" Width="212" Height="520" Alpha="0"/>
+  </Screen>
+</FaceProject>

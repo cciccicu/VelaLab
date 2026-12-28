@@ -1,0 +1,16 @@
+{
+  "package": "org.velalab.relay",
+  "name": "Pressure Lab",
+  "versionName": "1.2",
+  "versionCode": 3,
+  "minPlatformVersion": 1000,
+  "icon": "/common/logo.png",
+  "deviceTypeList": ["watch"],
+  "features": [{"name": "system.sensor"}, {"name": "system.interconnect"}, {"name": "system.brightness"}],
+  "permissions": [],
+  "config": {"designWidth": 432},
+  "router": {
+    "entry": "pages/index",
+    "pages": {"pages/index": {"component": "index"}}
+  }
+}

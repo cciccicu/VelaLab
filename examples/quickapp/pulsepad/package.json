@@ -1,0 +1,12 @@
+{
+  "name": "velalab-pulsepad",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "release": "aiot release --enable-jsc"
+  },
+  "devDependencies": {
+    "aiot-toolkit": "2.0.5",
+    "@aiot-toolkit/jsc": "1.0.7"
+  }
+}

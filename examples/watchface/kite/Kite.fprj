@@ -1,0 +1,5 @@
+<FaceProject DeviceType="567" xmlns:v="urn:velalab:watchface" v:format="i8-rle" v:version="70120">
+  <Screen Title="Kite" Bitmap="cover.png">
+    <Widget Shape="34" Name="app_lua%2Fmain.lua"/>
+  </Screen>
+</FaceProject>

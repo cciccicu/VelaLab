@@ -1,0 +1,20 @@
+[package]
+name = "lab-rally"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+default = []
+device = []
+native-score = []
+
+# VelaLab supplies temporary Cargo path patches from the selected SDK.
+[dependencies]
+canopus-abi = "=0.2.1"
+canopus-runtime = "=0.2.1"
+
+[workspace]

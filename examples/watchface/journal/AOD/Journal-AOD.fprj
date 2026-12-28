@@ -1,0 +1,10 @@
+<FaceProject xmlns:v="urn:velalab:watchface" DeviceType="466">
+  <Screen Title="Journal">
+    <Widget Shape="33" X="13" Y="195" Width="186" Height="65"
+            Format="{0:D2}:{1:D2}" Data_Src_List="@hour|@minute"
+            Alignment="1" v:font="system" v:size="51" Color="697a76"/>
+    <Widget Shape="33" X="13" Y="263" Width="186" Height="34"
+            Format="{0}  {1:D2} / {2:D2}" Data_Src_List="@weekday_en_short|@month|@day"
+            Alignment="1" v:font="system" v:size="19" Color="776e62"/>
+  </Screen>
+</FaceProject>

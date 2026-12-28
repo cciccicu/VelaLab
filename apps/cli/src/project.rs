@@ -1,0 +1,245 @@
+use anyhow::{Result, ensure};
+use clap::{Args, ValueEnum};
+use std::path::{Path, PathBuf};
+use velalab_project::{
+    ProjectKind,
+    build::{self, BuildOptions},
+    detect_projects, init,
+};
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Kind {
+    Quickapp,
+    Watchface,
+    Canopus,
+}
+
+fn label(kind: ProjectKind) -> &'static str {
+    match kind {
+        ProjectKind::QuickApp => "快应用",
+        ProjectKind::Watchface => "表盘",
+        ProjectKind::Canopus => "Canopus",
+    }
+}
+
+#[derive(Args)]
+pub struct Init {
+    kind: Kind,
+    /// 快应用包名、数字表盘 ID 或模块 ID
+    #[arg(long)]
+    id: Option<String>,
+    /// Canopus 模板
+    #[arg(long, value_parser=["c","rust","c-ui","rust-ui"])]
+    template: Option<String>,
+    /// 表盘目标（默认 xmb10）或 Canopus 固件目标
+    #[arg(long)]
+    target: Option<String>,
+    #[command(flatten)]
+    sdk: Sdk,
+}
+
+#[derive(Args)]
+struct Sdk {
+    /// 已有工具的路径
+    #[arg(long)]
+    path: Option<PathBuf>,
+    /// 指定工具版本
+    #[arg(long)]
+    version: Option<String>,
+}
+
+impl Init {
+    pub fn run(self) -> Result<()> {
+        let kind = match self.kind {
+            Kind::Quickapp => ProjectKind::QuickApp,
+            Kind::Watchface => ProjectKind::Watchface,
+            Kind::Canopus => ProjectKind::Canopus,
+        };
+        let p = init::init(
+            Path::new("."),
+            kind,
+            self.id.as_deref(),
+            self.template.as_deref(),
+            self.target.as_deref(),
+            self.sdk.version.as_deref(),
+            self.sdk.path.as_deref(),
+        )?;
+        println!("已初始化{}工程  {}", label(p.kind), p.entry.display());
+        Ok(())
+    }
+}
+
+#[derive(Args)]
+pub struct Build {
+    /// 工程目录或入口文件
+    #[arg(default_value = ".")]
+    project: PathBuf,
+    /// 构建发布版快应用，表盘和 Canopus 默认构建发布版
+    #[arg(long)]
+    release: bool,
+    /// 指定编译目标
+    #[arg(long)]
+    target: Option<String>,
+    /// 表盘编译器，默认使用内置 Rust 编译器
+    #[arg(long,value_parser=["rust","easyface"])]
+    compiler: Option<String>,
+    /// 覆盖表盘 ID，保留前导零
+    #[arg(long)]
+    pub id: Option<String>,
+    /// 产物目录，默认为工程内的 dist
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    #[command(flatten)]
+    sdk: Sdk,
+}
+
+impl Build {
+    pub async fn run(self) -> Result<()> {
+        let request = BuildOptions {
+            release: self.release,
+            target: self.target,
+            compiler: self.compiler,
+            id: self.id,
+            output: self.output,
+            version: self.sdk.version,
+            tool_path: self.sdk.path,
+        }
+        .resolve(self.project)
+        .await?;
+        for artifact in build::build(&request).await? {
+            println!("{}  {}", label(artifact.kind), artifact.path.display());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Args)]
+pub struct Targets {
+    /// 省略时根据工程选择
+    #[arg(value_parser=["watchface","canopus"])]
+    kind: Option<String>,
+    /// 根据指定工程的布局或固件清单筛选目标
+    #[arg(long)]
+    project: Option<PathBuf>,
+    #[command(flatten)]
+    sdk: Sdk,
+}
+
+impl Targets {
+    pub async fn run(self) -> Result<()> {
+        let kind = match self.kind.as_deref() {
+            Some("watchface") => Some(ProjectKind::Watchface),
+            Some("canopus") => Some(ProjectKind::Canopus),
+            _ => None,
+        };
+        let path = self
+            .project
+            .or_else(|| kind.is_none().then(|| PathBuf::from(".")));
+        match build::targets(path, kind, self.sdk.version, self.sdk.path).await? {
+            build::Targets::Watchface(items) => crate::table(
+                &["目标", "设备", "分辨率"],
+                items
+                    .into_iter()
+                    .map(|t| {
+                        vec![
+                            t.id.into(),
+                            t.name.into(),
+                            format!("{}×{}", t.profile.canvas.0, t.profile.canvas.1),
+                        ]
+                    })
+                    .collect(),
+            ),
+            build::Targets::Canopus(items) => crate::table(
+                &["目标", "固件", "语言"],
+                items
+                    .into_iter()
+                    .map(|t| vec![t.target_id, t.firmware_version, t.language])
+                    .collect(),
+            ),
+            build::Targets::CanopusSdk(ids) => {
+                crate::table(&["固件目标"], ids.into_iter().map(|id| vec![id]).collect())
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Args)]
+pub struct Inspect {
+    /// 目录、工程入口或安装包
+    #[arg(default_value = ".")]
+    path: PathBuf,
+    /// 核对 Canopus 包中的固件目标
+    #[arg(long)]
+    target: Option<String>,
+}
+
+impl Inspect {
+    pub fn run(self) -> Result<()> {
+        use artifacts::Contents;
+        if self.path.is_dir()
+            || velalab_project::entry_kind(&self.path).is_some()
+            || self.path.extension().is_some_and(|e| e == "code-workspace")
+        {
+            ensure!(self.target.is_none(), "--target 仅适用于 Canopus 安装包");
+            let projects = detect_projects(&self.path)?;
+            ensure!(!projects.is_empty(), "未识别到工程 {}", self.path.display());
+            crate::table(
+                &["类型", "工程入口"],
+                projects
+                    .into_iter()
+                    .map(|p| vec![label(p.kind).into(), p.entry.display().to_string()])
+                    .collect(),
+            );
+            return Ok(());
+        }
+        let package = artifacts::inspect_artifact(&self.path, self.target.as_deref())?;
+        println!("{}  {} 字节", package.path.display(), package.bytes);
+        match package.contents {
+            Contents::QuickApp(app) => {
+                println!(
+                    "快应用  {}\n版本  {} ({})",
+                    app.package,
+                    app.version_name.as_deref().unwrap_or("-"),
+                    app.version_code
+                );
+                println!(
+                    "JavaScript  {}",
+                    if app.bytecode { "字节码" } else { "源码" }
+                );
+            }
+            Contents::Watchface(face) => {
+                println!("表盘  {}", face.id);
+                if let Some(code) = face.version_code {
+                    println!("版本  {code}");
+                }
+            }
+            Contents::Canopus(module) => {
+                println!("Canopus  {}", module.module_id);
+                if let Some(version) = module.version {
+                    println!("版本  {version}");
+                }
+                for t in module.artifacts {
+                    println!("目标  {}", t.target_id);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Args)]
+pub struct Unpack {
+    file: PathBuf,
+    /// 新目录，默认使用文件名（去除扩展名）
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+}
+
+impl Unpack {
+    pub fn run(self) -> Result<()> {
+        let out = velalab_project::unpack_watchface(&self.file, self.output)?;
+        println!("已解包到 {}", out.display());
+        Ok(())
+    }
+}

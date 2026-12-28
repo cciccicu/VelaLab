@@ -1,0 +1,22 @@
+schema = 1
+features = ["native-score"]
+
+[module]
+id = "lab_rally"
+version = "1.0.0"
+version_code = 1
+kind = "target"
+language = "rust"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "Two-player point tracker with undo, deuce and a 21-point cap"
+
+[build]
+sources = ["Cargo.toml"]
+
+[targets]
+include = [
+  "xiaomi-band-10-3.1.33",
+  "xiaomi-band-10-pro-3.101.043",
+  "xiaomi-band-11-4.100.179",
+]

@@ -1,0 +1,48 @@
+use super::*;
+
+pub(super) const PRESET: Model = Model {
+    board: "n62w",
+    sensors: SensorSet::Imu,
+    name: "小米 Watch S3 国际版",
+    model_number: "M2323W1",
+    astrobox_id: "xmws3",
+    product: "mijia.watch.n62w",
+    versions: &[Firmware {
+        version: "2.6.0",
+        url: "https://github.com/Aser-Mohamed/MiWatchesFirmwareArchive/releases/download/Xiaomi_Watch_S3_Global_2.6.0/xiaomi-watch-s3_global_2.6.0.zip",
+    }],
+    platform: Platform::Bes,
+    xring: None,
+    splash_crc: &[],
+    chip: "best1600",
+    screen: [466, 466],
+    shape: ScreenShape::Round,
+    corner_radius: 233,
+    uart: 0,
+    buttons: &[Button::Home, Button::Down],
+    crown: false,
+    wake: WakeMethod::Home,
+    board_id: None,
+    storage: Storage::DualNorEmmc {
+        gib: 4,
+        sensor: true,
+        recovery: true,
+        log_partition: "coredump",
+    },
+    factory: Factory::LittleFs {
+        offset: 0x3bf0 * 256,
+        persist_board_id: false,
+    },
+    firmware_files: &["vela_ap.bin", "vela_tee.bin"],
+    required_images: &["ota.sh"],
+    widgets: WidgetAbi::V8 {
+        names: false,
+        wire_width: true,
+    },
+    boot_seconds: boot_limit(120),
+    boot_gate: panel_gate(BootGate::NextFrame),
+    single_thread_tcg: true,
+    mirage_pairing: MiragePairing::OnDevice,
+    experimental: false,
+    quick_app_note: Some(QuickAppNote::NoService("2.6.0")),
+};

@@ -1,0 +1,134 @@
+# VelaLab
+
+VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus 模块和表盘。CLI 负责工程管理、工具链和构建，也能操作原厂固件模拟器。VelaLab 模拟器 MCP 与 CLI 共用实例，支持实例管理、设备操作和调试。
+
+模拟器提供 [27 个设备预设、33 种机型与固件组合](docs/DEVICES.md)。每款设备以小米代号 `board` 标识。模拟器和自研表盘编译器按 16 个 AstroBox 资源 ID 匹配表盘。`emulator presets` 会标出实验性预设，Windows 和 Linux 的[实际运行记录](docs/RESULTS.md)按机型和功能分别列出。
+
+| 小米手环 9 | 小米手环 10 Pro | 小米 Watch S5 41mm |
+|---|---|---|
+| ![手环 9 原厂表盘](docs/screens/n66-face.png) | ![手环 10 Pro 原厂表盘](docs/screens/p67-face.png) | ![Watch S5 原厂表盘](docs/screens/q63-face.png) |
+
+[构建与导入](docs/BUILD.md) · [机型与固件](docs/DEVICES.md) · [CLI](docs/CLI.md) · [模拟器 MCP](docs/EMULATOR-MCP.md) · [Rust 接口](docs/RUST.md) · [实测记录](docs/RESULTS.md) · [项目规划](docs/PLAN.md)
+
+## 项目目标
+
+让开发者在 VS Code 里打开项目就能准备环境、构建、安装和调试。AI 可直接阅读源码和工程配置，用 CLI 构建，再用模拟器 MCP 或 CLI 在设备上验证。项目内的 [Skills](skills/) 提供按任务组织的工作流。VS Code 插件和 Slint 模拟器窗口仍在规划中。各部分的进度与先后顺序见[项目规划](docs/PLAN.md)。
+
+## 已确定的方向
+
+1. **原厂固件优先。** 使用对应型号的完整 OTA 包构建虚拟设备。按机型需要加载 AP、资源、存储分区及其他处理器镜像。保留原始固件，运行产生的可写状态按实例隔离。首要目标是运行原厂系统，单独预览 RPK 不能证明设备模拟成功。
+2. **以 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear) 为首选底座。** 复用已实现的芯片和外设模型。参考 Mirage 的固件导入与机型适配，不要求先构建它的整个 Swift GUI。按具体问题参考 bes-qemu 和 DDlhy 的公开实现。
+3. **AI 可以独立操作。** 在无 GUI 环境下，AI 也能通过 CLI 构建工程，通过模拟器 MCP 或 CLI 管理实例和调试设备。编译、安装和启动是独立操作，调用方决定何时执行。
+4. **通过真实画面判断结果。** 截图来自虚拟屏幕，坐标按设备实际像素解释。输入已发出与页面已发生预期变化要分开报告。`device <实例名> widget-tree` 可从宿主读取当前页面的控件树，调试无需向快应用注入代码。
+5. **故障可诊断、可恢复。** 即使固件卡死，宿主仍能查看日志、诊断和停止指定实例，其他设备继续运行。默认保留现场，由调用者决定是否重启。
+
+## 从哪里开始
+
+首次使用先按[构建与导入](docs/BUILD.md)准备程序。以下命令在项目根目录的 PowerShell 中执行。Linux 下使用 `./bin/velalab` 和对应的文件路径。
+
+```powershell
+.\bin\velalab.exe emulator presets
+.\bin\velalab.exe emulator list
+```
+
+`emulator presets` 列出预设、默认固件和可选版本，`emulator list` 列出本地实例。以小米手环 10 为例，运行 `.\bin\velalab.exe emulator create o66 band10` 创建名为 `band10` 的开发实例。首次使用会下载对应的全量 OTA，已有本地文件可用 `--ota` 指定。下文的 `band10` 使用固件 3.1.33。本机其他实例名及实际屏幕见[设备图册](docs/DEVICES.md#开发实例的原厂表盘)。
+
+### 从表盘源码到设备画面
+
+[Pulse](examples/watchface/pulse/Pulse.fprj) 是一个小米手环 10 的 Lua 表盘工程。每秒，计时器会更新屏幕上的时间、色条和 `TICK` 数字。可直接修改 [main.lua](examples/watchface/pulse/app/lua/main.lua) 观察效果。
+
+```powershell
+.\bin\velalab.exe inspect .\examples\watchface\pulse
+.\bin\velalab.exe build .\examples\watchface\pulse\Pulse.fprj --target xmb10 --id 921736407 --output .local\pulse
+```
+
+这两步无需启动设备。工程中的 `466` 是表盘格式编号，命令中的 `921736407` 是自定义表盘 ID。为新表盘选择未占用的 ID。启动实例后会自动连接并按宿主机本地时间校时一次。首次启动时，先在屏幕上[确认配对](docs/BUILD.md#首次连接)，再安装 `build` 输出的文件。
+
+```powershell
+.\bin\velalab.exe device band10 start
+.\bin\velalab.exe device band10 install .local\pulse\Pulse.face
+.\bin\velalab.exe device band10 watchface list
+```
+
+安装后核对表盘 ID 和版本。固件未返回版本时，无法确认同 ID 的旧版已被替换。若固件没有自动选中它，执行 `.\bin\velalab.exe device band10 watchface set 921736407`。
+
+```powershell
+.\bin\velalab.exe device band10 wake
+.\bin\velalab.exe device band10 widget-tree
+.\bin\velalab.exe device band10 screenshot .local\pulse\screen.png
+.\bin\velalab.exe device band10 stop
+```
+
+控件树中可以找到 `TICK` 和时间。`widget-tree` 只读当前亮屏页面。熄屏时需先唤醒，再次读取。位图中的文字可用截图确认。普通表盘示例见 [Meridian](compilers/watchface/examples/meridian.rs)，更多格式和解包用法见[独立表盘编译器](compilers/watchface/README.md)。
+
+### 其他工程
+
+| 工程入口 | 构建选择 | 设备端确认 |
+|---|---|---|
+| 快应用 `src/manifest.json` | 使用 AIoT Toolkit 和项目 npm 脚本，发布包加 `--release` | 安装 RPK 后查 `device band10 quickapp list`，再用 `device band10 quickapp launch <包名>` 启动 |
+| 原生模块 `Canopus.toml` | 从 `targets canopus` 中选择固件目标，用 `build --target <目标>` 编译 | 先查 `device band10 canopus info` 核对 Supervisor 的固件目标，再安装和激活 |
+
+把 `bin/` 加入 PATH 后，在准备好的目录执行 `velalab init quickapp`、`velalab init watchface` 或 `velalab init canopus`，工程文件直接写入当前目录。Canopus 模板需要先准备 SDK。`velalab toolchain check` 报告缺少的工具，`velalab toolchain install` 按需安装。`velalab build` 在当前目录识别工程。多台设备可用 `velalab device band10,band11 install <文件>` 安装同一产物。参见 [Canopus 原生开发指南](docs/CANOPUS.md)、[快应用示例](examples/quickapp/pulsepad/)和[工程与部署接口](docs/CLI.md)。
+
+### 屏幕、按键与应用
+
+坐标原点在屏幕左上角，单位为设备像素。`wake` 只在熄屏时发出机型对应的轻触、双击或按键。支持实体键的手表可用 `button home` 按压表冠或上键，用 `button down` 按压下键。以下示例从 Watch S5 表盘打开运动列表。
+
+```powershell
+.\bin\velalab.exe device s5 start
+.\bin\velalab.exe device s5 wake
+.\bin\velalab.exe device s5 button down --duration 115
+.\bin\velalab.exe device s5 screenshot .local\s5.png
+.\bin\velalab.exe device s5 stop
+```
+
+长按可用 `device lab9 tap 168 240 --duration 800`，上滑可用 `device lab9 swipe 168 370 168 120 --duration 350`。截图默认按机型轮廓裁剪，触摸范围与可视区域一致。`screenshot`、`tap` 和 `swipe` 可加 [`--raw`](docs/CLI.md#截图与触控范围) 使用完整矩形画布。
+
+同一实例的 CLI 和模拟器 MCP 共用一条虚拟蓝牙连接，由模拟器自动管理。每次开机自动校时一次，之后可以用 `.\bin\velalab.exe device lab9 set-time '2026-12-11 09:00'` 测试指定时间的表盘或应用。设备按宿主机时区显示，重连保留手动时间，下次开机重新同步。
+
+### 诊断和恢复
+
+```powershell
+.\bin\velalab.exe device lab9 status
+.\bin\velalab.exe device lab9 logs -n 12
+.\bin\velalab.exe device lab9 logs --source quickapp -n 40
+.\bin\velalab.exe device lab9 logs --source system -n 20
+.\bin\velalab.exe device lab9 sensor
+.\bin\velalab.exe device lab9 screenshot .local\screen.png
+```
+
+调试快应用时，`logs --source quickapp` 和模拟器 MCP 的 `device_logs` 能从固件保存的日志中读取 Console 和异常栈。系统日志用 `--source system`，开机串口和宿主输出则省略 `--source`。调试原厂系统可按需[开启 GDB 和 NSH 串口](docs/CLI.md#调试固件)。支持的[传感器和供电输入](docs/SENSORS.md)随设备而异。
+
+`status` 显示运行状态、屏幕、蓝牙和最近一次校时结果，设备无响应时会提示。截图只读取实时画面。运行日志和退出原因在 `instances\实例名\runs\会话号`。决定强制恢复时执行 `.\bin\velalab.exe device lab9 restart --force`，或用 `device lab9 stop --force` 仅结束进程。模拟器不会自动重启或抹除存档。
+
+### 接入 AI
+
+建议在单独的 PowerShell 窗口运行 `.\libexec\velalab-emulator-mcp.exe --http 17867`，把 MCP 客户端的 Streamable HTTP 地址设为 `http://127.0.0.1:17867/mcp`，本机回环连接应直连。客户端断开后实例仍能运行。服务仅在本机监听。按 Ctrl+C 停用服务，实例可用 `device <实例名> stop` 关机。
+
+也支持 stdio。客户端的命令填 `libexec\velalab-emulator-mcp.exe` 的绝对路径，无需参数。部分 Windows 客户端在结束 stdio 会话时会结束它创建的整个进程树。需要跨会话保留运行中设备时，使用上面的独立 HTTP 服务，或先从 CLI 启动实例。
+
+通过模拟器 MCP 调用 `emulator_list_presets` 查看设备代号和可选固件，再将 `{"preset":"o66","version":"3.1.33","instance":"band10"}` 传给 `emulator_create_instance`。省略 `version` 时使用默认固件。用 `device_start` 启动实例，`device_screenshot` 直接返回 PNG 和元数据。路径由服务端解释，建议使用绝对路径。完整参数和调用示例见 [模拟器 MCP 工具目录](docs/EMULATOR-MCP.md)。
+
+## 代码目录
+
+| 目录 | 职责 |
+|---|---|
+| [apps/cli/](apps/cli/) · [apps/emulator-mcp/](apps/emulator-mcp/) | 分别处理终端命令和 [模拟器 MCP 工具](apps/emulator-mcp/src/)，直接调用共享 Rust 库 |
+| [apps/desktop/](apps/desktop/) · [apps/vscode/](apps/vscode/) | 分别为独立模拟器窗口和 VS Code 开发环境预留 |
+| [emulator/](emulator/) | 设备预设、固件导入、实例管理、安装与读回、画面和输入，包含[蓝牙伴侣](emulator/companion/)与 [QEMU 补丁](emulator/qemu/) |
+| [compilers/watchface/](compilers/watchface/) | Rust 表盘编译器、资源目标和独立程序 |
+| [compilers/canopus/](compilers/canopus/) | Canopus SDK、模板、固件目标选择、C 和 Rust 编译与打包 |
+| [crates/project/](crates/project/) | [初始化](crates/project/src/init.rs)和识别三类工程，按调用方指定的工具和目标[构建](crates/project/src/build/) |
+| [crates/toolchain/](crates/toolchain/) | 检查和准备宿主工具，调用 AIoT Toolkit、Cargo 等外部程序 |
+| [crates/artifacts/](crates/artifacts/) · [crates/images/](crates/images/) | 分别负责离线产物校验和 PNG、LVGL、RLE 图像处理 |
+| [docs/](docs/) | 面向开发者的操作说明、接口参考与实测记录 |
+| [skills/](skills/) | 面向 AI 的[快应用](skills/velalab-quickapp/SKILL.md)、[表盘](skills/velalab-watchface/SKILL.md)和 [Canopus](skills/velalab-canopus/SKILL.md) 工作流 |
+| [examples/](examples/) · [scripts/](scripts/) | 示例工程与 Windows、Linux 构建脚本 |
+
+以上是源码目录。构建产物的布局见[程序与数据目录](docs/BUILD.md#程序与数据目录)。只需把 `bin/` 加入 PATH。
+
+QEMU 模拟芯片和外设，Rust 模拟器库按机型准备镜像与启动参数。每台运行中的设备有独立的 `velalab-emulator` 管理进程、QEMU 进程、Flash、日志和回环端口。管理进程持有虚拟蓝牙会话，从本地 RFB 读取屏幕，通过 QMP 控制输入、查询状态和退出。桌面端可以从[同一套 Rust 接口](docs/RUST.md)订阅画面和状态。
+
+## 上游与署名
+
+基于 AstralSight Studios 的 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear) 和 [MirageKit](https://github.com/AstralSightStudios/Mirage)。虚拟蓝牙伴侣使用 AstralSight Studios / AstroBox 开发团队的 [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core)、[Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth)、[Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb) 及 [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack)。伴侣部分采用 [AGPL-3.0](emulator/companion/LICENSE)。固定版本、改动和固件来源见 [构建说明](docs/BUILD.md)。[立项调研](RESEARCH.md) 保留了上游运行记录和 MiBand Studio 等参考资料。
