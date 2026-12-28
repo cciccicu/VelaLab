@@ -38,7 +38,7 @@ pub(super) const PRESET: Model = Model {
     boot_seconds: boot_limit(60),
     boot_gate: panel_gate(BootGate::Scan),
     single_thread_tcg: false,
-    mirage_pairing: MiragePairing::OnDevice,
     experimental: false,
+    quick_app_config: "app/quickapp/config.json",
     quick_app_note: None,
 };

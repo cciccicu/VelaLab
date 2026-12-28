@@ -1,21 +1,18 @@
 //! Physical inputs reach emulated peripherals. Firmware owns sampling, calibration and policy.
-use crate::{Device, Model, model::SensorSet, qmp, worker};
+use crate::{Device, Model, model::SensorSet, protocol, qmp};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::time::{Duration, timeout};
+use tokio::time::timeout;
 
 /// Simulated WGS84 coordinates and motion at one receiver epoch.
 /// A sample is repeated until changed. No access to the host location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "api", derive(schemars::JsonSchema, clap::Args))]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GnssFix {
-    #[cfg_attr(feature = "api", arg(allow_negative_numbers = true))]
     pub latitude_udeg: i32,
-    #[cfg_attr(feature = "api", arg(allow_negative_numbers = true))]
     pub longitude_udeg: i32,
-    #[cfg_attr(feature = "api", arg(allow_negative_numbers = true))]
     pub altitude_dm: i32,
     pub speed_cms: u16,
     pub course_deci_deg: u16,
@@ -324,8 +321,8 @@ impl Device {
     async fn physical(&self, event: Physical) -> Result<Option<SensorInputs>> {
         let run = self.active()?;
         timeout(
-            Duration::from_secs(3),
-            worker::request(&run, worker::Request::Physical(event)),
+            protocol::REQUEST_TIMEOUT,
+            protocol::request(&run, protocol::Request::Physical(event)),
         )
         .await
         .with_context(|| format!("{} 等待设备传感器响应超时", self.name))?

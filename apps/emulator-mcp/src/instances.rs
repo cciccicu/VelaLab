@@ -1,5 +1,5 @@
 use crate::{Server, device_reply, reply};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use emulator::{DeviceInfo, Host, MODELS, Model};
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 use schemars::JsonSchema;
@@ -90,7 +90,18 @@ async fn list(host: &Host, filter: Filter) -> Result<Value> {
     let devices = tokio::task::spawn_blocking(move || host.devices()).await??;
     let matches = filter.matcher();
     let mut instances = Vec::new();
-    for info in devices {
+    let mut issues = Vec::new();
+    let query = normalize(filter.query.as_deref().unwrap_or_default());
+    for row in devices {
+        let info = match row {
+            Ok(info) => info,
+            Err(issue) => {
+                if normalize(&issue.instance).contains(&query) {
+                    issues.push(issue);
+                }
+                continue;
+            }
+        };
         let model = Model::find(&info.board)?;
         if matches(model, &info.instance) {
             instances.push(describe(
@@ -101,7 +112,7 @@ async fn list(host: &Host, filter: Filter) -> Result<Value> {
             ));
         }
     }
-    Ok(json!({"instances": instances}))
+    Ok(json!({"instances": instances, "issues": issues}))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -116,34 +127,18 @@ struct Create {
     version: Option<String>,
     /// 匹配预设与版本的本地原厂全量 OTA 路径，省略时按需下载
     ota: Option<PathBuf>,
-    /// 导入未启动过的 Mirage 开发实例目录，与 ota 和 skip_preload 互斥
-    mirage: Option<PathBuf>,
-    /// 仅 XRING 从固件创建时可用。首次扫描时跳过的预装快应用包名
-    #[serde(default)]
-    #[schemars(extend("uniqueItems" = true))]
-    skip_preload: Vec<String>,
 }
 
 impl Create {
     async fn run(self, host: &Host) -> Result<Value> {
-        let version = self.version.as_deref();
-        let config = if let Some(dir) = self.mirage.as_deref() {
-            ensure!(
-                self.ota.is_none() && self.skip_preload.is_empty(),
-                "mirage 不能与 ota 或 skip_preload 同时使用"
-            );
-            host.import_mirage(&self.preset, version, &self.instance, dir)
-                .await?
-        } else {
-            host.create(
+        let config = host
+            .create(
                 &self.preset,
-                version,
+                self.version.as_deref(),
                 &self.instance,
                 self.ota.as_deref(),
-                &self.skip_preload,
             )
-            .await?
-        };
+            .await?;
         Ok(describe(
             &self.instance,
             Model::from_config(&config)?,
@@ -185,7 +180,7 @@ impl Server {
         reply(list(&self.host, p).await, "instance_list_failed")
     }
 
-    /// 按小米代号创建独立实例，按需下载原厂固件。创建后保持关机。
+    /// 按小米代号从原厂固件创建独立实例，不预装快应用，创建后保持关机。
     #[tool(annotations(destructive_hint = false))]
     async fn emulator_create_instance(&self, Parameters(p): Parameters<Create>) -> CallToolResult {
         let name = p.instance.clone();

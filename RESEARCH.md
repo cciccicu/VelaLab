@@ -1,6 +1,6 @@
 # 调研记录与源码入口
 
-本文保留立项时的公开实现、上游自测结果和本机静态检查。0.3.0 已在 Windows x64 跑通 [七款机型](docs/DEVICES.md)，本地验证范围见 [本机实测](docs/RESULTS.md)。下列提交用于复现立项调研，[构建与导入](docs/BUILD.md) 列出了本轮实际采用的版本。
+本文保留立项时的公开实现、上游自测结果和本机静态检查。0.3.0 已在 Windows x64 跑通 [七款机型](docs/DEVICES.md)，本地验证范围见 [本机实测](docs/RESULTS.md)。下列提交用于复现立项调研，[构建与创建实例](docs/BUILD.md) 列出了本轮实际采用的版本。
 
 ## 一、可复用的实现
 
@@ -61,5 +61,5 @@ Mirage 的 [DeviceProfile.swift](https://github.com/AstralSightStudios/Mirage/bl
 ## 四、实际采用的设计
 
 - MiBand Studio 0.0.4 支持范围以本机 `Downloads\MiBandStudio\release\catalog.json` 为准，另静态阅读了 `web-ui\manager-instances.js` 和 `web-ui\canvas-tools.js`。借鉴按实例保存机型、固件和状态的做法。对外操作始终指定实例名，使用设备原始像素坐标。未启动商业软件，未使用其机型包或授权资料。
-- [Mirage CLI](https://abox.run/docs/canopus-dev/mirage/cli) 用于准备新的开发设备。Windows 运行时直接启动 qemu-miwear，使用 QMP 管理、注入输入，用本机 RFB 读取画面。日志来自独立的 QEMU、串口和 AstroBox 伴侣文件。
+- VelaLab 用 Rust 读取原厂全量 OTA，生成独立的设备镜像和本地伴侣配置。Windows 运行时直接启动 qemu-miwear，使用 QMP 管理、注入输入，用本机 RFB 读取画面。日志来自独立的 QEMU、串口和 AstroBox 伴侣文件。
 - [AstroBox 的模拟器示例](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/examples/emulator.rs) 展示了虚拟 HCI 传输。项目只使用本机模拟器通道，无需启动桌面伴侣或连接实体蓝牙。连接成功后，分别核对应用列表、安装结果和设备实际显示的画面。

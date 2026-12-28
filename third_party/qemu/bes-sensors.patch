@@ -1,0 +1,2206 @@
+diff --git a/hw/input/Kconfig b/hw/input/Kconfig
+index 6515455..a4dffda 100644
+--- a/hw/input/Kconfig
++++ b/hw/input/Kconfig
+@@ -41,6 +41,10 @@ config ZINITIX_TS
+     bool
+     depends on I2C
+ 
++config TMA525_TS
++    bool
++    depends on I2C
++
+ config HYNITRON_TS
+     bool
+     depends on I2C
+diff --git a/hw/input/meson.build b/hw/input/meson.build
+index e9a5512..4bb9346 100644
+--- a/hw/input/meson.build
++++ b/hw/input/meson.build
+@@ -14,3 +14,4 @@ system_ss.add(when: 'CONFIG_ZINITIX_TS', if_true: files('zinitix_ts.c'))
+ system_ss.add(when: 'CONFIG_GPIO_KEYS', if_true: files('gpio_keys.c'))
+ system_ss.add(when: 'CONFIG_RAYDIUM_TS', if_true: files('raydium_ts.c'))
+ system_ss.add(when: 'CONFIG_HYNITRON_TS', if_true: files('hynitron_ts.c'))
++system_ss.add(when: 'CONFIG_TMA525_TS', if_true: files('tma525_ts.c'))
+diff --git a/hw/input/tma525_ts.c b/hw/input/tma525_ts.c
+new file mode 100644
+index 0000000..e9cfc90
+--- /dev/null
++++ b/hw/input/tma525_ts.c
+@@ -0,0 +1,307 @@
++/*
++ * Cypress TMA525, PIP1 over HID-I2C. See drivers/input/touchscreen/
++ * cyttsp5.c in Linux for report and system information layouts.
++ *
++ * N62 tma525 reads the length, then reissues a read for the entire
++ * report (AP+0x479b34). INT stays low until the second transfer.
++ * The contact record carries the event type (AP+0x49124e..0x4912ae).
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qemu/bswap.h"
++#include "qemu/log.h"
++#include "qemu/timer.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/input/tma525_ts.h"
++#include "ui/input.h"
++#include "trace.h"
++
++enum {
++    TMA_CONTACT = 1,
++    TMA_APP_IN = 0x1f,
++    TMA_APP_OUT = 0x2f,
++    TMA_POWER = 0xf0,
++    TMA_HID = 0xf7,
++    TMA_DOWN = 1,
++    TMA_MOVE = 2,
++    TMA_UP = 3,
++};
++
++typedef struct TmaReport {
++    uint8_t data[64];
++    unsigned size;
++} TmaReport;
++
++struct Tma525State {
++    I2CSlave parent_obj;
++    qemu_irq irq;
++    QemuInputHandlerState *input;
++    uint32_t width, height;
++    uint8_t cmd[64];
++    unsigned sent, pos;
++    TmaReport reports[16];
++    unsigned head, count;
++    int x, y;
++    bool pressed, reported;
++    bool asleep, suspended;
++};
++
++static void tma_queue(Tma525State *s, TmaReport *r)
++{
++    uint8_t *p = r->data;
++    unsigned n = ARRAY_SIZE(s->reports);
++    unsigned end = (s->head + s->count) % n;
++    unsigned prev = (end + n - 1) % n;
++
++    stw_le_p(p, r->size);
++    /* Coalesce movement only behind a pending packet. Never rewrite the
++     * record currently exposed on the bus or drop an edge for a motion. */
++    if (s->count > 1 && p[2] == TMA_CONTACT && (p[8] >> 5) == TMA_MOVE &&
++        s->reports[prev].data[2] == TMA_CONTACT &&
++        (s->reports[prev].data[8] >> 5) == TMA_MOVE) {
++        s->reports[prev] = *r;
++    } else if (s->count == n) {
++        qemu_log_mask(LOG_GUEST_ERROR, "tma525: report queue overrun\n");
++    } else {
++        s->reports[end] = *r;
++        s->count++;
++        qemu_irq_lower(s->irq);
++    }
++}
++
++static void tma_command(Tma525State *s)
++{
++    const uint8_t *b = s->cmd;
++    TmaReport r = { 0 };
++    uint8_t *p = r.data;
++    uint16_t reg = lduw_le_p(b);
++
++    trace_tma525_command(reg, s->sent > 6 ? b[6] : 0, s->sent);
++    if (reg == 1 && s->sent == 2) {
++        r.size = 30;
++        p[2] = TMA_HID;
++        stw_le_p(p + 4, 0x0100);
++        stw_le_p(p + 8, 2);
++        stw_le_p(p + 10, 3);
++        stw_le_p(p + 12, sizeof(r.data));
++        stw_le_p(p + 14, 4);
++        stw_le_p(p + 16, sizeof(s->cmd));
++        stw_le_p(p + 18, 5);
++        stw_le_p(p + 20, 6);
++        stw_le_p(p + 22, 0x04b4);
++    } else if (reg == 5 && s->sent == 4 && b[3] == 8) {
++        s->asleep = (b[2] & 3) != 0;
++        s->reported = false;
++        r.size = 5;
++        p[2] = TMA_POWER;
++        p[3] = b[2] & 3;
++        p[4] = 8;
++    } else if (reg == 4 && s->sent >= 7 && b[4] == TMA_APP_OUT &&
++               lduw_le_p(b + 2) == s->sent - 2) {
++        r.size = 6;
++        p[2] = TMA_APP_IN;
++        p[4] = b[6] & 0x7f;
++        switch (p[4]) {
++        case 2: /* GET_SYSINFO: N62 vendor/touch/tma525_fw.bin header */
++            r.size = 51;
++            p[5] = 1;
++            p[9] = 1;
++            p[10] = 10;
++            stl_le_p(p + 11, 0x000ff2d7);
++            stw_le_p(p + 15, 9);
++            p[33] = p[34] = 16;
++            stw_le_p(p + 35, 3620);
++            stw_le_p(p + 37, 3620);
++            stw_le_p(p + 39, s->width);
++            stw_le_p(p + 41, s->height);
++            stw_le_p(p + 43, 255);
++            p[50] = 1;
++            break;
++        case 3: /* SUSPEND_SCANNING */
++        case 4: /* RESUME_SCANNING */
++            s->suspended = p[4] == 3;
++            break;
++        case 0x20: /* VERIFY_CONFIG_BLOCK_CRC, read-only touch config */
++            r.size = 10;
++            if (!s->suspended || s->sent != 8 || b[7] != 0) {
++                p[5] = 1;
++            }
++            break;
++        default:
++            qemu_log_mask(LOG_UNIMP, "tma525: app command 0x%02x\n", b[6]);
++            p[5] = 1;
++            break;
++        }
++    } else {
++        qemu_log_mask(LOG_UNIMP, "tma525: register 0x%x, %u bytes\n",
++                      reg, s->sent);
++        return;
++    }
++    tma_queue(s, &r);
++}
++
++static int tma_event(I2CSlave *i2c, enum i2c_event event)
++{
++    Tma525State *s = TMA525_TS(i2c);
++
++    if (event == I2C_START_SEND) {
++        s->sent = s->pos = 0;
++    } else if (event == I2C_FINISH || event == I2C_START_RECV) {
++        if (s->sent >= 2) {
++            tma_command(s);
++        }
++        if (s->count && s->pos >= s->reports[s->head].size) {
++            s->head = (s->head + 1) % ARRAY_SIZE(s->reports);
++            s->count--;
++            qemu_irq_raise(s->irq);
++            if (s->count) {
++                qemu_irq_lower(s->irq);
++            }
++        }
++        s->sent = s->pos = 0;
++    }
++    return 0;
++}
++
++static int tma_send(I2CSlave *i2c, uint8_t byte)
++{
++    Tma525State *s = TMA525_TS(i2c);
++
++    if (s->sent >= sizeof(s->cmd)) {
++        return -1;
++    }
++    s->cmd[s->sent++] = byte;
++    return 0;
++}
++
++static uint8_t tma_recv(I2CSlave *i2c)
++{
++    Tma525State *s = TMA525_TS(i2c);
++    TmaReport *r = &s->reports[s->head];
++
++    if (s->count && s->pos < r->size) {
++        return r->data[s->pos++];
++    }
++    return 0;
++}
++
++static void tma_input(DeviceState *dev, QemuConsole *src, QemuInputEvent *evt)
++{
++    Tma525State *s = TMA525_TS(dev);
++
++    if (evt->type == INPUT_EVENT_KIND_ABS) {
++        int64_t v = evt->abs.value - INPUT_EVENT_ABS_MIN;
++        int64_t range = INPUT_EVENT_ABS_MAX - INPUT_EVENT_ABS_MIN + 1;
++
++        if (evt->abs.axis == INPUT_AXIS_X) {
++            s->x = v * s->width / range;
++        } else if (evt->abs.axis == INPUT_AXIS_Y) {
++            s->y = v * s->height / range;
++        }
++    } else if (evt->type == INPUT_EVENT_KIND_BTN &&
++               evt->btn.button == INPUT_BUTTON_LEFT) {
++        s->pressed = evt->btn.down;
++    }
++}
++
++static void tma_sync(DeviceState *dev)
++{
++    Tma525State *s = TMA525_TS(dev);
++    TmaReport r = { .size = 17 };
++    uint8_t *p = r.data;
++
++    if (s->suspended || s->asleep || (!s->pressed && !s->reported)) {
++        return;
++    }
++    p[2] = TMA_CONTACT;
++    stw_le_p(p + 3, qemu_clock_get_us(QEMU_CLOCK_VIRTUAL) / 100);
++    p[5] = 1;
++    /* Event bits 6:5, contact ID 4:0, N62 AP+0x491260. */
++    p[8] = (!s->pressed ? TMA_UP : s->reported ? TMA_MOVE : TMA_DOWN) << 5;
++    stw_le_p(p + 9, s->x);
++    stw_le_p(p + 11, s->y);
++    p[13] = s->pressed ? 80 : 0;
++    p[14] = p[15] = 6;
++    s->reported = s->pressed;
++    trace_tma525_touch(p[8] >> 5, s->x, s->y);
++    tma_queue(s, &r);
++}
++
++static const QemuInputHandler tma_handler = {
++    .name = "Cypress TMA525",
++    .mask = INPUT_EVENT_MASK_BTN | INPUT_EVENT_MASK_ABS,
++    .event = tma_input,
++    .sync = tma_sync,
++};
++
++static void tma_reset(DeviceState *dev)
++{
++    Tma525State *s = TMA525_TS(dev);
++
++    s->sent = s->pos = s->head = s->count = 0;
++    s->pressed = s->reported = s->asleep = s->suspended = false;
++    qemu_irq_raise(s->irq);
++}
++
++static void tma_reset_line(void *opaque, int pin, int level)
++{
++    if (!level) {
++        tma_reset(DEVICE(opaque));
++    }
++}
++
++static void tma_init(Object *obj)
++{
++    Tma525State *s = TMA525_TS(obj);
++
++    qdev_init_gpio_in_named(DEVICE(obj), tma_reset_line, "reset", 1);
++    qdev_init_gpio_out_named(DEVICE(obj), &s->irq, "irq", 1);
++}
++
++static void tma_realize(DeviceState *dev, Error **errp)
++{
++    Tma525State *s = TMA525_TS(dev);
++
++    s->input = qemu_input_handler_register(dev, &tma_handler);
++    qemu_input_handler_activate(s->input);
++}
++
++static void tma_unrealize(DeviceState *dev)
++{
++    qemu_input_handler_unregister(TMA525_TS(dev)->input);
++}
++
++static const Property tma_props[] = {
++    DEFINE_PROP_UINT32("width", Tma525State, width, 466),
++    DEFINE_PROP_UINT32("height", Tma525State, height, 466),
++};
++
++static void tma_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++
++    dc->realize = tma_realize;
++    dc->unrealize = tma_unrealize;
++    device_class_set_legacy_reset(dc, tma_reset);
++    device_class_set_props(dc, tma_props);
++    k->event = tma_event;
++    k->send = tma_send;
++    k->recv = tma_recv;
++}
++
++static const TypeInfo tma_info = {
++    .name = TYPE_TMA525_TS,
++    .parent = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(Tma525State),
++    .instance_init = tma_init,
++    .class_init = tma_class_init,
++};
++
++static void tma_register_types(void)
++{
++    type_register_static(&tma_info);
++}
++
++type_init(tma_register_types)
+diff --git a/hw/input/trace-events b/hw/input/trace-events
+index 19226ac..0a259b9 100644
+--- a/hw/input/trace-events
++++ b/hw/input/trace-events
+@@ -70,3 +70,7 @@ hynitron_ts_gesture(uint8_t code) "wake gesture %u"
+ raydium_ts_event(uint8_t state, int x, int y) "state=%u x=%d y=%d"
+ raydium_ts_read(uint32_t addr, uint8_t val) "addr=0x%08x val=0x%02x"
+ raydium_ts_write(uint32_t addr, uint8_t val) "addr=0x%08x val=0x%02x"
++
++# tma525_ts.c
++tma525_command(uint16_t reg, uint8_t cmd, unsigned size) "reg=%x cmd=%02x bytes=%u"
++tma525_touch(uint8_t type, int x, int y) "event=%u x=%d y=%d"
+diff --git a/hw/sensor/ak09919c.c b/hw/sensor/ak09919c.c
+new file mode 100644
+--- /dev/null
++++ b/hw/sensor/ak09919c.c
+@@ -0,0 +1,258 @@
++/*
++ * AK09919C three-axis magnetometer, clocked by the guest's measurement
++ * mode. The FIFO retains conversions across changes in field strength. No electrical
++ * self-test or external trigger. Register layout: AK09919C, Compass 8
++ * click and the sensor hub's ST1 / HXH..ST2 burst transactions.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qemu/timer.h"
++#include "qemu/bswap.h"
++#include "hw/sensor/bes-input.h"
++#include "hw/i2c/i2c.h"
++#include "hw/sensor/ak09919c.h"
++#include "migration/vmstate.h"
++#include "trace.h"
++
++#define ST1     0x10
++#define HXH     0x11
++#define ST2     0x18
++#define CNTL1   0x30
++#define CNTL2   0x31
++#define CNTL3   0x32
++#define FIFO_EN 0x80
++
++OBJECT_DECLARE_SIMPLE_TYPE(AK09919CState, AK09919C)
++
++struct AK09919CState {
++    I2CSlave parent_obj;
++    uint8_t reg;
++    bool addressed;
++    uint8_t control1;
++    uint8_t control2;
++    uint8_t pending;
++    bool overrun;
++    int64_t last_ns;
++    int32_t nt[3];
++    uint8_t fifo[16 * 8];
++    uint64_t samples, consumed;
++};
++
++static void ak09919c_init(Object *obj)
++{
++    AK09919CState *s = AK09919C(obj);
++
++    s->nt[0] = 24000;
++    s->nt[2] = -48000;
++}
++
++static void ak09919c_reset(DeviceState *dev)
++{
++    AK09919CState *s = AK09919C(dev);
++
++    s->reg = 0;
++    s->addressed = false;
++    s->control1 = s->control2 = 0;
++    s->pending = 0;
++    s->overrun = false;
++    s->last_ns = 0;
++}
++
++static void ak09919c_sample(AK09919CState *s)
++{
++    static const unsigned hz[32] = {
++        [1] = 200, [2] = 10, [4] = 20, [6] = 50, [8] = 100, [14] = 5,
++    };
++    unsigned mode = s->control2 & 31;
++    unsigned capacity = s->control2 & FIFO_EN ? 16 : 1;
++    int64_t elapsed, period, count;
++
++    if (!hz[mode]) {
++        return;
++    }
++    elapsed = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->last_ns;
++    period = NANOSECONDS_PER_SECOND / hz[mode];
++    count = elapsed / period;
++    if (count <= 0) {
++        return;
++    }
++    if (mode == 1) {
++        count = 1;
++        s->control2 &= ~31;
++    }
++    s->last_ns += count * period;
++    s->overrun |= s->pending + count > capacity;
++    s->samples += count;
++    /* Preserve unread samples until a newer conversion displaces them. */
++    count = MIN(count, capacity);
++    if (s->pending + count > capacity) {
++        unsigned skip = s->pending + count - capacity;
++        s->pending -= skip;
++        memmove(s->fifo, s->fifo + 8 * skip, 8 * s->pending);
++    }
++    for (unsigned j = 0; j < count; j++) {
++        uint8_t *row = &s->fifo[8 * s->pending++];
++        int32_t total = 0;
++
++        for (unsigned i = 0; i < 3; i++) {
++            int32_t n = s->nt[i];
++
++            stw_be_p(row + 2 * i, (n + (n < 0 ? -75 : 75)) / 150);
++            total += abs(n);
++        }
++        row[6] = 0;
++        row[7] = total >= 4912000 ? 8 : 0;
++    }
++}
++
++void ak09919c_field(Object *obj, const int32_t nt[3])
++{
++    AK09919CState *s = AK09919C(obj);
++
++    ak09919c_sample(s);
++    memcpy(s->nt, nt, sizeof(s->nt));
++}
++
++void ak09919c_status(Object *obj, QDict *d)
++{
++    AK09919CState *s = AK09919C(obj);
++
++    bes_input_axes(d, "magnetic_nt", s->nt);
++    qdict_put_int(d, "mag_samples", s->samples);
++    qdict_put_int(d, "mag_consumed", s->consumed);
++}
++
++static int ak09919c_event(I2CSlave *dev, enum i2c_event event)
++{
++    AK09919CState *s = AK09919C(dev);
++
++    if (event == I2C_START_SEND) {
++        s->addressed = false;
++    } else if (event == I2C_START_RECV) {
++        ak09919c_sample(s);
++    }
++    return 0;
++}
++
++static int ak09919c_send(I2CSlave *dev, uint8_t data)
++{
++    AK09919CState *s = AK09919C(dev);
++
++    if (!s->addressed) {
++        s->reg = data;
++        s->addressed = true;
++        return 0;
++    }
++    trace_ak09919c_write(s->reg, data);
++    switch (s->reg++) {
++    case CNTL1:
++        s->control1 = data & 0x63;
++        break;
++    case CNTL2:
++        s->control2 = data;
++        s->last_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        s->pending = 0;
++        s->overrun = false;
++        break;
++    case CNTL3:
++        if (data & 1) {
++            ak09919c_reset(DEVICE(dev));
++        }
++        break;
++    }
++    return 0;
++}
++
++static uint8_t ak09919c_recv(I2CSlave *dev)
++{
++    /* Signed MSB-first axes, followed by temperature and ST2. */
++    AK09919CState *s = AK09919C(dev);
++    uint8_t reg = s->reg++;
++    uint8_t value = 0;
++
++    switch (reg) {
++    case 0:
++        value = 0x48;
++        break;
++    case 1:
++        value = 0x0e;
++        break;
++    case ST1:
++        value = (s->pending != 0) | (s->overrun << 1);
++        if (s->control2 & FIFO_EN) {
++            value |= s->pending << 2;
++        }
++        break;
++    case HXH ... ST2:
++        if (s->pending) {
++            value = s->fifo[reg - HXH];
++            if (reg == ST2) {
++                s->pending--;
++                s->consumed++;
++                memmove(s->fifo, s->fifo + 8, 8 * s->pending);
++                s->overrun = false;
++            }
++        }
++        if (reg == ST2 && (s->control2 & FIFO_EN)) {
++            s->reg = HXH;
++        }
++        break;
++    case CNTL1:
++        value = s->control1;
++        break;
++    case CNTL2:
++        value = s->control2;
++        break;
++    }
++    trace_ak09919c_read(reg, value);
++    return value;
++}
++
++static const VMStateDescription vmstate_ak09919c = {
++    .name = TYPE_AK09919C,
++    .version_id = 2,
++    .minimum_version_id = 2,
++    .fields = (const VMStateField[]) {
++        VMSTATE_I2C_SLAVE(parent_obj, AK09919CState),
++        VMSTATE_UINT8(reg, AK09919CState),
++        VMSTATE_BOOL(addressed, AK09919CState),
++        VMSTATE_UINT8(control1, AK09919CState),
++        VMSTATE_UINT8(control2, AK09919CState),
++        VMSTATE_UINT8(pending, AK09919CState),
++        VMSTATE_BOOL(overrun, AK09919CState),
++        VMSTATE_INT64(last_ns, AK09919CState),
++        VMSTATE_INT32_ARRAY(nt, AK09919CState, 3),
++        VMSTATE_UINT8_ARRAY(fifo, AK09919CState, 16 * 8),
++        VMSTATE_UINT64(samples, AK09919CState),
++        VMSTATE_UINT64(consumed, AK09919CState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void ak09919c_class_init(ObjectClass *klass, const void *data)
++{
++    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    k->event = ak09919c_event;
++    k->send = ak09919c_send;
++    k->recv = ak09919c_recv;
++    device_class_set_legacy_reset(dc, ak09919c_reset);
++    dc->vmsd = &vmstate_ak09919c;
++}
++
++static const TypeInfo ak09919c_info = {
++    .name = TYPE_AK09919C,
++    .parent = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(AK09919CState),
++    .instance_init = ak09919c_init,
++    .class_init = ak09919c_class_init,
++};
++
++static void ak09919c_register_types(void)
++{
++    type_register_static(&ak09919c_info);
++}
++
++type_init(ak09919c_register_types)
+diff --git a/hw/sensor/bmi270.c b/hw/sensor/bmi270.c
+new file mode 100644
+--- /dev/null
++++ b/hw/sensor/bmi270.c
+@@ -0,0 +1,568 @@
++/*
++ * Bosch BMI270, four-wire SPI. Register definitions and frame layout per
++ * the BMI270 data sheet and Bosch Sensortec's BMI270 SensorAPI. The host
++ * supplies acceleration and angular rate before chip range selection.
++ * The embedded feature processor is not run.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qemu/timer.h"
++#include "qemu/bswap.h"
++#include "hw/sensor/bes-input.h"
++#include "qemu/fifo8.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/ssi/ssi.h"
++#include "hw/sensor/bmi270.h"
++#include "migration/vmstate.h"
++#include "trace.h"
++
++#define CHIP_ID         0x00
++#define STATUS          0x03
++#define ACC_DATA        0x0c
++#define GYR_DATA        0x12
++#define SENSORTIME      0x18
++#define EVENT           0x1b
++#define INT_STATUS1     0x1d
++#define INTERNAL_STATUS 0x21
++#define TEMPERATURE     0x22
++#define FIFO_LENGTH     0x24
++#define FIFO_DATA       0x26
++#define ACC_CONF        0x40
++#define ACC_RANGE       0x41
++#define GYR_CONF        0x42
++#define GYR_RANGE       0x43
++#define FIFO_DOWNS      0x45
++#define FIFO_WTM        0x46
++#define FIFO_CONFIG0    0x48
++#define FIFO_CONFIG1    0x49
++#define INT1_IO_CTRL    0x53
++#define INT_MAP_DATA    0x58
++#define INIT_CTRL       0x59
++#define INIT_ADDR0      0x5b
++#define INIT_ADDR1      0x5c
++#define INIT_DATA       0x5e
++#define PWR_CONF        0x7c
++#define PWR_CTRL        0x7d
++#define CMD             0x7e
++
++#define CONFIG_SIZE     8192
++#define CMD_READY       0x10
++#define ACC_ENABLE      0x04
++#define GYR_ENABLE      0x02
++
++typedef enum BMI270Phase {
++    BMI_COMMAND,
++    BMI_DUMMY,
++    BMI_READ,
++    BMI_WRITE,
++} BMI270Phase;
++
++OBJECT_DECLARE_SIMPLE_TYPE(BMI270State, BMI270)
++
++struct BMI270State {
++    SSIPeripheral parent_obj;
++    qemu_irq int1;
++    uint8_t chip_id;
++    uint8_t regs[128];
++    uint8_t phase;
++    uint8_t addr;
++    uint16_t config_addr;
++    uint16_t loaded;
++    bool load_error;
++    int64_t start_ns;
++    Fifo8 fifo;
++    QEMUTimer *timer;
++    int64_t next_acc, next_gyr;
++    uint8_t acc_ticks, gyr_ticks;
++    uint8_t pending, changed, partial;
++    int32_t mg[3], mdps[3];
++    uint64_t accel_samples, gyro_samples, fifo_bytes;
++};
++
++void bmi270_motion(Object *obj, const int32_t *mg, const int32_t *mdps)
++{
++    BMI270State *s = BMI270(obj);
++
++    if (mg) {
++        memcpy(s->mg, mg, sizeof(s->mg));
++    }
++    if (mdps) {
++        memcpy(s->mdps, mdps, sizeof(s->mdps));
++    }
++}
++
++void bmi270_status(Object *obj, QDict *d)
++{
++    BMI270State *s = BMI270(obj);
++
++    bes_input_axes(d, "acceleration_mg", s->mg);
++    bes_input_axes(d, "angular_rate_mdps", s->mdps);
++    qdict_put_int(d, "imu_samples", s->accel_samples);
++    qdict_put_int(d, "gyro_samples", s->gyro_samples);
++    qdict_put_int(d, "imu_fifo_bytes", s->fifo_bytes);
++}
++
++static void bmi270_sample_axes(uint8_t *dst, const int32_t v[3], int fs)
++{
++    for (unsigned i = 0; i < 3; i++) {
++        int scaled = (int64_t)v[i] * 32768 / fs;
++
++        stw_le_p(dst + 2 * i, CLAMP(scaled, INT16_MIN, INT16_MAX));
++    }
++}
++
++static void bmi270_irq(BMI270State *s)
++{
++    uint8_t *r = s->regs;
++    unsigned count = fifo8_num_used(&s->fifo);
++    unsigned watermark = r[FIFO_WTM] | ((r[FIFO_WTM + 1] & 0x3f) << 8);
++    unsigned sources = 0;
++    bool active;
++
++    if (fifo8_num_free(&s->fifo) < 13) {
++        sources |= 1;
++    }
++    if (watermark && count >= watermark) {
++        sources |= 2;
++    }
++    r[INT_STATUS1] = sources | (r[STATUS] & 0xc0);
++    if (r[STATUS] & 0xc0) {
++        sources |= 4;
++    }
++    active = (sources & r[INT_MAP_DATA]) != 0;
++    qemu_set_irq(s->int1, (r[INT1_IO_CTRL] & 8) &&
++                 (active == !!(r[INT1_IO_CTRL] & 2)));
++}
++
++/* FIFO input control frames (BMI270 4.7). A new stream starts with its
++ * own config frame even when there are no range or ODR changes. */
++#define ACC_FLAGS 3
++#define GYR_FLAGS 12
++
++static uint8_t bmi270_streams(const uint8_t *r)
++{
++    if (!(r[FIFO_CONFIG1] & 0x10)) {
++        return 0;
++    }
++    return ((r[FIFO_CONFIG1] & 0x40) && (r[PWR_CTRL] & ACC_ENABLE) ? ACC_FLAGS : 0)
++           | ((r[FIFO_CONFIG1] & 0x80) && (r[PWR_CTRL] & GYR_ENABLE) ? GYR_FLAGS : 0);
++}
++
++static uint32_t bmi270_time(BMI270State *s)
++{
++    return muldiv64(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->start_ns,
++                    25600, NANOSECONDS_PER_SECOND);
++}
++
++static unsigned bmi270_frame_size(BMI270State *s)
++{
++    uint8_t header = fifo8_peek(&s->fifo);
++
++    if (!(s->regs[FIFO_CONFIG1] & 0x10)) {
++        return 6;
++    }
++    if (header == 0x48) {
++        return 5;
++    }
++    return (header & 0x0c) == 0x0c ? 13 : 7;
++}
++
++static void bmi270_queue(BMI270State *s, bool accel, bool gyro)
++{
++    uint8_t *r = s->regs;
++    uint8_t frame[18] = { 0 };
++    uint8_t selected;
++    unsigned n = 0;
++
++    accel &= (r[FIFO_CONFIG1] & 0x40) != 0;
++    gyro &= (r[FIFO_CONFIG1] & 0x80) != 0;
++    if (!accel && !gyro) {
++        return;
++    }
++    selected = (accel ? ACC_FLAGS : 0) | (gyro ? GYR_FLAGS : 0);
++    if (s->pending & selected) {
++        uint32_t stamp = bmi270_time(s);
++
++        frame[n++] = 0x48;
++        frame[n++] = s->changed & selected;
++        stw_le_p(frame + n, stamp);
++        n += 2;
++        frame[n++] = stamp >> 16;
++    }
++    if (r[FIFO_CONFIG1] & 0x10) {
++        frame[n++] = 0x80 | (accel << 2) | (gyro << 3);
++    }
++    if (gyro) {
++        memcpy(frame + n, r + GYR_DATA, 6);
++        n += 6;
++    }
++    if (accel) {
++        memcpy(frame + n, r + ACC_DATA, 6);
++        n += 6;
++    }
++    while (fifo8_num_free(&s->fifo) < n) {
++        if ((r[FIFO_CONFIG0] & 1) || s->partial) {
++            return; /* stop_on_full */
++        }
++        fifo8_drop(&s->fifo, bmi270_frame_size(s));
++    }
++    s->pending &= ~selected;
++    s->changed &= ~selected;
++    fifo8_push_all(&s->fifo, frame, n);
++    trace_bmi270_sample(accel, gyro, fifo8_num_used(&s->fifo));
++}
++
++static int64_t bmi270_period(uint8_t conf, unsigned min_odr, unsigned max_odr)
++{
++    unsigned odr = conf & 15;
++
++    if (odr < min_odr || odr > max_odr) {
++        return 0;
++    }
++    /* ODR 8 = 100 Hz. Each consecutive code doubles the rate. */
++    return INT64_C(1280000000) >> (odr - 1);
++}
++
++static void bmi270_schedule(BMI270State *s)
++{
++    int64_t due = MIN(s->next_acc, s->next_gyr);
++
++    if (due == INT64_MAX) {
++        timer_del(s->timer);
++    } else {
++        timer_mod(s->timer, due);
++    }
++}
++
++static void bmi270_start(BMI270State *s)
++{
++    uint8_t *r = s->regs;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    int64_t acc = bmi270_period(r[ACC_CONF], 1, 12);
++    int64_t gyr = bmi270_period(r[GYR_CONF], 6, 13);
++
++    s->next_acc = (r[PWR_CTRL] & ACC_ENABLE) && acc ? now + acc : INT64_MAX;
++    s->next_gyr = (r[PWR_CTRL] & GYR_ENABLE) && gyr ? now + gyr : INT64_MAX;
++    s->acc_ticks = s->gyr_ticks = 0;
++    r[STATUS] = CMD_READY;
++    memset(r + ACC_DATA, 0, 12);
++    bmi270_schedule(s);
++}
++
++static void bmi270_tick(void *opaque)
++{
++    BMI270State *s = opaque;
++    uint8_t *r = s->regs;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    bool accel = false, gyro = false;
++
++    if (now >= s->next_acc) {
++        bmi270_sample_axes(r + ACC_DATA, s->mg, 2000 << (r[ACC_RANGE] & 3));
++        s->accel_samples++;
++        r[STATUS] |= 0x80;
++        s->next_acc = now + bmi270_period(r[ACC_CONF], 1, 12);
++        accel = !(s->acc_ticks++ & ((1u << ((r[FIFO_DOWNS] >> 4) & 7)) - 1));
++    }
++    if (now >= s->next_gyr) {
++        unsigned fs = MIN(r[GYR_RANGE] & 7, 4);
++
++        bmi270_sample_axes(r + GYR_DATA, s->mdps, 2000000 >> fs);
++        s->gyro_samples++;
++        r[STATUS] |= 0x40;
++        s->next_gyr = now + bmi270_period(r[GYR_CONF], 6, 13);
++        gyro = !(s->gyr_ticks++ & ((1u << (r[FIFO_DOWNS] & 7)) - 1));
++    }
++    bmi270_queue(s, accel, gyro);
++    bmi270_irq(s);
++    bmi270_schedule(s);
++}
++
++static void bmi270_reset(DeviceState *dev)
++{
++    BMI270State *s = BMI270(dev);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[CHIP_ID] = s->chip_id;
++    s->regs[STATUS] = CMD_READY;
++    s->regs[EVENT] = 1;
++    s->regs[ACC_CONF] = 0xa8;
++    s->regs[ACC_RANGE] = 2;
++    s->regs[GYR_CONF] = 0xa9;
++    s->regs[FIFO_DOWNS] = 0x88;
++    s->regs[FIFO_CONFIG0] = 0x02;
++    s->regs[FIFO_CONFIG1] = 0x11;
++    s->regs[PWR_CONF] = 0x03;
++    s->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    s->config_addr = s->loaded = 0;
++    s->load_error = false;
++    s->addr = 0;
++    s->phase = BMI_COMMAND;
++    s->pending = s->changed = s->partial = 0;
++    fifo8_reset(&s->fifo);
++    bmi270_start(s);
++    bmi270_irq(s);
++}
++
++static void bmi270_write(BMI270State *s, uint8_t reg, uint8_t data)
++{
++    uint8_t *r = s->regs;
++    uint8_t before, active, delta, flags = 0;
++
++    if (reg == INIT_DATA) {
++        /* INIT_ADDR counts 16-bit words. A partial or discontiguous
++         * upload must never set INTERNAL_STATUS.init_ok. */
++        if ((r[INIT_CTRL] & 1) || s->config_addr != s->loaded ||
++            s->loaded == CONFIG_SIZE) {
++            s->load_error = true;
++        } else {
++            s->loaded++;
++            s->config_addr++;
++        }
++        return;
++    }
++    trace_bmi270_write(reg, data);
++    switch (reg) {
++    case CMD:
++        if (data == 0xb6) {
++            bmi270_reset(DEVICE(s));
++        } else if (data == 0xb0) {
++            fifo8_reset(&s->fifo);
++            bmi270_irq(s);
++        }
++        return;
++    case INIT_CTRL:
++        if (data & 1) {
++            r[INTERNAL_STATUS] = !s->load_error && s->loaded == CONFIG_SIZE
++                                 ? 1 : 2;
++            trace_bmi270_init_config(s->loaded, r[INTERNAL_STATUS]);
++        } else {
++            s->config_addr = s->loaded = 0;
++            s->load_error = false;
++            r[INTERNAL_STATUS] = 0;
++        }
++        break;
++    case INIT_ADDR0:
++        s->config_addr = deposit32(s->config_addr, 1, 4, data) & ~1;
++        break;
++    case INIT_ADDR1:
++        s->config_addr = (s->config_addr & 0x1e) | (data << 5);
++        break;
++    default:
++        if (reg < 0x2f || reg >= CMD) {
++            return;
++        }
++    }
++    if (r[reg] == data) {
++        return;
++    }
++    before = bmi270_streams(r);
++    delta = r[reg] ^ data;
++    r[reg] = data;
++    active = bmi270_streams(r);
++    if (reg >= ACC_CONF && reg <= GYR_RANGE) {
++        flags = BIT(reg - ACC_CONF);
++    } else if (reg == FIFO_DOWNS) {
++        flags = (delta & 0xf0 ? 1 : 0) | (delta & 0x0f ? 4 : 0);
++    } else if (reg == FIFO_CONFIG1 && (delta & 0x10)) {
++        fifo8_reset(&s->fifo);
++    }
++    s->changed = (s->changed | flags) & active;
++    s->pending = (s->pending | ~before | flags) & active;
++    if (reg == PWR_CTRL || reg == ACC_CONF || reg == GYR_CONF) {
++        bmi270_start(s);
++    }
++    bmi270_irq(s);
++}
++
++static uint8_t bmi270_read(BMI270State *s, uint8_t reg)
++{
++    uint8_t *r = s->regs;
++    uint8_t data = r[reg];
++
++    switch (reg) {
++    case EVENT:
++        r[EVENT] = 0;
++        break;
++    case SENSORTIME:
++    case SENSORTIME + 1:
++    case SENSORTIME + 2:
++        if (reg == SENSORTIME) {
++            uint32_t ticks = bmi270_time(s);
++
++            r[SENSORTIME] = ticks;
++            r[SENSORTIME + 1] = ticks >> 8;
++            r[SENSORTIME + 2] = ticks >> 16;
++        }
++        data = r[reg];
++        break;
++    case ACC_DATA ... ACC_DATA + 5:
++        r[STATUS] &= ~0x80;
++        bmi270_irq(s);
++        break;
++    case GYR_DATA ... GYR_DATA + 5:
++        r[STATUS] &= ~0x40;
++        bmi270_irq(s);
++        break;
++    case FIFO_LENGTH:
++        r[FIFO_LENGTH + 1] = fifo8_num_used(&s->fifo) >> 8;
++        data = fifo8_num_used(&s->fifo);
++        break;
++    case FIFO_DATA: {
++        uint8_t frame[13];
++        unsigned len;
++
++        if (fifo8_is_empty(&s->fifo)) {
++            return 0x80; /* overread marker */
++        }
++        /* A partial read is repeated at the start of the next SPI burst. */
++        len = bmi270_frame_size(s);
++        fifo8_peek_buf(&s->fifo, frame, len);
++        data = frame[s->partial++];
++        if (s->partial == len) {
++            fifo8_drop(&s->fifo, len);
++            s->fifo_bytes += len;
++            s->partial = 0;
++        }
++        bmi270_irq(s);
++        break;
++    }
++    case TEMPERATURE + 1:
++        data = r[PWR_CTRL] & 8 ? 4 : 0x80; /* 25 C or invalid */
++        break;
++    }
++    trace_bmi270_read(reg, data);
++    return data;
++}
++
++static int bmi270_cs(SSIPeripheral *dev, bool high)
++{
++    BMI270State *s = BMI270(dev);
++
++    s->phase = BMI_COMMAND;
++    s->partial = 0;
++    return 0;
++}
++
++static uint32_t bmi270_transfer(SSIPeripheral *dev, uint32_t value)
++{
++    BMI270State *s = BMI270(dev);
++    uint8_t reg = s->addr;
++    uint8_t result = 0;
++
++    switch (s->phase) {
++    case BMI_COMMAND:
++        s->addr = value & 0x7f;
++        s->phase = value & 0x80 ? BMI_DUMMY : BMI_WRITE;
++        return 0;
++    case BMI_DUMMY:
++        s->phase = BMI_READ;
++        return 0;
++    case BMI_READ:
++        result = bmi270_read(s, reg);
++        break;
++    case BMI_WRITE:
++        bmi270_write(s, reg, value);
++        break;
++    }
++    if (reg != INIT_DATA && reg != FIFO_DATA) {
++        s->addr = (reg + 1) & 0x7f;
++    }
++    return result;
++}
++
++static void bmi270_realize(SSIPeripheral *dev, Error **errp)
++{
++    BMI270State *s = BMI270(dev);
++
++    qdev_init_gpio_out(DEVICE(dev), &s->int1, 1);
++    s->mg[2] = 1000;
++    fifo8_create(&s->fifo, 2048);
++    s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, bmi270_tick, s);
++}
++
++static void bmi270_finalize(Object *obj)
++{
++    BMI270State *s = BMI270(obj);
++
++    timer_free(s->timer);
++    fifo8_destroy(&s->fifo);
++}
++
++static int bmi270_post_load(void *opaque, int version)
++{
++    BMI270State *s = opaque;
++
++    if (s->addr >= sizeof(s->regs) || s->phase > BMI_WRITE ||
++        s->loaded > CONFIG_SIZE) {
++        return -EINVAL;
++    }
++    bmi270_irq(s);
++    return 0;
++}
++
++static const VMStateDescription vmstate_bmi270 = {
++    .name = TYPE_BMI270,
++    .version_id = 2,
++    .minimum_version_id = 2,
++    .post_load = bmi270_post_load,
++    .fields = (const VMStateField[]) {
++        VMSTATE_SSI_PERIPHERAL(parent_obj, BMI270State),
++        VMSTATE_UINT8_ARRAY(regs, BMI270State, 128),
++        VMSTATE_UINT8(phase, BMI270State),
++        VMSTATE_UINT8(addr, BMI270State),
++        VMSTATE_UINT16(config_addr, BMI270State),
++        VMSTATE_UINT16(loaded, BMI270State),
++        VMSTATE_BOOL(load_error, BMI270State),
++        VMSTATE_INT64(start_ns, BMI270State),
++        VMSTATE_FIFO8(fifo, BMI270State),
++        VMSTATE_TIMER_PTR(timer, BMI270State),
++        VMSTATE_INT64(next_acc, BMI270State),
++        VMSTATE_INT64(next_gyr, BMI270State),
++        VMSTATE_UINT8(acc_ticks, BMI270State),
++        VMSTATE_UINT8(gyr_ticks, BMI270State),
++        VMSTATE_UINT8(pending, BMI270State),
++        VMSTATE_UINT8(changed, BMI270State),
++        VMSTATE_UINT8(partial, BMI270State),
++        VMSTATE_INT32_ARRAY(mg, BMI270State, 3),
++        VMSTATE_INT32_ARRAY(mdps, BMI270State, 3),
++        VMSTATE_UINT64(accel_samples, BMI270State),
++        VMSTATE_UINT64(gyro_samples, BMI270State),
++        VMSTATE_UINT64(fifo_bytes, BMI270State),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static const Property bmi270_props[] = {
++    DEFINE_PROP_UINT8("chip-id", BMI270State, chip_id, 0x24),
++};
++
++static void bmi270_class_init(ObjectClass *klass, const void *data)
++{
++    SSIPeripheralClass *sc = SSI_PERIPHERAL_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    sc->cs_polarity = SSI_CS_LOW;
++    sc->set_cs = bmi270_cs;
++    sc->transfer = bmi270_transfer;
++    sc->realize = bmi270_realize;
++    device_class_set_props(dc, bmi270_props);
++    dc->vmsd = &vmstate_bmi270;
++    device_class_set_legacy_reset(dc, bmi270_reset);
++}
++
++static const TypeInfo bmi270_info = {
++    .name = TYPE_BMI270,
++    .parent = TYPE_SSI_PERIPHERAL,
++    .instance_size = sizeof(BMI270State),
++    .instance_finalize = bmi270_finalize,
++    .class_init = bmi270_class_init,
++};
++
++static void bmi270_register_types(void)
++{
++    type_register_static(&bmi270_info);
++}
++
++type_init(bmi270_register_types)
+diff --git a/hw/sensor/dps310.c b/hw/sensor/dps310.c
+index bcf6154..a22ff1d 100644
+--- a/hw/sensor/dps310.c
++++ b/hw/sensor/dps310.c
+@@ -2,13 +2,17 @@
+ /*
+  * Copyright 2017-2021 Joel Stanley <joel@jms.id.au>, IBM Corporation
+  *
+- * Infineon DPS310 temperature and humidity sensor
++ * Infineon DPS310 temperature and pressure sensor
+  *
+  * https://www.infineon.com/cms/en/product/sensor/pressure-sensors/pressure-sensors-for-iot/dps310/
+  */
+ 
+ #include "qemu/osdep.h"
++#include <math.h>
++#include "qemu/bswap.h"
+ #include "qemu/log.h"
++#include "qemu/timer.h"
++#include "hw/sensor/bes-input.h"
+ #include "hw/i2c/i2c.h"
+ #include "qapi/error.h"
+ #include "qapi/visitor.h"
+@@ -25,6 +29,10 @@ typedef struct DPS310State {
+ 
+     uint8_t len;
+     uint8_t pointer;
++    int64_t next_us[2];
++    int32_t sample[2];
++    int32_t pa, centi_c;
++    uint64_t samples;
+ 
+ } DPS310State;
+ 
+@@ -52,6 +60,7 @@ typedef struct DPS310State {
+ #define DPS310_CFG_REG          0x09
+ #define DPS310_RESET            0x0c
+ #define  DPS310_RESET_MAGIC     (BIT(0) | BIT(3))
++#define DPS310_ID               0x0d
+ #define DPS310_COEF_BASE        0x10
+ #define DPS310_COEF_LAST        0x21
+ #define DPS310_COEF_SRC         0x28
+@@ -71,9 +80,123 @@ static void dps310_reset(DeviceState *dev)
+     memcpy(s->regs, regs_reset_state, sizeof(s->regs));
+     s->pointer = 0;
+ 
+-    /* TODO: assert these after some timeout ? */
+-    s->regs[DPS310_MEAS_CFG] = DPS310_COEF_RDY | DPS310_SENSOR_RDY
+-        | DPS310_TMP_RDY | DPS310_PRS_RDY;
++    s->next_us[0] = s->next_us[1] = 0;
++    s->regs[DPS310_MEAS_CFG] = DPS310_COEF_RDY | DPS310_SENSOR_RDY;
++}
++
++/*
++ * Pressure and temperature have independent rates. With no FIFO or
++ * interrupt wired, advance both conversions lazily on register access.
++ */
++static int64_t dps310_conversion_us(uint8_t cfg)
++{
++    return 2000 + (1600 << (cfg & 7));
++}
++
++static void dps310_start(DPS310State *s, uint8_t command)
++{
++    int64_t now = qemu_clock_get_us(QEMU_CLOCK_VIRTUAL);
++    int64_t conversion = 0;
++
++    /* One converter sequences both channels in combined mode. Publish
++     * the pair after both conversions and use a common sampling epoch. */
++    s->regs[DPS310_MEAS_CFG] = DPS310_COEF_RDY | DPS310_SENSOR_RDY |
++                              (command & DPS310_MEAS_CTRL_BITS);
++    for (int i = 0; i < 2; i++) {
++        if (command & BIT(i)) {
++            conversion += dps310_conversion_us(s->regs[DPS310_PRS_CFG + i]);
++        }
++    }
++    for (int i = 0; i < 2; i++) {
++        s->next_us[i] = (command & BIT(i)) ? now + conversion : 0;
++    }
++}
++
++static void dps310_update(DPS310State *s)
++{
++    /* kP and kT include the recommended right shift above 8x. */
++    static const int32_t scale[] = {
++        524288, 1572864, 3670016, 7864320, 253952, 516096, 1040384, 2088960,
++    };
++    int64_t now = qemu_clock_get_us(QEMU_CLOCK_VIRTUAL);
++    uint8_t *mode = &s->regs[DPS310_MEAS_CFG];
++
++    for (int i = 0; i < 2; i++) {
++        uint8_t cfg = s->regs[DPS310_PRS_CFG + i];
++        unsigned osr = cfg & 7;
++        unsigned rate = (cfg >> 4) & 7;
++        int64_t raw, period;
++
++        if (!s->next_us[i] || now < s->next_us[i]) {
++            continue;
++        }
++        raw = (int64_t)s->sample[i] * scale[osr] / scale[0];
++        if (s->regs[DPS310_CFG_REG] & BIT(2 + i)) {
++            if (osr <= 3) {
++                raw >>= 4;
++            }
++        } else if (osr > 3) {
++            raw *= 16;
++        }
++        st24_be_p(s->regs + 3 * i, CLAMP(raw, -8388608, 8388607));
++        if (i == 0) {
++            s->samples++;
++        }
++        *mode |= DPS310_PRS_RDY << i;
++        if (*mode & DPS310_BACKGROUND) {
++            period = MAX(1000000 >> rate, dps310_conversion_us(cfg));
++            s->next_us[i] += ((now - s->next_us[i]) / period + 1) * period;
++        } else {
++            s->next_us[i] = 0;
++            *mode &= ~BIT(i);
++        }
++    }
++}
++
++static void dps310_init(Object *obj)
++{
++    DPS310State *s = DPS310(obj);
++
++    /* The existing 1x conversions from regs_reset_state. */
++    s->sample[0] = -0x1d012;
++    s->sample[1] = 0x269a6;
++    s->pa = 92946;
++    s->centi_c = 2474;
++}
++
++void dps310_environment(Object *obj, int32_t pa, int32_t centi_c)
++{
++    DPS310State *s = DPS310(obj);
++    double y = (112.5 - centi_c / 100.0) / 291.0;
++    double lo = -1, hi = 1;
++
++    dps310_update(s);
++    /* Invert the factory compensation polynomial (0x10..0x21). It is
++     * strictly decreasing over the supported interval. */
++    for (int i = 0; i < 24; i++) {
++        double x = (lo + hi) / 2;
++        double p = 81061 + x * (-57006 + x * (-9401 - 1222 * x))
++                   + y * (-1594 + x * (1233 + 91 * x));
++
++        if (p > pa) {
++            lo = x;
++        } else {
++            hi = x;
++        }
++    }
++    s->sample[0] = lround((hi + lo) * 262144);
++    s->sample[1] = lround(y * 524288);
++    s->pa = pa;
++    s->centi_c = centi_c;
++}
++
++void dps310_status(Object *obj, QDict *d)
++{
++    DPS310State *s = DPS310(obj);
++
++    qdict_put_int(d, "baro_pa", s->pa);
++    qdict_put_int(d, "baro_centi_c", s->centi_c);
++    qdict_put_int(d, "baro_samples", s->samples);
+ }
+ 
+ static uint8_t dps310_read(DPS310State *s, uint8_t reg)
+@@ -84,7 +207,17 @@ static uint8_t dps310_read(DPS310State *s, uint8_t reg)
+         return 0xFF;
+     }
+ 
++    if (reg == DPS310_MEAS_CFG || reg == DPS310_PRS_B2 ||
++        reg == DPS310_TMP_B2) {
++        dps310_update(s);
++        if (reg != DPS310_MEAS_CFG) {
++            s->regs[DPS310_MEAS_CFG] &= ~(reg == DPS310_PRS_B2 ?
++                                       DPS310_PRS_RDY : DPS310_TMP_RDY);
++        }
++    }
++
+     switch (reg) {
++    case DPS310_ID:
+     case DPS310_PRS_B2:
+     case DPS310_PRS_B1:
+     case DPS310_PRS_B0:
+@@ -116,13 +249,15 @@ static void dps310_write(DPS310State *s, uint8_t reg, uint8_t data)
+ 
+     switch (reg) {
+     case DPS310_RESET:
+-        if (data == DPS310_RESET_MAGIC) {
++        if ((data & 0x0f) == DPS310_RESET_MAGIC) {
+             device_cold_reset(DEVICE(s));
+         }
+         break;
++    case DPS310_MEAS_CFG:
++        dps310_start(s, data);
++        break;
+     case DPS310_PRS_CFG:
+     case DPS310_TMP_CFG:
+-    case DPS310_MEAS_CFG:
+     case DPS310_CFG_REG:
+         s->regs[reg] = data;
+         break;
+@@ -186,13 +321,18 @@ static int dps310_event(I2CSlave *i2c, enum i2c_event event)
+ 
+ static const VMStateDescription vmstate_dps310 = {
+     .name = "DPS310",
+-    .version_id = 0,
+-    .minimum_version_id = 0,
++    .version_id = 2,
++    .minimum_version_id = 2,
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT8(len, DPS310State),
+         VMSTATE_UINT8_ARRAY(regs, DPS310State, NUM_REGISTERS),
+         VMSTATE_UINT8(pointer, DPS310State),
+         VMSTATE_I2C_SLAVE(i2c, DPS310State),
++        VMSTATE_INT64_ARRAY_V(next_us, DPS310State, 2, 1),
++        VMSTATE_INT32_ARRAY(sample, DPS310State, 2),
++        VMSTATE_INT32(pa, DPS310State),
++        VMSTATE_INT32(centi_c, DPS310State),
++        VMSTATE_UINT64(samples, DPS310State),
+         VMSTATE_END_OF_LIST()
+     }
+ };
+@@ -213,6 +353,7 @@ static const TypeInfo dps310_info = {
+     .name          = TYPE_DPS310,
+     .parent        = TYPE_I2C_SLAVE,
+     .instance_size = sizeof(DPS310State),
++    .instance_init = dps310_init,
+     .class_init    = dps310_class_init,
+ };
+ 
+diff --git a/hw/sensor/hx322x.c b/hw/sensor/hx322x.c
+new file mode 100644
+--- /dev/null
++++ b/hw/sensor/hx322x.c
+@@ -0,0 +1,171 @@
++/*
++ * HX322x ambient-light front end (KIWI revision 2).
++ *
++ * P62 AP I2C1: register 0 is the part revision. The driver enables ALS
++ * through GLOBAL_CTRL0 / CTRL3 / 0x66, latches one frame with 0x31 and
++ * reads twelve bytes from 0x01. Only the polling path is modelled. ADC
++ * inputs are raw counts, independent of panel brightness. Conversion
++ * to lux, compensation and the brightness curve belong to the guest.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "qemu/bswap.h"
++#include "hw/i2c/i2c.h"
++#include "hw/sensor/bes-input.h"
++#include "migration/vmstate.h"
++
++#define TYPE_HX322X "hx322x"
++OBJECT_DECLARE_SIMPLE_TYPE(HX322xState, HX322X)
++
++#define CHIP_ID         0x00
++#define GLOBAL_CTRL0    0x20
++#define GLOBAL_CTRL3    0x23
++#define FRAME_CTRL      0x31
++#define CHANNEL_CTRL    0x66
++
++struct HX322xState {
++    I2CSlave parent_obj;
++    uint8_t regs[256];
++    uint8_t reg;
++    bool addressed;
++    uint16_t ambient;
++    uint16_t infrared;
++    uint64_t samples;
++};
++
++void hx322x_light(Object *obj, uint16_t ambient, uint16_t infrared)
++{
++    HX322xState *s = HX322X(obj);
++
++    s->ambient = ambient;
++    s->infrared = infrared;
++}
++
++void hx322x_status(Object *obj, QDict *d)
++{
++    HX322xState *s = HX322X(obj);
++    QList *adc = qlist_new();
++
++    qlist_append_int(adc, s->ambient);
++    qlist_append_int(adc, s->infrared);
++    qdict_put(d, "light_adc", adc);
++    qdict_put_int(d, "light_samples", s->samples);
++}
++
++static void hx322x_reset(DeviceState *dev)
++{
++    HX322xState *s = HX322X(dev);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[CHIP_ID] = 0x75;
++    s->reg = 0;
++    s->addressed = false;
++}
++
++static void hx322x_latch(HX322xState *s)
++{
++    uint8_t ctrl = s->regs[CHANNEL_CTRL];
++
++    if (!(s->regs[GLOBAL_CTRL0] & BIT(2)) ||
++        !(s->regs[GLOBAL_CTRL3] & BIT(4)) || !(ctrl & BIT(2))) {
++        return;
++    }
++    s->samples++;
++    stw_le_p(s->regs + 0x02, s->ambient);
++    stw_le_p(s->regs + 0x04, s->infrared);
++    stw_le_p(s->regs + 0x07, s->ambient);
++    stw_le_p(s->regs + 0x09, (ctrl & BIT(3)) ? s->infrared : 0);
++    stw_le_p(s->regs + 0x0b, (ctrl & BIT(6)) ? s->infrared : 0);
++}
++
++static int hx322x_event(I2CSlave *dev, enum i2c_event event)
++{
++    if (event == I2C_START_SEND) {
++        HX322X(dev)->addressed = false;
++    }
++    return 0;
++}
++
++static int hx322x_send(I2CSlave *dev, uint8_t data)
++{
++    HX322xState *s = HX322X(dev);
++
++    if (!s->addressed) {
++        s->addressed = true;
++        s->reg = data;
++    } else {
++        uint8_t reg = s->reg++;
++
++        if (reg >= GLOBAL_CTRL0) {
++            if (reg == FRAME_CTRL && (data & 3) == 2 &&
++                (s->regs[reg] & 3) != 2) {
++                hx322x_latch(s);
++            }
++            s->regs[reg] = data;
++        }
++    }
++    return 0;
++}
++
++static uint8_t hx322x_recv(I2CSlave *dev)
++{
++    HX322xState *s = HX322X(dev);
++
++    return s->regs[s->reg++];
++}
++
++static const VMStateDescription vmstate_hx322x = {
++    .name = TYPE_HX322X,
++    .version_id = 2,
++    .minimum_version_id = 2,
++    .fields = (const VMStateField[]) {
++        VMSTATE_I2C_SLAVE(parent_obj, HX322xState),
++        VMSTATE_UINT8_ARRAY(regs, HX322xState, 256),
++        VMSTATE_UINT8(reg, HX322xState),
++        VMSTATE_BOOL(addressed, HX322xState),
++        VMSTATE_UINT16(ambient, HX322xState),
++        VMSTATE_UINT16(infrared, HX322xState),
++        VMSTATE_UINT64(samples, HX322xState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void hx322x_init(Object *obj)
++{
++    HX322xState *s = HX322X(obj);
++
++    s->ambient = 2048;
++    s->infrared = 128;
++    object_property_add_uint16_ptr(obj, "ambient-counts", &s->ambient,
++                                   OBJ_PROP_FLAG_READWRITE);
++    object_property_add_uint16_ptr(obj, "infrared-counts", &s->infrared,
++                                   OBJ_PROP_FLAG_READWRITE);
++}
++
++static void hx322x_class_init(ObjectClass *klass, const void *data)
++{
++    I2CSlaveClass *sc = I2C_SLAVE_CLASS(klass);
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    sc->event = hx322x_event;
++    sc->send = hx322x_send;
++    sc->recv = hx322x_recv;
++    device_class_set_legacy_reset(dc, hx322x_reset);
++    dc->vmsd = &vmstate_hx322x;
++}
++
++static const TypeInfo hx322x_info = {
++    .name = TYPE_HX322X,
++    .parent = TYPE_I2C_SLAVE,
++    .instance_size = sizeof(HX322xState),
++    .instance_init = hx322x_init,
++    .class_init = hx322x_class_init,
++};
++
++static void hx322x_register_types(void)
++{
++    type_register_static(&hx322x_info);
++}
++
++type_init(hx322x_register_types)
+diff --git a/hw/sensor/hx3507d.c b/hw/sensor/hx3507d.c
+new file mode 100644
+index 0000000..eba329f
+--- /dev/null
++++ b/hw/sensor/hx3507d.c
+@@ -0,0 +1,210 @@
++/*
++ * HX3507D optical crown sensor. The sensor hub uses three GPIOs to
++ * exchange 16-bit, MSB-first packets. A read turns SDIO around after
++ * the first byte. Pin assignment and register reads follow the P62
++ * sensor firmware (ID at 0x00, motion at 0x02, X/Y at 0x06..0x09).
++ * Model rotation about a fixed axis, no optical image or surface noise.
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++#include "qemu/osdep.h"
++#include "hw/core/irq.h"
++#include "hw/core/qdev.h"
++#include "hw/sensor/hx3507d.h"
++#include "migration/vmstate.h"
++#include "system/reset.h"
++#include "trace.h"
++
++#define DEVICE_ID   0x00
++#define MOTION      0x02
++#define SCAN        0x03
++#define DELTA_X_L   0x06
++#define DELTA_Y_L   0x07
++#define DELTA_X_H   0x08
++#define DELTA_Y_H   0x09
++#define POWER       0x6c
++
++OBJECT_DECLARE_SIMPLE_TYPE(HX3507DState, HX3507D)
++
++struct HX3507DState {
++    DeviceState parent_obj;
++    qemu_irq irq;
++    qemu_irq sdo;
++    uint8_t regs[128];
++    bool cs;
++    bool clock;
++    bool sdi;
++    uint8_t bits;
++    uint8_t command;
++    uint8_t payload;
++    int16_t motion;
++    int16_t latched;
++};
++
++static void hx3507d_reset(DeviceState *dev)
++{
++    HX3507DState *s = HX3507D(dev);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->regs[DEVICE_ID] = 0x35;
++    s->cs = s->clock = s->sdi = false;
++    s->bits = s->command = s->payload = 0;
++    s->motion = s->latched = 0;
++    qemu_irq_lower(s->irq);
++    qemu_irq_lower(s->sdo);
++}
++
++static void hx3507d_wheel(void *opaque, int direction, int level)
++{
++    HX3507DState *s = HX3507D(opaque);
++    /* A mouse wheel detent is a relative input, in optical counts. */
++    int dy = direction ? 16 : -16;
++
++    if (!level || !(s->regs[SCAN] & 1) || (s->regs[POWER] & 0x20)) {
++        return;
++    }
++    s->motion = CLAMP(s->motion + dy, INT16_MIN, INT16_MAX);
++    trace_hx3507d_motion(dy, s->motion);
++    qemu_set_irq(s->irq, s->motion != 0);
++}
++
++static uint8_t hx3507d_read(HX3507DState *s, uint8_t reg)
++{
++    switch (reg) {
++    case MOTION:
++        s->latched = s->motion;
++        s->motion = 0;
++        qemu_irq_lower(s->irq);
++        return s->latched ? 0x80 : 0;
++    case DELTA_X_L:
++    case DELTA_X_H:
++        return 0;
++    case DELTA_Y_L:
++        return s->latched;
++    case DELTA_Y_H:
++        return (uint16_t)s->latched >> 8;
++    default:
++        return s->regs[reg];
++    }
++}
++
++static void hx3507d_write(HX3507DState *s, uint8_t reg, uint8_t value)
++{
++    if (reg != DEVICE_ID && reg != MOTION) {
++        s->regs[reg] = value;
++    }
++    if ((reg == POWER && (value & 0x20)) || (reg == SCAN && !(value & 1))) {
++        s->motion = s->latched = 0;
++        qemu_irq_lower(s->irq);
++    }
++    trace_hx3507d_write(reg, value);
++}
++
++static void hx3507d_cs(void *opaque, int pin, int level)
++{
++    HX3507DState *s = HX3507D(opaque);
++
++    s->cs = level;
++    s->bits = s->command = s->payload = 0;
++    qemu_irq_lower(s->sdo);
++}
++
++static void hx3507d_sdi(void *opaque, int pin, int level)
++{
++    HX3507DState *s = HX3507D(opaque);
++
++    s->sdi = level;
++}
++
++static void hx3507d_clock(void *opaque, int pin, int level)
++{
++    HX3507DState *s = HX3507D(opaque);
++    bool rising = level && !s->clock;
++
++    s->clock = level;
++    if (!rising || s->cs || s->bits >= 16) {
++        return;
++    }
++    s->bits++;
++    if (s->bits <= 8) {
++        s->command = (s->command << 1) | s->sdi;
++    } else if (s->command & 0x80) {
++        s->payload = (s->payload << 1) | s->sdi;
++        if (s->bits == 16) {
++            hx3507d_write(s, s->command & 0x7f, s->payload);
++        }
++    } else {
++        if (s->bits == 9) {
++            s->payload = hx3507d_read(s, s->command);
++            trace_hx3507d_read(s->command, s->payload);
++        }
++        qemu_set_irq(s->sdo, (s->payload >> (16 - s->bits)) & 1);
++    }
++}
++
++static void hx3507d_init(Object *obj)
++{
++    DeviceState *dev = DEVICE(obj);
++    HX3507DState *s = HX3507D(obj);
++
++    qdev_init_gpio_in_named(dev, hx3507d_cs, "cs", 1);
++    qdev_init_gpio_in_named(dev, hx3507d_clock, "clk", 1);
++    qdev_init_gpio_in_named(dev, hx3507d_sdi, "sdi", 1);
++    qdev_init_gpio_in_named(dev, hx3507d_wheel, "wheel", 2);
++    qdev_init_gpio_out_named(dev, &s->sdo, "sdo", 1);
++    qdev_init_gpio_out_named(dev, &s->irq, "int", 1);
++}
++
++/* A GPIO-only device is outside the reset tree of the system bus. */
++static void hx3507d_realize(DeviceState *dev, Error **errp)
++{
++    qemu_register_resettable(OBJECT(dev));
++}
++
++static void hx3507d_unrealize(DeviceState *dev)
++{
++    qemu_unregister_resettable(OBJECT(dev));
++}
++
++static const VMStateDescription vmstate_hx3507d = {
++    .name = TYPE_HX3507D,
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT8_ARRAY(regs, HX3507DState, 128),
++        VMSTATE_BOOL(cs, HX3507DState),
++        VMSTATE_BOOL(clock, HX3507DState),
++        VMSTATE_BOOL(sdi, HX3507DState),
++        VMSTATE_UINT8(bits, HX3507DState),
++        VMSTATE_UINT8(command, HX3507DState),
++        VMSTATE_UINT8(payload, HX3507DState),
++        VMSTATE_INT16(motion, HX3507DState),
++        VMSTATE_INT16(latched, HX3507DState),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
++static void hx3507d_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    dc->realize = hx3507d_realize;
++    dc->unrealize = hx3507d_unrealize;
++    dc->vmsd = &vmstate_hx3507d;
++    device_class_set_legacy_reset(dc, hx3507d_reset);
++}
++
++static const TypeInfo hx3507d_info = {
++    .name = TYPE_HX3507D,
++    .parent = TYPE_DEVICE,
++    .instance_size = sizeof(HX3507DState),
++    .instance_init = hx3507d_init,
++    .class_init = hx3507d_class_init,
++};
++
++static void hx3507d_register_types(void)
++{
++    type_register_static(&hx3507d_info);
++}
++
++type_init(hx3507d_register_types)
+diff --git a/hw/sensor/meson.build b/hw/sensor/meson.build
+index 420fdc3..80c1dd3 100644
+--- a/hw/sensor/meson.build
++++ b/hw/sensor/meson.build
+@@ -8,3 +8,4 @@ system_ss.add(when: 'CONFIG_MAX34451', if_true: files('max34451.c'))
+ system_ss.add(when: 'CONFIG_LSM303DLHC_MAG', if_true: files('lsm303dlhc_mag.c'))
+ system_ss.add(when: 'CONFIG_ISL_PMBUS_VR', if_true: files('isl_pmbus_vr.c'))
+ system_ss.add(when: 'CONFIG_MAX31785', if_true: files('max31785.c'))
++system_ss.add(when: 'CONFIG_BES_BOARD', if_true: files('ak09919c.c', 'bmi270.c', 'hx3507d.c', 'hx322x.c'))
+diff --git a/hw/sensor/trace-events b/hw/sensor/trace-events
+index a3fe54f..a7cff5a 100644
+--- a/hw/sensor/trace-events
++++ b/hw/sensor/trace-events
+@@ -4,3 +4,18 @@
+ tmp105_read(uint8_t dev, uint8_t addr) "device: 0x%02x, addr: 0x%02x"
+ tmp105_write(uint8_t dev, uint8_t addr) "device: 0x%02x, addr 0x%02x"
+ tmp105_write_shutdown(uint8_t dev) "device: 0x%02x"
++
++# ak09919c.c
++ak09919c_read(uint8_t reg, uint8_t data) "reg 0x%02x -> 0x%02x"
++ak09919c_write(uint8_t reg, uint8_t data) "reg 0x%02x <- 0x%02x"
++
++# bmi270.c
++bmi270_read(uint8_t reg, uint8_t data) "reg 0x%02x -> 0x%02x"
++bmi270_write(uint8_t reg, uint8_t data) "reg 0x%02x <- 0x%02x"
++bmi270_init_config(uint32_t n, uint8_t status) "received %u bytes, status %u"
++bmi270_sample(bool accel, bool gyro, uint32_t count) "acc %d gyro %d used %u"
++
++# hx3507d.c
++hx3507d_read(uint8_t reg, uint8_t data) "reg 0x%02x -> 0x%02x"
++hx3507d_write(uint8_t reg, uint8_t data) "reg 0x%02x <- 0x%02x"
++hx3507d_motion(int dy, int total) "dy %d pending %d"
+diff --git a/hw/ssi/pl022.c b/hw/ssi/pl022.c
+index 715a2d2..5f7c304 100644
+--- a/hw/ssi/pl022.c
++++ b/hw/ssi/pl022.c
+@@ -11,6 +11,7 @@
+ #include "hw/core/sysbus.h"
+ #include "migration/vmstate.h"
+ #include "hw/core/irq.h"
++#include "hw/core/qdev-properties.h"
+ #include "hw/ssi/pl022.h"
+ #include "hw/ssi/ssi.h"
+ #include "qemu/log.h"
+@@ -48,6 +49,17 @@ do { fprintf(stderr, "pl022: error: " fmt , ## __VA_ARGS__);} while (0)
+ static const unsigned char pl022_id[8] =
+   { 0x22, 0x10, 0x04, 0x00, 0x0d, 0xf0, 0x05, 0xb1 };
+ 
++static void pl022_tx_done(void *opaque, int line, int level)
++{
++    PL022State *s = opaque;
++
++    /* All words are shifted synchronously. A DMA burst therefore ends
++     * when the last word reaches DR, even if SSE stays enabled. */
++    if (level) {
++        qemu_irq_raise(s->cs0);
++    }
++}
++
+ static void pl022_update(PL022State *s)
+ {
+     s->sr = 0;
+@@ -61,20 +73,27 @@ static void pl022_update(PL022State *s)
+         s->sr |= PL022_SR_RFF;
+     if (s->tx_fifo_len)
+         s->sr |= PL022_SR_BSY;
+-    s->is = 0;
++    s->is &= PL022_INT_ROR;
+     if (s->rx_fifo_len >= 4)
+         s->is |= PL022_INT_RX;
+     if (s->tx_fifo_len <= 4)
+         s->is |= PL022_INT_TX;
+ 
+     qemu_set_irq(s->irq, (s->is & s->im) != 0);
++    if (s->bes_ssp) {
++        bool enable = (s->cr1 & PL022_CR1_SSE) != 0;
++
++        qemu_set_irq(s->dma[0], enable && (s->dmacr & 1) && s->rx_fifo_len);
++        qemu_set_irq(s->dma[1], enable && (s->dmacr & 2) &&
++                     (!(s->dmacr & 1) || s->rx_fifo_len < 8));
++    }
+ }
+ 
+ static void pl022_xfer(PL022State *s)
+ {
+     int i;
+     int o;
+-    int val;
++    uint32_t val;
+ 
+     if ((s->cr1 & PL022_CR1_SSE) == 0) {
+         pl022_update(s);
+@@ -97,18 +116,33 @@ static void pl022_xfer(PL022State *s)
+        cause the RX FIFO to overflow.  In practice much transmit-only code
+        falls into (a) because it flushes the RX FIFO to determine when
+        the transfer has completed.  */
+-    while (s->tx_fifo_len && s->rx_fifo_len < 8) {
++    /* BES hal_spi_send_id sends an entire write burst (including the
++     * BMI270 init image) without reading DR. A full RX FIFO drops the
++     * next response and latches ROR, it must not stall the TX clock. */
++    while (s->tx_fifo_len && (s->bes_ssp || s->rx_fifo_len < 8)) {
+         DPRINTF("xfer\n");
+         val = s->tx_fifo[i];
++        if (s->bes_ssp) {
++            qemu_set_irq(s->cs0, (s->cr1 & 0x80) != 0);
++            val |= (uint32_t)s->tx_high[i] << 16;
++        }
+         if (s->cr1 & PL022_CR1_LBM) {
+             /* Loopback mode.  */
+         } else {
+             val = ssi_transfer(s->ssi, val);
+         }
+-        s->rx_fifo[o] = val & s->bitmask;
+         i = (i + 1) & 7;
+-        o = (o + 1) & 7;
+         s->tx_fifo_len--;
++        if (s->rx_fifo_len == 8) {
++            s->is |= PL022_INT_ROR;
++            continue;
++        }
++        val &= s->bitmask;
++        s->rx_fifo[o] = val;
++        if (s->bes_ssp) {
++            s->rx_high[o] = val >> 16;
++        }
++        o = (o + 1) & 7;
+         s->rx_fifo_len++;
+     }
+     s->rx_fifo_head = o;
+@@ -119,7 +153,7 @@ static uint64_t pl022_read(void *opaque, hwaddr offset,
+                            unsigned size)
+ {
+     PL022State *s = (PL022State *)opaque;
+-    int val;
++    uint32_t val;
+ 
+     if (offset >= 0xfe0 && offset < 0x1000) {
+         return pl022_id[(offset - 0xfe0) >> 2];
+@@ -131,7 +165,12 @@ static uint64_t pl022_read(void *opaque, hwaddr offset,
+       return s->cr1;
+     case 0x08: /* DR */
+         if (s->rx_fifo_len) {
+-            val = s->rx_fifo[(s->rx_fifo_head - s->rx_fifo_len) & 7];
++            int i = (s->rx_fifo_head - s->rx_fifo_len) & 7;
++
++            val = s->rx_fifo[i];
++            if (s->bes_ssp) {
++                val |= (uint32_t)s->rx_high[i] << 16;
++            }
+             DPRINTF("RX %02x\n", val);
+             s->rx_fifo_len--;
+             pl022_xfer(s);
+@@ -150,8 +189,7 @@ static uint64_t pl022_read(void *opaque, hwaddr offset,
+     case 0x1c: /* MIS */
+         return s->im & s->is;
+     case 0x24: /* DMACR */
+-        /* Not implemented.  */
+-        return 0;
++        return s->dmacr;
+     default:
+         qemu_log_mask(LOG_GUEST_ERROR,
+                       "pl022_read: Bad offset %x\n", (int)offset);
+@@ -168,10 +206,19 @@ static void pl022_write(void *opaque, hwaddr offset,
+     case 0x00: /* CR0 */
+         s->cr0 = value;
+         /* Clock rate and format are ignored.  */
+-        s->bitmask = (1 << ((value & 15) + 1)) - 1;
++        /* BES reg_spi.h places DSS in bits 20:16, for up to 32 bits. */
++        if (s->bes_ssp) {
++            s->bitmask = MAKE_64BIT_MASK(0, extract32(value, 16, 5) + 1);
++        } else {
++            s->bitmask = (1 << ((value & 15) + 1)) - 1;
++        }
+         break;
+     case 0x04: /* CR1 */
+         s->cr1 = value;
++        if (s->bes_ssp) {
++            /* The sensor HAL selects the second slave with CR1 bit 7. */
++            qemu_set_irq(s->cs0, !(value & PL022_CR1_SSE) || (value & 0x80));
++        }
+         if ((s->cr1 & (PL022_CR1_MS | PL022_CR1_SSE))
+                    == (PL022_CR1_MS | PL022_CR1_SSE)) {
+             BADF("SPI peripheral mode not implemented\n");
+@@ -181,7 +228,11 @@ static void pl022_write(void *opaque, hwaddr offset,
+     case 0x08: /* DR */
+         if (s->tx_fifo_len < 8) {
+             DPRINTF("TX %02x\n", (unsigned)value);
+-            s->tx_fifo[s->tx_fifo_head] = value & s->bitmask;
++            value &= s->bitmask;
++            s->tx_fifo[s->tx_fifo_head] = value;
++            if (s->bes_ssp) {
++                s->tx_high[s->tx_fifo_head] = value >> 16;
++            }
+             s->tx_fifo_head = (s->tx_fifo_head + 1) & 7;
+             s->tx_fifo_len++;
+             pl022_xfer(s);
+@@ -202,9 +253,13 @@ static void pl022_write(void *opaque, hwaddr offset,
+          */
+         value &= PL022_INT_ROR | PL022_INT_RT;
+         s->is &= ~value;
++        pl022_update(s);
+         break;
+     case 0x24: /* DMACR */
+-        if (value) {
++        if (s->bes_ssp) {
++            s->dmacr = value & 3;
++            pl022_update(s);
++        } else if (value) {
+             qemu_log_mask(LOG_UNIMP, "pl022: DMA not implemented\n");
+         }
+         break;
+@@ -221,6 +276,12 @@ static void pl022_reset(DeviceState *dev)
+     s->rx_fifo_len = 0;
+     s->tx_fifo_len = 0;
+     s->im = 0;
++    s->dmacr = 0;
++    if (s->bes_ssp) {
++        qemu_irq_raise(s->cs0);
++        qemu_irq_lower(s->dma[0]);
++        qemu_irq_lower(s->dma[1]);
++    }
+     s->is = PL022_INT_TX;
+     s->sr = PL022_SR_TFE | PL022_SR_TNF;
+ }
+@@ -244,6 +305,24 @@ static int pl022_post_load(void *opaque, int version_id)
+     return 0;
+ }
+ 
++static bool pl022_bes_needed(void *opaque)
++{
++    return PL022(opaque)->bes_ssp;
++}
++
++static const VMStateDescription vmstate_pl022_bes = {
++    .name = "pl022_ssp/bes",
++    .version_id = 2,
++    .minimum_version_id = 2,
++    .needed = pl022_bes_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_UINT8(dmacr, PL022State),
++        VMSTATE_UINT16_ARRAY(tx_high, PL022State, 8),
++        VMSTATE_UINT16_ARRAY(rx_high, PL022State, 8),
++        VMSTATE_END_OF_LIST()
++    },
++};
++
+ static const VMStateDescription vmstate_pl022 = {
+     .name = "pl022_ssp",
+     .version_id = 1,
+@@ -278,7 +357,15 @@ static const VMStateDescription vmstate_pl022 = {
+         VMSTATE_UINT16(tx_fifo[7], PL022State),
+         VMSTATE_UINT16(rx_fifo[7], PL022State),
+         VMSTATE_END_OF_LIST()
+-    }
++    },
++    .subsections = (const VMStateDescription * const []) {
++        &vmstate_pl022_bes,
++        NULL
++    },
++};
++
++static const Property pl022_properties[] = {
++    DEFINE_PROP_BOOL("bes-ssp", PL022State, bes_ssp, false),
+ };
+ 
+ static void pl022_realize(DeviceState *dev, Error **errp)
+@@ -289,6 +376,11 @@ static void pl022_realize(DeviceState *dev, Error **errp)
+     memory_region_init_io(&s->iomem, OBJECT(s), &pl022_ops, s, "pl022", 0x1000);
+     sysbus_init_mmio(sbd, &s->iomem);
+     sysbus_init_irq(sbd, &s->irq);
++    if (s->bes_ssp) {
++        qdev_init_gpio_out_named(dev, s->dma, "dma", 2);
++        qdev_init_gpio_out_named(dev, &s->cs0, "cs0", 1);
++        qdev_init_gpio_in_named(dev, pl022_tx_done, "tx-done", 1);
++    }
+     s->ssi = ssi_create_bus(dev, "ssi");
+ }
+ 
+@@ -297,6 +389,7 @@ static void pl022_class_init(ObjectClass *klass, const void *data)
+     DeviceClass *dc = DEVICE_CLASS(klass);
+ 
+     device_class_set_legacy_reset(dc, pl022_reset);
++    device_class_set_props(dc, pl022_properties);
+     dc->vmsd = &vmstate_pl022;
+     dc->realize = pl022_realize;
+ }
+diff --git a/include/hw/input/tma525_ts.h b/include/hw/input/tma525_ts.h
+new file mode 100644
+index 0000000..c314cd8
+--- /dev/null
++++ b/include/hw/input/tma525_ts.h
+@@ -0,0 +1,10 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef HW_INPUT_TMA525_TS_H
++#define HW_INPUT_TMA525_TS_H
++
++#include "hw/i2c/i2c.h"
++
++#define TYPE_TMA525_TS "tma525.ts"
++OBJECT_DECLARE_SIMPLE_TYPE(Tma525State, TMA525_TS)
++
++#endif
+diff --git a/include/hw/sensor/ak09919c.h b/include/hw/sensor/ak09919c.h
+new file mode 100644
+index 0000000..8e7fd97
+--- /dev/null
++++ b/include/hw/sensor/ak09919c.h
+@@ -0,0 +1,7 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef HW_SENSOR_AK09919C_H
++#define HW_SENSOR_AK09919C_H
++
++#define TYPE_AK09919C "ak09919c"
++
++#endif
+diff --git a/include/hw/sensor/bmi270.h b/include/hw/sensor/bmi270.h
+new file mode 100644
+index 0000000..168e40b
+--- /dev/null
++++ b/include/hw/sensor/bmi270.h
+@@ -0,0 +1,7 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef HW_SENSOR_BMI270_H
++#define HW_SENSOR_BMI270_H
++
++#define TYPE_BMI270 "bmi270"
++
++#endif
+diff --git a/include/hw/sensor/hx3507d.h b/include/hw/sensor/hx3507d.h
+new file mode 100644
+index 0000000..fd8dc07
+--- /dev/null
++++ b/include/hw/sensor/hx3507d.h
+@@ -0,0 +1,7 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef HW_SENSOR_HX3507D_H
++#define HW_SENSOR_HX3507D_H
++
++#define TYPE_HX3507D "hx3507d"
++
++#endif
+diff --git a/include/hw/ssi/pl022.h b/include/hw/ssi/pl022.h
+index afddc31..4dc3eea 100644
+--- a/include/hw/ssi/pl022.h
++++ b/include/hw/ssi/pl022.h
+@@ -46,6 +46,13 @@ struct PL022State {
+     int rx_fifo_len;
+     uint16_t tx_fifo[8];
+     uint16_t rx_fifo[8];
++    /* Only BES uses the upper halves of the SSP data register. */
++    bool bes_ssp;
++    uint8_t dmacr;
++    qemu_irq dma[2];
++    qemu_irq cs0;
++    uint16_t tx_high[8];
++    uint16_t rx_high[8];
+     qemu_irq irq;
+     SSIBus *ssi;
+ };
+diff --git a/include/hw/sensor/bes-input.h b/include/hw/sensor/bes-input.h
+new file mode 100644
+--- /dev/null
++++ b/include/hw/sensor/bes-input.h
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef HW_SENSOR_BES_INPUT_H
++#define HW_SENSOR_BES_INPUT_H
++
++#include "qobject/qdict.h"
++#include "qobject/qlist.h"
++
++/* Chip coordinates, not the screen orientation. Changes affect the next
++ * conversion; no input synthesizes a measurement-ready event. */
++void bes_motion_init(MachineState *machine, Object *imu);
++void bmi270_motion(Object *obj, const int32_t *mg, const int32_t *mdps);
++void ak09919c_field(Object *obj, const int32_t nt[3]);
++void dps310_environment(Object *obj, int32_t pa, int32_t centi_c);
++void hx322x_light(Object *obj, uint16_t ambient, uint16_t infrared);
++
++void bmi270_status(Object *obj, QDict *d);
++void ak09919c_status(Object *obj, QDict *d);
++void dps310_status(Object *obj, QDict *d);
++void hx322x_status(Object *obj, QDict *d);
++
++static inline void bes_input_axes(QDict *d, const char *name, const int32_t v[3])
++{
++    QList *axes = qlist_new();
++
++    for (unsigned i = 0; i < 3; i++) {
++        qlist_append_int(axes, v[i]);
++    }
++    qdict_put(d, name, axes);
++}
++
++#endif

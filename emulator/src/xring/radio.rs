@@ -1,6 +1,6 @@
 //! Access to the **peer** end of QEMU's local H4 controller. Never attach a
 //! second client to a running companion or a radio already in use.
-use crate::{Device, qmp::Endpoint};
+use crate::{Device, WorkerError, qmp::Endpoint};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -69,7 +69,7 @@ impl PageScan {
 pub(crate) const CONTROLLER_TIMEOUT: Duration =
     Duration::from_secs(if cfg!(windows) { 60 } else { 10 });
 
-pub(crate) async fn controller_ready(probe: &Mutex<Endpoint>, require_scan: bool) -> Result<u16> {
+pub(crate) async fn controller_ready(probe: &Mutex<Endpoint>) -> Result<u16> {
     let mut progress = None;
     timeout(CONTROLLER_TIMEOUT, async {
         let mut scan = PageScan::default();
@@ -80,14 +80,12 @@ pub(crate) async fn controller_ready(probe: &Mutex<Endpoint>, require_scan: bool
             ensure!(p.qmp == "running", "XRING 设备未运行");
             let hw = p.xring.context("缺少 XRING 时钟")?;
             progress = Some((hw.virtual_ms, p.bt_page_scan));
-            if !require_scan
-                || scan.stable(
-                    p.bt_page_scan,
-                    hw.virtual_ms,
-                    hw.hci_last_page_ms,
-                    hw.hci_page_interval_ms,
-                )
-            {
+            if scan.stable(
+                p.bt_page_scan,
+                hw.virtual_ms,
+                hw.hci_last_page_ms,
+                hw.hci_page_interval_ms,
+            ) {
                 let devices = q.execute("query-chardev", json!({})).await?;
                 endpoint.release(q);
                 break controller(&devices);
@@ -116,19 +114,17 @@ impl Device {
             self.name
         );
         let run = self.active()?;
-        if self.paired() {
-            self.radio(companion::Operation::Disconnect)
-                .await
-                .context("释放内置伴侣的 XRING H4 连接")?;
-        }
-        let probe = Mutex::new(Endpoint::new(run.endpoints()?.control));
-        let port = controller_ready(&probe, self.paired())
+        self.radio(companion::Operation::Disconnect)
+            .await
+            .context("释放内置伴侣的 XRING H4 连接")?;
+        let probe = Mutex::new(Endpoint::new(run.endpoints.control));
+        let port = controller_ready(&probe)
             .await
             .with_context(|| format!("{} 获取 XRING 独占 H4 端点", self.name))?;
         let active = self.active()?;
         ensure!(
             run.session == active.session && run.pid == active.pid,
-            "查询控制器时实例已重启"
+            WorkerError::changed()
         );
         Ok(port)
     }

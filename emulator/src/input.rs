@@ -1,12 +1,12 @@
 use crate::{
-    Button, Device, Model, WakeMethod,
-    worker::{self, Channel, Motion, Request},
+    Button, Device, Model, WakeMethod, WorkerError,
+    protocol::{self, Channel, Motion, PRESS_TIMEOUT, REQUEST_TIMEOUT, Request},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
+use tokio::io::AsyncBufReadExt;
 use tokio::time::{Duration, Instant, sleep, sleep_until, timeout};
 
-const LIMIT: Duration = Duration::from_secs(3);
 // The hub reports signed optical motion. Pace wheel detents so that
 // a normal rotation can be consumed without saturating the accumulator.
 pub(super) const CROWN_INTERVAL: Duration = Duration::from_millis(80);
@@ -41,25 +41,47 @@ fn validate(model: &Model, raw: bool, [x, y]: [u16; 2]) -> Result<()> {
 
 /// One active finger. The worker also releases it when this handle is dropped.
 pub struct Touch {
-    io: Channel,
+    io: Option<Channel>,
     model: &'static Model,
     raw: bool,
 }
 impl Touch {
-    async fn send(&mut self, motion: Motion) -> Result<()> {
-        timeout(LIMIT, async {
-            worker::send(&mut self.io, motion).await?;
-            worker::response(&mut self.io).await
+    async fn send(&mut self, motion: Motion, wait: impl Future<Output = ()>) -> Result<()> {
+        // Taking ownership also closes the connection if this future is
+        // cancelled. A late move reply must never acknowledge another motion.
+        let mut io = self.io.take().context("触摸已中断，请重新按下")?;
+        // A reset can end the gesture while the finger is still down.
+        // Leave the reply buffered so the normal decoder retains its code.
+        let send = tokio::select! {
+            biased;
+            ready = io.fill_buf() => {
+                ready.map_err(WorkerError::transport)?;
+                false
+            }
+            _ = wait => true,
+        };
+        let limit = match motion {
+            // A failed move also triggers a release on the worker.
+            Motion::Move(_) => PRESS_TIMEOUT,
+            Motion::Up => REQUEST_TIMEOUT,
+        };
+        timeout(limit, async {
+            if send {
+                protocol::send(&mut io, motion).await?;
+            }
+            protocol::response::<()>(&mut io).await
         })
         .await
-        .context("等待触摸响应超时")?
+        .context("等待触摸响应超时，操作结果未知")??;
+        self.io = Some(io);
+        Ok(())
     }
     pub async fn move_to(&mut self, pos: [u16; 2]) -> Result<()> {
         validate(self.model, self.raw, pos)?;
-        self.send(Motion::Move(pos)).await
+        self.send(Motion::Move(pos), std::future::ready(())).await
     }
     pub async fn up(mut self) -> Result<()> {
-        self.send(Motion::Up).await
+        self.send(Motion::Up, std::future::ready(())).await
     }
 }
 
@@ -86,17 +108,17 @@ impl Device {
         let raw = self.raw_screen;
         validate(self.model, raw, pos)?;
         let run = self.active()?;
-        timeout(LIMIT, async {
-            let mut io = worker::open(&run, Request::Down(pos)).await?;
-            worker::response::<()>(&mut io).await?;
+        timeout(PRESS_TIMEOUT, async {
+            let mut io = protocol::open(&run, Request::Down(pos)).await?;
+            protocol::response::<()>(&mut io).await?;
             Ok(Touch {
-                io,
+                io: Some(io),
                 model: self.model,
                 raw,
             })
         })
         .await
-        .context("等待按下响应超时")?
+        .context("等待按下响应超时，操作结果未知")?
     }
     pub async fn tap(&self, pos: [u16; 2], duration_ms: u32) -> Result<Gesture> {
         self.swipe(pos, pos, duration_ms).await
@@ -114,19 +136,19 @@ impl Device {
         let mut touch = self.touch_down(start).await?;
         let duration = Duration::from_millis(duration_ms.into());
         if start == end {
-            sleep(duration).await;
+            touch.send(Motion::Up, sleep(duration)).await?;
         } else {
             let steps = (duration_ms / 20).max(1);
             let began = Instant::now();
             for i in 1..=steps {
-                sleep_until(began + duration * i / steps).await;
+                let at = began + duration * i / steps;
                 let pos = [0, 1].map(|a| {
                     ((start[a] as u32 * (steps - i) + end[a] as u32 * i + steps / 2) / steps) as u16
                 });
-                touch.send(Motion::Move(pos)).await?;
+                touch.send(Motion::Move(pos), sleep_until(at)).await?;
             }
+            touch.up().await?;
         }
-        touch.up().await?;
         Ok(Gesture {
             instance: self.name.clone(),
             sent: true,
@@ -147,11 +169,11 @@ impl Device {
         );
         let run = self.active()?;
         timeout(
-            LIMIT + Duration::from_millis(duration_ms.into()),
-            worker::request(&run, Request::Button(button, duration_ms)),
+            PRESS_TIMEOUT + Duration::from_millis(duration_ms.into()),
+            protocol::request(&run, Request::Button(button, duration_ms)),
         )
         .await
-        .context("等待按键响应超时")?
+        .context("等待按键响应超时，操作结果未知")?
     }
     /// Rotate the crown. A positive value scrolls downwards in a list.
     /// The firmware decides whether the current screen accepts rotation.
@@ -160,8 +182,8 @@ impl Device {
         let duration = crown_duration(steps)?;
         let run = self.active()?;
         timeout(
-            LIMIT + duration,
-            worker::request(&run, Request::Crown(steps)),
+            REQUEST_TIMEOUT + duration,
+            protocol::request(&run, Request::Crown(steps)),
         )
         .await
         .context("等待表冠输入响应超时")?
@@ -198,7 +220,7 @@ impl Device {
             // display-on state; a sleeping TCG guest may need considerably
             // more time than an idle device. A static GRAM image can be
             // displayed without a new transfer.
-            timeout(LIMIT, async {
+            timeout(Duration::from_secs(3), async {
                 loop {
                     let probe = self.probe().await?;
                     ensure!(probe.qmp == "running", "QEMU 当前状态为 {}", probe.qmp);

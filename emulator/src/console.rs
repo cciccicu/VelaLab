@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[cfg_attr(feature = "api", derive(clap::ValueEnum, schemars::JsonSchema))]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum LogSource {
     /// 快应用 Console、运行时与 JS 异常
@@ -55,6 +55,7 @@ impl Device {
     /// Snapshot in file order. A device clock adjustment can move timestamps backwards.
     pub fn firmware_log(&self, source: LogSource, lines: usize) -> Result<FirmwareLog> {
         ensure!((1..=500).contains(&lines), "日志条数应在 1 到 500 之间");
+        self.check_identity()?;
         let emmc = |base, partition, folder, name| {
             let path = format!("{partition}:/{folder}/{name}");
             let mut file = File::open(self.path.join("emmc.img"))?;

@@ -4,15 +4,9 @@ pub(super) mod manifest;
 pub(crate) mod nand;
 mod nor;
 
-use crate::{
-    Config, Storage,
-    development::Binding,
-    model::{Factory, Selection},
-    read_json, write_json,
-};
+use crate::{Config, Storage, development::Binding, model::Selection, write_json};
 use anyhow::{Context, Result, bail, ensure};
 use memchr::memmem::{find, find_iter};
-use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs::{self, File},
@@ -67,45 +61,40 @@ pub(crate) fn words(data: &mut [u8], pos: usize, values: &[u32]) {
     }
 }
 
-pub(super) fn from_ota(
-    dir: &Path,
-    source: &Path,
-    selected: Selection,
-    skip_preload: &[String],
-) -> Result<Config> {
+fn initial_data(selected: Selection, binding: &Binding) -> Result<BTreeMap<&'static str, Vec<u8>>> {
+    let mut files = match selected.model.storage {
+        // BES eMMC watches keep pairing properties in factory NOR.
+        Storage::Emmc { .. } | Storage::DualNorEmmc { .. } => BTreeMap::new(),
+        // No cellular processor is emulated on XRING.
+        Storage::XringEmmc { .. } => {
+            binding.data_files_with(&[("persist.autorun.modemservice", "0")])?
+        }
+        Storage::Yaffs { .. } | Storage::IndexedYaffs { .. } | Storage::Resource { .. } => {
+            binding.data_files()?
+        }
+    };
+    // The stock scanner imports bundled RPKs on a firmware version change.
+    // Seed only the version on a fresh volume. The guest owns the app database.
+    files.insert(
+        selected.model.quick_app_config,
+        serde_json::to_vec(&serde_json::json!({"fw.version": selected.firmware.version}))?,
+    );
+    Ok(files)
+}
+
+pub(super) fn from_ota(dir: &Path, source: &Path, selected: Selection) -> Result<Config> {
     let binding = Binding::generate()?;
-    let model = selected.model;
     let mut file = File::open(source).with_context(|| source.display().to_string())?;
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic).context("OTA 文件不完整")?;
     file.rewind()?;
     let firmware = source.to_string_lossy().into_owned();
-    let mut config = match &magic {
+    let config = match &magic {
         b"\x60ZZ~" => indexed(dir, file, firmware, &binding, selected)?,
-        b"PK\x03\x04" => archive(
-            dir,
-            ZipArchive::new(file)?,
-            firmware,
-            &binding,
-            selected,
-            skip_preload,
-        )?,
-        _ => bail!("不支持的 OTA 格式，请使用 models 列出的机型及对应全量固件"),
+        b"PK\x03\x04" => archive(dir, ZipArchive::new(file)?, firmware, &binding, selected)?,
+        _ => bail!("不支持的 OTA 格式，请使用与预设匹配的原厂全量固件"),
     };
-    if !matches!(model.factory, Factory::LittleFs { .. } | Factory::Xring) {
-        let start = match model.storage {
-            Storage::Yaffs { pages, .. }
-            | Storage::IndexedYaffs { pages, .. }
-            | Storage::Resource { pages } => pages,
-            Storage::Emmc { .. } | Storage::DualNorEmmc { .. } | Storage::XringEmmc { .. } => {
-                bail!("{} 缺少 /data 初始化布局", model.board)
-            }
-        };
-        nand::data(dir, &binding.data_files()?, start).context("写入开发实例 /data")?;
-    }
     binding.write_companion(dir).context("创建虚拟伴侣")?;
-
-    config.source = Some("development".into());
     Ok(config)
 }
 
@@ -186,7 +175,6 @@ fn archive(
     firmware: String,
     binding: &Binding,
     selected: Selection,
-    skip_preload: &[String],
 ) -> Result<Config> {
     // zip 0.6 looks entries up in a name map, which collapses duplicates.
     ensure!(
@@ -196,23 +184,16 @@ fn archive(
     let ap = read_entry(&mut zip, AP, MAX_IMAGE)?;
     validate_ap(&ap, None, selected)?;
     let model = selected.model;
+    let data = initial_data(selected, binding)?;
     if model.is_xring() {
-        return crate::xring::import(
-            dir,
-            &mut zip,
-            &ap,
-            firmware,
-            selected,
-            binding,
-            skip_preload,
-        );
+        return crate::xring::import(dir, &mut zip, &ap, firmware, selected, &data);
     }
-    ensure!(skip_preload.is_empty(), "只有 XRING 支持选择预装快应用");
     fs::write(dir.join(AP), &ap)?;
     let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
     if let Storage::Yaffs { pages, magic } = model.storage {
         let (count, used) =
             manifest::yaffs(&mut zip, magic, selected.firmware.version, &ap, dir, pages)?;
+        nand::data(dir, &data, pages)?;
         config.system_files = Some(count);
         config.system_pages = Some(used);
         return Ok(config);
@@ -229,6 +210,7 @@ fn archive(
         Storage::Resource { pages } => {
             let entry = images.open(&mut zip, "vela_resource.bin", u64::from(pages) * 2048)?;
             config.system_pages = Some(nand::resource(dir, entry, pages)?);
+            nand::data(dir, &data, pages)?;
         }
         Storage::DualNorEmmc {
             gib,
@@ -237,10 +219,10 @@ fn archive(
             ..
         } => {
             nor::coprocessors(dir, &mut zip, &images, &ap, sensor, recovery)?;
-            emmc::build(dir, &mut zip, &images, gib, model)?;
+            emmc::build(dir, &mut zip, &images, gib, model, &data)?;
         }
         Storage::Emmc { gib, modem_nor, .. } => {
-            emmc::build(dir, &mut zip, &images, gib, model)?;
+            emmc::build(dir, &mut zip, &images, gib, model, &data)?;
             if modem_nor {
                 // Empty loader partition. The AP performs the download
                 // from /vendor/modem at boot via UART1.
@@ -336,6 +318,7 @@ fn indexed(
     let Storage::IndexedYaffs { pages, required } = model.storage else {
         bail!("{} 不支持索引式 OTA", model.name)
     };
+    let data = initial_data(selected, binding)?;
     fs::write(dir.join(AP), ap)?;
     let mut system = BTreeMap::new();
     let mut remaining = MAX_NAND;
@@ -386,91 +369,8 @@ fn indexed(
     }
     let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
     config.system_pages = Some(nand::yaffs(dir, &system, pages)?);
+    nand::data(dir, &data, pages)?;
     config.system_files = Some(system.len());
-    Ok(config)
-}
-
-pub(super) fn from_mirage(dir: &Path, source: &Path, selected: Selection) -> Result<Config> {
-    #[derive(Deserialize)]
-    struct Identity {
-        #[serde(rename = "bluetoothAddress")]
-        mac: String,
-        did: String,
-        serial: String,
-    }
-    #[derive(Deserialize)]
-    struct Binding {
-        bound: bool,
-        #[serde(rename = "authKey")]
-        key: String,
-    }
-    #[derive(Deserialize)]
-    struct DevelopmentDevice {
-        #[serde(rename = "profileID")]
-        board: String,
-        #[serde(rename = "firmwareID")]
-        firmware: String,
-        #[serde(rename = "lastBootedAt")]
-        last_boot: Option<serde_json::Value>,
-        binding: Binding,
-        identity: Identity,
-    }
-    #[derive(Deserialize)]
-    struct Firmware {
-        product: String,
-        version: String,
-    }
-
-    let dev: DevelopmentDevice = read_json(&source.join("device.json"))?;
-    ensure!(
-        dev.last_boot.is_none() && dev.binding.bound,
-        "请指定由 miragectl create 新建、未启动的开发设备"
-    );
-    let library = source
-        .parent()
-        .and_then(Path::parent)
-        .context("无效的 Mirage 库目录")?;
-    let fw = library.join("Firmwares").join(&dev.firmware);
-    let meta: Firmware = read_json(&fw.join("firmware.json"))?;
-    let id = dev.identity;
-    let model = selected.model;
-    ensure!(!model.is_xring(), "{} 只支持全量 OTA 导入", model.board);
-    ensure!(
-        dev.board == model.board
-            && meta.product == model.product
-            && meta.version == selected.firmware.version,
-        "Mirage 设备 {} {} 与所选 {} {} 不符",
-        dev.board,
-        meta.version,
-        model.board,
-        selected.firmware.version
-    );
-    for &name in model.firmware_files {
-        fs::copy(fw.join(name), dir.join(name)).with_context(|| format!("固件缺少 {name}"))?;
-    }
-    for &name in model.images() {
-        if name == "nor.img" && matches!(model.factory, Factory::SerFlash) {
-            let mut flash = vec![0xff; 8 << 20];
-            nor::ser_flash(&mut flash, &id.mac, &id.did, &id.serial)?;
-            fs::write(dir.join(name), flash)?;
-        } else {
-            fs::copy(source.join(name), dir.join(name)).with_context(|| format!("导入 {name}"))?;
-        }
-    }
-    let pair = dir.join("companion");
-    fs::create_dir(&pair)?;
-    // Only import a host bond when this firmware also retains its peer
-    // record. All other models pair through the on-screen confirmation.
-    if model.mirage_pairing == crate::MiragePairing::Imported {
-        fs::copy(source.join("AstroBox/link-keys"), pair.join("link-keys"))
-            .context("缺少 Mirage 的虚拟蓝牙配对文件 AstroBox/link-keys")?;
-    }
-    write_json(
-        &pair.join("companion.json"),
-        &serde_json::json!({"authkey": dev.binding.key}),
-    )?;
-    let mut config = selected.config(dev.firmware, id.mac);
-    config.source = Some("Mirage".into());
     Ok(config)
 }
 
@@ -539,7 +439,7 @@ mod tests {
         drop(zip.finish()?);
         let instances = root.path().join("instances");
         let err = create(&instances.join("unit"), |dir| {
-            from_ota(dir, &ota, crate::Model::select("n67", None)?, &[])
+            from_ota(dir, &ota, crate::Model::select("n67", None)?)
         })
         .unwrap_err();
         assert!(err.to_string().contains("同名文件"));
@@ -566,7 +466,7 @@ mod tests {
         let ota = root.path().join("indexed.bin");
         fs::write(&ota, &raw)?;
         let err = create(&root.path().join("unit"), |dir| {
-            from_ota(dir, &ota, crate::Model::select("n67", None)?, &[])
+            from_ota(dir, &ota, crate::Model::select("n67", None)?)
         })
         .unwrap_err();
         assert!(err.to_string().contains("越界或重叠"));

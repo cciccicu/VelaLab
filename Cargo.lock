@@ -3369,6 +3369,7 @@ checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",
+ "serde_core",
  "wasm-bindgen",
 ]
 
@@ -3388,11 +3389,12 @@ name = "velalab-artifacts"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "corelib",
  "dunce",
+ "hex",
  "object",
  "serde",
  "serde_json",
+ "sha2",
  "tar",
  "zip",
 ]
@@ -3463,7 +3465,6 @@ dependencies = [
  "dunce",
  "getrandom 0.4.4",
  "hex",
- "log",
  "md-5",
  "memchr",
  "png",

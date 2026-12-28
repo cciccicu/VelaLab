@@ -1,7 +1,7 @@
 //! A test-only worker on loopback exercises Device::radio framing, not firmware,
 //! pairing, HCI or a claim that a real guest accepted any command.
 use super::*;
-use crate::{Host, MODELS, lifecycle::process_time, worker, write_json};
+use crate::{Host, MODELS, lifecycle::process_time, protocol, write_json};
 use companion::{CanopusInfo, Deployment, Module, ReadbackFailure};
 use serde_json::json;
 use std::{fs, time::Duration};
@@ -56,24 +56,24 @@ fn receipt(confirmed: bool, reboot_required: Option<bool>) -> Outcome {
 async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("transport");
-    fs::create_dir_all(path.join("companion"))?;
+    fs::create_dir(&path)?;
     let model = &MODELS[0];
+    let instance_id = uuid::Uuid::new_v4();
     write_json(
         &path.join("device.json"),
         &json!({
-            "board":model.board, "product":model.product, "version":model.versions[0].version,
+            "instance_id":instance_id, "board":model.board, "product":model.product, "version":model.versions[0].version,
             "mac":"", "firmware":""
         }),
     )?;
     let device = Host::new("unused", "unused", dir.path()).device("transport")?;
     assert!(device.watchfaces().await.is_err());
-    fs::write(path.join("companion/companion.json"), b"{}")?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let pid = std::process::id();
     write_json(
         &path.join("current.json"),
         &json!({
-            "pid":pid, "session":"123-4", "created":process_time(pid)?.unwrap(),
+            "instance_id":instance_id, "pid":pid, "session":"123-4", "created":process_time(pid)?.unwrap(),
             "endpoints":{"control":0, "service":listener.local_addr()?.port(), "vnc":0}
         }),
     )?;
@@ -85,9 +85,9 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
             let mut channel = BufReader::new(listener.accept().await?.0);
             let mut line = String::new();
             channel.read_line(&mut line).await?;
-            let (session, req): (String, worker::Request) = serde_json::from_str(&line)?;
+            let (session, req): (String, protocol::Request) = serde_json::from_str(&line)?;
             assert_eq!(session, "123-4");
-            let worker::Request::Radio(op) = req else {
+            let protocol::Request::Radio(op) = req else {
                 panic!("expected Radio")
             };
             let reply = match (index, op) {
@@ -159,7 +159,9 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
                 (10, Operation::RemoveModule { id }) if id == "sample" => {
                     Ok(receipt(false, Some(true)))
                 }
-                (11, Operation::CanopusInfo) => Err("test: CPC2 unsupported".to_owned()),
+                (11, Operation::CanopusInfo) => Err(json!({
+                    "code":"device_operation_failed","message":"test: CPC2 unsupported"
+                })),
                 (
                     12,
                     Operation::DeployApp {
@@ -199,7 +201,7 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
                 }),
                 unexpected => panic!("unexpected operation {unexpected:?}"),
             };
-            worker::send(&mut channel, reply).await?;
+            protocol::send(&mut channel, reply).await?;
         }
         Ok::<_, anyhow::Error>(())
     });

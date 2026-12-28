@@ -1,8 +1,21 @@
 mod sensor;
 use anyhow::{Context, Result, bail, ensure};
-use clap::Subcommand;
-use emulator::{BluetoothState, Button, Device, Status, local_host, parse_time};
+use clap::{Subcommand, ValueEnum};
+use emulator::{BluetoothState, BootState, Device, Status, local_host, parse_time};
 use std::{collections::HashMap, path::PathBuf};
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Button {
+    Home,
+    Down,
+    Sport,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum LogSource {
+    Quickapp,
+    System,
+}
 
 #[derive(Subcommand)]
 pub enum Action {
@@ -37,7 +50,7 @@ pub enum Action {
     Logs {
         /// 读取固件保存的日志，省略时查看串口、模拟器和蓝牙输出
         #[arg(long, value_enum)]
-        source: Option<emulator::LogSource>,
+        source: Option<LogSource>,
         #[arg(short = 'n', long, default_value_t = 40)]
         lines: usize,
     },
@@ -182,14 +195,28 @@ fn status(s: Status) {
     if let Some(e) = s.qmp_error {
         eprintln!("设备未响应  {e}");
     }
-    if d.pid.is_none() || !d.companion {
+    if let Some(e) = s.worker_error {
+        eprintln!("管理进程未响应  {e}");
         return;
+    }
+    match s.boot {
+        None => return,
+        Some(BootState::Starting) => {
+            println!("固件  启动中");
+            return;
+        }
+        Some(BootState::Failed { error }) => {
+            eprintln!("固件启动检查失败  {error}");
+            return;
+        }
+        Some(BootState::Ready) => println!("固件  已就绪"),
     }
     let connection = match s.bluetooth {
         Some(BluetoothState::Connected) => "已连接",
         Some(BluetoothState::Lost) => "连接中断",
         Some(BluetoothState::Disconnected) => "未连接",
-        Some(BluetoothState::Connecting) | None => "连接中",
+        Some(BluetoothState::Connecting) => "连接中",
+        None => "未知",
     };
     println!("蓝牙  {connection}");
     if let Some(ref time) = s.time_sent {
@@ -216,14 +243,13 @@ async fn install(name: &str, file: PathBuf) -> Result<()> {
     ensure!(!names.iter().any(String::is_empty), "安装目标名称不能为空");
     let batch = emulator::install::deploy(&local_host()?, &file, &names).await?;
     for d in batch.devices {
-        if let Some(message) = d.message {
-            eprintln!("部署到 {} 失败，{message}", d.instance);
-        } else if let Some(r) = d.result {
-            println!(
+        match d.outcome {
+            Ok(r) => println!(
                 "{}  安装{}",
                 d.instance,
-                receipt(r["confirmed"] == true, r["reboot_required"] == true)
-            );
+                receipt(r.confirmed(), r.reboot_required() == Some(true))
+            ),
+            Err(e) => eprintln!("部署到 {} 失败，{}", d.instance, e.message),
         }
     }
     ensure!(batch.failed == 0, "{} 台设备安装失败", batch.failed);
@@ -272,6 +298,10 @@ impl Action {
                 lines,
                 source: Some(source),
             } => {
+                let source = match source {
+                    LogSource::Quickapp => emulator::LogSource::Quickapp,
+                    LogSource::System => emulator::LogSource::System,
+                };
                 let log = d.firmware_log(source, lines)?;
                 println!("【{}】", log.path);
                 if log.entries.is_empty() {
@@ -357,7 +387,14 @@ impl Action {
                     .swipe([x, y], [to_x, to_y], duration)
                     .await?;
             }
-            Self::Button { button, duration } => d.button(button, duration).await?,
+            Self::Button { button, duration } => {
+                let key = match button {
+                    Button::Home => emulator::Button::Home,
+                    Button::Down => emulator::Button::Down,
+                    Button::Sport => emulator::Button::Sport,
+                };
+                d.button(key, duration).await?;
+            }
             Self::Crown { steps } => d.crown(steps).await?,
             Self::Sensor { input } => sensor::run(&d, input).await?,
             Self::SetTime { time } => {

@@ -14,7 +14,7 @@ anyhow.workspace = true
 clap.workspace = true
 unicode-width = "0.1"
 tokio.workspace = true
-emulator = { workspace = true, features = ["api"] }
+emulator.workspace = true
 artifacts.workspace = true
 velalab-project.workspace = true
 velalab-watchface.workspace = true

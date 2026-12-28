@@ -1,11 +1,11 @@
 //! One install path for every package type, with independent per-device receipts.
 use crate::{Server, device::Instance, reply};
 use artifacts::Contents;
-use emulator::install;
+use emulator::install::{self, FailureReceipt, Receipt};
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 #[derive(Deserialize, JsonSchema)]
@@ -63,6 +63,48 @@ struct ModuleChange {
     action: ModuleAction,
 }
 
+fn accepted(receipt: Receipt) -> Value {
+    let confirmed = receipt.confirmed();
+    let mut body = match receipt {
+        Receipt::QuickApp { app, .. } => json!({"app":app}),
+        Receipt::Watchface(face) => json!({"watchface":face}),
+        Receipt::Canopus(module) => json!(module),
+    };
+    body["accepted"] = json!(true);
+    body["confirmed"] = json!(confirmed);
+    body
+}
+
+pub(super) fn partial(receipt: FailureReceipt) -> Value {
+    match receipt {
+        FailureReceipt::Readback(ack) => json!({
+            "id":ack.id,"accepted":true,"confirmed":false,"reboot_required":ack.reboot_required
+        }),
+        FailureReceipt::Rejected(reply) => {
+            let mut body = json!(reply);
+            body["accepted"] = json!(false);
+            body["confirmed"] = json!(false);
+            body["reboot_required"] = Value::Null;
+            body
+        }
+    }
+}
+
+fn device_result(device: install::DeviceResult) -> Value {
+    let mut row = json!({"instance":device.instance});
+    match device.outcome {
+        Ok(receipt) => row["result"] = accepted(receipt),
+        Err(failure) => {
+            row["error"] = json!(failure.error);
+            row["message"] = json!(failure.message);
+            if let Some(receipt) = failure.receipt {
+                row["result"] = partial(receipt);
+            }
+        }
+    }
+    row
+}
+
 #[tool_router(router=package_tools,vis="pub(super)")]
 impl Server {
     /// 将已有 RPK、表盘或 Canopus 包安装到一台或多台设备，逐台核对回执。只安装，不构建或启动设备。
@@ -85,7 +127,8 @@ impl Server {
             }
         };
         artifact["path"] = json!(a.path);
-        let mut body = json!({"artifact":artifact,"devices":batch.devices,"failed":batch.failed});
+        let devices: Vec<_> = batch.devices.into_iter().map(device_result).collect();
+        let mut body = json!({"artifact":artifact,"devices":devices,"failed":batch.failed});
         if batch.failed > 0 {
             body["error"] = json!("install_failed");
             body["message"] = json!(format!("{} 台设备安装失败", batch.failed));
@@ -183,7 +226,7 @@ impl Server {
                 ModuleAction::Rollback => d.rollback_module(&p.id, false).await?,
                 ModuleAction::CancelPending => d.rollback_module(&p.id, true).await?,
             };
-            let mut receipt = install::module_receipt(result);
+            let mut receipt = accepted(Receipt::Canopus(result));
             receipt["instance"] = json!(d.name());
             Ok(receipt)
         })
@@ -194,7 +237,7 @@ impl Server {
     #[tool(annotations(destructive_hint = true))]
     async fn canopus_uninstall(&self, Parameters(p): Parameters<Identifier>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
-            let mut receipt = install::module_receipt(d.remove_module(&p.id).await?);
+            let mut receipt = accepted(Receipt::Canopus(d.remove_module(&p.id).await?));
             receipt["instance"] = json!(d.name());
             Ok(receipt)
         })

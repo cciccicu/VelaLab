@@ -1,6 +1,6 @@
 use crate::{
-    BluetoothState, Device, Subscription, format_time, model::BootGate, qmp, read_json, timestamp,
-    worker,
+    BluetoothState, BootState, Device, Subscription, WorkerCode, WorkerError, format_time,
+    model::BootGate, protocol, qmp, read_json, timestamp, worker,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -41,15 +41,13 @@ pub(crate) struct Endpoints {
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub(crate) struct Run {
+    pub instance_id: uuid::Uuid,
     pub session: String,
     pub pid: u32,
     pub created: f64,
-    pub endpoints: Option<Endpoints>,
+    pub endpoints: Endpoints,
 }
 impl Run {
-    pub fn endpoints(&self) -> Result<&Endpoints> {
-        self.endpoints.as_ref().context("缺少运行端口")
-    }
     fn alive(&self) -> Result<bool> {
         Ok(process_time(self.pid)? == Some(self.created as u64))
     }
@@ -71,12 +69,12 @@ pub(crate) fn process_time(pid: u32) -> Result<Option<u64>> {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeviceInfo {
+    pub instance_id: uuid::Uuid,
     pub instance: String,
     pub model: &'static str,
     pub board: String,
     pub version: String,
     pub screen: [u16; 2],
-    pub companion: bool,
     pub pid: Option<u32>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -108,7 +106,7 @@ enum BootStep<'a> {
 }
 
 impl BootProgress {
-    fn step(&mut self, gate: BootGate, p: &Probe, connected: bool) -> BootStep<'_> {
+    fn step(&mut self, gate: BootGate, p: &Probe) -> BootStep<'_> {
         use BootStep::{CheckPage, Ready, Wait};
         if p.last_frame.is_none() {
             // The LCD controller clears its transfer timestamp on reset.
@@ -119,7 +117,7 @@ impl BootProgress {
             *self = Self::default();
             return Wait("QEMU 运行");
         }
-        let radio = p.bt_page_scan || connected;
+        let radio = p.bt_page_scan;
         // XRING can open page scan just before its display goes idle. Only
         // report a ready device once the active dial and radio coincide.
         if let Some(hw) = &p.xring {
@@ -251,16 +249,21 @@ pub struct Status {
     pub uart_updated: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debug: Option<DebugPorts>,
+    pub boot: Option<BootState>,
+    /// Counts guest resets during this worker session.
+    pub boot_generation: Option<u64>,
     pub bluetooth: Option<BluetoothState>,
     /// Last clock message sent this boot, not a readback from the guest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_sent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub clock_error: Option<String>,
+    pub clock_error: Option<WorkerError>,
     #[serde(flatten)]
     pub probe: Option<Probe>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub qmp_error: Option<String>,
+    pub qmp_error: Option<WorkerError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_error: Option<WorkerError>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit: Option<Exit>,
 }
@@ -308,11 +311,15 @@ async fn confirm_closed_quit(dir: &Path, error: anyhow::Error) -> Result<()> {
 }
 
 fn tail(path: &Path, n: usize) -> Result<String> {
+    tail_since(path, n, 0)
+}
+
+fn tail_since(path: &Path, n: usize, offset: u64) -> Result<String> {
     if !path.try_exists()? {
         return Ok(String::new());
     }
     let mut f = File::open(path)?;
-    let start = f.metadata()?.len().saturating_sub(128 * 1024);
+    let start = f.metadata()?.len().saturating_sub(128 * 1024).max(offset);
     f.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::new();
     f.read_to_end(&mut bytes)?;
@@ -329,12 +336,27 @@ fn modified(path: &Path) -> Result<Option<String>> {
 }
 
 impl Device {
+    pub(super) fn check_identity(&self) -> Result<()> {
+        let current = self.host.device(&self.name)?;
+        ensure!(
+            self.config.instance_id == current.config.instance_id,
+            crate::InstanceError::Replaced
+        );
+        Ok(())
+    }
+
     fn current(&self) -> Result<Option<Run>> {
+        self.check_identity()?;
         let path = self.path.join("current.json");
         if !path.try_exists()? {
             return Ok(None);
         }
-        read_json(&path).map(Some)
+        let run: Run = read_json(&path)?;
+        ensure!(
+            run.instance_id == self.config.instance_id,
+            crate::InstanceError::Replaced
+        );
+        Ok(Some(run))
     }
     pub(super) fn running(&self) -> Result<Option<u32>> {
         if let Some(run) = self.current()?
@@ -354,12 +376,12 @@ impl Device {
     }
     pub(super) fn info(&self, pid: Option<u32>) -> DeviceInfo {
         DeviceInfo {
+            instance_id: self.config.instance_id,
             instance: self.name.clone(),
             model: self.model.name,
             board: self.config.board.clone(),
             version: self.config.version.clone(),
             screen: self.model.screen,
-            companion: self.paired(),
             pid,
         }
     }
@@ -384,10 +406,10 @@ impl Device {
             path,
         })
     }
-    async fn health(run: &Run, timeout_secs: u8) -> Result<worker::Health> {
+    async fn health(run: &Run, timeout_secs: u8) -> Result<protocol::Health> {
         timeout(
             Duration::from_secs(u64::from(timeout_secs) + 1),
-            worker::request(run, worker::Request::Status { timeout_secs }),
+            protocol::request(run, protocol::Request::Status { timeout_secs }),
         )
         .await
         .context("等待管理进程超时")?
@@ -404,7 +426,7 @@ impl Device {
         Self::health(&self.active()?, self.probe_seconds())
             .await?
             .probe
-            .map_err(anyhow::Error::msg)
+            .map_err(anyhow::Error::new)
     }
     pub async fn status(&self) -> Result<Status> {
         let mut s = Status {
@@ -414,6 +436,9 @@ impl Device {
             logs: None,
             uart_updated: None,
             debug: None,
+            boot: None,
+            boot_generation: None,
+            worker_error: None,
             bluetooth: None,
             time_sent: None,
             clock_error: None,
@@ -430,11 +455,13 @@ impl Device {
         s.uart_updated = modified(&self.uart(&dir))?;
         if run.alive()? {
             s.device.pid = Some(run.pid);
-            s.debug = run.endpoints()?.debug;
+            s.debug = run.endpoints.debug;
             match Self::health(&run, self.probe_seconds()).await {
                 Ok(h) => {
-                    s.bluetooth = h.bluetooth;
-                    match h.clock {
+                    s.bluetooth = Some(h.bluetooth);
+                    s.boot = Some(h.startup.boot);
+                    s.boot_generation = Some(h.startup.generation);
+                    match h.startup.clock {
                         Some(Ok(time)) => s.time_sent = Some(time),
                         Some(Err(error)) => s.clock_error = Some(error),
                         None => {}
@@ -444,7 +471,7 @@ impl Device {
                         Err(e) => s.qmp_error = Some(e),
                     }
                 }
-                Err(e) => s.qmp_error = Some(format!("{e:#}")),
+                Err(e) => s.worker_error = Some(WorkerError::new(e, WorkerCode::Transport)),
             }
         } else {
             let path = dir.join("exit.json");
@@ -477,10 +504,10 @@ impl Device {
                     _=tx.closed()=>break,
                     _=sleep(Duration::from_millis(500))=>{}
                 }
-                let next = d.status().await.map_err(|e| format!("{e:#}"));
+                let next = d.status().await.map_err(std::sync::Arc::new);
                 let terminal = next.is_err();
                 tx.send_if_modified(|v| {
-                    if *v == next {
+                    if matches!((&*v, &next), (Ok(a), Ok(b)) if a == b) {
                         false
                     } else {
                         *v = next;
@@ -508,8 +535,10 @@ impl Device {
             .with_context(|| format!("{} 正在启动或停止", self.name))?;
         Ok(file)
     }
-    fn lifecycle_lock(&self) -> Result<File> {
-        self.try_lock("lifecycle.lock")
+    pub(super) fn lifecycle_lock(&self) -> Result<File> {
+        let lock = self.try_lock("lifecycle.lock")?;
+        self.check_identity()?;
+        Ok(lock)
     }
     /// Only a stopped, named instance may be removed. Keep both locks during deletion.
     pub fn delete(&self) -> Result<()> {
@@ -535,7 +564,13 @@ impl Device {
             "缺少文件 {}",
             self.host.qemu.display()
         );
-        for name in self.model.firmware_files.iter().chain(self.model.images()) {
+        for name in self
+            .model
+            .firmware_files
+            .iter()
+            .chain(self.model.images())
+            .chain(&["companion/companion.json"])
+        {
             let path = self.path.join(name);
             ensure!(path.is_file(), "缺少文件 {}", path.display());
         }
@@ -545,7 +580,9 @@ impl Device {
         fs::create_dir(&dir).with_context(|| format!("创建运行目录 {}", dir.display()))?;
         let log = File::create(dir.join("companion.log"))?;
         let mut cmd = Command::new(&self.host.executable);
-        cmd.args([&self.name, &session])
+        cmd.arg(&self.name)
+            .arg(self.config.instance_id.to_string())
+            .arg(&session)
             .env("VELALAB_INSTANCES", &self.host.instances)
             .env("VELALAB_QEMU", &self.host.qemu)
             .stdin(Stdio::null())
@@ -614,11 +651,18 @@ impl Device {
         &self,
         service: &worker::Service,
         logs: &Path,
+        after_reset: bool,
     ) -> Result<()> {
         let seconds = self.model.boot_seconds;
         let deadline = Instant::now() + Duration::from_secs(seconds);
         let mut boot = BootProgress::default();
         let uart_path = self.uart(logs);
+        // A panic from a previous boot is still present in the same UART log.
+        let offset = if after_reset && uart_path.try_exists()? {
+            fs::metadata(&uart_path)?.len()
+        } else {
+            0
+        };
         let mut uart_updated = None;
         loop {
             let probe = service.probe(self.boot_probe_seconds()).await?;
@@ -626,7 +670,7 @@ impl Device {
             let updated = modified(&uart_path)?;
             if updated != uart_updated {
                 uart_updated = updated;
-                let uart = tail(&uart_path, 120)?;
+                let uart = tail_since(&uart_path, 120, offset)?;
                 if let Some(line) = uart
                     .lines()
                     .find(|s| s.contains("PANIC!!!") || s.contains("Assertion failed panic:"))
@@ -638,7 +682,7 @@ impl Device {
                 }
             }
             let gate = self.model.boot_gate;
-            let waiting = match boot.step(gate, &probe, service.connected()) {
+            let waiting = match boot.step(gate, &probe) {
                 BootStep::Ready => return Ok(()),
                 BootStep::Wait(reason) => reason,
                 BootStep::CheckPage => {
@@ -654,7 +698,10 @@ impl Device {
             };
             ensure!(
                 Instant::now() < deadline,
-                "等待{waiting}超时 ({seconds}s)，已保留运行中的实例"
+                WorkerError {
+                    code: WorkerCode::Timeout,
+                    message: format!("等待{waiting}超时 ({seconds}s)，已保留运行中的实例"),
+                }
             );
             let interval = if probe.xring.is_some() && boot.page_drawn {
                 50
@@ -668,7 +715,7 @@ impl Device {
         if wait {
             timeout(
                 self.boot_wait_limit(),
-                worker::request::<()>(&run, worker::Request::WaitBoot),
+                protocol::request::<()>(&run, protocol::Request::WaitBoot),
             )
             .await
             .context("等待管理进程报告固件启动状态超时")??;
@@ -700,7 +747,7 @@ impl Device {
             "forced"
         } else {
             timeout(Duration::from_secs(2), async {
-                let mut q = qmp::Socket::open(run.endpoints()?.control).await?;
+                let mut q = qmp::Socket::open(run.endpoints.control).await?;
                 match q.execute("quit", serde_json::json!({})).await {
                     Ok(_) => Ok(()),
                     Err(e) => confirm_closed_quit(&dir, e).await,
@@ -761,24 +808,24 @@ mod tests {
             last_frame: Some("dial".into()),
             bt_page_scan: false,
         };
-        assert_eq!(progress.step(gate, &p, false), CheckPage);
+        assert_eq!(progress.step(gate, &p), CheckPage);
         progress.page_observed("dial".into(), None);
-        assert_eq!(progress.step(gate, &p, false), Wait("蓝牙开放连接"));
+        assert_eq!(progress.step(gate, &p), Wait("蓝牙开放连接"));
         p.last_frame = Some("new screen".into());
-        assert_eq!(progress.step(gate, &p, false), CheckPage);
+        assert_eq!(progress.step(gate, &p), CheckPage);
         progress.page_observed("new screen".into(), None);
         p.bt_page_scan = true;
-        assert_eq!(progress.step(gate, &p, false), CheckPage);
+        assert_eq!(progress.step(gate, &p), CheckPage);
         progress.page_observed("new screen".into(), None);
-        assert_eq!(progress.step(gate, &p, false), Ready);
+        assert_eq!(progress.step(gate, &p), Ready);
         p.xring.as_mut().unwrap().panel_idle = true;
-        assert_eq!(progress.step(gate, &p, false), Wait("固件点亮屏幕"));
+        assert_eq!(progress.step(gate, &p), Wait("固件点亮屏幕"));
         p.xring.as_mut().unwrap().panel_idle = false;
-        assert_eq!(progress.step(gate, &p, false), CheckPage);
+        assert_eq!(progress.step(gate, &p), CheckPage);
     }
 
     #[test]
-    fn radio_connection_cannot_release_a_stale_frame() {
+    fn radio_scan_cannot_release_a_stale_frame() {
         use BootStep::{CheckPage, Ready, Wait};
         let mut progress = BootProgress::default();
         let gate = BootGate::ActivePage;
@@ -789,34 +836,35 @@ mod tests {
             last_frame: None,
             bt_page_scan: false,
         };
-        assert_eq!(progress.step(gate, &p, true), Wait("固件首帧"));
+        assert_eq!(progress.step(gate, &p), Wait("固件首帧"));
         p.last_frame = Some("logo".into());
-        assert_eq!(progress.step(gate, &p, false), CheckPage);
+        assert_eq!(progress.step(gate, &p), CheckPage);
         progress.page_observed("logo".into(), Some("empty".into()));
         p.bt_page_scan = true;
-        assert_eq!(progress.step(gate, &p, false), Wait("empty"));
+        assert_eq!(progress.step(gate, &p), Wait("empty"));
         p.bt_page_scan = false;
-        assert_eq!(progress.step(gate, &p, true), Wait("empty"));
         progress.rejected.as_mut().unwrap().1 = Instant::now() - Duration::from_secs(4);
-        assert_eq!(progress.step(gate, &p, false), Wait("empty"));
-        assert_eq!(progress.step(gate, &p, true), CheckPage);
+        assert_eq!(progress.step(gate, &p), Wait("empty"));
+        p.bt_page_scan = true;
+        assert_eq!(progress.step(gate, &p), CheckPage);
         p.last_frame = Some("dial".into());
         p.qmp = "paused".into();
-        assert_eq!(progress.step(gate, &p, true), Wait("QEMU 运行"));
+        assert_eq!(progress.step(gate, &p), Wait("QEMU 运行"));
         p.qmp = "running".into();
         p.panel_visible = false;
-        assert_eq!(progress.step(gate, &p, true), Wait("固件点亮屏幕"));
+        assert_eq!(progress.step(gate, &p), Wait("固件点亮屏幕"));
         p.panel_visible = true;
-        assert_eq!(progress.step(gate, &p, true), CheckPage);
+        assert_eq!(progress.step(gate, &p), CheckPage);
         progress.page_observed("dial".into(), None);
-        assert_eq!(progress.step(gate, &p, true), Wait("开机画面切换"));
+        assert_eq!(progress.step(gate, &p), Wait("开机画面切换"));
         progress.since = Some(Instant::now() - Duration::from_secs(1));
-        assert_eq!(progress.step(gate, &p, true), Ready);
-        assert_eq!(progress.step(gate, &p, false), Wait("蓝牙开放连接"));
+        assert_eq!(progress.step(gate, &p), Ready);
+        p.bt_page_scan = false;
+        assert_eq!(progress.step(gate, &p), Wait("蓝牙开放连接"));
         p.last_frame = None;
-        assert_eq!(progress.step(gate, &p, true), Wait("固件首帧"));
+        assert_eq!(progress.step(gate, &p), Wait("固件首帧"));
         p.last_frame = Some("logo".into());
-        assert_eq!(progress.step(gate, &p, true), CheckPage);
+        assert_eq!(progress.step(gate, &p), CheckPage);
         assert!(progress.rejected.is_none());
     }
 
@@ -832,17 +880,17 @@ mod tests {
             last_frame: Some("dial".into()),
             bt_page_scan: true,
         };
-        assert_eq!(progress.step(gate, &p, false), Wait("固件点亮屏幕"));
+        assert_eq!(progress.step(gate, &p), Wait("固件点亮屏幕"));
         p.panel_visible = true;
         p.bt_page_scan = false;
-        assert_eq!(progress.step(gate, &p, false), CheckPage);
+        assert_eq!(progress.step(gate, &p), CheckPage);
         progress.page_observed("dial".into(), None);
         p.panel_visible = false;
-        assert_eq!(progress.step(gate, &p, false), Wait("蓝牙开放连接"));
+        assert_eq!(progress.step(gate, &p), Wait("蓝牙开放连接"));
         p.bt_page_scan = true;
-        assert_eq!(progress.step(gate, &p, false), Wait("开机画面切换"));
+        assert_eq!(progress.step(gate, &p), Wait("开机画面切换"));
         progress.since = Some(Instant::now() - Duration::from_secs(1));
-        assert_eq!(progress.step(gate, &p, false), Ready);
+        assert_eq!(progress.step(gate, &p), Ready);
     }
 
     #[test]
@@ -918,10 +966,16 @@ mod tests {
         drop(devices[1].startup_lock()?);
         let pid = std::process::id();
         let run = Run {
+            instance_id: d.config.instance_id,
             session: "1".into(),
             pid,
             created: process_time(pid)?.context("缺少测试进程")? as f64,
-            endpoints: None,
+            endpoints: Endpoints {
+                debug: None,
+                control: 0,
+                service: 0,
+                vnc: 0,
+            },
         };
         crate::write_json(&d.path.join("current.json"), &run)?;
         drop(starting);

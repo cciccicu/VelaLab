@@ -19,7 +19,7 @@ mkdir -p "$D/relay/src/common"
 cargo build --locked -p velalab-emulator --example xring_relay
 ```
 
-下例使用名为 `devs` 的开发实例。先完成创建、启动和正常配对，等原厂后台登记完成，在蓝牙自动连接后执行。核对安装后的列表中有 `org.velalab.relay`，版本 3。若已经安装相同版本，可以直接验证。独占示例使用相同的设备目录，独占连接时由模拟器自动释放内置伴侣，保持虚拟手表运行。
+下例使用名为 `devs` 的开发实例。创建并启动实例，首次配对时在设备上确认，蓝牙连接完成后执行。核对安装后的列表中有 `org.velalab.relay`，版本 3。若已经安装相同版本，可以直接验证。独占示例使用相同的设备目录，独占连接时由模拟器自动释放内置伴侣，保持虚拟手表运行。
 
 ```bash
 "$VL" device devs quickapp list

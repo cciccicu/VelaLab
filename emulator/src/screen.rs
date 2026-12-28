@@ -207,10 +207,14 @@ pub struct Screenshot {
 
 impl Device {
     async fn viewer(&self) -> Result<(Viewer, Frame)> {
-        let port = self.active()?.endpoints()?.vnc;
+        let run = self.active()?;
         timeout(Duration::from_secs(3), async {
-            let mut viewer = Viewer::open(port, self.model, self.raw_screen).await?;
+            let mut viewer = Viewer::open(run.endpoints.vnc, self.model, self.raw_screen).await?;
             let frame = viewer.next().await?;
+            ensure!(
+                self.active()?.session == run.session,
+                crate::WorkerError::changed()
+            );
             Ok((viewer, frame))
         })
         .await
@@ -227,7 +231,7 @@ impl Device {
                     _=tx.closed()=>break,
                     frame=viewer.next()=>{
                         let terminal=frame.is_err();
-                        if tx.send(frame.map_err(|e|format!("{e:#}"))).is_err() || terminal {break;}
+                        if tx.send(frame.map_err(Arc::new)).is_err() || terminal {break;}
                     }
                 }
             }
@@ -246,6 +250,12 @@ impl Device {
         };
         let frame = self.frame().await?;
         let png = frame.png()?;
+        // The default destination is inside this instance, which may have
+        // been deleted and re-created during capture.
+        let _lock = output
+            .is_none()
+            .then(|| self.lifecycle_lock())
+            .transpose()?;
         replace(&path, &png)?;
         Ok(Screenshot {
             instance: self.name.clone(),

@@ -55,8 +55,8 @@ velalab build C:/work/demo
 | 工具 | 用途 |
 |---|---|
 | `emulator_list_presets` | 按可选的 `query` 查小米设备代号、默认及可选固件、屏幕和输入能力。`screen` 是像素宽高，`shape` 是 `pill`、`rounded_rect` 或 `round`，`corner_radius` 是[圆角半径](DEVICES.md#屏幕形状与遮罩)，单位为像素 |
-| `emulator_list_instances` | 列出已创建的实例、运行状态和表盘资源目标，也支持 `query` |
-| `emulator_create_instance` | 传 `preset` 和新名称 `instance`。固件 `version` 可选。支持本地 `ota`、Mirage 导入和 XRING 的预装筛选 |
+| `emulator_list_instances` | `instances` 列出可读取的实例、运行状态和表盘资源目标。无法读取的实例单独放在 `issues`，每项给出 `instance` 和 `message` |
+| `emulator_create_instance` | 传 `preset` 和新名称 `instance`。固件 `version` 可选。可用 `ota` 指定本地原厂全量固件，省略时使用缓存或按需下载。新实例不预装快应用 |
 | `emulator_delete_instance` | 删除指定的已停机实例及存档。运行中会拒绝 |
 | `device_start`、`device_restart`、`device_stop` | 启动和重启默认等固件就绪，可用 `wait:false` 提前返回。停止和重启可用 `force:true` 处理失联实例 |
 | `device_status` | 查询运行、屏幕、蓝牙和校时状态。排障时传 `diagnostics:true` 获取底层详情 |
@@ -71,7 +71,17 @@ velalab build C:/work/demo
 
 设备操作传 `instance`，只有安装用复数 `instances`。创建时的 `preset` 用小米代号，例如 `n67`。表盘目标取自 `watchface_target`，例如 `xmb9p`。Canopus 的完整固件目标来自 `canopus_info` 返回的 `target_id`。
 
-两个列表的 `query` 忽略空白和英文大小写。完整代号或表盘目标精确匹配，机型名称按子串查找。例如 `n67` 只选这一预设，`手环 9 Pro` 或 `xmb9p` 能查到包括国际版在内的预设。实例列表也按实例名称查找。省略时列出全部，无匹配返回空数组。
+两个列表的 `query` 忽略空白和英文大小写。完整代号或表盘目标精确匹配，机型名称按子串查找。例如 `n67` 只选这一预设，`手环 9 Pro` 或 `xmb9p` 能查到包括国际版在内的预设。实例列表也按实例名称查找，`issues` 只按名称筛选。省略时列出全部，无匹配返回空数组。
+
+### 判断启动状态
+
+`device_start`、`device_restart` 和 `device_status` 返回的 `running` 表示 QEMU 进程是否在运行。`boot.state` 为 `starting`、`ready` 或 `failed`。启动失败时查 `boot.error`。停机或管理进程未返回状态时，`boot` 和 `boot_generation` 为 `null`。
+
+用 `device_status` 加 `diagnostics:true` 查看 `diagnostics.instance_id` 和 `diagnostics.session`。同名重建会更换实例 ID，重新启动会更换会话。同一会话中每次固件复位，`boot_generation` 加 1，旧的 `time_sent` 随之清空。固件就绪后再看 `bluetooth` 和 `clock_error` 判断连接与校时结果。
+
+状态中的 `worker_error` 表示管理进程查询失败，`qmp_error` 表示 QEMU 状态查询失败。两者都包含 `code` 和 `message`。这时 `panel_visible:null` 表示屏幕状态未知。
+
+### 输入和观察
 
 配对按钮的位置以截图为准。下面的示例假设确认按钮位于设备坐标 `(248, 434)`。
 
@@ -110,6 +120,8 @@ velalab build C:/work/demo
 
 - `tools/list` 为每个工具提供 `outputSchema`，描述成功时的 `structuredContent`。结果同时提供文本，截图另有 PNG 图片块。
 - 工具执行失败时 `isError` 为 `true`，用 `error` 判断错误类型，`message` 用于展示。单台设备操作会带上 `instance`。例如 `{"error":"instance_not_found","instance":"lab9","message":"实例不存在"}`。
-- 遇到 `instance_not_running` 时检查所选实例及其运行状态。设备失联时仍可用 `device_logs` 读取日志。
+- 遇到 `instance_not_running` 时检查运行状态。`instance_replaced` 表示同名实例已重建，应重新选择目标。`session_changed` 表示复位或重启中断了操作，先查看新画面再决定是否继续输入。
+- `busy` 表示设备正在处理同类操作，`timeout` 表示等待超时，`transport_failed` 表示管理进程通信失败。设备失联时仍可用 `device_logs` 读取日志。
 - 多台安装部分失败时，顶层返回 `install_failed`，所有设备的回执仍保留。失败项的 `error` 和 `message` 给出具体原因，可能同时有 `result`。
-- `sent` 或 `time_sent` 仅表明请求已发出。安装时区分 `accepted`、`confirmed` 和 `reboot_required`。已接收但读回中断时，先查询设备现状。详细含义见[回执与故障](CLI.md#回执与故障)。
+- `sent` 或 `time_sent` 仅表明请求已发出。安装时区分 `accepted`、`confirmed` 和 `reboot_required`。详见[回执与故障](CLI.md#回执与故障)。
+- 设备已接受安装、随后因复位等原因读回失败时，该项返回 `readback_failed`，并保留 `result.accepted:true` 和 `result.confirmed:false`。先查询设备现状再决定下一步。

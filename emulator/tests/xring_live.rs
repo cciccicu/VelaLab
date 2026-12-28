@@ -353,10 +353,7 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
     lab.invoke(&["emulator", "create", board, "xrtest", "--ota", &path])?;
     let run = (|| -> Result<()> {
         let start = lab.start()?;
-        ensure!(
-            start.device.board == board && start.device.companion,
-            "未创建 {board} 开发设备"
-        );
+        ensure!(start.device.board == board, "未创建 {board} 开发设备");
         let device = lab.device()?;
         let rt = &lab.rt;
         let snapshot = || lab.sample(&start.session);
@@ -674,7 +671,6 @@ fn packages(lab: &Lab) -> Result<std::collections::BTreeSet<String>> {
 #[ignore = "requires the public 3.110.078 OTA, KeyTrial fixture and local XRING build"]
 fn redmi_quickapp_install() -> Result<()> {
     const APP: &str = "org.vela.keytrial";
-    const SKIP: [&str; 2] = ["com.watch.qq.vela", "com.vela.minigame.2048"];
     let lab = Lab::new()?;
     let ota = env::var("VELALAB_XRING_O65M")?;
     let rpk = PathBuf::from(
@@ -683,29 +679,14 @@ fn redmi_quickapp_install() -> Result<()> {
     let rpk = rpk
         .canonicalize()
         .context("请设置 VELALAB_XRING_KEYTRIAL")?;
-    let args = |a, b| {
-        [
-            "emulator",
-            "create",
-            "o65m@3.110.078",
-            "xrtest",
-            "--ota",
-            ota.as_str(),
-            "--skip-preload",
-            a,
-            "--skip-preload",
-            b,
-        ]
-    };
-    let error = lab
-        .invoke(&args(SKIP[0], "com.xiaomi.miwear.settings"))
-        .unwrap_err();
-    ensure!(
-        error.to_string().contains("预装快应用包名")
-            && !lab.temp.path().join("instances/xrtest").exists(),
-        "错误包名未按预期拒绝或残留实例"
-    );
-    lab.invoke(&args(SKIP[0], SKIP[1]))?;
+    lab.invoke(&[
+        "emulator",
+        "create",
+        "o65m@3.110.078",
+        "xrtest",
+        "--ota",
+        &ota,
+    ])?;
     let device = lab.device()?;
     let config = device.config();
     ensure!(
@@ -715,30 +696,12 @@ fn redmi_quickapp_install() -> Result<()> {
     verify_disk(&lab, "o65m", &ota)?;
     let run = (|| -> Result<()> {
         lab.start()?;
-        let until = Instant::now() + Duration::from_secs(if cfg!(windows) { 900 } else { 300 });
-        let mut expected = loop {
-            let names = packages(&lab)?;
-            ensure!(
-                SKIP.iter().all(|n| !names.contains(*n)) && !names.contains(APP),
-                "跳过项或 KeyTrial 意外登记"
-            );
-            if names.len() == 19 && names.contains("com.tencent.wechatrtos") {
-                break names;
-            }
-            ensure!(
-                Instant::now() < until && names.len() < 19,
-                "预装登记异常，共 {} 项",
-                names.len()
-            );
-            thread::sleep(Duration::from_secs(2));
-        };
-        // The same complete baseline must survive a reboot before installing.
-        lab.command(&["restart"])?;
-        lab.command(&["quickapp", "list"])?;
-        ensure!(packages(&lab)? == expected, "重启后预装集合发生变化");
+        ensure!(packages(&lab)?.is_empty(), "新实例不应包含预装快应用");
         lab.command(&["install", rpk.to_str().context("RPK 路径编码")?])?;
-        expected.insert(APP.into());
-        ensure!(packages(&lab)? == expected, "未确认第 20 个快应用");
+        let expected = std::collections::BTreeSet::from([APP.to_owned()]);
+        ensure!(packages(&lab)? == expected, "安装后应只有 KeyTrial");
+        lab.command(&["restart"])?;
+        ensure!(packages(&lab)? == expected, "重启后快应用列表发生变化");
         lab.command(&["quickapp", "launch", APP])?;
         thread::sleep(Duration::from_secs(2));
         lab.command(&["wake"])?;
@@ -755,7 +718,7 @@ fn redmi_quickapp_install() -> Result<()> {
             thread::sleep(Duration::from_millis(300));
         }
         println!(
-            "o65m 3.110.078 | 19 preloads, reboot verified, KeyTrial installed as #20, keyboard observed"
+            "o65m 3.110.078 | empty first boot, KeyTrial retained across reboot, keyboard observed"
         );
         Ok(())
     })();

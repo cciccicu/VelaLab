@@ -14,7 +14,7 @@ $target = 'xiaomi-band-11-4.100.179'
 & $v toolchain check "canopus@$sdk" --project $app
 ```
 
-检查结果会列出缺少的工具。首次缺少 SDK 或工具时显式执行安装，已就绪可跳过。已有 SDK 用 `--path` 指向含 `sdk/sdk.toml`、`sdk/c` 和 `targets` 的源码根目录。仅有解包后的源码且无提交标记时，可将 `$sdk` 设为 `0.2.1`。
+检查结果会列出缺少的工具。首次缺少 SDK 或工具时显式执行安装，已就绪可跳过。已有 SDK 可用 `--path` 或环境变量 `CANOPUS_ROOT` 指定含 `sdk/sdk.toml`、`sdk/c` 和 `targets` 的源码根目录。`--path` 优先，两者都未指定时仅使用 VelaLab 受管版本。仅有解包后的源码且无提交标记时，可将 `$sdk` 设为 `0.2.1`。
 
 ```powershell
 & $v toolchain install "canopus@$sdk" --project $app

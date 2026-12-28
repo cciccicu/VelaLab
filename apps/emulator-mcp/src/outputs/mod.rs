@@ -69,7 +69,14 @@ fn instance(status: bool) -> Value {
     if !status {
         return object(&fields, &[]);
     }
+    let error = object(&[("code", string()), ("message", string())], &[]);
+    let boot = object(
+        &[("state", json!({"enum":["starting","ready","failed"]}))],
+        &[("error", error.clone())],
+    );
     fields.extend([
+        ("boot", nullable(boot)),
+        ("boot_generation", nullable(integer())),
         (
             "bluetooth",
             nullable(
@@ -90,8 +97,9 @@ fn instance(status: bool) -> Value {
     object(
         &fields,
         &[
-            ("clock_error", string()),
-            ("device_error", string()),
+            ("clock_error", error.clone()),
+            ("qmp_error", error.clone()),
+            ("worker_error", error),
             ("exit", exit),
             ("diagnostics", json!({"type":"object"})),
         ],
@@ -117,7 +125,14 @@ fn device(name: &str) -> Option<Value> {
     match name {
         "emulator_list_presets" => return Some(object(&[("presets", array(preset()))], &[])),
         "emulator_list_instances" => {
-            return Some(object(&[("instances", array(instance(false)))], &[]));
+            let issue = object(&[("instance", string()), ("message", string())], &[]);
+            return Some(object(
+                &[
+                    ("instances", array(instance(false))),
+                    ("issues", array(issue)),
+                ],
+                &[],
+            ));
         }
         "emulator_create_instance" => return Some(instance(false)),
         "emulator_delete_instance" => fields.push(("deleted", boolean())),

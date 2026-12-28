@@ -23,8 +23,7 @@ impl Device {
         self.radio(op)
             .await
             .and_then(|reply| match reply {
-                // The worker's errors normally cross the process boundary as
-                // strings. Keep a known ACK machine-readable for this case.
+                // Preserve the device's reply even if the operation failed.
                 Outcome::ReadbackFailed { readback_failed } => Err(readback_failed.into()),
                 Outcome::ModuleFailed { module_failed } => Err(module_failed.into()),
                 outcome => Ok(outcome),
@@ -45,8 +44,7 @@ impl Device {
         Ok(())
     }
 
-    /// Perform the batch install and its readback under one worker radio lock.
-    /// A standalone install waits only for the acknowledgement.
+    /// Install the RPK and read back the application in the same Bluetooth session.
     pub async fn install_app_and_read_back(
         &self,
         path: &Path,

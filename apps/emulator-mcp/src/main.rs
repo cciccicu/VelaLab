@@ -44,18 +44,21 @@ impl Server {
 }
 
 // Preserve a received acknowledgement when a later readback fails.
-fn error_response(error: &anyhow::Error, default_code: &'static str) -> Value {
-    let (code, message) = emulator::operation_error(error, default_code);
-    let mut body = emulator::install::unconfirmed(error).unwrap_or_else(|| json!({}));
-    body["error"] = json!(code);
-    body["message"] = json!(message);
+fn error_response(error: anyhow::Error, default_code: &'static str) -> Value {
+    let failure = emulator::install::Failure::from_error(error, default_code);
+    let mut body = failure
+        .receipt
+        .map(packages::partial)
+        .unwrap_or_else(|| json!({}));
+    body["error"] = json!(failure.error);
+    body["message"] = json!(failure.message);
     body
 }
 
 fn reply(result: anyhow::Result<Value>, code: &'static str) -> CallToolResult {
     match result {
         Ok(value) => CallToolResult::structured(value),
-        Err(error) => CallToolResult::structured_error(error_response(&error, code)),
+        Err(error) => CallToolResult::structured_error(error_response(error, code)),
     }
 }
 
@@ -63,7 +66,7 @@ fn device_reply(name: &str, result: anyhow::Result<Value>, code: &'static str) -
     match result {
         Ok(value) => CallToolResult::structured(value),
         Err(error) => {
-            let mut body = error_response(&error, code);
+            let mut body = error_response(error, code);
             body["instance"] = json!(name);
             CallToolResult::structured_error(body)
         }

@@ -18,7 +18,6 @@ impl Client {
             .unwrap_or_else(|| PathBuf::from("instances"));
         let host = Host::new(env::current_exe()?, "qemu-system-arm", &root);
         let device = host.device(name)?;
-        ensure!(device.paired(), "{name} 需要已配对的开发实例");
         let session = device.status().await?.session.context("请先启动实例")?;
         let port = device.xring_hci_port().await?;
         let radio = Radio::new(

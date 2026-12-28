@@ -7,7 +7,7 @@ mod tests;
 mod transport;
 mod tree;
 
-use crate::{Device, Model, lifecycle, qmp, screen::Viewer, worker};
+use crate::{Device, Model, WorkerError, lifecycle, protocol, qmp, screen::Viewer};
 use anyhow::{Context, Result, ensure};
 use display::{Layout, Locator};
 use memory::{Map, Span};
@@ -63,7 +63,7 @@ impl Device {
         let run = self.active()?;
         let nodes: Vec<WidgetNode> = timeout(
             sample_timeout(self.model) + Duration::from_secs(2),
-            worker::request(&run, worker::Request::Inspect),
+            protocol::request(&run, protocol::Request::Inspect),
         )
         .await
         .with_context(|| format!("{} 等待控件树超时", self.name))?
@@ -71,8 +71,7 @@ impl Device {
         let after = self.active()?;
         ensure!(
             run.session == after.session && run.pid == after.pid,
-            "{} 观测期间已重启",
-            self.name
+            WorkerError::changed()
         );
         Ok(WidgetTree {
             instance: self.name.clone(),
@@ -166,16 +165,26 @@ impl Inspector {
 
     pub async fn inspect(&self, connected: bool) -> Result<Vec<WidgetNode>> {
         let mut state = self.state.try_lock().context("该实例正在读取控件树")?;
-        timeout(
+        let generation = self.generation.load(Ordering::Acquire);
+        let result = timeout(
             sample_timeout(self.model),
-            self.sample(&mut state, connected),
+            self.sample(&mut state, connected, generation),
         )
-        .await
-        .context("控件树观测超时")?
+        .await;
+        // Reset can interrupt a read before it reaches the final panel check.
+        ensure!(
+            self.generation.load(Ordering::Acquire) == generation,
+            WorkerError::changed()
+        );
+        result.context("控件树观测超时")?
     }
 
-    async fn sample(&self, state: &mut State, connected: bool) -> Result<Vec<WidgetNode>> {
-        let generation = self.generation.load(Ordering::Acquire);
+    async fn sample(
+        &self,
+        state: &mut State,
+        connected: bool,
+        generation: u64,
+    ) -> Result<Vec<WidgetNode>> {
         let endpoint = state
             .connection
             .get_or_insert_with(|| qmp::Endpoint::new(self.port));
@@ -275,7 +284,7 @@ impl Inspector {
                     check_panel(&mut q, self.model).await?;
                     ensure!(
                         self.generation.load(Ordering::Acquire) == generation,
-                        "观测期间固件已复位"
+                        WorkerError::changed()
                     );
                     plan = Some((loc, if locator.is_some() { ranges } else { pages }));
                     last = None;
@@ -314,10 +323,6 @@ impl Inspector {
             walks += 1;
             if last.as_ref().is_some_and(|s| s.agrees(&current)) {
                 check_panel(&mut q, self.model).await?;
-                ensure!(
-                    self.generation.load(Ordering::Acquire) == generation,
-                    "观测期间固件已复位"
-                );
                 state.seen_page = true;
                 state.before_display = None;
                 state.hint = Some(Hint::learned(map, &current, state.hint.take()));

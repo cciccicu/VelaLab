@@ -20,7 +20,7 @@ mkdir -p "$D/motion/src/common"
 
 ## 在隔离的开发实例上验证
 
-先按[开发设备说明](../../../docs/BUILD.md#新建开发设备)创建、启动并连接 S4 实例 `t1s`，通过 `quickapp list` 核对后台首次安装已结束。不要在应用被原厂后台登记时强制下发。固件可能回报 `InstallFailed`，实测原因为 `installation is running, please wait`。要在列表稳定后再单独执行安装。之前已安装本应用时，可先卸载测试包，保留其他应用。
+先按[开发设备说明](../../../docs/BUILD.md#新建开发设备)创建、启动并连接 S4 实例 `t1s`，用 `velalab device t1s quickapp list` 确认设备可以响应。之前已安装本应用时，可先卸载测试包，保留其他应用。
 
 ```bash
 "$VL" device t1s quickapp list

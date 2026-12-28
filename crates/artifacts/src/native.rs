@@ -1,11 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Project- and SDK-independent inspection. Use AstroBox's actual selection
-//! and flattening rules, then validate the selected bytes as the loader will.
-use super::{check_resource_name, elf};
+//! Offline Canopus schema 1, CMI2 and Supervisor resource rules.
+mod archive;
+use super::elf;
 use anyhow::{Context, Result, ensure};
-use corelib::device::canopus::package;
 use serde::{Deserialize, Serialize};
-use std::{fmt::Write, io::Read};
+use std::collections::{BTreeMap, HashSet};
+
+pub const ABI_MAJOR: u16 = 2;
+pub const ABI_MINOR: u16 = 0;
+pub const RESOURCE_MAX: usize = 4 * 1024 * 1024;
+
+/// Canopus ADR-CAN-003 module IDs.
+pub fn valid_module_id(id: &str) -> bool {
+    (1..=16).contains(&id.len())
+        && id.as_bytes()[0].is_ascii_lowercase()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NativeTarget {
@@ -93,24 +105,6 @@ fn catalog(data: &[u8]) -> Result<Languages> {
     Ok(Languages { keys, locales })
 }
 
-fn summarize(resource: package::InstallResource) -> Result<Resource> {
-    let package::InstallResource { name, data, sha256 } = resource;
-    check_resource_name(&name)?;
-    let mut digest = String::with_capacity(64);
-    for byte in sha256 {
-        write!(digest, "{byte:02x}")?;
-    }
-    Ok(Resource {
-        catalog: (name == "i18n.bin")
-            .then(|| catalog(&data))
-            .transpose()
-            .context("检查 i18n.bin")?,
-        name,
-        bytes: data.len(),
-        sha256: digest,
-    })
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 pub struct NativeManifest {
     pub module_id: String,
@@ -132,6 +126,10 @@ pub struct NativeApp {
     pub entry: Option<String>,
     pub icon: Option<String>,
     pub role: Option<String>,
+    #[serde(skip_serializing)]
+    resources: Option<Vec<archive::Declaration>>,
+    #[serde(skip_serializing)]
+    resource_hashes: Option<BTreeMap<String, String>>,
 }
 
 pub fn native_header(data: &[u8]) -> bool {
@@ -144,21 +142,6 @@ pub fn unsupported_container() -> anyhow::Error {
     )
 }
 
-fn manifest(data: &[u8]) -> Result<NativeManifest> {
-    if !native_header(data) {
-        return Err(unsupported_container());
-    }
-    let mut archive = tar::Archive::new(data);
-    for entry in archive.entries()? {
-        let entry = entry.context("原生 .canopus 需要 TAR 容器")?;
-        if entry.path_bytes().as_ref() == b"manifest.json" {
-            ensure!(entry.size() <= 4 * 1024 * 1024, "Canopus 清单过大");
-            return Ok(serde_json::from_reader(entry.take(4 * 1024 * 1024))?);
-        }
-    }
-    anyhow::bail!("原生 .canopus 缺少 manifest.json")
-}
-
 pub fn prepare_native(data: &[u8], target: &str) -> Result<(String, u32)> {
     let info = native(data, Some(target))?;
     Ok((
@@ -169,7 +152,7 @@ pub fn prepare_native(data: &[u8], target: &str) -> Result<(String, u32)> {
 
 /// Without a target, validate every declared choice without selecting a device.
 pub fn native(data: &[u8], target: Option<&str>) -> Result<NativeManifest> {
-    let mut info = manifest(data).context("无法读取 Canopus 清单")?;
+    let (mut info, package) = archive::open(data).context("无法读取 Canopus 包")?;
     ensure!(!info.artifacts.is_empty(), "Canopus 包没有构建目标");
     if let Some(id) = target {
         ensure!(
@@ -182,8 +165,21 @@ pub fn native(data: &[u8], target: Option<&str>) -> Result<NativeManifest> {
                 .collect::<Vec<_>>()
         );
     }
+    let mut targets = HashSet::new();
     for artifact in &mut info.artifacts {
         let id = &artifact.target_id;
+        ensure!(
+            !id.is_empty() && targets.insert(id.as_str()),
+            "Canopus 目标为空或重复 {id:?}"
+        );
+        let (bytes, version) = package
+            .verify(artifact, &info.module_id)
+            .with_context(|| format!("Canopus 包校验失败，目标 {id:?}"))?;
+        ensure!(
+            version != 0 && info.version_code.is_none_or(|v| v == version),
+            "Canopus 收据中的版本不一致"
+        );
+        info.version_code = Some(version);
         if target.is_some_and(|t| t != id) {
             continue;
         }
@@ -191,36 +187,15 @@ pub fn native(data: &[u8], target: Option<&str>) -> Result<NativeManifest> {
             artifact.target_pack_revision != Some(0),
             "Canopus 目标 {id:?} 的目标包修订号为零"
         );
-        let selected = package::prepare_install(data, id)
-            .map_err(anyhow::Error::msg)
-            .with_context(|| format!("Canopus 包校验失败，目标 {id:?}"))?;
-        // Core has checked CMI2 length, lifecycle, identity, firmware and
-        // artifact hashes. Older manifests omit version_code, CMI2 never does.
-        let version = u32::from_le_bytes(selected.receipt[20..24].try_into()?);
-        ensure!(
-            version != 0
-                && selected.module_id == info.module_id
-                && info.version_code.is_none_or(|v| v == version),
-            "Canopus 收据中的模块或版本不一致"
-        );
-        info.version_code = Some(version);
         artifact.elf = Some(
-            elf::inspect(
-                &selected.artifact,
-                &info.module_id,
-                id,
-                info.version.as_deref(),
-            )
-            .with_context(|| format!("检查 {} 的 ELF，目标 {id}", info.module_id))?,
+            elf::inspect(bytes, &info.module_id, id, info.version.as_deref())
+                .with_context(|| format!("检查 {} 的 ELF，目标 {id}", info.module_id))?,
         );
-        let mut files = selected
-            .resources
-            .into_iter()
-            .map(summarize)
-            .collect::<Result<Vec<_>>>()
-            .with_context(|| format!("检查 {} 的资源，目标 {id}", info.module_id))?;
-        files.sort_by(|a, b| a.name.cmp(&b.name));
-        artifact.resources = Some(files);
+        artifact.resources = Some(
+            package
+                .resources(id)
+                .with_context(|| format!("检查 {} 的资源，目标 {id}", info.module_id))?,
+        );
     }
     Ok(info)
 }
@@ -228,6 +203,7 @@ pub fn native(data: &[u8], target: Option<&str>) -> Result<NativeManifest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::check_resource_name;
 
     #[test]
     fn names_are_flat_and_match_supervisor_limits() {

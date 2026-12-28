@@ -124,7 +124,7 @@ pub async fn update_managed(version: Option<&str>) -> Result<PathBuf> {
     managed(version)
 }
 
-fn sdk(root: &Path, version: Option<&str>, path: Option<&Path>) -> Result<Option<PathBuf>> {
+fn sdk(version: Option<&str>, path: Option<&Path>) -> Result<Option<PathBuf>> {
     let managed = managed(version)?;
     if let Some(dir) = path
         .map(PathBuf::from)
@@ -137,30 +137,15 @@ fn sdk(root: &Path, version: Option<&str>, path: Option<&Path>) -> Result<Option
         );
         return paths::absolute(&dir).map(Some);
     }
-    if managed.try_exists()? {
-        ensure!(
-            is_sdk(&managed),
-            "受管 SDK 不完整，请检查 {}，未改用其他版本",
-            managed.display()
-        );
-        return paths::absolute(&managed).map(Some);
-    }
-    if version.is_some_and(|v| v != API_VERSION) {
+    if !managed.try_exists()? {
         return Ok(None);
     }
-    let mut candidates = Vec::new();
-    candidates.extend(root.ancestors().map(PathBuf::from));
-    if let Some(dir) = env::var_os("CANOPUS_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|d| d.join(".canopus")))
-    {
-        candidates.push(dir.join("sdk/current"));
-    }
-    candidates
-        .iter()
-        .find(|p| is_sdk(p))
-        .map(|p| paths::absolute(p))
-        .transpose()
+    ensure!(
+        is_sdk(&managed),
+        "受管 SDK 不完整，请检查 {}",
+        managed.display()
+    );
+    paths::absolute(&managed).map(Some)
 }
 
 fn sdk_commit(dir: &Path) -> Option<String> {
@@ -407,12 +392,11 @@ async fn host(cwd: &Path, rust: bool, details: &mut Details, missing: &mut Vec<S
 }
 
 pub(crate) fn selected_sdk(
-    root: &Path,
     version: Option<&str>,
     path: Option<&Path>,
 ) -> Result<(PathBuf, Option<String>)> {
-    let dir = sdk(root, version, path)?
-        .context("缺少 Canopus SDK，请安装 Canopus 工具链或指定 SDK 根目录")?;
+    let dir =
+        sdk(version, path)?.context("缺少 Canopus SDK，请安装 Canopus 工具链或指定 SDK 根目录")?;
     let commit = sdk_commit(&dir);
     validate_sdk(version, &dir, commit.as_deref())?;
     Ok((dir, commit))
@@ -431,7 +415,7 @@ pub(crate) async fn plan(req: Request<'_>) -> Result<Plan> {
     let version = req.version.map(str::to_owned);
     let path = req.path.map(Path::to_owned);
     tokio::task::spawn_blocking(move || {
-        let (path, commit) = selected_sdk(&project.root, version.as_deref(), path.as_deref())?;
+        let (path, commit) = selected_sdk(version.as_deref(), path.as_deref())?;
         Plan::load(project, path, commit)
     })
     .await?
@@ -474,7 +458,7 @@ async fn inspect(
         canopus_abi: format!("{}.{}", artifacts::ABI_MAJOR, artifacts::ABI_MINOR),
         ..Default::default()
     };
-    let dir = match sdk(root, version, path) {
+    let dir = match sdk(version, path) {
         Ok(Some(dir)) => {
             details.sdk_commit = sdk_commit(&dir);
             Some(dir)
@@ -548,10 +532,10 @@ async fn provision(
     fs::create_dir_all(&base)
         .with_context(|| format!("创建 Canopus 安装目录 {}", base.display()))?;
     let _lock = paths::writer(&paths::absolute(&base)?)?;
-    if sdk(root, version, path)?.is_none() {
+    if sdk(version, path)?.is_none() {
         install::sdk(version, snap).await?;
     }
-    let (dir, commit) = selected_sdk(root, version, path)?;
+    let (dir, commit) = selected_sdk(version, path)?;
     match input {
         Input::Module(project) => {
             Plan::load(project.clone(), dir, commit)?.check_sources()?;

@@ -70,27 +70,26 @@ checkout() {
     [[ $(git -C "$dir" rev-parse HEAD) == "$rev" ]] || fail "$dir 不是指定版本 $rev"
 }
 
-if [[ $mode == --fetch ]]; then
-    export GIT_TERMINAL_PROMPT=0
-    while read -r repo rev; do
-        module=${repo,,}
-        dir=$modules/${module//-/_}
-        # Prepared source archives already contain the module sources.
-        if [[ -e $dir/.git || ! -f $dir/Cargo.toml ]]; then
-            checkout "https://github.com/AstralSightStudios/AstroBox-NG-Module-$repo.git" "$rev" "$dir"
-        fi
-    done < scripts/astrobox-revisions.txt
-fi
-for module in core bluetooth pb vivo_msgpack; do
-    [[ -f $modules/$module/Cargo.toml ]] || fail "缺少 $module 源码，请准备 .local/AstroBox-NG 或用 --fetch"
-done
-for spec in core:headless core:canopus pb:time; do
-    dir=$modules/${spec%:*}
-    diff=$root/emulator/companion/astrobox-${spec#*:}.patch
-    if ! GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change --reverse --check "$diff" 2>/dev/null; then
-        GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change "$diff"
+astrobox=$root/third_party/astrobox
+if [[ $mode == --fetch ]]; then export GIT_TERMINAL_PROMPT=0; fi
+while read -r -a spec; do
+    repo=${spec[0]}
+    rev=${spec[1]}
+    module=${repo,,}
+    dir=$modules/${module//-/_}
+    if [[ $mode == --fetch ]]; then
+        checkout "https://github.com/AstralSightStudios/AstroBox-NG-Module-$repo.git" "$rev" "$dir"
+    elif [[ -e $dir/.git && $(git -C "$dir" rev-parse HEAD) != "$rev" ]]; then
+        fail "$dir 不是指定版本 $rev"
     fi
-done
+    [[ -f $dir/Cargo.toml ]] || fail "缺少 $module 源码，请准备 .local/AstroBox-NG 或用 --fetch"
+    # The archive and Rust-only modes also accept prepared trees without .git.
+    for file in "${spec[@]:2}"; do
+        if ! GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change --reverse --check "$astrobox/$file" 2>/dev/null; then
+            GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change "$astrobox/$file"
+        fi
+    done
+done < "$astrobox/revisions.txt"
 
 # The hashes cover the five clean git archives, before any VelaLab patches.
 verify_archives() {

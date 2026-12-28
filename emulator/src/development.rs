@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 use unqlite::database;
 
 impl Host {
-    /// Prepare a development image transactionally. This never starts a device.
+    /// Prepare a development image without preinstalled quick apps. This never starts a device.
     /// The first Bluetooth connection still requires the firmware's confirmation.
     pub async fn create(
         &self,
@@ -17,15 +17,9 @@ impl Host {
         version: Option<&str>,
         name: &str,
         ota: Option<&Path>,
-        skip_preload: &[String],
     ) -> Result<Config> {
         let selected = Model::select(board, version)?;
         let dest = self.path(name)?;
-        ensure!(
-            skip_preload.is_empty() || selected.model.is_xring(),
-            "只有 XRING 支持选择预装快应用"
-        );
-        let skip_preload = skip_preload.to_vec();
         let local = ota.map(std::path::absolute).transpose()?;
         let cache = self
             .executable
@@ -46,27 +40,10 @@ impl Host {
                     "请提供原厂全量 OTA 文件 {}",
                     source.display()
                 );
-                provision::from_ota(dir, &source, selected, &skip_preload).with_context(|| {
+                provision::from_ota(dir, &source, selected).with_context(|| {
                     format!("从 {} 创建开发实例 {}", source.display(), dest.display())
                 })
             })
-        })
-        .await?
-    }
-
-    /// Import an unused Mirage development device, without modifying its library.
-    pub async fn import_mirage(
-        &self,
-        board: &str,
-        version: Option<&str>,
-        name: &str,
-        source: &Path,
-    ) -> Result<Config> {
-        let selected = Model::select(board, version)?;
-        let dest = self.path(name)?;
-        let source = std::path::absolute(source)?;
-        tokio::task::spawn_blocking(move || {
-            provision::create(&dest, |dir| provision::from_mirage(dir, &source, selected))
         })
         .await?
     }
@@ -205,17 +182,17 @@ mod tests {
         let original = b"PK\x03\x04incomplete";
         fs::write(&ota, original)?;
         assert!(
-            host.create("o66", None, "broken", Some(&ota), &[])
+            host.create("o66", None, "broken", Some(&ota))
                 .await
                 .is_err()
         );
         assert!(
-            host.create("o66", None, "bad-name", Some(dir.path()), &[])
+            host.create("o66", None, "bad-name", Some(dir.path()))
                 .await
                 .is_err()
         );
         assert!(
-            host.create("o66", None, "../outside", Some(&ota), &[])
+            host.create("o66", None, "../outside", Some(&ota))
                 .await
                 .is_err()
         );

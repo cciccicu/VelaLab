@@ -2,7 +2,6 @@
 //! never execute ota.sh or unpack arbitrary entry paths.
 use crate::{
     Config, Model, Storage,
-    development::Binding,
     provision::{emmc, manifest, read_entry},
     write_json,
 };
@@ -162,60 +161,13 @@ struct Partition<'a> {
     crc32: Option<u32>,
 }
 
-// Seed only per-package preferences on a new user volume. Omitting
-// fw.version keeps the stock scanner active. Only the guest may populate
-// the package database or decide that a complete scan can be cached.
-fn preload_preferences(manifest: &[u8], skip: &[String]) -> Result<Vec<u8>> {
-    #[derive(serde::Deserialize)]
-    struct Manifest {
-        #[serde(rename = "appList")]
-        apps: Vec<Entry>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Entry {
-        package: String,
-    }
-    let list: Manifest = serde_json::from_slice(manifest).context("解析 quickapp/rpk_info.json")?;
-    let mut packages = std::collections::BTreeSet::new();
-    for entry in &list.apps {
-        ensure!(
-            packages.insert(entry.package.as_str()),
-            "快应用预装清单包名重复 {}",
-            entry.package
-        );
-    }
-    let mut preferences = BTreeMap::new();
-    for name in skip {
-        ensure!(
-            packages.contains(name.as_str())
-                && !name.eq_ignore_ascii_case("fw.version")
-                && name.contains('.')
-                && name.split('.').all(|part| {
-                    !part.is_empty()
-                        && part
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
-                }),
-            "预装快应用包名无效或不在当前 OTA 清单中 {name:?}"
-        );
-        ensure!(
-            preferences
-                .insert(name, serde_json::json!({"uninstalled": true}))
-                .is_none(),
-            "重复指定预装快应用 {name}"
-        );
-    }
-    Ok(serde_json::to_vec(&preferences)?)
-}
-
 pub(crate) fn import(
     dir: &Path,
     zip: &mut ZipArchive<File>,
     ap: &[u8],
     firmware: String,
     selected: crate::model::Selection,
-    binding: &Binding,
-    skip_preload: &[String],
+    data: &BTreeMap<&str, Vec<u8>>,
 ) -> Result<Config> {
     let model = selected.model;
     let Storage::XringEmmc { gib } = model.storage else {
@@ -244,7 +196,6 @@ pub(crate) fn import(
 
     let mut parts = Vec::new();
     let empty = BTreeMap::new();
-    let mut data = super::volume::data_files(binding)?;
     // The SBL's bootflag script selects the standard partition for a
     // consumer boot (1), the factory *_f image when resetcause_flag is 0.
     // A missing /ppt/boot_flag.txt makes the AP abort its sensor startup.
@@ -301,14 +252,6 @@ pub(crate) fn import(
             let copied = io::copy(&mut entry.take(len - used as u64 + 1), disk)
                 .with_context(|| format!("写入 eMMC {name}"))?;
             ensure!(copied + used as u64 == len, "{file} 解压长度不符");
-            if name == "quickapp" && !skip_preload.is_empty() {
-                let manifest = super::peripheral::preload_manifest(dir, offset, len)
-                    .context("读取 XRING 预装清单")?;
-                data.insert(
-                    "app/quickapp/config.json",
-                    preload_preferences(&manifest, skip_preload)?,
-                );
-            }
             parts.push(Partition {
                 name,
                 offset,
@@ -324,11 +267,11 @@ pub(crate) fn import(
             // o65m's fsckexfat can fault when only user_data is formatted.
             if !matches!(name, "dl_nv_r" | "dl_nv_r_bak") {
                 let contents = match name {
-                    "user_data" => &data,
+                    "user_data" => data,
                     "ppt" => &ppt,
                     _ => &empty,
                 };
-                super::volume::format(disk, offset, bytes, contents)
+                emmc::format(disk, offset, bytes, contents)
                     .with_context(|| format!("初始化 XRING 卷 {name}"))?;
             }
             parts.push(Partition {
@@ -356,7 +299,7 @@ pub(crate) fn import(
             "rpmb_bytes": RPMB, "user_offset": RPMB, "user_bytes": u64::from(gib) << 30,
             "ap": ap_vector, "tee": tee_vector, "sensor": sp_vector, "partitions": parts,
             "peripherals": peripherals,
-            "user_data": {"format": "exfat", "development": true, "cellular": false, "skip_preload": skip_preload},
+            "user_data": {"format": "exfat", "development": true, "cellular": false},
         }),
     )?;
     create_otp(dir)?;
@@ -389,38 +332,6 @@ fn create_otp(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_explicit_preload_preferences_are_seeded() -> Result<()> {
-        let manifest = br#"{"appList":[{"package":"org.a.Test_2"},{"package":"org.b"}]}"#;
-        let data = preload_preferences(manifest, &["org.a.Test_2".into()])?;
-        let prefs: serde_json::Value = serde_json::from_slice(&data)?;
-        assert_eq!(
-            prefs,
-            serde_json::json!({"org.a.Test_2":{"uninstalled":true}})
-        );
-        for name in ["org.a.test_2", "org.a", "org.c", "fw.version", ""] {
-            assert!(preload_preferences(manifest, &[name.into()]).is_err());
-        }
-        assert!(preload_preferences(manifest, &["org.b".into(), "org.b".into()]).is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn invalid_preload_manifests_fail_closed() {
-        for malformed in [
-            r#"{"appList":[{"package":"org.b"},{"package":"org.b"}]}"#,
-            r#"{"appList":[{"fileName":"org.b.rpk"}]}"#,
-            r#"{"appList":[]}"#,
-            "{}",
-        ] {
-            assert!(preload_preferences(malformed.as_bytes(), &["org.b".into()]).is_err());
-        }
-        for name in ["fw.version", "FW.VERSION", "org..b", "org.b/x"] {
-            let manifest = serde_json::json!({"appList": [{"package": name}]});
-            assert!(preload_preferences(manifest.to_string().as_bytes(), &[name.into()]).is_err());
-        }
-    }
 
     fn row(name: &str, address: u32, len: u32, image: bool) -> [u8; 32] {
         let mut r = [0; 32];

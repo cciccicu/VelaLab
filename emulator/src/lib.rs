@@ -11,7 +11,9 @@ pub mod install;
 mod lifecycle;
 mod model;
 mod nsh;
+mod protocol;
 mod provision;
+pub use protocol::{BootState, WorkerCode, WorkerError};
 mod qmp;
 mod screen;
 mod sensors;
@@ -25,8 +27,7 @@ pub use input::{Gesture, Touch, Wake};
 pub use inspection::{WidgetNode, WidgetTree};
 pub use lifecycle::{DebugPorts, DeviceInfo, Exit, Logs, Probe, StartOptions, Status, Stopped};
 pub use model::{
-    Button, Firmware, MODELS, MiragePairing, Model, Platform, QuickAppNote, ScreenShape, Storage,
-    WakeMethod,
+    Button, Firmware, MODELS, Model, Platform, QuickAppNote, ScreenShape, Storage, WakeMethod,
 };
 pub use screen::{Frame, Screenshot};
 
@@ -37,7 +38,7 @@ use chrono::{
 use companion::{Operation, Outcome};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    fs::{self, File},
+    fs,
     io::Write,
     path::{Path, PathBuf},
     time::SystemTime,
@@ -46,13 +47,12 @@ use tokio::{sync::watch, time::timeout};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
+    pub instance_id: uuid::Uuid,
     pub board: String,
     pub product: String,
     pub version: String,
     pub mac: String,
     pub firmware: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_files: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,7 +111,7 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
 
 /// A single latest value is held, even when the UI renders slowly.
 /// Closing all receivers stops the producer. A terminal error is explicit.
-pub type Subscription<T> = watch::Receiver<Result<T, String>>;
+pub type Subscription<T> = watch::Receiver<Result<T, std::sync::Arc<anyhow::Error>>>;
 
 /// Paths are explicit so that a desktop client can use the same host binary
 /// and disk images as the CLI without invoking a command for each operation.
@@ -138,6 +138,7 @@ pub enum InstanceError {
     InvalidName,
     NotFound,
     AlreadyExists,
+    Replaced,
     NotRunning,
     Running(u32),
     QuickAppUnavailable(&'static str, QuickAppNote),
@@ -151,6 +152,7 @@ impl std::fmt::Display for InstanceError {
             ),
             Self::NotFound => f.write_str("实例不存在"),
             Self::AlreadyExists => f.write_str("实例已存在"),
+            Self::Replaced => f.write_str("同名实例已重建，请重新打开"),
             Self::NotRunning => f.write_str("实例未运行"),
             Self::Running(pid) => write!(f, "实例正在运行，PID {pid}"),
             Self::QuickAppUnavailable(board, note) => write!(f, "{board} {note}"),
@@ -170,13 +172,25 @@ pub fn operation_error(
             InstanceError::InvalidName => "invalid_instance_name",
             InstanceError::NotFound => "instance_not_found",
             InstanceError::AlreadyExists => "instance_already_exists",
+            InstanceError::Replaced => "instance_replaced",
             InstanceError::NotRunning => "instance_not_running",
             InstanceError::Running(_) => "instance_running",
             InstanceError::QuickAppUnavailable(..) => "quickapp_unavailable",
         };
         return (code, reason.to_string());
     }
-    let code = if error.is::<install::ReadbackFailure>() {
+    let code = if let Some(failure) = error.downcast_ref::<WorkerError>() {
+        match failure.code {
+            WorkerCode::Busy => "busy",
+            WorkerCode::Timeout => "timeout",
+            WorkerCode::SessionChanged => "session_changed",
+            WorkerCode::BootFailed => "boot_failed",
+            WorkerCode::Transport => "transport_failed",
+            WorkerCode::DeviceOperationFailed => default_code,
+        }
+    } else if error.is::<tokio::sync::TryLockError>() || error.is::<std::fs::TryLockError>() {
+        "busy"
+    } else if error.is::<install::ReadbackFailure>() {
         "readback_failed"
     } else if error.is::<install::ModuleFailure>() {
         "module_failed"
@@ -194,6 +208,12 @@ pub fn operation_error(
         default_code
     };
     (code, format!("{error:#}"))
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeviceIssue {
+    pub instance: String,
+    pub message: String,
 }
 
 impl Host {
@@ -243,34 +263,52 @@ impl Host {
         })
     }
 
-    pub fn devices(&self) -> Result<Vec<DeviceInfo>> {
+    /// A broken instance never hides the other devices in the directory.
+    pub fn devices(&self) -> Result<Vec<Result<DeviceInfo, DeviceIssue>>> {
         let mut list = Vec::new();
         if !self.instances.try_exists()? {
             return Ok(list);
         }
         for entry in fs::read_dir(&self.instances)? {
             let entry = entry?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| anyhow::anyhow!("实例名无效"))?;
-            if name.starts_with('.') || !entry.path().join("device.json").is_file() {
+            if !entry.file_type()?.is_dir() {
                 continue;
             }
-            let d = self.device(&name)?;
-            list.push(d.info(d.running()?));
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let info = self.device(&name).and_then(|d| Ok(d.info(d.running()?)));
+            list.push(info.map_err(|error| DeviceIssue {
+                instance: name,
+                message: format!("{error:#}"),
+            }));
         }
-        list.sort_by(|a, b| a.instance.cmp(&b.instance));
+        fn name(row: &Result<DeviceInfo, DeviceIssue>) -> &str {
+            match row {
+                Ok(info) => &info.instance,
+                Err(issue) => &issue.instance,
+            }
+        }
+        list.sort_by(|a, b| name(a).cmp(name(b)));
         Ok(list)
     }
 
     #[doc(hidden)]
-    pub async fn run_worker(&self, name: &str, session: &str, debug: bool) -> Result<()> {
+    pub async fn run_worker(
+        &self,
+        name: &str,
+        instance_id: uuid::Uuid,
+        session: &str,
+        debug: bool,
+    ) -> Result<()> {
         ensure!(
             !session.is_empty() && session.bytes().all(|b| b.is_ascii_digit() || b == b'-'),
             "运行编号无效"
         );
-        worker::run(self.device(name)?, session, debug).await
+        let d = self.device(name)?;
+        ensure!(d.config.instance_id == instance_id, InstanceError::Replaced);
+        worker::run(d, session, debug).await
     }
 }
 
@@ -290,16 +328,8 @@ impl Device {
     pub fn config(&self) -> &Config {
         &self.config
     }
-    pub fn paired(&self) -> bool {
-        self.path.join("companion/companion.json").is_file()
-    }
 
     async fn radio(&self, op: Operation) -> Result<Outcome> {
-        ensure!(
-            self.paired(),
-            "{} 未配置虚拟伴侣，请使用独立的开发实例",
-            self.name
-        );
         let run = self.active()?;
         let mut limit = op.timeout()
             + companion::CONNECT_TIMEOUT
@@ -308,12 +338,11 @@ impl Device {
         if self.model.is_xring() {
             limit += xring::CONTROLLER_TIMEOUT;
         }
-        let note = match (self.model.quick_app_note, &op) {
+        match (self.model.quick_app_note, &op) {
             (
                 Some(note @ QuickAppNote::NoService(v)),
                 Operation::Apps
                 | Operation::Uninstall { .. }
-                | Operation::Install { .. }
                 | Operation::DeployApp { .. }
                 | Operation::Launch { .. },
             )
@@ -322,19 +351,11 @@ impl Device {
             {
                 return Err(InstanceError::QuickAppUnavailable(self.model.board, note).into());
             }
-            (
-                Some(QuickAppNote::InstallHint(hint)),
-                Operation::Install { .. } | Operation::DeployApp { .. },
-            ) => Some(hint),
-            _ => None,
-        };
-        let result = timeout(limit, worker::request(&run, worker::Request::Radio(op)))
-            .await
-            .context("等待蓝牙管理进程超时")?;
-        match note {
-            Some(note) => result.with_context(|| format!("{} {note}", self.model.product)),
-            None => result,
+            _ => {}
         }
+        timeout(limit, protocol::request(&run, protocol::Request::Radio(op)))
+            .await
+            .context("等待蓝牙管理进程超时")?
     }
 
     pub async fn apps(&self) -> Result<Vec<App>> {
@@ -342,26 +363,6 @@ impl Device {
             anyhow::bail!("应用列表响应无效")
         };
         Ok(apps)
-    }
-    pub async fn install(&self, rpk: impl AsRef<Path>) -> Result<String> {
-        #[derive(Deserialize)]
-        struct Manifest {
-            package: String,
-        }
-        let rpk = std::path::absolute(rpk)?;
-        let mut archive = zip::ZipArchive::new(File::open(&rpk)?)?;
-        let manifest: Manifest = serde_json::from_reader(archive.by_name("manifest.json")?)
-            .context("RPK manifest.json 无效")?;
-        let Outcome::Install { installed } = self
-            .radio(Operation::Install {
-                rpk,
-                package: manifest.package,
-            })
-            .await?
-        else {
-            anyhow::bail!("安装响应无效")
-        };
-        Ok(installed)
     }
     pub async fn launch(&self, package: &str, page: &str) -> Result<()> {
         self.radio(Operation::Launch {

@@ -294,7 +294,7 @@ pub fn write(
     verify_archive(&contents).context("Canopus 包结构或哈希校验失败")?;
     // The consumer enforces its own transfer limits, ABI, descriptor and
     // flattened resource rules. Do not publish an archive it would reject.
-    artifacts::native(&contents, None).context("AstroBox 原生安装预检失败")?;
+    artifacts::native(&contents, None).context("Canopus 离线安装预检失败")?;
     let file = stage.join(format!("{}-{}-{suffix}.canopus", m.id, m.version));
     fs::write(&file, contents)?;
     Ok(file)

@@ -70,7 +70,7 @@ velalab toolchain remove quickapp@2.0.5
 |---|---|
 | `emulator presets` | 列出预设、常用别名、[屏幕宽高、形状与圆角半径](DEVICES.md#屏幕形状与遮罩)及固件。R 的单位是像素，首个固件为默认版本 |
 | `emulator list` | 列出已有实例、固件与运行状态 |
-| `emulator create 预设 名称` | 创建独立实例。可指定 `n67@3.1.190`，或用 `xmb9p` 选标准版。可加 `--ota 文件` 使用本地原厂全量固件 |
+| `emulator create 预设 名称` | 从原厂全量 OTA 创建独立实例，不预装快应用。可指定 `n67@3.1.190`，或用 `xmb9p` 选标准版。可加 `--ota 文件` 使用本地原厂全量固件 |
 | `emulator delete 名称` | 删除已停止的实例及其存档 |
 
 仅创建时的预设参数接受 AstroBox 别名。设备操作始终指定实例名。更多创建选项见[构建说明](BUILD.md)。
@@ -151,7 +151,7 @@ velalab inspect "out/lab_water-1.0.0-$target.canopus" --target "$target"
 
 构建库固定为 Canopus 0.2.1。宿主直接调用 Rust 库、Clang 和 LLD。Rust 模块还使用 Cargo、rustc、llvm-ar 和 `thumbv8m.main-none-eabi`。Windows x64 和 Linux 共用构建逻辑。检查或构建不会安装主机工具。Cargo 按工程配置解析依赖并执行构建脚本，构建前请确认信任工程及其依赖。离线环境应提前准备依赖缓存。
 
-- 用 `--path` 指定含 `sdk/c` 与 `targets` 的 SDK 根目录。其次选 `CANOPUS_ROOT`、受管快照。未锁定具体提交时还可发现工程上级的 SDK 和 `CANOPUS_HOME/sdk/current`。无效的显式配置直接报告。工具路径优先显式 `CC`、`LD`、`AR`、`CARGO`、`RUSTC`，再查受管工具和 PATH。
+- Canopus SDK 的选择顺序为 `--path`、环境变量 `CANOPUS_ROOT`、VelaLab 受管版本。前两项应指向含 `sdk/c` 与 `targets` 的 SDK 根目录，路径无效时直接报错。工具路径优先显式 `CC`、`LD`、`AR`、`CARGO`、`RUSTC`，再查受管工具和 PATH。
 - 默认受管 SDK 为 `0.2.1+cc4eb43`。检查或安装指定版本时使用 `canopus@0.2.1+e311190`，初始化、目标查询或构建时使用 `--version 0.2.1+e311190`。也可通过 `--path` 指定相同的本地 SDK。
 - 只有一个可选固件时可直接构建。有多项时应从 `targets` 选择完整的固件目标。部署到指定实例前，先核对 `device 名称 canopus info` 报告的目标。逗号分隔多个完整目标可构建多目标包，安装时只选择与设备完全一致的一项。
 - `inspect` 无需 SDK。它读取原生 TAR，包括上游的多目标包，检查 CMI2、哈希、ARM ELF、模块描述符、有效资源和翻译。指定目标时仅对选中的 ELF 和生效资源附加详细解析。CLI 显示模块 ID、可用的版本信息和固件目标。设备更新以 CMI2 里的整数版本码为准。

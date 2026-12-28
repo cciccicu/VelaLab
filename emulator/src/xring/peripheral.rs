@@ -1,5 +1,4 @@
-//! Bounded ROMFS reads for the vendor peripheral images and the optional
-//! quickapp preload list. Never use guest filenames as host paths.
+//! Bounded ROMFS reads for the vendor peripheral images.
 use crate::model::{Nfc, XringBoard};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -136,17 +135,6 @@ impl<R: Read + Seek> RomFs<R> {
     }
 }
 
-// Read the same bytes the guest will see, before publishing the disk.
-pub(super) fn preload_manifest(dir: &Path, base: u64, bytes: u64) -> Result<Vec<u8>> {
-    let mut rom = RomFs::open(File::open(dir.join("emmc.img"))?, base, bytes, "quickapp")?;
-    let entry = rom.lookup(HEADER, 2, |n| n == b"rpk_info.json")?;
-    ensure!(entry.bytes <= 1 << 20, "预装清单过大");
-    rom.disk.seek(SeekFrom::Start(base + entry.offset))?;
-    let mut buf = vec![0; entry.bytes as usize];
-    rom.disk.read_exact(&mut buf)?;
-    Ok(buf)
-}
-
 fn thn31(name: &[u8]) -> bool {
     name.len() == 10
         && name.starts_with(b"D1")
@@ -237,24 +225,6 @@ mod tests {
         let mut data = image(name);
         data[144..].fill(b'A');
         assert!(find(&data, name).is_err());
-    }
-
-    #[test]
-    fn preload_manifest_stays_on_its_own_volume() -> Result<()> {
-        let tmp = tempfile::tempdir()?;
-        let path = tmp.path().join("emmc.img");
-        let mut data = image("unused");
-        data[16..24].copy_from_slice(b"quickapp");
-        let json = br#"{"appList":[{"package":"com.example"}]}"#;
-        data[64..68].copy_from_slice(&2u32.to_be_bytes());
-        data[72..76].copy_from_slice(&(json.len() as u32).to_be_bytes());
-        data[80..94].copy_from_slice(b"rpk_info.json\0");
-        data[96..96 + json.len()].copy_from_slice(json);
-        std::fs::write(&path, [&[0u8; 512][..], &data].concat())?;
-        assert_eq!(preload_manifest(tmp.path(), 512, 1024)?, json);
-        assert!(preload_manifest(tmp.path(), 0, 1024).is_err());
-        assert!(preload_manifest(tmp.path(), 512, 768).is_err());
-        Ok(())
     }
 
     #[test]

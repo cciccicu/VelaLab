@@ -9,7 +9,7 @@ pub enum Emulator {
     Presets,
     /// 查看已创建的实例
     List,
-    /// 按预设创建实例，默认下载原厂固件
+    /// 从原厂固件创建独立实例，不预装快应用
     Create {
         /// 小米设备代号或 AstroBox 资源 ID，可指定固件版本
         #[arg(value_name = "PRESET[@VERSION]")]
@@ -18,12 +18,6 @@ pub enum Emulator {
         /// 指定本地原厂全量固件
         #[arg(long)]
         ota: Option<PathBuf>,
-        /// 导入未启动过的 Mirage 开发实例
-        #[arg(long, conflicts_with_all = ["ota", "skip_preload"])]
-        mirage: Option<PathBuf>,
-        /// XRING 首次扫描时排除的预装快应用包名，可重复
-        #[arg(long, value_name = "PACKAGE")]
-        skip_preload: Vec<String>,
     },
     /// 删除已停止的实例和它的全部存档
     Delete { name: String },
@@ -115,7 +109,19 @@ impl Emulator {
                 local_host()?
                     .devices()?
                     .into_iter()
-                    .map(|d| {
+                    .map(|row| {
+                        let d = match row {
+                            Ok(d) => d,
+                            Err(issue) => {
+                                return vec![
+                                    issue.instance,
+                                    "—".into(),
+                                    "—".into(),
+                                    "—".into(),
+                                    format!("无法读取  {}", issue.message),
+                                ];
+                            }
+                        };
                         vec![
                             d.instance,
                             d.board,
@@ -131,21 +137,11 @@ impl Emulator {
                     })
                     .collect(),
             ),
-            Self::Create {
-                preset,
-                name,
-                ota,
-                mirage,
-                skip_preload,
-            } => {
+            Self::Create { preset, name, ota } => {
                 let (board, version) = parse_preset(&preset)?;
-                let host = local_host()?;
-                let cfg = if let Some(dir) = mirage {
-                    host.import_mirage(board, version, &name, &dir).await?
-                } else {
-                    host.create(board, version, &name, ota.as_deref(), &skip_preload)
-                        .await?
-                };
+                let cfg = local_host()?
+                    .create(board, version, &name, ota.as_deref())
+                    .await?;
                 println!("已创建 {name}  {board}  固件 {}", cfg.version);
             }
             Self::Delete { name } => {

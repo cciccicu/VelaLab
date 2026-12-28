@@ -3,6 +3,7 @@ mod exfat;
 use super::{manifest::Images, put, words};
 use anyhow::{Context, Result, ensure};
 use crc::{CRC_32_ISO_HDLC, Crc};
+pub(crate) use exfat::format;
 use std::{
     fs::File,
     io::{Seek, SeekFrom, Write},
@@ -41,9 +42,8 @@ const S5_IMAGES: &[&str] = &[
     "sensor",
     "store",
 ];
-// Formatted by the firmware on first boot. Quick-app installation needs
-// more than a GiB of free space on /data.
-const EMPTY: &[(&str, u64)] = &[("nv", 32), ("data", 2048), ("userlog", 64)];
+// Quick-app installation needs more than a GiB of free space on /data.
+const WRITABLE: &[(&str, u64)] = &[("nv", 32), ("data", 2048), ("userlog", 64)];
 
 pub(super) fn build(
     dir: &Path,
@@ -51,6 +51,7 @@ pub(super) fn build(
     images: &Images,
     gib: u32,
     model: &crate::Model,
+    data: &std::collections::BTreeMap<&str, Vec<u8>>,
 ) -> Result<()> {
     write_gpt(dir, gib, 0, |disk, add| {
         let dual_nor = matches!(model.storage, crate::Storage::DualNorEmmc { .. });
@@ -75,14 +76,14 @@ pub(super) fn build(
             disk.seek(SeekFrom::Start(offset))?;
             part.copy_to(&mut *disk, name != "sensor")?;
         }
-        for &(name, mib) in EMPTY {
+        for &(name, mib) in WRITABLE {
             let name = match (name, model.storage) {
                 ("userlog", crate::Storage::DualNorEmmc { log_partition, .. }) => log_partition,
                 _ => name,
             };
             let offset = add(name, mib * MIB)?;
-            if name == "data" && dual_nor {
-                exfat::format(&mut *disk, offset, mib * MIB)?;
+            if name == "data" {
+                format(disk, offset, mib * MIB, data)?;
             }
         }
         Ok(())

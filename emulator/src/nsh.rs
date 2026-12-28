@@ -44,7 +44,7 @@ impl Device {
         );
         let run = self.active()?;
         let ports = run
-            .endpoints()?
+            .endpoints
             .debug
             .context("本次启动未启用调试，请在启动时加 --debug")?;
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, ports.uart))

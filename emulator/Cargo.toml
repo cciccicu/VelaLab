@@ -7,7 +7,7 @@ publish.workspace = true
 description = "Headless Xiaomi wearable emulator host"
 
 [features]
-# Argument parsing and schemas for the CLI and emulator MCP.
+# JSON schemas for the emulator MCP.
 api = ["dep:schemars"]
 
 [dependencies]
@@ -31,7 +31,7 @@ sha1 = "0.10"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "io-util", "sync", "process", "time"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 zip.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -41,6 +41,5 @@ rustix = { version = "1", features = ["fs"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
-# XRING examples use the same pinned virtual host and SDK as companion.
+# XRING notification and relay examples use the same SDK as the companion.
 corelib.workspace = true
-log = "0.4"

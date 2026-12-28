@@ -11,7 +11,7 @@ pub enum Platform {
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "api", derive(clap::ValueEnum, schemars::JsonSchema))]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Button {
     Home,
@@ -108,15 +108,6 @@ pub enum Storage {
     },
 }
 
-/// How an existing Mirage import handles the first Bluetooth connection.
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum MiragePairing {
-    Imported,
-    OnDevice,
-    Unsupported,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Factory {
     Xring,
@@ -174,7 +165,6 @@ pub struct Firmware {
 pub enum QuickAppNote {
     NoService(&'static str),
     LaunchCrash(&'static str),
-    InstallHint(&'static str),
 }
 
 impl std::fmt::Display for QuickAppNote {
@@ -188,7 +178,6 @@ impl std::fmt::Display for QuickAppNote {
                 f,
                 "固件 {v} 初始化快应用界面时会崩溃重启，已禁用快应用启动命令。仍可查询、安装或卸载快应用"
             ),
-            Self::InstallHint(text) => f.write_str(text),
         }
     }
 }
@@ -240,9 +229,11 @@ pub struct Model {
     pub wake: WakeMethod,
     pub storage: Storage,
     pub boot_seconds: u64,
-    pub mirage_pairing: MiragePairing,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quick_app_note: Option<QuickAppNote>,
+    /// Stock scanner configuration relative to /data.
+    #[serde(skip)]
+    pub(crate) quick_app_config: &'static str,
     #[serde(skip)]
     pub(crate) widgets: WidgetAbi,
     pub firmware_files: &'static [&'static str],
@@ -354,12 +345,12 @@ impl Model {
 impl Selection {
     pub(crate) fn config(&self, firmware: String, mac: String) -> Config {
         Config {
+            instance_id: uuid::Uuid::new_v4(),
             board: self.model.board.into(),
             product: self.model.product.into(),
             version: self.firmware.version.into(),
             mac,
             firmware,
-            source: None,
             system_files: None,
             system_pages: None,
         }

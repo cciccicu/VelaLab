@@ -4,7 +4,6 @@ mod input;
 mod ota;
 mod peripheral;
 mod radio;
-mod volume;
 
 pub(crate) use ota::{RPMB, display_memory, import, validate_ap};
 pub(super) use radio::{CONTROLLER_TIMEOUT, controller_ready};

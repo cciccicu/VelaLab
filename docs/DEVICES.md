@@ -2,7 +2,7 @@
 
 `velalab emulator presets` 列出 27 个预设，共 33 种机型与固件组合。每个预设以小米代号 `board` 标识。固件列的第一项是创建时的默认版本。用 `velalab emulator list` 查看已创建的实例。
 
-- 创建默认版手环 11 实例用 `velalab emulator create q66 dev`。指定版本用 `velalab emulator create q66@4.100.211 dev211`。实例名由你决定，后续启动用 `velalab device dev211 start`。固件缓存、本地导入及首次配对见[构建与导入](BUILD.md#新建开发设备)。
+- 创建默认版手环 11 实例用 `velalab emulator create q66 dev`。指定版本用 `velalab emulator create q66@4.100.211 dev211`。实例名由你决定，后续启动用 `velalab device dev211 start`。固件缓存、本地 OTA 及首次配对见[构建与创建实例](BUILD.md#新建开发设备)。
 - 表盘编译目标采用 AstroBox 资源 ID，格式与验证范围见[表盘编译目标](../compilers/watchface/PROFILES.md)。Canopus 模块需通过 `velalab device <实例名> canopus info` 另行核对 Supervisor 返回的完整固件目标。
 
 ## CLI 预设别名
@@ -92,25 +92,25 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 | REDMI Watch 6 | `p65` | `M2523W1` | `xmrw6` | [3.100.043](https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.p65-v3.100.043-5f6695f4/miwear.watch.p65_v3.100.043_full_662aa7db.bin) | — | 432×514 | 快应用 |
 | REDMI Watch 6 国际版 | `p65gl` | `M2523W1` | `xmrw6` | [3.200.085](https://github.com/Aser-Mohamed/MiWatchesFirmwareArchive/releases/download/REDMI_Watch_6_Global_3.200.085/redmi_watch_6_global_3.200.085.zip) | — | 432×514 | 快应用 |
 
-`o62m` 和 `o65m` 使用玄戒 T1，支持仍处于实验阶段。`o65m` 的 3.110.075 和 3.110.029 也有快应用运行记录。完整预装的 3.110.078 可能拒绝安装新应用，可在创建时[跳过指定预装包](BUILD.md#玄戒预装应用)。模拟器不提供运营商网络或真实 eSIM 服务。
+`o62m` 和 `o65m` 使用玄戒 T1，支持仍处于实验阶段。`o65m` 的 3.110.075 和 3.110.029 也有快应用运行记录。[新实例](BUILD.md#新实例的快应用)不预装快应用。模拟器不提供运营商网络或真实 eSIM 服务。
 
-## Windows 首次设置
+## 早期空白实例的首次设置画面
 
 [手环 9](screens/n66-setup.png) · [手环 9 Pro](screens/n67-connect.png) · [手环 10](screens/o66-setup.png) · [手环 10 Pro](screens/p67-setup.png) · [手环 11](screens/q66-setup.png) · [REDMI Watch 6](screens/p65-setup.png) · [Watch S5 41mm](screens/q63-setup.png)
 
 ## 开发实例的原厂表盘
 
-以下截图来自本机各实例的虚拟屏幕，设备时钟会受上次运行和校时影响。实例名与机型代号各自独立，例如 `lab9` 对应手环 9 Pro，`band9std` 对应手环 9。
+以下截图来自 Windows 上的实测。表头标注的是创建实例时使用的小米设备代号。
 
-| 手环 9 · `band9std` | 手环 10 · `band10` | 手环 11 · `band11` |
+| 手环 9 · `n66` | 手环 10 · `o66` | 手环 11 · `q66` |
 |---|---|---|
 | ![手环 9](screens/n66-face.png) | ![手环 10](screens/o66-face.png) | ![手环 11](screens/q66-face.png) |
 
-| 手环 9 Pro · `lab9` | 手环 10 Pro · `lab10` |
+| 手环 9 Pro · `n67` | 手环 10 Pro · `p67` |
 |---|---|
 | ![手环 9 Pro](screens/n67-face.png) | ![手环 10 Pro](screens/p67-face.png) |
 
-| REDMI Watch 6 · `redmi6` | Watch S5 41mm · `s5` |
+| REDMI Watch 6 · `p65` | Watch S5 41mm · `q63` |
 |---|---|
 | ![REDMI Watch 6](screens/p65-face.png) | ![Watch S5 41mm](screens/q63-face.png) |
 | [下键打开快捷设置](screens/p65-down.png) | [下键打开运动列表](screens/q63-down.png) |
@@ -119,5 +119,5 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 
 1. 先确认小米设备代号、硬件型号与平台。核对 [AstroBox 表盘资源目标](../compilers/watchface/src/catalog.rs)的对应关系，然后在固定版本的 [qemu-miwear 板级定义](https://github.com/AstralSightStudios/qemu-miwear/blob/0d8b784cbeb521c83111a19d5b2906bc22b23f02/hw/arm/bes_board.c) 核对板名、芯片、屏幕可见区域、触摸控制器和按键。缺少硬件模型时先补 QEMU。
 2. 在 [`emulator/src/model/`](../emulator/src/model/) 下创建 `<board>.rs`，独立定义该机型的 `PRESET`，并在 [`model.rs`](../emulator/src/model.rs) 的 `boards!` 列表注册。写明产品标识、资源 ID、芯片、屏幕、串口、存储、按键和启动参数，固件列表首项为默认版本。不要继承另一款设备、引用分组模板或按屏幕尺寸套用参数。即使两款设备可以使用同一份 OTA，也要各自列出可用版本。QEMU 的 `profile` 参数直接采用 `board`。表盘的画布、编码和能力需在[编译器](../compilers/watchface/PROFILES.md)单独验证。
-3. 分区名称、容量和外设固件路径写入各自的机型文件。共用 NAND、NOR 和 eMMC 的读写实现。只有分区或包格式不同才扩展[导入器](../emulator/src/provision.rs)。三种存储实现见 [NAND](../emulator/src/provision/nand.rs)、[NOR](../emulator/src/provision/nor.rs) 和 [eMMC](../emulator/src/provision/emmc.rs)。板级补丁放入 [emulator/qemu/](../emulator/qemu/)，并加入 [Windows 和 Linux 的共用清单](../scripts/qemu-source.sh)。
-4. 按预设和版本新建独立实例。记录首次进入的界面、真实像素尺寸、输入响应和重启后的蓝牙读回。检查 `inspect` 的控件层级与屏幕位置，按固件确认 [LVGL 布局](../emulator/src/inspection/display.rs)。可参考 [实测记录](RESULTS.md) 与 [导入命令](BUILD.md)。
+3. 分区名称、容量和外设固件路径写入各自的机型文件。共用 NAND、NOR 和 eMMC 的读写实现。只有分区或包格式不同才扩展[固件解析器](../emulator/src/provision.rs)。三种存储实现见 [NAND](../emulator/src/provision/nand.rs)、[NOR](../emulator/src/provision/nor.rs) 和 [eMMC](../emulator/src/provision/emmc.rs)。板级补丁放入 [third_party/qemu/](../third_party/qemu/)，并加入 [Windows 和 Linux 的共用清单](../scripts/qemu-source.sh)。
+4. 按预设和版本新建独立实例。记录首次进入的界面、真实像素尺寸、输入响应和重启后的蓝牙读回。检查 `inspect` 的控件层级与屏幕位置，按固件确认 [LVGL 布局](../emulator/src/inspection/display.rs)。可参考 [实测记录](RESULTS.md) 与 [创建实例](BUILD.md#新建开发设备)。

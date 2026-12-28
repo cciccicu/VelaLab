@@ -286,7 +286,7 @@ struct Renderer {
     lvgl9: &'static [Compression],
 }
 
-fn renderer(id: &str) -> Renderer {
+fn renderer(id: &str) -> Result<Renderer> {
     // Four weight bits straddle the font and spacing bytes. In stock
     // renderers, slot 7 is regular and 5 is medium. Two panels need
     // slot 1 for bold text as slot 8 renders regular there.
@@ -313,7 +313,7 @@ fn renderer(id: &str) -> Renderer {
         lvgl9: LZ4,
         ..current
     };
-    match id {
+    Ok(match id {
         "xmws3" | "xmws4xring" | "xmrw5xring" => Renderer {
             lvgl9: RLE,
             ..early
@@ -370,8 +370,8 @@ fn renderer(id: &str) -> Renderer {
             },
             ..current
         },
-        _ => early,
-    }
+        _ => anyhow::bail!("表盘目标 {id} 缺少渲染配置"),
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -421,16 +421,18 @@ impl Selection {
 
     fn require(self, label: &str, supported: impl Fn(Renderer) -> bool) -> Result<()> {
         if let Some(id) = self.target {
-            ensure!(supported(renderer(id)), "目标 {id} 不支持或无法确认{label}");
+            ensure!(
+                supported(renderer(id)?),
+                "目标 {id} 不支持或无法确认{label}"
+            );
             return Ok(());
         }
-        let eligible: Vec<_> = self
-            .profile
-            .targets
-            .iter()
-            .copied()
-            .filter(|&id| supported(renderer(id)))
-            .collect();
+        let mut eligible = Vec::new();
+        for &id in self.profile.targets {
+            if supported(renderer(id)?) {
+                eligible.push(id);
+            }
+        }
         ensure!(
             !eligible.is_empty(),
             "DeviceType={} 暂不支持{label}",
@@ -493,18 +495,17 @@ impl Selection {
         self.require("系统字重，请去掉字重属性使用默认值", |r| {
             r.weights.is_some()
         })?;
-        let id = self.target.unwrap_or(self.profile.targets[0]);
-        let weights = renderer(id).weights;
-        ensure!(
-            self.target.is_some()
-                || self
-                    .profile
-                    .targets
-                    .iter()
-                    .all(|code| renderer(code).weights == weights),
-            "DeviceType={} 各机型字重不同，请明确 --target",
-            self.profile.device_type
-        );
+        if let Some(id) = self.target {
+            return Ok(renderer(id)?.weights);
+        }
+        let weights = renderer(self.profile.targets[0])?.weights;
+        for id in &self.profile.targets[1..] {
+            ensure!(
+                renderer(id)?.weights == weights,
+                "DeviceType={} 各机型字重不同，请明确 --target",
+                self.profile.device_type
+            );
+        }
         Ok(weights)
     }
 }
@@ -532,7 +533,7 @@ pub fn target_capabilities(target: &Target) -> Result<TargetCapabilities> {
         .iter()
         .find(|p| p.targets.contains(&target.id))
         .with_context(|| format!("{} 尚无可确认的编译配置", target.id))?;
-    let r = renderer(target.id);
+    let r = renderer(target.id)?;
     Ok(TargetCapabilities {
         id: target.id,
         conditional_groups: r.conditional,

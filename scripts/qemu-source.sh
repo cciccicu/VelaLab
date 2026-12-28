@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Pinned source and patch order for the Windows and Linux QEMU builds.
 qemu_rev=0d8b784cbeb521c83111a19d5b2906bc22b23f02
-patches=(emulator/qemu/{storage-input,bes-boards,xring-t1}.patch)
+patches=(
+    third_party/qemu/{tcg-subpage,qmp-ram,machine-build}.patch
+    third_party/qemu/{storage-input,bes-boards,bes-peripherals,bes-sensors}.patch
+    third_party/qemu/{xring-t1,xring-peripherals}.patch
+)
 
 # Apply all board and peripheral changes in one Git operation. The source
 # can be a pinned checkout or a Linux source archive without .git.

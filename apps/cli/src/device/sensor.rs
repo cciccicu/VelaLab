@@ -40,7 +40,14 @@ pub enum Command {
     /// 玄戒芯片温度原始码 0..1023
     Temperature { code: u16 },
     /// 玄戒定位信号，依次为纬度和经度（微度）、高度（分米）、速度（厘米/秒）、航向（十分之一度）
-    Gnss(GnssFix),
+    #[command(allow_negative_numbers = true)]
+    Gnss {
+        latitude_udeg: i32,
+        longitude_udeg: i32,
+        altitude_dm: i32,
+        speed_cms: u16,
+        course_deci_deg: u16,
+    },
     /// 模拟玄戒定位信号丢失
     GnssOff,
 }
@@ -78,7 +85,19 @@ impl From<Command> for SensorInput {
             Command::BatteryLevel { percent } => Self::BatteryLevel(percent),
             Command::Battery { mv, load_ma } => Self::Battery { mv, load_ma },
             Command::Temperature { code } => Self::Temperature(code),
-            Command::Gnss(fix) => Self::Gnss(Some(fix)),
+            Command::Gnss {
+                latitude_udeg,
+                longitude_udeg,
+                altitude_dm,
+                speed_cms,
+                course_deci_deg,
+            } => Self::Gnss(Some(GnssFix {
+                latitude_udeg,
+                longitude_udeg,
+                altitude_dm,
+                speed_cms,
+                course_deci_deg,
+            })),
             Command::GnssOff => Self::Gnss(None),
         }
     }

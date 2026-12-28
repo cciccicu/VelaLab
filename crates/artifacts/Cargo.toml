@@ -9,10 +9,11 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 anyhow.workspace = true
-corelib.workspace = true
 dunce.workspace = true
+hex = "0.4"
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
 tar.workspace = true
 zip.workspace = true
 object = { version = "0.36", default-features = false, features = ["read_core", "elf", "std"] }

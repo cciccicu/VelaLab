@@ -96,7 +96,7 @@ pub(super) fn create(dir: &Path, model: &Model, binding: &Binding) -> Result<Str
 }
 
 // n67cn 3.1.190 reads a 1 KiB SER_FLASH record in flash_config.
-pub(super) fn ser_flash(flash: &mut [u8], mac: &str, did: &str, psn: &str) -> Result<()> {
+fn ser_flash(flash: &mut [u8], mac: &str, did: &str, psn: &str) -> Result<()> {
     let addr = mac.replace(':', "").to_ascii_uppercase();
     ensure!(
         addr.len() == 12

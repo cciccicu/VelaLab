@@ -8,30 +8,30 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 |---|---|---|
 | ![手环 9 原厂表盘](docs/screens/n66-face.png) | ![手环 10 Pro 原厂表盘](docs/screens/p67-face.png) | ![Watch S5 原厂表盘](docs/screens/q63-face.png) |
 
-[构建与导入](docs/BUILD.md) · [机型与固件](docs/DEVICES.md) · [CLI](docs/CLI.md) · [模拟器 MCP](docs/EMULATOR-MCP.md) · [Rust 接口](docs/RUST.md) · [实测记录](docs/RESULTS.md) · [项目规划](docs/PLAN.md)
+[构建与创建实例](docs/BUILD.md) · [机型与固件](docs/DEVICES.md) · [CLI](docs/CLI.md) · [模拟器 MCP](docs/EMULATOR-MCP.md) · [Rust 接口](docs/RUST.md) · [实测记录](docs/RESULTS.md) · [项目规划](docs/PLAN.md)
 
 ## 项目目标
 
-让开发者在 VS Code 里打开项目就能准备环境、构建、安装和调试。AI 可直接阅读源码和工程配置，用 CLI 构建，再用模拟器 MCP 或 CLI 在设备上验证。项目内的 [Skills](skills/) 提供按任务组织的工作流。VS Code 插件和 Slint 模拟器窗口仍在规划中。各部分的进度与先后顺序见[项目规划](docs/PLAN.md)。
+让开发者在 VS Code 里打开项目就能准备环境、构建、安装和调试。AI 可直接阅读源码和工程配置，用 CLI 构建，再用模拟器 MCP 或 CLI 在设备上验证。VS Code 插件和 Slint 模拟器窗口仍在规划中。Skills 留到开发流程稳定后再整理。各部分的进度与先后顺序见[项目规划](docs/PLAN.md)。
 
 ## 已确定的方向
 
 1. **原厂固件优先。** 使用对应型号的完整 OTA 包构建虚拟设备。按机型需要加载 AP、资源、存储分区及其他处理器镜像。保留原始固件，运行产生的可写状态按实例隔离。首要目标是运行原厂系统，单独预览 RPK 不能证明设备模拟成功。
-2. **以 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear) 为首选底座。** 复用已实现的芯片和外设模型。参考 Mirage 的固件导入与机型适配，不要求先构建它的整个 Swift GUI。按具体问题参考 bes-qemu 和 DDlhy 的公开实现。
+2. **以 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear) 为首选底座。** 复用已实现的芯片和外设模型。VelaLab 直接从原厂全量 OTA 生成每个实例的设备镜像和虚拟伴侣配置。
 3. **AI 可以独立操作。** 在无 GUI 环境下，AI 也能通过 CLI 构建工程，通过模拟器 MCP 或 CLI 管理实例和调试设备。编译、安装和启动是独立操作，调用方决定何时执行。
 4. **通过真实画面判断结果。** 截图来自虚拟屏幕，坐标按设备实际像素解释。输入已发出与页面已发生预期变化要分开报告。`device <实例名> widget-tree` 可从宿主读取当前页面的控件树，调试无需向快应用注入代码。
 5. **故障可诊断、可恢复。** 即使固件卡死，宿主仍能查看日志、诊断和停止指定实例，其他设备继续运行。默认保留现场，由调用者决定是否重启。
 
 ## 从哪里开始
 
-首次使用先按[构建与导入](docs/BUILD.md)准备程序。以下命令在项目根目录的 PowerShell 中执行。Linux 下使用 `./bin/velalab` 和对应的文件路径。
+首次使用先按[构建与创建实例](docs/BUILD.md)准备程序。以下命令在项目根目录的 PowerShell 中执行。Linux 下使用 `./bin/velalab` 和对应的文件路径。
 
 ```powershell
 .\bin\velalab.exe emulator presets
 .\bin\velalab.exe emulator list
 ```
 
-`emulator presets` 列出预设、默认固件和可选版本，`emulator list` 列出本地实例。以小米手环 10 为例，运行 `.\bin\velalab.exe emulator create o66 band10` 创建名为 `band10` 的开发实例。首次使用会下载对应的全量 OTA，已有本地文件可用 `--ota` 指定。下文的 `band10` 使用固件 3.1.33。本机其他实例名及实际屏幕见[设备图册](docs/DEVICES.md#开发实例的原厂表盘)。
+`emulator presets` 列出预设、默认固件和可选版本，`emulator list` 列出本地实例。以小米手环 10 为例，运行 `.\bin\velalab.exe emulator create o66 band10` 创建名为 `band10` 的开发实例。首次使用会下载对应的全量 OTA，已有本地文件可用 `--ota` 指定。下文的 `band10` 使用固件 3.1.33。各机型的实际画面见[设备图册](docs/DEVICES.md#开发实例的原厂表盘)。
 
 ### 从表盘源码到设备画面
 
@@ -72,7 +72,7 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 ### 屏幕、按键与应用
 
-坐标原点在屏幕左上角，单位为设备像素。`wake` 只在熄屏时发出机型对应的轻触、双击或按键。支持实体键的手表可用 `button home` 按压表冠或上键，用 `button down` 按压下键。以下示例从 Watch S5 表盘打开运动列表。
+坐标原点在屏幕左上角，单位为设备像素。`wake` 只在熄屏时发出机型对应的轻触、双击或按键。支持实体键的手表可用 `button home` 按压表冠或上键，用 `button down` 按压下键。以下示例使用名为 `s5` 的 Watch S5 41mm 实例。首次使用先执行 `velalab emulator create q63 s5`，启动后完成引导与配对，再从表盘打开运动列表。
 
 ```powershell
 .\bin\velalab.exe device s5 start
@@ -82,7 +82,7 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 .\bin\velalab.exe device s5 stop
 ```
 
-长按可用 `device lab9 tap 168 240 --duration 800`，上滑可用 `device lab9 swipe 168 370 168 120 --duration 350`。截图默认按机型轮廓裁剪，触摸范围与可视区域一致。`screenshot`、`tap` 和 `swipe` 可加 [`--raw`](docs/CLI.md#截图与触控范围) 使用完整矩形画布。
+下文用 `lab9` 代表已启动的手环 9 Pro 实例，可按 [CLI 快速开始](docs/CLI.md) 创建。长按可用 `device lab9 tap 168 240 --duration 800`，上滑可用 `device lab9 swipe 168 370 168 120 --duration 350`。截图默认按机型轮廓裁剪，触摸范围与可视区域一致。`screenshot`、`tap` 和 `swipe` 可加 [`--raw`](docs/CLI.md#截图与触控范围) 使用完整矩形画布。
 
 同一实例的 CLI 和模拟器 MCP 共用一条虚拟蓝牙连接，由模拟器自动管理。每次开机自动校时一次，之后可以用 `.\bin\velalab.exe device lab9 set-time '2026-12-11 09:00'` 测试指定时间的表盘或应用。设备按宿主机时区显示，重连保留手动时间，下次开机重新同步。
 
@@ -115,14 +115,15 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 |---|---|
 | [apps/cli/](apps/cli/) · [apps/emulator-mcp/](apps/emulator-mcp/) | 分别处理终端命令和 [模拟器 MCP 工具](apps/emulator-mcp/src/)，直接调用共享 Rust 库 |
 | [apps/desktop/](apps/desktop/) · [apps/vscode/](apps/vscode/) | 分别为独立模拟器窗口和 VS Code 开发环境预留 |
-| [emulator/](emulator/) | 设备预设、固件导入、实例管理、安装与读回、画面和输入，包含[蓝牙伴侣](emulator/companion/)与 [QEMU 补丁](emulator/qemu/) |
+| [emulator/](emulator/) | 设备预设、固件解析、实例管理、安装与读回、画面和输入，包含[蓝牙伴侣](emulator/companion/) |
+| [third_party/](third_party/) | [QEMU 补丁](third_party/qemu/) 和 [AstroBox 版本与补丁](third_party/astrobox/)，上游检出与业务源码分离 |
 | [compilers/watchface/](compilers/watchface/) | Rust 表盘编译器、资源目标和独立程序 |
 | [compilers/canopus/](compilers/canopus/) | Canopus SDK、模板、固件目标选择、C 和 Rust 编译与打包 |
 | [crates/project/](crates/project/) | [初始化](crates/project/src/init.rs)和识别三类工程，按调用方指定的工具和目标[构建](crates/project/src/build/) |
 | [crates/toolchain/](crates/toolchain/) | 检查和准备宿主工具，调用 AIoT Toolkit、Cargo 等外部程序 |
 | [crates/artifacts/](crates/artifacts/) · [crates/images/](crates/images/) | 分别负责离线产物校验和 PNG、LVGL、RLE 图像处理 |
 | [docs/](docs/) | 面向开发者的操作说明、接口参考与实测记录 |
-| [skills/](skills/) | 面向 AI 的[快应用](skills/velalab-quickapp/SKILL.md)、[表盘](skills/velalab-watchface/SKILL.md)和 [Canopus](skills/velalab-canopus/SKILL.md) 工作流 |
+| [skills/](skills/) | 预留给后续整理的 AI 工作流 |
 | [examples/](examples/) · [scripts/](scripts/) | 示例工程与 Windows、Linux 构建脚本 |
 
 以上是源码目录。构建产物的布局见[程序与数据目录](docs/BUILD.md#程序与数据目录)。只需把 `bin/` 加入 PATH。
@@ -131,4 +132,4 @@ QEMU 模拟芯片和外设，Rust 模拟器库按机型准备镜像与启动参�
 
 ## 上游与署名
 
-基于 AstralSight Studios 的 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear) 和 [MirageKit](https://github.com/AstralSightStudios/Mirage)。虚拟蓝牙伴侣使用 AstralSight Studios / AstroBox 开发团队的 [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core)、[Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth)、[Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb) 及 [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack)。伴侣部分采用 [AGPL-3.0](emulator/companion/LICENSE)。固定版本、改动和固件来源见 [构建说明](docs/BUILD.md)。[立项调研](RESEARCH.md) 保留了上游运行记录和 MiBand Studio 等参考资料。
+硬件模拟基于 AstralSight Studios 的 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear)。虚拟配对数据的存储格式参考了 [MirageKit](https://github.com/AstralSightStudios/Mirage) 中的 BindInfo 和 BindSeed。虚拟蓝牙伴侣使用 AstralSight Studios / AstroBox 开发团队的 [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core)、[Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth)、[Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb) 及 [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack)。伴侣部分采用 [AGPL-3.0](emulator/companion/LICENSE)。固定版本、改动和固件来源见 [构建说明](docs/BUILD.md)。[立项调研](RESEARCH.md) 保留了上游运行记录和 MiBand Studio 等参考资料。

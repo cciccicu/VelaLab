@@ -1,160 +1,157 @@
 //! One local supervisor per running band. Bluetooth and touch stay independent
 //! of the QMP quit socket and direct host process control.
 use crate::{
-    Device, Probe,
+    BootState, Device, Probe, WorkerCode, WorkerError,
     inspection::Inspector,
     lifecycle::{Endpoints, Exit, Run, process_time},
+    protocol::{Channel, Health, IO_TIMEOUT, LOCAL, Motion, Request, Startup, receive, send},
     qmp, stamp, write_json,
 };
 use anyhow::{Context, Result, ensure};
 use companion::{Operation, Outcome, Radio, State};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fs::File, net::Ipv4Addr, path::Path, process::Stdio, sync::Arc, time::Duration};
+use std::{fs::File, path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::{TcpListener, TcpStream},
+    io::BufReader,
+    net::TcpListener,
     process::Command,
     sync::{Mutex, watch},
-    time::timeout,
+    time::{Instant, timeout, timeout_at},
 };
-
-const LOCAL: Ipv4Addr = Ipv4Addr::LOCALHOST;
-const IO_TIMEOUT: Duration = Duration::from_secs(2);
-pub(crate) type Channel = BufReader<TcpStream>;
-
-#[derive(Serialize, Deserialize)]
-pub(crate) enum Request {
-    Status { timeout_secs: u8 },
-    WaitBoot,
-    Inspect,
-    Radio(Operation),
-    Button(crate::Button, u32),
-    Crown(i16),
-    Physical(crate::sensors::Physical),
-    Down([u16; 2]),
-}
-#[derive(Serialize, Deserialize)]
-pub(crate) enum Motion {
-    Move([u16; 2]),
-    Up,
-}
-
-#[derive(Serialize, Deserialize)]
-pub(crate) struct Health {
-    pub bluetooth: Option<State>,
-    pub clock: Option<Result<String, String>>,
-    pub probe: Result<Probe, String>,
-}
-
-pub(crate) async fn send(io: &mut Channel, value: impl Serialize) -> Result<()> {
-    let mut line = serde_json::to_vec(&value)?;
-    line.push(b'\n');
-    io.get_mut().write_all(&line).await?;
-    Ok(())
-}
-
-async fn receive<T: DeserializeOwned>(io: &mut Channel) -> Result<T> {
-    let mut line = String::new();
-    ensure!(io.read_line(&mut line).await? != 0, "管理连接已关闭");
-    Ok(serde_json::from_str(&line)?)
-}
-
-pub(crate) async fn response<T: DeserializeOwned>(io: &mut Channel) -> Result<T> {
-    receive::<Result<T, String>>(io)
-        .await?
-        .map_err(anyhow::Error::msg)
-}
-
-pub(crate) async fn open(run: &Run, req: Request) -> Result<Channel> {
-    let stream = TcpStream::connect((LOCAL, run.endpoints()?.service))
-        .await
-        .context("管理进程无响应")?;
-    stream.set_nodelay(true)?;
-    let mut io = BufReader::new(stream);
-    send(&mut io, (&run.session, req)).await?;
-    Ok(io)
-}
-pub(crate) async fn request<T: DeserializeOwned>(run: &Run, req: Request) -> Result<T> {
-    response(&mut open(run, req).await?).await
-}
 
 pub(super) struct Service {
     model: &'static crate::Model,
     session: String,
-    radio: Option<Radio>,
-    boot: watch::Sender<Option<Result<(), String>>>,
-    clock: watch::Sender<Option<Result<String, String>>>,
+    radio: Radio,
+    startup: watch::Sender<Startup>,
     probe: Mutex<qmp::Endpoint>,
     input: Mutex<qmp::Endpoint>,
     inspector: Inspector,
 }
 
-async fn wait_for<T: Clone>(value: &watch::Sender<Option<Result<T, String>>>) -> Result<T> {
-    let mut rx = value.subscribe();
-    let ready = rx.wait_for(Option::is_some).await?;
-    ready.as_ref().unwrap().clone().map_err(anyhow::Error::msg)
-}
-
-fn finish_input(action: Result<()>, release: Result<()>) -> Result<()> {
-    match (action, release) {
-        (Err(cause), Err(up)) => Err(cause.context(format!("输入失败且无法松开（{up:#}）"))),
-        (result, up) => result.and(up),
-    }
-}
-
 impl Service {
     pub(super) fn connected(&self) -> bool {
-        self.radio
-            .as_ref()
-            .is_some_and(|r| r.state() == State::Connected)
+        self.radio.state() == State::Connected
     }
 
     pub(super) async fn inspect(&self) -> Result<Vec<crate::WidgetNode>> {
         self.inspector.inspect(self.connected()).await
     }
 
-    async fn radio(&self, op: Operation) -> Result<Outcome> {
-        let radio = self.radio.as_ref().context("未配置开发配对")?;
-        radio
-            .run_after(op, async {
-                if self.model.is_xring() {
-                    crate::xring::controller_ready(&self.probe, true).await?;
-                }
-                Ok(())
-            })
+    async fn reset_error(&self, generation: u64) -> anyhow::Error {
+        let mut rx = self.startup.subscribe();
+        let _ = rx.wait_for(|s| s.generation != generation).await;
+        WorkerError::changed().into()
+    }
+
+    async fn radio(&self, op: Operation, generation: u64) -> Result<Outcome> {
+        self.radio
+            .run_after(
+                op,
+                async {
+                    if self.model.is_xring() {
+                        crate::xring::controller_ready(&self.probe).await?;
+                    }
+                    Ok(())
+                },
+                self.reset_error(generation),
+            )
             .await
     }
 
-    async fn initialize(&self, device: &Device, logs: &Path) {
-        let boot = device
-            .wait_for_firmware(self, logs)
-            .await
-            .map_err(|e| format!("{e:#}"));
-        if let Err(error) = &boot {
-            eprintln!("固件启动检查失败，{error}");
+    fn reset(&self) {
+        self.inspector.on_reset();
+        self.startup
+            .send_modify(|s| *s = Startup::new(s.generation + 1));
+    }
+
+    // A reset belongs to the same QEMU process but starts a new firmware boot.
+    // Cancel old work and never let its result overwrite the new generation.
+    async fn observe_boots(&self, device: &Device, logs: &Path) {
+        loop {
+            let generation = self.startup.borrow().generation;
+            let reset = self.reset_error(generation);
+            tokio::pin!(reset);
+            tokio::select! {
+                biased;
+                _ = &mut reset => continue,
+                _ = self.initialize(device, logs, generation) => {}
+            }
+            reset.await;
         }
-        // The client may need the screen to confirm first pairing. Waiting
-        // for the boot page must never also wait for a Bluetooth connection.
-        self.boot.send_replace(Some(boot.clone()));
-        if self.radio.is_none() {
+    }
+
+    fn update(&self, generation: u64, change: impl FnOnce(&mut Startup)) -> bool {
+        self.startup.send_if_modified(|s| {
+            if s.generation != generation {
+                return false;
+            }
+            change(s);
+            true
+        })
+    }
+
+    async fn initialize(&self, device: &Device, logs: &Path, generation: u64) {
+        if generation != 0 {
+            self.radio.reset().await;
+        }
+        if let Err(e) = device.wait_for_firmware(self, logs, generation != 0).await {
+            let error = WorkerError::new(e, WorkerCode::BootFailed);
+            eprintln!("固件启动检查失败，{error}");
+            self.update(generation, |s| s.boot = BootState::Failed { error });
             return;
         }
-        let result = match boot {
-            Err(error) => Err(error),
-            Ok(()) => {
-                eprintln!("正在连接设备，若出现配对请求请在设备上确认");
-                match self.radio(Operation::SyncTime(None)).await {
-                    Ok(Outcome::Time { time_sent }) => Ok(time_sent),
-                    Ok(_) => Err("校时响应无效".to_owned()),
-                    Err(e) => Err(format!("{e:#}")),
-                }
-            }
-        };
+        // The screen must already be available to confirm first pairing.
+        if !self.update(generation, |s| s.boot = BootState::Ready) {
+            return;
+        }
+        eprintln!("正在连接设备，若出现配对请求请在设备上确认");
+        let result = self
+            .radio(Operation::SyncTime(None), generation)
+            .await
+            .and_then(|outcome| {
+                let Outcome::Time { time_sent } = outcome else {
+                    anyhow::bail!("校时响应无效");
+                };
+                Ok(time_sent)
+            })
+            .map_err(|e| WorkerError::new(e, WorkerCode::DeviceOperationFailed));
         match &result {
             Ok(time) => eprintln!("已发送开机校时 {time}"),
             Err(error) => eprintln!("开机校时失败，{error}"),
         }
-        self.clock.send_replace(Some(result));
+        self.update(generation, |s| s.clock = Some(result));
+    }
+
+    async fn wait_ready(&self, radio: bool) -> Result<u64> {
+        let mut rx = self.startup.subscribe();
+        let before = rx.borrow().clone();
+        let ready = rx
+            .wait_for(|s| {
+                s.generation != before.generation
+                    || match s.boot {
+                        BootState::Starting => false,
+                        BootState::Failed { .. } => true,
+                        BootState::Ready => !radio || s.clock.is_some(),
+                    }
+            })
+            .await?;
+        ensure!(
+            ready.generation == before.generation,
+            WorkerError::changed()
+        );
+        if let BootState::Failed { error } = &ready.boot {
+            return Err(error.clone().into());
+        }
+        // A request already waiting for initial connection shares its failure.
+        // A later explicit operation can open a fresh connection.
+        if radio
+            && before.clock.is_none()
+            && !self.connected()
+            && let Some(Err(error)) = &ready.clock
+        {
+            return Err(error.clone().into());
+        }
+        Ok(ready.generation)
     }
 
     pub(super) async fn probe(&self, timeout_secs: u8) -> Result<Probe> {
@@ -167,6 +164,34 @@ impl Service {
         })
         .await
         .with_context(|| format!("QMP 状态查询超时 ({timeout_secs}s)"))?
+    }
+
+    async fn until_reset<T>(
+        &self,
+        generation: u64,
+        action: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        tokio::select! {
+            biased;
+            error = self.reset_error(generation) => Err(error),
+            result = action => result,
+        }
+    }
+
+    // Always release outside the cancellable part, even if the reset came
+    // while waiting for a press acknowledgement or the client's next move.
+    fn finish_input(&self, generation: u64, action: Result<()>, release: Result<()>) -> Result<()> {
+        match (action, release) {
+            (Err(cause), Err(up)) => {
+                return Err(cause.context(format!("输入失败且无法松开（{up:#}）")));
+            }
+            (result, up) => result.and(up)?,
+        }
+        ensure!(
+            self.startup.borrow().generation == generation,
+            WorkerError::changed()
+        );
+        Ok(())
     }
 
     async fn crown(&self, steps: i16) -> Result<()> {
@@ -197,61 +222,66 @@ impl Service {
         .with_context(|| format!("表冠旋转超时，已发送 {sent} 步"))?
     }
 
-    async fn button(&self, key: crate::Button, ms: u32) -> Result<()> {
+    async fn button(&self, generation: u64, key: crate::Button, ms: u32) -> Result<()> {
         ensure!((1..=10000).contains(&ms), "按键时长超出范围");
         let mut endpoint = self.input.try_lock().context("设备正在处理其他输入")?;
-        let mut q = timeout(IO_TIMEOUT, endpoint.take())
+        let deadline = Instant::now() + IO_TIMEOUT;
+        let mut q = timeout_at(deadline, endpoint.take())
             .await
             .context("连接 QMP 按键端口超时")??;
         // send-key queues key-up on QEMU's virtual clock. When TCG
         // wakes from WFI that clock may advance past the deadline before
         // the firmware services key-down. Match the host touch clock and
         // hold the input lock until both changes have been acknowledged.
-        let press = timeout(IO_TIMEOUT, q.key(key, true))
-            .await
-            .context("QMP 按键按下超时")
-            .and_then(|r| r);
-        if press.is_ok() {
-            tokio::time::sleep(Duration::from_millis(ms.into())).await;
-        }
+        let press = self
+            .until_reset(generation, async {
+                timeout_at(deadline, q.key(key, true))
+                    .await
+                    .context("QMP 按键按下超时")??;
+                tokio::time::sleep(Duration::from_millis(ms.into())).await;
+                Ok(())
+            })
+            .await;
         let release = timeout(IO_TIMEOUT, q.key(key, false))
             .await
             .context("QMP 按键松开超时")
             .and_then(|r| r);
-        finish_input(press, release)?;
+        self.finish_input(generation, press, release)?;
         endpoint.release(q);
         Ok(())
     }
 
-    async fn touch(&self, stream: &mut Channel, start: [u16; 2]) -> Result<()> {
+    async fn touch(&self, generation: u64, stream: &mut Channel, start: [u16; 2]) -> Result<()> {
         let mut endpoint = self.input.try_lock().context("设备正在处理另一个触摸")?;
         let screen = self.model.screen;
-        let mut monitor = timeout(IO_TIMEOUT, endpoint.take())
+        let deadline = Instant::now() + IO_TIMEOUT;
+        let mut monitor = timeout_at(deadline, endpoint.take())
             .await
             .context("连接 QMP 触摸端口超时")??;
         // A dropped client or a missing acknowledgement still needs an up.
-        let drag: Result<()> = async {
-            timeout(IO_TIMEOUT, monitor.input(screen, Some(start), Some(true)))
-                .await
-                .context("QMP 按下超时")??;
-            loop {
-                send(stream, Ok::<(), String>(())).await?;
-                match receive(stream).await? {
-                    Motion::Move(pos) => {
-                        timeout(IO_TIMEOUT, monitor.input(screen, Some(pos), None))
-                            .await
-                            .context("QMP 移动超时")??
+        let drag = self
+            .until_reset(generation, async {
+                timeout_at(deadline, monitor.input(screen, Some(start), Some(true)))
+                    .await
+                    .context("QMP 按下超时")??;
+                loop {
+                    send(stream, Ok::<(), WorkerError>(())).await?;
+                    match receive(stream).await? {
+                        Motion::Move(pos) => {
+                            timeout(IO_TIMEOUT, monitor.input(screen, Some(pos), None))
+                                .await
+                                .context("QMP 移动超时")??
+                        }
+                        Motion::Up => return Ok(()),
                     }
-                    Motion::Up => return Ok(()),
                 }
-            }
-        }
-        .await;
+            })
+            .await;
         let release = timeout(IO_TIMEOUT, monitor.input(screen, None, Some(false)))
             .await
             .context("QMP 抬起超时")
             .and_then(|r| r);
-        finish_input(drag, release)?;
+        self.finish_input(generation, drag, release)?;
         endpoint.release(monitor);
         Ok(())
     }
@@ -260,65 +290,73 @@ impl Service {
         let (session, req): (String, Request) = timeout(IO_TIMEOUT, receive(io))
             .await
             .context("等待管理请求超时")??;
-        ensure!(session == self.session, "实例已重启");
+        ensure!(session == self.session, WorkerError::changed());
+        let generation = self.startup.borrow().generation;
         match req {
             Request::WaitBoot => {
-                wait_for(&self.boot).await?;
-                send(io, Ok::<_, String>(())).await
+                self.wait_ready(false).await?;
+                send(io, Ok::<_, WorkerError>(())).await
             }
             Request::Inspect => {
                 let nodes = self.inspect().await?;
-                send(io, Ok::<_, String>(nodes)).await
+                send(io, Ok::<_, WorkerError>(nodes)).await
             }
             Request::Status { timeout_secs } => {
-                let health = Health {
-                    probe: self.probe(timeout_secs).await.map_err(|e| format!("{e:#}")),
-                    bluetooth: self.radio.as_ref().map(Radio::state),
-                    clock: self.clock.borrow().clone(),
+                let probe = self
+                    .probe(timeout_secs)
+                    .await
+                    .map_err(|e| WorkerError::new(e, WorkerCode::DeviceOperationFailed));
+                let startup = self.startup.borrow().clone();
+                let bluetooth = if startup.boot == BootState::Ready {
+                    self.radio.state()
+                } else {
+                    State::Disconnected
                 };
-                send(io, Ok::<_, String>(health)).await
+                let health = Health {
+                    probe,
+                    bluetooth,
+                    startup,
+                };
+                send(io, Ok::<_, WorkerError>(health)).await
             }
             Request::Radio(op) => {
-                // Only radio operations wait behind the single automatic
-                // sync. Never let a late sync overwrite a manual clock.
-                let starting = self.radio.is_some() && self.clock.borrow().is_none();
-                if starting
-                    && let Err(error) = wait_for(&self.clock).await
-                    && !self.connected()
-                    && !matches!(op, Operation::Disconnect)
-                {
-                    return Err(error);
-                }
-                let result = self.radio(op).await?;
+                let generation = self.wait_ready(true).await?;
+                let result = self.radio(op, generation).await?;
                 if let Outcome::Time { time_sent } = &result {
-                    self.clock.send_replace(Some(Ok(time_sent.clone())));
+                    ensure!(
+                        self.update(generation, |s| s.clock = Some(Ok(time_sent.clone()))),
+                        WorkerError::changed()
+                    );
                     eprintln!("已发送手动校时 {time_sent}");
                 }
-                send(io, Ok::<_, String>(result)).await
+                send(io, Ok::<_, WorkerError>(result)).await
             }
             Request::Button(key, ms) => {
-                self.button(key, ms).await?;
-                send(io, Ok::<_, String>(())).await
+                self.button(generation, key, ms).await?;
+                send(io, Ok::<_, WorkerError>(())).await
             }
             Request::Crown(steps) => {
-                self.crown(steps).await?;
-                send(io, Ok::<_, String>(())).await
+                self.until_reset(generation, self.crown(steps)).await?;
+                send(io, Ok::<_, WorkerError>(())).await
             }
             Request::Physical(event) => {
                 let mut endpoint = self.input.try_lock().context("设备正在处理其他输入")?;
-                let result = timeout(IO_TIMEOUT, async {
-                    let mut q = endpoint.take().await?;
-                    let result = event.submit(self.model, &mut q).await?;
-                    endpoint.release(q);
-                    Ok::<_, anyhow::Error>(result)
-                })
+                let result = timeout(
+                    IO_TIMEOUT,
+                    self.until_reset(generation, async {
+                        let mut q = endpoint.take().await?;
+                        let result = event.submit(self.model, &mut q).await?;
+                        endpoint.release(q);
+                        Ok::<_, anyhow::Error>(result)
+                    }),
+                )
                 .await
                 .context("设备传感器请求超时")??;
-                send(io, Ok::<_, String>(result)).await
+                send(io, Ok::<_, WorkerError>(result)).await
             }
             Request::Down(pos) => {
-                self.touch(io, pos).await?;
-                send(io, Ok::<_, String>(())).await
+                self.touch(generation, io, pos).await?;
+                send(io, Ok::<_, WorkerError>(())).await
             }
         }
     }
@@ -342,15 +380,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     ];
     let [control, probe, input, bt, inspect] =
         ports.each_ref().map(|s| s.local_addr().unwrap().port());
-    let radio = if d.paired() {
-        Some(Radio::new(
-            d.config.mac.clone(),
-            d.path.join("companion"),
-            bt,
-        )?)
-    } else {
-        None
-    };
+    let radio = Radio::new(d.config.mac.clone(), d.path.join("companion"), bt)?;
     let mut cmd = Command::new(&d.host.qemu);
     cmd.current_dir(&d.path)
         .kill_on_drop(true)
@@ -462,31 +492,31 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
         model: d.model,
         session: session.to_string(),
         radio,
-        boot: watch::channel(None).0,
-        clock: watch::channel(None).0,
+        startup: watch::channel(Startup::new(0)).0,
         probe: Mutex::new(qmp::Endpoint::new(probe)),
         input: Mutex::new(qmp::Endpoint::new(input)),
         inspector: Inspector::new(&d, inspect, vnc),
     });
     let watch = Arc::clone(&state);
-    let events = tokio::spawn(monitor.events(move || watch.inspector.on_reset()));
+    let events = tokio::spawn(monitor.events(move || watch.reset()));
     let run = Run {
+        instance_id: d.config.instance_id,
         session: session.to_owned(),
         pid,
         created,
-        endpoints: Some(Endpoints {
+        endpoints: Endpoints {
             debug,
             control,
             service,
             vnc,
-        }),
+        },
     };
     write_json(&d.path.join("current.json"), &run)?;
     drop(starting);
     File::create(logs.join("ready"))?;
     let startup = state.clone();
     let startup_logs = logs.clone();
-    tokio::spawn(async move { startup.initialize(&d, &startup_logs).await });
+    tokio::spawn(async move { startup.observe_boots(&d, &startup_logs).await });
     let result = loop {
         tokio::select! {
             result=child.wait()=>break result?,
@@ -497,7 +527,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
                 tokio::spawn(async move {
                     let mut io=BufReader::new(stream);
                     if let Err(e)=shared.handle(&mut io).await {
-                        let _=send(&mut io,Err::<(),_>(format!("{e:#}"))).await;
+                        let _=send(&mut io,Err::<(),_>(WorkerError::new(e, WorkerCode::DeviceOperationFailed))).await;
                     }
                 });
             }

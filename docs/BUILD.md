@@ -1,4 +1,4 @@
-# 构建与导入
+# 构建与创建实例
 
 首次使用从项目根目录构建宿主和 QEMU，再用机型对应的全量 OTA 创建实例。已有 `bin/` 和完整的 `libexec/` 时可以直接[新建开发设备](#新建开发设备)或[使用已有实例](../README.md#从哪里开始)。
 
@@ -10,7 +10,7 @@
 .\scripts\build.ps1
 ```
 
-脚本准备固定版本的 AstroBox 模块，应用项目补丁，并按根目录的 `Cargo.lock` 构建 Rust 程序。QEMU 单独构建，见下节。
+脚本按照 [AstroBox 模块清单](../third_party/astrobox/revisions.txt)准备源码和补丁，并按根目录的 `Cargo.lock` 构建 Rust 程序。QEMU 单独构建，见下节。上游检出、项目补丁和宿主代码的位置见[第三方源码边界](../third_party/README.md)。
 
 ## 程序与数据目录
 
@@ -64,7 +64,7 @@ bash scripts/build-linux.sh --release --fetch
 .\bin\velalab.exe device dev10 start
 ```
 
-`emulator create` 初始化独立的开发镜像和本地伴侣，无需运行 Mirage、Swift 或 WSL。创建后设备保持关机。`device dev10 start` 默认等待固件就绪，按机型检查送帧、蓝牙和开机页面。超时会保留进程和日志。加 `--no-wait` 可提前返回，后台仍会检查开机状态。手表首次启动可能需要完成或跳过引导。出现配对请求时请按[首次连接](#首次连接)操作。
+`emulator create` 从原厂全量 OTA 生成独立的设备镜像和本地虚拟伴侣配置。创建后设备保持关机。`device dev10 start` 默认等待固件就绪，按机型检查送帧、蓝牙和开机页面。超时会保留进程和日志。加 `--no-wait` 可提前返回，后台仍会检查开机状态。手表首次启动可能需要完成或跳过引导。出现配对请求时请按[首次连接](#首次连接)操作。
 
 ### 选择固件
 
@@ -82,7 +82,7 @@ $ota = '.local\firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 .\bin\velalab.exe emulator create o66nfc@3.1.33 dev10nfc --ota $ota
 ```
 
-手环 10 普通版和 NFC 版共用该版本的固件。预设决定具体机型，导入器按内容识别索引式 OTA 或 ZIP，保留原始文件。每台实例单独保存镜像和日志。
+手环 10 普通版和 NFC 版共用该版本的固件。预设决定具体机型。VelaLab 按内容识别索引式 OTA 或 ZIP，保留原始文件。每台实例单独保存镜像和日志。
 
 | 机型 | 读取的数据 | 每个实例的可写镜像 |
 |---|---|---|
@@ -95,14 +95,11 @@ $ota = '.local\firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 采用 YAFFS2 的实例按机型保留数据页和备用区。部分手表首次挂载时由固件初始化可写分区，等待时间较长。存储及启动参数可通过 [Rust 接口](RUST.md#实例管理)查看。
 
-### 玄戒预装应用
+### 新实例的快应用
 
-REDMI Watch 5 eSIM 3.110.078 的完整开发盘有 21 个预装应用，实测拒绝安装新 RPK。以下命令在创建时跳过两个预装包，保留 19 个，已在 Windows 验证可安装。`--skip-preload` 只用于新建玄戒开发盘，可重复指定。它不修改 OTA 或已有实例。
+新实例不预装快应用。系统设置、运动、健康等原生功能保留。需要的快应用可用 `velalab device 实例名 install 文件.rpk` 单独安装，重启后保留。
 
-```powershell
-.\bin\velalab.exe emulator create o65m@3.110.078 redmi --skip-preload com.watch.qq.vela --skip-preload com.vela.minigame.2048
-.\bin\velalab.exe device redmi start
-```
+创建时在新实例的用户数据中写入当前固件的快应用扫描版本。固件不会把内置 RPK 当作升级内容重新安装。原始 OTA、只读资源分区和已有实例的数据保持不变。
 
 ### 首次连接
 
@@ -127,21 +124,11 @@ REDMI Watch 5 eSIM 3.110.078 的完整开发盘有 21 个预装应用，实测�
 .\bin\velalab.exe device dev10 stop
 ```
 
-### 已有 Mirage 设备
-
-用 `--mirage` 指定 [Mirage CLI](https://abox.run/docs/canopus-dev/mirage/cli) 创建且尚未启动的开发设备目录。VelaLab 会复制镜像及配对配置。`n66` 和 `n67` 可使用导入的配对，`n67` 导入时会补写相应的 SER_FLASH 记录。各预设的配对方式见 [Rust 接口](RUST.md#实例管理)中的 `mirage_pairing`。`--mirage` 不能与 `--ota` 或 `--skip-preload` 同时使用。
-
-```powershell
-.\bin\velalab.exe emulator create n67@3.1.190 lab9 --mirage .\mirage\lab9
-```
-
-本机 `lab10` 来自 [DDlhy 的分段存档](https://github.com/DDlhy/Miband-qemu-simulator/tree/aa2af3d2ce9d3d053c3ed939fc191a41b8a15eb7/firmware/band10pro)，库 ID 为 `miwear.watch.p67cn_v3.101.043_full_9308ae13`。同版本档案馆中的 `a4ce8564` 全量包另已用于直接导入与原厂首次设置。
-
 ## 源码与改动
 
 - AstralSight Studios 的 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear/tree/0d8b784cbeb521c83111a19d5b2906bc22b23f02) 按其 [COPYING](https://github.com/AstralSightStudios/qemu-miwear/blob/0d8b784cbeb521c83111a19d5b2906bc22b23f02/COPYING) 和各源码文件许可使用。Windows 与 Linux 读取同一份 [QEMU 版本及补丁清单](../scripts/qemu-source.sh)。
-- [存储与输入](../emulator/qemu/storage-input.patch) 共用 eMMC、SDHCI 和触摸外设。[BES 板型](../emulator/qemu/bes-boards.patch) 调整板级配置、显示、输入和状态查询。[玄戒 T1](../emulator/qemu/xring-t1.patch) 注册实验性机器及外设。两类机器由同一个 `qemu-system-arm` 提供。
+- [QEMU 补丁](../third_party/qemu/)分开维护 [TCG 子页指令翻译](../third_party/qemu/tcg-subpage.patch)、[QMP 读内存](../third_party/qemu/qmp-ram.patch)、共享外设、BES 和玄戒 T1 适配。两类机器由同一个 `qemu-system-arm` 提供。
 - AstralSight Studios 的 [MirageKit](https://github.com/AstralSightStudios/Mirage/tree/fda2da9dd40507590f12f9ffc62b072aca91c244/Packages/MirageKit) 使用 AGPL-3.0。Rust 开发实例参考其 BindInfo 和 BindSeed 存储约定。表盘编译器的资料和许可见[第三方说明](../compilers/watchface/THIRD_PARTY.md)。
 - [伴侣代码](../emulator/companion/src/lib.rs) 基于 AstralSight Studios / AstroBox 开发团队的 [Bluetooth 示例](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/examples/emulator.rs)，使用 [AGPL-3.0](../emulator/companion/LICENSE)。[构建脚本](../scripts/build.ps1) 固定了 [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core/tree/2e47df1f3f553c08c37d440d99748e13ade24d82)、[Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/tree/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597)、[Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb/tree/03a92010056dd41af114f6f46fd612104b27bd7b) 和 [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack/tree/baa814b3d90454c127008a85ac307acf92b4914f)。
-- [Core 补丁](../emulator/companion/astrobox-headless.patch) 让桌面 RPC 随未使用的网络栈一起关闭。[时区补丁](../emulator/companion/astrobox-time.patch) 将两项偏移改成 protobuf 的 `sint32`，以 15 分钟为单位。对照 [Gadgetbridge 的 TimeZone 定义](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/branch/master/GBProtobufGenerator/src/main/proto/xiaomi/wear_common.proto) 后，在两款设备均实测修复了东八区慢四小时的问题。
-- [Canopus 通信补丁](../emulator/companion/astrobox-canopus.patch) 接入 CPC2 传输和设备回执。模块开发步骤见 [Canopus](CANOPUS.md)。
+- [Core 补丁](../third_party/astrobox/headless.patch) 让桌面 RPC 随未使用的网络栈一起关闭。[时区补丁](../third_party/astrobox/time.patch) 将两项偏移改成 protobuf 的 `sint32`，以 15 分钟为单位。对照 [Gadgetbridge 的 TimeZone 定义](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/branch/master/GBProtobufGenerator/src/main/proto/xiaomi/wear_common.proto) 后，在两款设备均实测修复了东八区慢四小时的问题。
+- [Canopus 通信补丁](../third_party/astrobox/canopus.patch) 锁定待安装目标并保留 CPC2 原始回执。模块开发步骤见 [Canopus](CANOPUS.md)。

@@ -51,6 +51,10 @@ async fn distribute(host: &Host, path: &Path, names: &[String]) -> Result<instal
 }
 ```
 
+已有设备句柄时可用 `device.install(path).await`，成功返回 `install::Receipt`。批量部署按请求顺序返回 `Batch.devices`，逐项检查 `outcome`。收到回执后用 `confirmed()` 判断是否已从设备读回预期结果，`reboot_required()` 返回可选的重启要求。
+
+批量部署中单台失败时查看 `install::Failure` 的 `receipt`。设备接受安装后若在读回期间复位，`FailureReceipt::Readback` 会保留已收到的回执。模块明确拒绝操作时为 `FailureReceipt::Rejected`。调用 `device.install` 出错时，可用 `install::Failure::from_error(error, "install_failed")` 取得相同结构。
+
 ## 读取设备画面
 
 当程序位于安装根目录下的 `bin/` 或 `libexec/` 时，可用 `local_host()` 读取已运行设备的当前页面。
@@ -79,10 +83,14 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 }
 ```
 
+`host.devices()?` 按名称排序，每项为 `Result<DeviceInfo, DeviceIssue>`。单个实例配置损坏时可显示 `DeviceIssue.instance` 和 `message`，其余实例仍可使用。
+
+`DeviceInfo.instance_id` 与 `device.config().instance_id` 标识同一份存档。删除后用原名新建的实例有新的 ID。旧句柄操作该实例时会收到 `InstanceError::Replaced`，应重新选择并打开实例。
+
 | 需求 | 调用 |
 |---|---|
 | 机型能力 | `velalab_emulator::MODELS` 每款设备一条。`Model::find(board)` 查找预设，`Model::from_config(config)` 核对代号、产品和固件版本。`device.model()` 返回预设，`device.config().version` 给出实例使用的版本 |
-| 实例管理 | `host.devices()` 列出实例，`host.device(name)` 打开指定实例。`host.create(board, version, name, ota, skip_preload).await` 从 OTA 创建开发实例，`host.import_mirage(board, version, name, dir).await` 导入 Mirage 开发设备目录 |
+| 实例管理 | `host.devices()` 列出实例，`host.device(name)` 打开指定实例。`host.create(board, version, name, ota).await` 从原厂全量 OTA 创建实例 |
 | 电源与诊断 | `device.start(options)`、`stop(force)`、`restart(force, options)`、`status()` 均为异步。普通启动传 `StartOptions { wait: true, debug: false }`。调试启动可从 `Status.debug` 取得端口，用 `nsh(command).await` 读取 NSH 回显。停机后 `delete()` 删除实例及其存档 |
 | 日志 | 同步调用 `logs(lines)` 读串口和宿主日志，`firmware_log(LogSource::Quickapp, lines)` 读快应用输出和 JS 调用栈，`LogSource::System` 读系统日志 |
 | 硬件输入 | `sensor_inputs().await` 读取当前输入，`set_sensor(input).await` 设置 `SensorInput`。支持范围见[传感器](SENSORS.md) |
@@ -90,22 +98,22 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 | 截图 | `screenshot(None).await` 保存当前画面至实例目录的 `screenshot.png`。`screenshot(Some(path)).await` 只保存至指定路径。仅需内存中的 PNG 时使用 `frame().await?.png()?` |
 | 触摸 | `touch_down([x, y])`、`Touch::move_to([x, y])` 和 `Touch::up()`，或直接使用 `tap`、`swipe`、`wake` |
 | 手表按键 | `device.button(velalab_emulator::Button::Home, 100).await` 按压上键或表冠 100 毫秒，`Button::Down` 对应下键。可用按键见 `device.model().buttons`，支持旋转时可调用 `device.crown(steps).await` |
-| 快应用 | `apps`、`install`、`launch`、`uninstall` 均为异步。`install_app_and_read_back` 安装后读回应用信息 |
+| 快应用 | 用 `apps` 列出应用，`launch` 启动，`uninstall` 卸载。安装用 `install::deploy`，它通过 `install_app_and_read_back` 读取设备上的应用信息并核对包名和版本码 |
 | 设备时钟 | 每次开机自动校时一次。用 `set_time(time).await` 手动设定 `chrono::DateTime<FixedOffset>`，以宿主机时区显示并保留时区名称 |
 | 表盘 | `watchfaces`、`install_watchface`、`set_watchface`、`uninstall_watchface`。`Watchface.version_code` 为 `Option<u64>`，缺失时无法确认同 ID 的更新已生效 |
 | 原生模块 | `canopus_info` 查询实际目标，`canopus_modules` 读回状态。安装、启用、激活和移除分别请求 |
 
-创建时用小米代号 `board` 指定[预设](DEVICES.md)。AstroBox 别名和 `@版本` 写法仅用于 CLI。Rust 的 `version: Option<&str>` 传 `None` 选择默认固件。`ota: Option<&Path>` 传 `None` 时使用本地缓存，缺少对应文件时下载。可用 `Some(path)` 显式指定本地全量包。仅创建玄戒实例时可在 `skip_preload` 传入要跳过的预装包名，其他情况传 `&[]`。玄戒输入有[传感器、表冠、显示等 Rust 示例](../emulator/examples/)。
+创建时用小米代号 `board` 指定[预设](DEVICES.md)。AstroBox 别名和 `@版本` 写法仅用于 CLI。Rust 的 `version: Option<&str>` 传 `None` 选择默认固件。`ota: Option<&Path>` 传 `None` 时使用本地缓存，缺少对应文件时下载。可用 `Some(path)` 显式指定本地全量包。新实例不预装快应用。玄戒输入有[传感器、表冠、显示等 Rust 示例](../emulator/examples/)。
 
 ```rust
 use velalab_emulator::{Config, Host};
 
 async fn create_lab(host: &Host) -> anyhow::Result<Config> {
-    host.create("q66", Some("4.100.211"), "lab", None, &[]).await
+    host.create("q66", Some("4.100.211"), "lab", None).await
 }
 ```
 
-由 `device.model()` 取 `screen`、`shape`、`corner_radius`、`wake` 和 `buttons`。`model.visible_span(y)` 返回该行落在[屏幕轮廓](DEVICES.md#屏幕形状与遮罩)内的横坐标区间，包含起点且不包含终点。坐标及 RGB 缓冲区仍使用完整矩形。RFB 的行对齐已由宿主处理，212 像素和 466 像素宽的画面无需二次裁切。`mirage_pairing` 描述导入 Mirage 开发设备时的配对方式。从全量 OTA 新建的开发实例均需在屏幕确认首次配对。
+由 `device.model()` 取 `screen`、`shape`、`corner_radius`、`wake` 和 `buttons`。`model.visible_span(y)` 返回该行落在[屏幕轮廓](DEVICES.md#屏幕形状与遮罩)内的横坐标区间，包含起点且不包含终点。坐标及 RGB 缓冲区仍使用完整矩形。RFB 的行对齐已由宿主处理，212 像素和 466 像素宽的画面无需二次裁切。
 
 ## 读取当前页面
 
@@ -115,15 +123,16 @@ async fn create_lab(host: &Host) -> anyhow::Result<Config> {
 
 ## 订阅画面和状态
 
-`Subscription<T>` 是 Tokio 的 `watch::Receiver<Result<T, String>>`。订阅返回时已经有第一个值。先读当前值，再等待变化。慢消费者只接收最新值。克隆接收端可以共享一个流，最后一个接收端释放后，后台读取随之结束。
+`Subscription<T>` 是 Tokio 的 `watch::Receiver<Result<T, Arc<anyhow::Error>>>`。订阅返回时已经有第一个值。先读当前值，再等待变化。慢消费者只接收最新值。克隆接收端可以共享一个流，最后一个接收端释放后，后台读取随之结束。
 
 ```rust
+use std::sync::Arc;
 use velalab_emulator::{Device, Frame};
 
-async fn observe(device: &Device, draw: impl Fn(Frame)) -> anyhow::Result<()> {
+async fn observe(device: &Device, draw: impl Fn(Frame)) -> Result<(), Arc<anyhow::Error>> {
     let mut frames = device.subscribe_frames().await?;
     loop {
-        let frame = frames.borrow_and_update().clone().map_err(anyhow::Error::msg)?;
+        let frame = frames.borrow_and_update().clone()?;
         draw(frame);
         if frames.changed().await.is_err() {
             break;
@@ -135,7 +144,9 @@ async fn observe(device: &Device, draw: impl Fn(Frame)) -> anyhow::Result<()> {
 
 - `Frame.model.screen` 是 `[宽, 高]`，`Frame.rgb` 是按行紧密排列的 RGB888，共 `宽 × 高 × 3` 字节。`Frame::png()` 默认按机型轮廓输出透明背景，保持设备像素坐标不变。`Arc<[u8]>` 可以跨线程传递。`captured` 是宿主收到画面的时间，设备实际送帧时间在 `Status.probe.last_frame`。
 - `subscribe_frames` 通过本机 RFB 连接接收增量更新。画面静止时允许长时间没有新帧。连接中断会发送错误并结束。实例重启后应重新订阅画面。
-- `subscribe_status` 每 500 毫秒检查一次状态，只通知变化，订阅可以跨越停机和重启。观察 `Status.session` 可识别本次运行。`device.pid`、`probe`、`qmp_error`、`bluetooth` 和 `exit` 分别表示进程、QMP 观测、查询错误、虚拟蓝牙和退出记录。
+- `subscribe_status` 每次检查后等待 500 毫秒，只通知变化，订阅可以跨越停机和重启。用 `Status.device.pid` 判断进程是否在运行。停机后仍可查看上次的 `session` 和退出记录 `exit`。
+- 实例重启会更换 `session`。同一会话内的 `boot_generation` 从 0 开始，每次固件复位加 1，同时清空旧校时结果，`boot` 回到 `BootState::Starting`。就绪后为 `Ready`，启动检查失败为 `Failed { error }`。
+- `worker_error` 表示管理进程查询失败，`qmp_error` 表示管理进程未能取得 QMP 观测 `probe`。这两类错误随 `Status` 返回，订阅继续。
 - 订阅返回终止错误时由调用方处理。宿主不自动重连、重启或用缓存图替代现场。
 
 ## 触摸和并发
@@ -161,6 +172,8 @@ finger.up().await?;
 
 每台设备同时只处理一个输入和一个蓝牙操作。触摸与实体按键共用输入通道。同类并发请求会明确报告忙。两者彼此独立，首次连接时可以一边等蓝牙，一边看屏幕点击确认。
 
-`start(true)` 等待固件就绪后即可返回。管理进程自动连接并校时，`start(false)` 也会触发这一步。`paired()` 只表示本地有开发配对配置。查看 `Status.bluetooth` 判断连接状态，`Status.time_sent` 和 `Status.clock_error` 分别记录最近发送的时间和开机校时错误。`launch` 和 `set_time` 返回表示请求已发送，实际结果通过画面或设备回读确认。
+固件复位会中断正在进行的输入。丢弃旧的 `Touch`，待新画面出现后再按下。可用 `operation_error(&error, "device_operation_failed")` 取得错误码和消息，区分 `busy`、`timeout`、`session_changed` 和 `transport_failed`。
+
+`StartOptions.wait` 决定 `start` 是否等待固件就绪。无论是否等待，管理进程都会在固件就绪后自动连接并校时一次。首次配对时需要在设备屏幕上确认。查看 `Status.bluetooth` 判断连接状态，`Status.time_sent` 和 `Status.clock_error` 分别记录最近发送的时间和开机校时错误。`launch` 和 `set_time` 返回表示请求已发送，实际结果通过画面或设备回读确认。
 
 关闭窗口只需释放订阅。需要关机时显式调用 `stop(false)`。若 QEMU 无响应，仍可从宿主读取日志或调用 `stop(true)`。

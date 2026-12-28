@@ -217,14 +217,19 @@ impl Input {
 
 fn status(s: Status, diagnostics: bool) -> Result<Value> {
     let mut out = instances::summary(&s.device)?;
+    out["boot"] = json!(s.boot);
+    out["boot_generation"] = json!(s.boot_generation);
     out["bluetooth"] = json!(s.bluetooth);
+    if let Some(error) = &s.worker_error {
+        out["worker_error"] = json!(error);
+    }
     out["panel_visible"] = json!(s.probe.as_ref().map(|p| p.panel_visible));
     out["time_sent"] = json!(s.time_sent);
     if let Some(error) = &s.clock_error {
         out["clock_error"] = json!(error);
     }
     if let Some(error) = &s.qmp_error {
-        out["device_error"] = json!(error);
+        out["qmp_error"] = json!(error);
     }
     if let Some(exit) = &s.exit {
         out["exit"] = json!(exit);
@@ -296,7 +301,7 @@ impl Server {
         .await
     }
 
-    /// 查询运行、屏幕、蓝牙和校时状态。time_sent 是最近发送的时间。
+    /// 分别查询进程、固件启动、屏幕、蓝牙和校时状态。time_sent 是最近发送的时间。
     #[tool(annotations(read_only_hint = true))]
     async fn device_status(&self, Parameters(p): Parameters<StatusQuery>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
@@ -399,7 +404,7 @@ impl Server {
             match action.apply(&device).await {
                 Ok(step) => results.push(step),
                 Err(e) => {
-                    let mut error = error_response(&e, "input_failed");
+                    let mut error = error_response(e, "input_failed");
                     error["instance"] = json!(p.instance);
                     error["sent"] = json!(results.len());
                     error["failed_index"] = json!(results.len());

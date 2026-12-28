@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Emulator integration based on AstroBox-NG-Module-Bluetooth/examples/emulator.rs.
 // One virtual HCI host per running emulator. No desktop or physical adapters.
-#[path = "../../../.local/AstroBox-NG/src-tauri/modules/bluetooth/src/emu/codec.rs"]
-mod codec;
-#[path = "../../../.local/AstroBox-NG/src-tauri/modules/bluetooth/src/emu/session.rs"]
-#[allow(dead_code)]
-mod session;
+include!(concat!(env!("OUT_DIR"), "/bluetooth.rs"));
 
 mod modules;
 mod receipt;
@@ -51,10 +47,6 @@ pub enum Operation {
     Disconnect,
     Apps,
     Uninstall {
-        package: String,
-    },
-    Install {
-        rpk: PathBuf,
         package: String,
     },
     DeployApp {
@@ -107,7 +99,7 @@ pub struct App {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
     Connection {
         connected: bool,
@@ -117,9 +109,6 @@ pub enum Outcome {
     },
     Uninstall {
         removed_package: String,
-    },
-    Install {
-        installed: String,
     },
     AppReadback {
         installed_package: String,
@@ -174,7 +163,6 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
 impl Operation {
     pub fn timeout(&self) -> Duration {
         match self {
-            Self::Install { .. } => Duration::from_secs(200),
             Self::Uninstall { .. } => Duration::from_secs(45),
             Self::DeployApp { .. } => Duration::from_secs(220),
             Self::InstallWatchface { .. } => Duration::from_secs(240),
@@ -360,7 +348,7 @@ async fn execute(addr: String, op: Operation, progress: &mut Progress) -> Result
                 "未安装快应用 {package}"
             );
             device::thirdparty_app::uninstall(addr.clone(), package.clone()).await?;
-            // The firmware acknowledges receipt before the package list changes.
+            // Xiaomi queues the request. Confirm removal from the package list.
             for _ in 0..15 {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 if observed_app(apps(addr.clone()).await?, &package)?.is_none() {
@@ -417,18 +405,11 @@ async fn execute(addr: String, op: Operation, progress: &mut Progress) -> Result
         Operation::RemoveModule { id } => Ok(Outcome::ModuleDeployment {
             deployment: modules::change(&addr, id, modules::Change::Remove, progress).await?,
         }),
-        Operation::Install { rpk, package } => {
-            let data = tokio::task::spawn_blocking(move || fs::read(rpk)).await??;
-            install_app(addr, data, package.clone()).await?;
-            Ok(Outcome::Install { installed: package })
-        }
         Operation::DeployApp {
             rpk,
             package,
             version_code,
         } => {
-            // The original Install operation keeps its ACK-only contract. In
-            // a deployment the readback must be from this very same session.
             let (data, info) = tokio::task::spawn_blocking(move || {
                 let data = artifacts::read_file(&rpk)?;
                 let info = artifacts::rpk(&data)?;
@@ -538,32 +519,41 @@ impl Radio {
         self.state.send_replace(State::Disconnected);
     }
 
-    pub async fn run(&self, op: Operation) -> Result<Outcome> {
-        self.run_after(op, std::future::ready(Ok(()))).await
+    /// Invalidate the transport and SDK session after a firmware reset.
+    pub async fn reset(&self) {
+        let mut link = self.link.lock().await;
+        self.clear(&mut link).await;
     }
 
-    /// Check the controller only when opening a new link, under the same
-    /// lock as cleanup and connection so another request cannot claim it.
-    pub async fn run_after(
+    pub async fn run(&self, op: Operation) -> Result<Outcome> {
+        self.run_after(op, std::future::ready(Ok(())), std::future::pending())
+            .await
+    }
+
+    // Check the controller only when opening a new link, under the same
+    // lock as cleanup and connection so another request cannot claim it.
+    async fn prepare_link(
         &self,
-        op: Operation,
+        link: &mut Option<Arc<Session>>,
+        op: &Operation,
         controller_ready: impl Future<Output = Result<()>>,
-    ) -> Result<Outcome> {
-        let mut link = self.link.try_lock().context("蓝牙正在执行其他操作")?;
-        let limit = op.timeout();
+    ) -> Result<()> {
         if matches!(op, Operation::Disconnect) {
             if let Some(s) = link.as_ref().cloned() {
-                let result =
-                    timeout(limit, tokio::task::spawn_blocking(move || s.disconnect())).await;
-                self.clear(&mut link).await;
+                let result = timeout(
+                    op.timeout(),
+                    tokio::task::spawn_blocking(move || s.disconnect()),
+                )
+                .await;
+                self.clear(link).await;
                 result.context("断开蓝牙超时")??;
             }
-            return Ok(Outcome::Connection { connected: false });
+            return Ok(());
         }
         if self.state() == State::Lost {
             // Only a new request starts another connection. Never replay an
             // operation interrupted by a link failure.
-            self.clear(&mut link).await;
+            self.clear(link).await;
         }
         if link.is_none() {
             controller_ready.await?;
@@ -577,7 +567,7 @@ impl Radio {
             )
             .await;
             if let Err(e) = result.context("蓝牙连接超时（90 秒）").and_then(|r| r) {
-                self.clear(&mut link).await;
+                self.clear(link).await;
                 return Err(e);
             }
             self.state.send_if_modified(|state| {
@@ -588,17 +578,41 @@ impl Radio {
                 true
             });
         }
+        Ok(())
+    }
+
+    /// A firmware reset cancels outstanding work, but must not erase a reply
+    /// already received before readback or a diagnostic query.
+    pub async fn run_after(
+        &self,
+        op: Operation,
+        controller_ready: impl Future<Output = Result<()>>,
+        interrupted: impl Future<Output = anyhow::Error>,
+    ) -> Result<Outcome> {
+        let mut link = self.link.try_lock().context("蓝牙正在执行其他操作")?;
+        tokio::pin!(interrupted);
+        tokio::select! {
+            biased;
+            error = &mut interrupted => return Err(error),
+            result = self.prepare_link(&mut link, &op, controller_ready) => result?,
+        }
+        if matches!(op, Operation::Disconnect) {
+            return Ok(Outcome::Connection { connected: false });
+        }
         let mut state = self.state.subscribe();
         if *state.borrow_and_update() != State::Connected {
             bail!("SPP 已断开");
         }
         let mut progress = Progress::default();
+        let limit = op.timeout();
         let start = std::time::Instant::now();
         let result = tokio::select! {
+            biased;
+            error = &mut interrupted => Err(error),
             _ = state.changed() => Err(anyhow!("执行期间蓝牙已断开")),
             result = timeout(limit, execute(self.addr.clone(), op, &mut progress)) => match result {
                 Ok(r) => r,
-                Err(_) => Err(anyhow!("蓝牙操作超时（{} 秒），请核对设备状态", limit.as_secs())),
+                Err(e) => Err(anyhow::Error::new(e).context(format!("蓝牙操作超时（{} 秒），请核对设备状态", limit.as_secs()))),
             }
         };
         match result {
@@ -610,7 +624,11 @@ impl Radio {
                 let budget = limit
                     .saturating_sub(start.elapsed())
                     .min(Duration::from_secs(10));
-                let _ = timeout(budget, module_failed.diagnose(&self.addr)).await;
+                tokio::select! {
+                    biased;
+                    _ = &mut interrupted => {}
+                    _ = timeout(budget, module_failed.diagnose(&self.addr)) => {}
+                }
                 log::info!(target: "emubt", "CPC2 {module_failed}");
                 Ok(Outcome::ModuleFailed { module_failed })
             }

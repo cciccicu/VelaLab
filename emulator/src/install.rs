@@ -1,26 +1,78 @@
 //! Install existing artifacts on one or more devices. Building and launching are separate.
 mod device;
-use crate::{Device, Host};
-use anyhow::{Context, Result, bail, ensure};
+use crate::{App, Deployment, Device, Host, Watchface};
+use anyhow::{Context, Result, ensure};
 use artifacts::{Contents, Inspection, RpkInfo, inspect_bytes};
 pub use companion::{ModuleFailure, ReadbackFailure};
 use serde::Serialize;
-use serde_json::{Value, json};
 use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
 
+/// A positive acknowledgement is not necessarily a confirmed installation.
+#[derive(Debug, Serialize)]
+pub enum Receipt {
+    QuickApp { app: Option<App>, confirmed: bool },
+    Watchface(Watchface),
+    Canopus(Deployment),
+}
+
+impl Receipt {
+    pub fn confirmed(&self) -> bool {
+        match self {
+            Self::QuickApp { confirmed, .. } => *confirmed,
+            // The worker rejects mismatches. An ID alone cannot distinguish versions.
+            Self::Watchface(face) => face.version_code.is_some(),
+            Self::Canopus(module) => module.confirmed,
+        }
+    }
+
+    pub fn reboot_required(&self) -> Option<bool> {
+        match self {
+            Self::Canopus(module) => module.reboot_required,
+            _ => None,
+        }
+    }
+}
+
+/// Only a received reply can establish acceptance or rejection.
+#[derive(Debug, Serialize)]
+pub enum FailureReceipt {
+    Readback(ReadbackFailure),
+    Rejected(ModuleFailure),
+}
+
+#[derive(Debug, Serialize)]
+pub struct Failure {
+    pub error: &'static str,
+    pub message: String,
+    pub receipt: Option<FailureReceipt>,
+}
+
+impl Failure {
+    pub fn from_error(error: anyhow::Error, default_code: &'static str) -> Self {
+        let (code, message) = crate::operation_error(&error, default_code);
+        let receipt = match error.downcast::<ReadbackFailure>() {
+            Ok(ack) => Some(FailureReceipt::Readback(ack)),
+            Err(error) => error
+                .downcast::<ModuleFailure>()
+                .ok()
+                .map(FailureReceipt::Rejected),
+        };
+        Self {
+            error: code,
+            message,
+            receipt,
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct DeviceResult {
     pub instance: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
+    pub outcome: Result<Receipt, Failure>,
 }
 
 #[derive(Debug, Serialize)]
@@ -30,38 +82,14 @@ pub struct Batch {
     pub failed: usize,
 }
 
-/// Preserve known facts on an unsuccessful post-ACK query. Do not infer an
-/// acceptance or rejection from a timeout, or parse human-readable errors.
-pub fn unconfirmed(error: &anyhow::Error) -> Option<Value> {
-    if let Some(failure) = error.downcast_ref::<ModuleFailure>() {
-        let mut value = json!(failure);
-        value["accepted"] = json!(false);
-        value["confirmed"] = json!(false);
-        value["reboot_required"] = Value::Null;
-        return Some(value);
-    }
-    let receipt = error.downcast_ref::<ReadbackFailure>()?;
-    Some(json!({"id":receipt.id, "accepted":true, "confirmed":false,
-        "reboot_required":receipt.reboot_required}))
-}
-
-pub fn module_receipt(deployment: crate::Deployment) -> Value {
-    let mut value = json!(deployment);
-    value["accepted"] = json!(true);
-    value
-}
-
-pub fn watchface_receipt(face: crate::Watchface) -> Value {
-    // The worker rejects mismatches. ID-only readback is useful but cannot
-    // distinguish an old install of the same face from the new version.
-    json!({"accepted":true, "confirmed":face.version_code.is_some(), "watchface":face})
-}
-
-fn app_receipt(info: &RpkInfo, installed: Option<crate::App>) -> Value {
+fn app_receipt(info: &RpkInfo, installed: Option<App>) -> Receipt {
     let confirmed = installed
         .as_ref()
         .is_some_and(|app| app.package == info.package && app.version == info.version_code);
-    json!({"accepted":true, "confirmed":confirmed, "app":installed})
+    Receipt::QuickApp {
+        app: installed,
+        confirmed,
+    }
 }
 
 // A new build may replace the original path while the first device is online.
@@ -79,7 +107,20 @@ fn snapshot(path: &Path) -> Result<(Inspection, tempfile::TempDir, PathBuf)> {
     Ok((artifact, storage, file))
 }
 
-async fn deploy_one(device: Device, contents: &Contents, path: &Path) -> Result<Value> {
+async fn prepare(path: &Path) -> Result<(Inspection, tempfile::TempDir, PathBuf)> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || snapshot(&path)).await?
+}
+
+impl Device {
+    /// Install on the instance opened by this handle, even across asynchronous UI work.
+    pub async fn install(&self, path: &Path) -> Result<Receipt> {
+        let (artifact, _storage, file) = prepare(path).await?;
+        deploy_one(self, &artifact.contents, &file).await
+    }
+}
+
+async fn deploy_one(device: &Device, contents: &Contents, path: &Path) -> Result<Receipt> {
     match contents {
         Contents::QuickApp(info) => {
             let installed = device
@@ -96,12 +137,12 @@ async fn deploy_one(device: Device, contents: &Contents, path: &Path) -> Result<
                         .is_none_or(|v| Some(v) == expected.version_code.map(u64::from)),
                 "读回表盘的 ID 或版本与部署产物不一致"
             );
-            Ok(watchface_receipt(face))
+            Ok(Receipt::Watchface(face))
         }
         Contents::Canopus(expected) => {
             let result = device.install_module(path).await?;
             result.validate_package(expected)?;
-            Ok(module_receipt(result))
+            Ok(Receipt::Canopus(result))
         }
     }
 }
@@ -109,35 +150,34 @@ async fn deploy_one(device: Device, contents: &Contents, path: &Path) -> Result<
 /// One outcome per distinct instance, in caller order. A failed or unpaired
 /// device does not prevent an independent device from receiving the package.
 pub async fn deploy(host: &Host, path: &Path, instances: &[String]) -> Result<Batch> {
-    let mut seen = HashSet::new();
     ensure!(!instances.is_empty(), "必须指定至少一台设备");
+    // Bind every target before dispatch. A deleted and recreated name must
+    // never redirect a later installation to a new device.
+    let mut names = HashSet::new();
+    let mut ids = HashSet::new();
+    let mut targets = Vec::with_capacity(instances.len());
     for name in instances {
-        if !seen.insert(name) {
-            bail!("重复的部署目标 {name}");
+        ensure!(names.insert(name), "重复的部署目标 {name}");
+        let device = host.device(name);
+        if let Ok(d) = &device {
+            ensure!(ids.insert(d.config().instance_id), "重复的部署目标 {name}");
         }
+        targets.push((name, device));
     }
-    let path = path.to_owned();
-    let (artifact, _storage, file) = tokio::task::spawn_blocking(move || snapshot(&path)).await??;
-    let mut devices = Vec::new();
-    let mut failed = 0;
-    for name in instances {
-        let outcome =
-            async { deploy_one(host.device(name)?, &artifact.contents, &file).await }.await;
-        let (result, error, message) = match outcome {
-            Ok(result) => (Some(result), None, None),
-            Err(e) => {
-                failed += 1;
-                let (code, message) = crate::operation_error(&e, "install_failed");
-                (unconfirmed(&e), Some(code), Some(message))
-            }
-        };
+    let (artifact, _storage, file) = prepare(path).await?;
+    let mut devices = Vec::with_capacity(targets.len());
+    for (name, device) in targets {
+        let outcome = match device {
+            Ok(device) => deploy_one(&device, &artifact.contents, &file).await,
+            Err(error) => Err(error),
+        }
+        .map_err(|e| Failure::from_error(e, "install_failed"));
         devices.push(DeviceResult {
             instance: name.clone(),
-            result,
-            error,
-            message,
+            outcome,
         });
     }
+    let failed = devices.iter().filter(|d| d.outcome.is_err()).count();
     Ok(Batch {
         artifact,
         devices,
@@ -149,6 +189,7 @@ pub async fn deploy(host: &Host, path: &Path, instances: &[String]) -> Result<Ba
 mod tests {
     use super::*;
     use artifacts::rpk;
+    use serde_json::json;
     use std::io::{Cursor, Write};
     use zip::{ZipWriter, write::FileOptions};
 
@@ -178,11 +219,9 @@ mod tests {
             })
         };
         for row in [None, app("dev.other", 7), app("dev.sample", 6)] {
-            let result = app_receipt(&info, row);
-            assert_eq!(result["accepted"], true);
-            assert_eq!(result["confirmed"], false);
+            assert!(!app_receipt(&info, row).confirmed());
         }
-        assert_eq!(app_receipt(&info, app("dev.sample", 7))["confirmed"], true);
+        assert!(app_receipt(&info, app("dev.sample", 7)).confirmed());
         for value in [-1_i64, 4_294_967_296] {
             let manifest = json!({"package":"demo","versionCode":value}).to_string();
             assert!(rpk(&zip(&[("manifest.json", &manifest), ENTRY])).is_err());
@@ -197,18 +236,16 @@ mod tests {
             current: None,
             version_code: None,
         };
-        let response = watchface_receipt(face.clone());
-        assert_eq!(response["accepted"], true);
-        assert_eq!(response["confirmed"], false);
-        assert!(response["watchface"]["current"].is_null());
-        assert_eq!(response["watchface"]["id"], "0007");
-        assert!(response["watchface"]["version_code"].is_null());
-        let response = watchface_receipt(crate::Watchface {
+        let response = Receipt::Watchface(face.clone());
+        assert!(!response.confirmed());
+        assert!(matches!(response, Receipt::Watchface(f)
+            if f.current.is_none() && f.id == "0007" && f.version_code.is_none()));
+        let response = Receipt::Watchface(crate::Watchface {
             version_code: Some(10),
             ..face
         });
-        assert_eq!(response["confirmed"], true);
-        assert_eq!(response["watchface"]["version_code"], 10);
+        assert!(response.confirmed());
+        assert!(matches!(response, Receipt::Watchface(f) if f.version_code == Some(10)));
     }
 
     #[test]
@@ -220,12 +257,10 @@ mod tests {
             observed: None,
         })
         .context("device");
-        let result = unconfirmed(&error).unwrap();
-        assert_eq!(result["result"], "failed");
-        assert_eq!(result["accepted"], false);
-        assert_eq!(result["confirmed"], false);
-        assert!(result["reboot_required"].is_null());
-        assert!(result["supervisor"].is_null());
+        let result = Failure::from_error(error, "install_failed");
+        assert_eq!(result.error, "module_failed");
+        assert!(matches!(result.receipt, Some(FailureReceipt::Rejected(f))
+            if f.result == companion::ModuleError::Failed && f.supervisor.is_none()));
     }
 
     #[test]
@@ -285,9 +320,8 @@ mod tests {
             batch
                 .devices
                 .iter()
-                .all(|d| d.error == Some("instance_not_found")
-                    && d.message.is_some()
-                    && d.result.is_none())
+                .all(|d| matches!(&d.outcome, Err(f)
+                    if f.error == "instance_not_found" && !f.message.is_empty() && f.receipt.is_none()))
         );
         assert_eq!(serde_json::to_value(batch).unwrap()["failed"], 2);
     }

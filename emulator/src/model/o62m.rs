@@ -67,7 +67,7 @@ pub(super) const PRESET: Model = Model {
     boot_seconds: if cfg!(windows) { 480 } else { 180 },
     boot_gate: BootGate::ActivePage,
     single_thread_tcg: true,
-    mirage_pairing: MiragePairing::Unsupported,
     experimental: true,
+    quick_app_config: "app/quickapp/config.json",
     quick_app_note: None,
 };

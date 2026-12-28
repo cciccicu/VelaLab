@@ -1,5 +1,5 @@
 use super::{Server, error_response};
-use emulator::install::{ReadbackFailure, unconfirmed};
+use emulator::install::ReadbackFailure;
 use serde_json::json;
 
 #[test]
@@ -70,18 +70,16 @@ fn structured_ack_survives_error_context_and_is_never_guessed() {
         reason: "缺少模块列表".into(),
     })
     .context("dev1");
-    let status = error_response(&error, "device_operation_failed");
+    let status = error_response(error, "device_operation_failed");
     assert_eq!(status["accepted"], true);
     assert_eq!(status["confirmed"], false);
     assert_eq!(status["reboot_required"], true);
     assert_eq!(status["id"], "demo");
     assert_eq!(status["error"], "readback_failed");
     assert!(status["message"].as_str().unwrap().contains("dev1"));
-    assert_eq!(unconfirmed(&error).unwrap()["reboot_required"], true);
     let ordinary = anyhow::anyhow!("已获回执只是文本");
-    assert!(unconfirmed(&ordinary).is_none());
     assert_eq!(
-        error_response(&ordinary, "device_operation_failed"),
+        error_response(ordinary, "device_operation_failed"),
         json!({"error":"device_operation_failed","message":"已获回执只是文本"})
     );
 }

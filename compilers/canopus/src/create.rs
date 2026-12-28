@@ -178,7 +178,7 @@ pub fn create(
         "该名称用于依赖或构建缓存，请另选工程目录 {}",
         root.display()
     );
-    let (sdk, commit) = selected_sdk(&parent, version, path)?;
+    let (sdk, commit) = selected_sdk(version, path)?;
     let stage = tempfile::tempdir_in(&parent)
         .with_context(|| format!("在 {} 中暂存新工程", parent.display()))?;
     render(&sdk, template, stage.path(), id, target)
