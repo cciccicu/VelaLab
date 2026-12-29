@@ -24,12 +24,8 @@ const BODY: &str = "XRING local notification";
 const SOURCE: &str = "org.velalab.xring.demo";
 
 async fn observe(client: &Client, path: &Path, stage: &str, marker: &str) -> Result<Value> {
-    let device = &client.device;
-    let s = device.status().await?;
-    ensure!(
-        s.session.as_ref() == Some(&client.session),
-        "开发实例会话已改变"
-    );
+    let session = &client.session;
+    let s = session.status().await?;
     let state = s.probe.context("设备不在运行")?;
     let d = state.xring.context("无法读 XRING 计数")?;
     let mut row = json!({"stage":stage,"virtual_ms":d.virtual_ms,"frames":d.frames,"awake":state.panel_visible,
@@ -38,9 +34,9 @@ async fn observe(client: &Client, path: &Path, stage: &str, marker: &str) -> Res
     if state.panel_visible {
         fs::write(
             path.join(format!("{stage}.png")),
-            device.frame().await?.png()?,
+            session.frame().await?.png()?,
         )?;
-        match device.inspect().await {
+        match session.inspect().await {
             Ok(tree) => {
                 let labels: Vec<_> = tree
                     .nodes
@@ -73,12 +69,12 @@ async fn observe(client: &Client, path: &Path, stage: &str, marker: &str) -> Res
 
 async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
     let wake_after = view != View::Banner;
-    let addr = &client.device.config().mac;
+    let addr = &client.session.device().config().mac;
     let id = getrandom::u32()?;
     let marker = format!("{id:08X}");
     let title = format!("Test {marker}");
     if !wake_after {
-        client.device.wake().await?;
+        client.session.wake().await?;
         sleep(Duration::from_millis(400)).await;
     }
     let before = observe(client, path, "before", &marker).await?;
@@ -115,8 +111,7 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
                 let start = before["virtual_ms"].as_u64().unwrap_or_default();
                 timeout(Duration::from_secs(30), async {
                     loop {
-                        let s = client.device.status().await?;
-                        ensure!(s.session.as_ref() == Some(&client.session), "实例会话改变");
+                        let s = client.session.status().await?;
                         let p = s.probe.and_then(|p| p.xring).context("读取虚拟时间")?;
                         if p.virtual_ms.saturating_sub(start) >= 12000 {
                             return Ok::<_, anyhow::Error>(());
@@ -127,13 +122,13 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
                 .await
                 .context("等待通知横幅结束超时")??;
             }
-            client.device.wake().await?;
+            client.session.wake().await?;
             if view == View::Center {
                 sleep(Duration::from_millis(650)).await;
                 log.push(observe(client, path, "dial", &marker).await?);
-                let [w, h] = client.device.model().screen;
+                let [w, h] = client.session.model().screen;
                 client
-                    .device
+                    .session
                     .swipe([w / 2, h / 12], [w / 2, h * 7 / 8], 425)
                     .await?;
             }
@@ -166,14 +161,14 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
     // the screen after a real sleep/wake transition as a separate stage.
     let mut woke = false;
     if !client
-        .device
+        .session
         .status()
         .await?
         .probe
         .context("设备不在运行")?
         .panel_visible
     {
-        client.device.wake().await?;
+        client.session.wake().await?;
         sleep(Duration::from_millis(700)).await;
         woke = true;
         after.push(observe(client, path, "after-wake", &marker).await?);
@@ -194,7 +189,7 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
             .find(|s| s["matched"].is_array())
             .is_some_and(|s| s["matched"] == json!([]) && s["body_observed"] == false);
     Ok(json!({
-        "session":client.session,"title":title,"body":BODY,
+        "session":client.session.id(),"title":title,"body":BODY,
         "enqueued":true,"marker_observed":shown,"detail_observed":detail,
         "wake_after":wake_after,"woke_after_removal":woke,
         "center":view == View::Center,"observed_empty_center":empty,

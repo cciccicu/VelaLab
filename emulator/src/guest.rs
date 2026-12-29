@@ -223,10 +223,7 @@ impl Device {
             .context("连接 Guest Tools 超时")?
             .context(LinkError::Connect)?;
         stream.set_nodelay(true)?;
-        ensure!(
-            self.active()?.session == run.session,
-            "建立 Guest Tools 连接时实例已重启"
-        );
+        self.active_in(&run.session)?;
         let mut client = Client {
             link: Some(Connection {
                 stream,

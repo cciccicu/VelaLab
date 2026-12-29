@@ -17,7 +17,7 @@ use std::{
 };
 use tokio::time::{sleep, timeout};
 use velalab_emulator::SensorInput;
-use velalab_emulator::{Device, Host};
+use velalab_emulator::{Host, Session};
 
 const PRE_MS: u64 = 2000;
 const MOVE_MS: u64 = 650;
@@ -64,12 +64,8 @@ struct Observation {
     imu_range_reads: u64,
 }
 
-async fn observe(device: &Device, session: &str) -> Result<Observation> {
-    let state = device.status().await?;
-    ensure!(
-        state.session.as_deref() == Some(session),
-        "实验期间实例发生变化"
-    );
+async fn observe(session: &Session) -> Result<Observation> {
+    let state = session.status().await?;
     let p = state.probe.context("QEMU 未运行")?;
     let d = p.xring.context("需要 XRING 诊断")?;
     ensure!(
@@ -90,14 +86,8 @@ async fn observe(device: &Device, session: &str) -> Result<Observation> {
     })
 }
 
-async fn cycle(
-    device: &Device,
-    session: &str,
-    dir: &Path,
-    hold: u64,
-    enabled: bool,
-) -> Result<u64> {
-    let before = observe(device, session).await?;
+async fn cycle(session: &Session, dir: &Path, hold: u64, enabled: bool) -> Result<u64> {
+    let before = observe(session).await?;
     ensure!(
         !before.power && !before.visible,
         "请关闭息屏显示，回到表盘并等待自然熄屏"
@@ -109,14 +99,14 @@ async fn cycle(
     let mut lit = None;
     let mut dark = None;
     let mut photo = false;
-    let s4 = device.model().board == "o62m";
+    let s4 = session.model().board == "o62m";
     let end = loop {
-        let o = observe(device, session).await?;
+        let o = observe(session).await?;
         let t = o.ms.checked_sub(before.ms).context("虚拟时钟回退")?;
         ensure!(o.key_edges == before.key_edges, "实验期间收到按键");
         let value = input(t, hold, s4);
         if last != Some(value) {
-            device.set_sensor(SensorInput::Acceleration(value)).await?;
+            session.set_sensor(SensorInput::Acceleration(value)).await?;
             inputs.push((t, value));
             last = Some(value);
         }
@@ -138,7 +128,7 @@ async fn cycle(
             && lit.is_some_and(|at| t >= at + 180)
             && t < PRE_MS + MOVE_MS + hold
         {
-            let frame = device.frame().await?;
+            let frame = session.frame().await?;
             fs::write(dir.join(format!("raised-{hold}.png")), frame.png()?)?;
             photo = true;
         }
@@ -148,7 +138,7 @@ async fn cycle(
         sleep(Duration::from_millis(12)).await;
     };
     let duration = dark.zip(lit).map(|(b, a)| b.saturating_sub(a));
-    let summary = json!({"board":device.model().board,"session":session,"mode_enabled":enabled,
+    let summary = json!({"board":session.model().board,"session":session.id(),"mode_enabled":enabled,
         "hold_ms":hold,"before":before,"after":end,"changes":changes,"visible_ms":duration,
         "photo":photo,"acceleration_mg":inputs});
     fs::write(
@@ -200,8 +190,8 @@ async fn main() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("instances"));
     let device = Host::new(env::current_exe()?, "qemu-system-arm", root).device(name)?;
-    let status = device.status().await?;
-    let session = status.session.context("实例未启动")?;
+    let session = device.session()?;
+    let status = session.status().await?;
     let original = status
         .probe
         .and_then(|p| p.xring)
@@ -212,11 +202,11 @@ async fn main() -> Result<()> {
     let limit = if walk.is_some() { 480 } else { 120 };
     let result = timeout(Duration::from_secs(limit), async {
         if let Some(walk) = walk {
-            return walk.run(&device, &session, dir).await;
+            return walk.run(&session, dir).await;
         }
         let mut durations = [0; 2];
         for (n, hold) in HOLDS.into_iter().enumerate() {
-            durations[n] = cycle(&device, &session, dir, hold, enabled).await?;
+            durations[n] = cycle(&session, dir, hold, enabled).await?;
         }
         ensure!(
             !enabled || durations[1] > durations[0] + 1000,
@@ -229,8 +219,8 @@ async fn main() -> Result<()> {
         Ok(())
     })
     .await;
-    if device.status().await?.session.as_deref() == Some(&session) {
-        device
+    if device.status().await?.session.as_deref() == Some(session.id()) {
+        session
             .set_sensor(SensorInput::Acceleration(original))
             .await?;
     }

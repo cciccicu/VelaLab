@@ -1,7 +1,7 @@
 //! Project-derived defaults shared by interactive and programmatic clients.
 use super::BuildRequest;
 use crate::{
-    ProjectKind, SelectionError, init, select_project_async,
+    ProjectKind, SelectionError, select_project_async,
     toolchain::{self, CanopusTarget, ToolchainRequest},
 };
 use anyhow::{Result, bail, ensure};
@@ -23,7 +23,7 @@ impl BuildOptions {
     pub async fn resolve(self, path: PathBuf) -> Result<BuildRequest> {
         let project = select_project_async(path).await?;
         let kind = project.kind;
-        let output_dir = self.output.unwrap_or_else(|| project.root.join("dist"));
+        let config = project.config.as_ref();
         ensure!(
             kind == ProjectKind::Watchface || (self.id.is_none() && self.compiler.is_none()),
             "id 和 compiler 仅适用于表盘构建"
@@ -32,12 +32,14 @@ impl BuildOptions {
         let mut watchface_id = self.id;
         let provider = match kind {
             ProjectKind::QuickApp => "aiot",
-            ProjectKind::Canopus => "canopus",
+            ProjectKind::Canopus => {
+                target = target.or_else(|| config.and_then(|c| c.target.clone()));
+                "canopus"
+            }
             ProjectKind::Watchface => {
-                let (id, default_target) = init::watchface_defaults(&project.root)?;
-                watchface_id = watchface_id.or(id);
+                watchface_id = watchface_id.or_else(|| config.and_then(|c| c.id.clone()));
                 ensure!(watchface_id.is_some(), SelectionError::MissingWatchfaceId);
-                target = target.or(default_target);
+                target = target.or_else(|| config.and_then(|c| c.target.clone()));
                 self.compiler.as_deref().unwrap_or("rust")
             }
         };
@@ -66,7 +68,7 @@ impl BuildOptions {
             toolchain,
             profile: profile.into(),
             target,
-            output_dir,
+            output_dir: self.output,
             watchface_id,
         })
     }

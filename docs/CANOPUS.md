@@ -43,6 +43,8 @@ Pop-Location
 
 模板有 `c`（默认）、`c-ui`、`rust` 和 `rust-ui`。初始化时省略目标会生成 portable 工程。`--language c` 或 `--language rust` 用于没有工程时的检查和安装。已有工程用 `--project` 指定目录或入口即可。
 
+`Canopus.toml` 定义模块及其支持的目标。初始化时显式传入的 SDK 版本、路径和默认目标分别记入 `velalab.json` 的 `sdk`、`sdkPath` 和 `target`。相对路径从工程根目录解析。选择其他受支持的目标时用 `build --target` 覆盖默认值。
+
 ## 工具来源与离线构建
 
 - 内置构建库为 0.2.1。可选快照为 `0.2.1+cc4eb43`（默认）、`0.2.1+e311190` 和 `0.2.1+b12b70d`。`toolchain list` 列出已安装的受管版本。工具找不到时，可在 `CC`、`LD`、`AR`、`CARGO`、`RUSTC` 中分别指定程序路径。
@@ -51,7 +53,7 @@ Pop-Location
 
 ## 在模拟器上验证
 
-已启用 [Guest Tools](GUEST_TOOLS.md) 的实例可先运行 `device band11 canopus status`。该宿主命令通过普通文件接口核对已安装的 Manager 资源、`/data/canopus`、注册表长度、收件箱及 `/dev/canopus`。据此可区分只有安装资源、重启后仍保留模块文件和当前已有设备节点。节点存在仍需用 `canopus info` 确认 Supervisor 有响应。此查询不会安装或激活框架。Guest Tools 自身启动时不检查 Canopus。
+已启用 [Guest Tools](GUEST_TOOLS.md) 的实例可先运行 `device band11 canopus status`。该宿主命令通过普通文件接口核对已安装的 Manager 资源、`/data/canopus`、注册表长度、收件箱及 `/dev/canopus`。据此可区分只有安装资源、重启后仍保留模块文件和当前已有设备节点。节点存在仍需用 `canopus info` 确认 Supervisor 有响应。此查询不会安装或激活框架。`canopus info` 返回的最近错误码是 Supervisor 的历史记录，成功读到非零记录时命令仍然成功。Guest Tools 自身启动时不检查 Canopus。
 
 1. 手环 11 示例使用 `& $v emulator create q66@4.100.179 band11` 创建实例。用 `& $v device band11 start` 开机并[确认配对](BUILD.md#首次连接)。参考[官方指引](https://abox.run/docs/usage/canopus/install)和[已验证的 Manager 2.1.1 资源清单](https://github.com/Searchstars/Canopus-Manager-AstroBox-Release/blob/b954cd0a169214af6dc80c9face59f656e07c22f/manifest_v2.json)选择与设备匹配的版本。
 2. 用 `device band11 install <表盘文件>` 安装对应的 Manager 表盘，核对当前表盘和截图。在设备上选择“安装 Canopus”，等待完成，再打开 Manager。表盘安装成功时，Supervisor 可能还没有运行。

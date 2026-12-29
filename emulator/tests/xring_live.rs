@@ -258,32 +258,33 @@ fn exercise(var: &str, board: &str, screen: [u32; 2]) -> Result<()> {
 
         // Exercise the worker and the guest sensor driver. A successful
         // qom-set alone does not demonstrate that the guest read anything.
-        let device = lab.device()?;
+        let session = lab.device()?.session()?;
+        ensure!(session.id() == boot.session, "运行会话已改变");
         let rt = &lab.rt;
         ensure!(
-            rt.block_on(device.xring_crown(0)).is_err(),
+            rt.block_on(session.xring_crown(0)).is_err(),
             "零位移应被拒绝"
         );
         ensure!(
-            rt.block_on(device.set_sensor(SensorInput::Acceleration([0, i16::MIN, 0])))
+            rt.block_on(session.set_sensor(SensorInput::Acceleration([0, i16::MIN, 0])))
                 .is_err(),
             "越界加速度应被拒绝"
         );
         ensure!(
-            rt.block_on(device.set_sensor(SensorInput::Gyroscope([0, i32::MIN, 0])))
+            rt.block_on(session.set_sensor(SensorInput::Gyroscope([0, i32::MIN, 0])))
                 .is_err(),
             "越界角速度应被拒绝"
         );
         ensure!(
-            rt.block_on(device.set_sensor(SensorInput::Magnetic([0, 0, 4_912_001])))
+            rt.block_on(session.set_sensor(SensorInput::Magnetic([0, 0, 4_912_001])))
                 .is_err(),
             "越界磁场应被拒绝"
         );
-        rt.block_on(device.set_sensor(SensorInput::Gyroscope([0, -45000, 12500])))?;
-        rt.block_on(device.set_sensor(SensorInput::Magnetic([-27000, 16000, -33000])))?;
-        rt.block_on(device.set_sensor(SensorInput::Acceleration([600, -800, 250])))?;
-        rt.block_on(device.set_sensor(SensorInput::Light([8000, 2000])))?;
-        rt.block_on(device.xring_crown(32))?;
+        rt.block_on(session.set_sensor(SensorInput::Gyroscope([0, -45000, 12500])))?;
+        rt.block_on(session.set_sensor(SensorInput::Magnetic([-27000, 16000, -33000])))?;
+        rt.block_on(session.set_sensor(SensorInput::Acceleration([600, -800, 250])))?;
+        rt.block_on(session.set_sensor(SensorInput::Light([8000, 2000])))?;
+        rt.block_on(session.xring_crown(32))?;
         let until = Instant::now() + Duration::from_secs(12);
         loop {
             let now = lab.sample(&boot.session)?.xring;
@@ -354,7 +355,8 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
     let run = (|| -> Result<()> {
         let start = lab.start()?;
         ensure!(start.device.board == board, "未创建 {board} 开发设备");
-        let device = lab.device()?;
+        let session = lab.device()?.session()?;
+        ensure!(session.id() == start.session, "运行会话已改变");
         let rt = &lab.rt;
         let snapshot = || lab.sample(&start.session);
         let baseline = &start.xring;
@@ -376,7 +378,7 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
         };
         ensure!(
             rt.block_on(
-                device.set_sensor(SensorInput::Gnss(Some(velalab_emulator::GnssFix {
+                session.set_sensor(SensorInput::Gnss(Some(velalab_emulator::GnssFix {
                     course_deci_deg: 3600,
                     ..fix
                 })))
@@ -384,9 +386,9 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
             .is_err(),
             "航向边界检查未生效"
         );
-        rt.block_on(device.set_sensor(SensorInput::Gnss(Some(fix))))?;
+        rt.block_on(session.set_sensor(SensorInput::Gnss(Some(fix))))?;
         ensure!(snapshot()?.xring.gnss_signal, "未接受模拟卫星输入");
-        rt.block_on(device.set_sensor(SensorInput::Gnss(None)))?;
+        rt.block_on(session.set_sensor(SensorInput::Gnss(None)))?;
         ensure!(!snapshot()?.xring.gnss_signal, "模拟卫星信号未撤回");
         ensure!(
             !baseline.vbus
@@ -396,13 +398,13 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
             "{board} 充电控制器还未初始化"
         );
         ensure!(
-            rt.block_on(device.set_sensor(SensorInput::Battery {
+            rt.block_on(session.set_sensor(SensorInput::Battery {
                 mv: 4500,
                 load_ma: 5
             }))
             .is_err()
                 && rt
-                    .block_on(device.set_sensor(SensorInput::Battery {
+                    .block_on(session.set_sensor(SensorInput::Battery {
                         mv: 4040,
                         load_ma: 601
                     }))
@@ -412,31 +414,31 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
         ensure!(
             baseline.pvt_input == 258
                 && rt
-                    .block_on(device.set_sensor(SensorInput::Temperature(1024)))
+                    .block_on(session.set_sensor(SensorInput::Temperature(1024)))
                     .is_err(),
             "芯片温度传感器未初始化或未校验输入"
         );
-        rt.block_on(device.set_sensor(SensorInput::Temperature(320)))?;
+        rt.block_on(session.set_sensor(SensorInput::Temperature(320)))?;
         if board == "o62m" {
             ensure!(
                 baseline.baro_pa == Some(101325) && baseline.baro_centi_c == Some(2500),
                 "S4 缺少气压计默认输入"
             );
             ensure!(
-                rt.block_on(device.set_sensor(SensorInput::Barometer {
+                rt.block_on(session.set_sensor(SensorInput::Barometer {
                     pa: 29999,
                     centi_c: 2300
                 }))
                 .is_err()
                     && rt
-                        .block_on(device.set_sensor(SensorInput::Barometer {
+                        .block_on(session.set_sensor(SensorInput::Barometer {
                             pa: 95500,
                             centi_c: 8501
                         }))
                         .is_err(),
                 "气压计输入越界"
             );
-            rt.block_on(device.set_sensor(SensorInput::Barometer {
+            rt.block_on(session.set_sensor(SensorInput::Barometer {
                 pa: 95500,
                 centi_c: 2150,
             }))?;
@@ -447,7 +449,7 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
                     && baseline.baro_reads == 0
                     && baseline.baro_samples == 0
                     && rt
-                        .block_on(device.set_sensor(SensorInput::Barometer {
+                        .block_on(session.set_sensor(SensorInput::Barometer {
                             pa: 95500,
                             centi_c: 2150
                         }))
@@ -455,18 +457,18 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
                 "REDMI 不应挂载 MSPC120"
             );
         }
-        rt.block_on(device.set_sensor(SensorInput::Light([32000, 8000])))?;
+        rt.block_on(session.set_sensor(SensorInput::Light([32000, 8000])))?;
         ensure!(
             baseline.acceleration_mg == [0, 0, 1000] && baseline.angular_rate_mdps == [0, 0, 0],
             "{board} 初始静置条件错误"
         );
-        rt.block_on(device.set_sensor(SensorInput::Motion {
+        rt.block_on(session.set_sensor(SensorInput::Motion {
             mg: [600, -800, 250],
             mdps: [0, 1250, -2750],
             nt: [0, 30000, -36000],
         }))?;
         ensure!(
-            rt.block_on(device.set_sensor(SensorInput::Motion {
+            rt.block_on(session.set_sensor(SensorInput::Motion {
                 mg: [50; 3],
                 mdps: [0; 3],
                 nt: [0, 0, i32::MAX]
@@ -543,12 +545,12 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
         // Both drivers read their charger and reprogram it after attach.
         let before = snapshot()?;
         let gauge = &before.xring;
-        rt.block_on(device.set_sensor(SensorInput::Battery {
+        rt.block_on(session.set_sensor(SensorInput::Battery {
             mv: 4010,
             load_ma: 12,
         }))?;
-        rt.block_on(device.set_sensor(SensorInput::Power(true)))?;
-        rt.block_on(device.set_sensor(SensorInput::Power(true)))?; // same level, no new edge
+        rt.block_on(session.set_sensor(SensorInput::Power(true)))?;
+        rt.block_on(session.set_sensor(SensorInput::Power(true)))?; // same level, no new edge
         let until = Instant::now() + Duration::from_secs(30);
         loop {
             let s = snapshot()?;
@@ -568,7 +570,7 @@ fn development_sensors(var: &str, board: &str) -> Result<()> {
             ensure!(Instant::now() < until, "{board} 未见驱动充电响应 {d:?}");
             thread::sleep(Duration::from_millis(300));
         }
-        rt.block_on(device.set_sensor(SensorInput::Power(false)))?;
+        rt.block_on(session.set_sensor(SensorInput::Power(false)))?;
         let s = snapshot()?;
         let d = &s.xring;
         ensure!(

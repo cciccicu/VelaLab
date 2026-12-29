@@ -2,7 +2,7 @@
 //! owns liveness. Last observed lifecycle and routes are optional log data.
 use super::{Client, Device, GuestLog, GuestLogCursor, Op};
 use crate::console::navigation::{PageEvent, page_event, transition};
-use crate::{App, LogEntry, LogSource};
+use crate::{App, LogEntry, LogSource, Session};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::time::Duration;
@@ -195,6 +195,10 @@ impl Device {
     /// Dispatch normal Back only while the named task is observed in front.
     /// A second Back needs positive proof that the first popped a route.
     pub async fn guest_stop_app(&self, package: &str) -> Result<bool> {
+        self.stop_app_in(&self.session()?, package).await
+    }
+
+    async fn stop_app_in(&self, session: &Session, package: &str) -> Result<bool> {
         let app = self.installed(package).await?;
         let mut client = self.guest().await?;
         let Some(pid) = client.app_pid(package).await? else {
@@ -205,7 +209,7 @@ impl Device {
         let mut page = Presentation::new(client.virtual_ms, buffered);
         drop(client);
         let mut tracked = GuestApp::new(app, Some(pid));
-        let initial = self.wake().await?;
+        let initial = session.wake().await?;
         let mut wake_available = initial.taps == 0 && initial.button.is_none();
         let [w, h] = self.model().screen;
         let mut cursor: Option<GuestLogCursor> = None;
@@ -257,18 +261,19 @@ impl Device {
             // per page, then require fresh foreground evidence. Never
             // repeat a gesture just because a deadline expired.
             if sent.is_none() && (wake_available || swipe.is_some()) {
-                let visible = self.probe().await?.panel_visible;
-                if !visible && wake_available {
-                    self.wake().await?;
+                let awake = self.probe(&session.active()?).await?.panel_awake();
+                if !awake && wake_available {
+                    session.wake().await?;
                     wake_available = false;
                     tracked.last_state = None;
                     tracked.page_shown = None;
                     page = Presentation::new(now, buffered);
                     deadline = Instant::now() + PRESENTATION;
-                } else if visible && let Some(duration) = swipe {
+                } else if awake && let Some(duration) = swipe {
                     ensure!(steps < 16, "页面层次过深，退出操作中止");
                     steps += 1;
-                    self.swipe([w / 32, h / 2], [w - w / 32 - 1, h / 2], duration)
+                    session
+                        .swipe([w / 32, h / 2], [w - w / 32 - 1, h / 2], duration)
                         .await?;
                     sent = Some(tracked.pages.clone());
                     page = Presentation::new(now, buffered);
@@ -288,20 +293,20 @@ impl Device {
     /// Launch once through the companion, then wait for positive scheduler
     /// evidence. A queued radio operation alone is not a start confirmation.
     pub async fn guest_restart_app(&self, package: &str, page: &str) -> Result<u32> {
-        self.guest_stop_app(package).await?;
+        let session = self.session()?;
+        self.stop_app_in(&session, package).await?;
         // Waking with Home *after* an app task appears races the display
         // transition. An already awake watch interprets that as Exit.
-        self.wake().await?;
-        let session = self.active()?.session;
+        session.wake().await?;
         if self.guest_profile()?.log.enable_info.is_some()
             && self.guest_settings()?.is_some_and(|s| s.setup.is_some())
         {
             self.guest().await?.exchange(Op::AppEvents, 0, &[]).await?;
         }
-        self.launch(package, page).await?;
+        self.launch_in(&session.active()?, package, page).await?;
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
-            ensure!(self.active()?.session == session, "实例运行会话已更换");
+            session.active()?;
             if let Some(pid) = self.guest().await?.app_pid(package).await? {
                 return Ok(pid);
             }
@@ -361,7 +366,7 @@ mod tests {
             let line = format!(
                 "[12/28 19:45:22] [12] [INFO] [ap] [AIOTJS] [event:173] {event} page_info:name:pages/{name},component:{name},path:/pages/{name}\n"
             );
-            let entries = crate::console::parse(line.as_bytes(), LogSource::Quickapp, 1)?;
+            let entries = crate::console::parse(line.as_bytes(), LogSource::Quickapp, 1, false)?;
             app.observe(&entries[0]);
             Ok(app.page_shown == Some(true))
         };
@@ -400,7 +405,9 @@ mod tests {
             (27, "qapp", front, false),
         ] {
             let entry = format!("[12/28 21:39:58] [{pid}] [INFO] [ap] [{tag}] {event}");
-            app.observe(&crate::console::parse(entry.as_bytes(), LogSource::Quickapp, 1)?[0]);
+            app.observe(
+                &crate::console::parse(entry.as_bytes(), LogSource::Quickapp, 1, false)?[0],
+            );
             assert_eq!(app.ready_for_back(), ready);
             assert!(app.pages.is_empty());
         }
@@ -422,7 +429,7 @@ mod tests {
             },
             Some(99),
         );
-        for e in crate::console::parse(data, LogSource::Quickapp, 100)? {
+        for e in crate::console::parse(data, LogSource::Quickapp, 100, false)? {
             app.observe(&e);
         }
         assert_eq!(app.last_state.as_deref(), Some("foreground"));
@@ -434,15 +441,15 @@ mod tests {
             ("lifecycle hook function onHide executed!", Some(false)),
         ] {
             let line = format!("[12/28 10:21:35] [99] [ap] [quickapp] ===Info:=== {event}");
-            app.observe(&crate::console::parse(line.as_bytes(), LogSource::Quickapp, 1)?[0]);
+            app.observe(&crate::console::parse(line.as_bytes(), LogSource::Quickapp, 1, false)?[0]);
             assert_eq!(app.page_shown, expected);
             assert_eq!(app.ready_for_back(), expected == Some(true));
         }
         let data=b"[12/28 19:49:15] [52] [INFO] [ap] [qapp] quickapp_state_trans: demo.pad: [forground]-->[background],0x3d18e200";
-        app.observe(&crate::console::parse(data, LogSource::Quickapp, 1)?[0]);
+        app.observe(&crate::console::parse(data, LogSource::Quickapp, 1, false)?[0]);
         assert_eq!(app.last_state.as_deref(), Some("background"));
         let data = b"[12/28 19:54:07.770774] [68] [ap] [qapp] demo.pad: [toFG]-->[forground]\n[12/28 19:54:07.770911] [68] [ap] [qapp] state_error: [demo.pad]: [forground]-->[stopped]";
-        for entry in &crate::console::parse(data, LogSource::Quickapp, 2)? {
+        for entry in &crate::console::parse(data, LogSource::Quickapp, 2, false)? {
             app.observe(entry);
         }
         assert_eq!(app.last_state.as_deref(), Some("foreground"));

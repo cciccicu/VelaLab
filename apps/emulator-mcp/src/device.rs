@@ -2,7 +2,7 @@
 use crate::{Server, device_reply, error_response, instances};
 use anyhow::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use emulator::{Button, Device, Status, parse_time};
+use emulator::{Button, Device, Session, Started, Status, parse_time};
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock},
@@ -30,7 +30,8 @@ struct Start {
     /// 等到固件就绪。首次配对确认可在返回后操作。
     #[serde(default = "wait_for_boot")]
     wait: bool,
-    /// wait 为 true 时的等待上限，单位为秒。超时后后台继续启动。
+    /// 仅 wait 为 true 时可指定，单位为秒。超时后后台继续启动。
+    #[schemars(range(min = 1))]
     timeout_seconds: Option<u64>,
     /// 仅本次开机开放本机 GDB、串口，并允许已启用的 Tools 启动 NSH。
     #[serde(default)]
@@ -54,7 +55,8 @@ struct Restart {
     force: bool,
     #[serde(default = "wait_for_boot")]
     wait: bool,
-    /// wait 为 true 时的等待上限，单位为秒。超时后后台继续启动。
+    /// 仅 wait 为 true 时可指定，单位为秒。超时后后台继续启动。
+    #[schemars(range(min = 1))]
     timeout_seconds: Option<u64>,
     /// 仅本次开机开放本机 GDB、串口，并允许已启用的 Tools 启动 NSH。
     #[serde(default)]
@@ -202,14 +204,14 @@ struct Inputs {
 }
 
 impl Input {
-    async fn apply(self, d: &Device) -> Result<Value> {
+    async fn apply(self, session: &Session) -> Result<Value> {
         match self {
             Self::Wake {} => {
-                let wake = d.wake().await?;
+                let wake = session.wake().await?;
                 Ok(json!({"type":"wake","panel_visible":wake.panel_visible}))
             }
             Self::Tap { x, y, duration_ms } => {
-                d.tap([x, y], duration_ms).await?;
+                session.tap([x, y], duration_ms).await?;
                 Ok(json!({"type":"tap"}))
             }
             Self::Swipe {
@@ -219,22 +221,30 @@ impl Input {
                 to_y,
                 duration_ms,
             } => {
-                d.swipe([x, y], [to_x, to_y], duration_ms).await?;
+                session.swipe([x, y], [to_x, to_y], duration_ms).await?;
                 Ok(json!({"type":"swipe"}))
             }
             Self::Button {
                 button,
                 duration_ms,
             } => {
-                d.button(button, duration_ms).await?;
+                session.button(button, duration_ms).await?;
                 Ok(json!({"type":"button"}))
             }
             Self::Crown { steps } => {
-                d.crown(steps).await?;
+                session.crown(steps).await?;
                 Ok(json!({"type":"crown"}))
             }
         }
     }
+}
+
+fn started(result: Started) -> Result<Value> {
+    let mut out = status(result.status, false)?;
+    if let Some(prefs) = result.guest_preferences {
+        out["guest_preferences"] = json!(prefs);
+    }
+    Ok(out)
 }
 
 fn status(s: Status, diagnostics: bool) -> Result<Value> {
@@ -248,9 +258,6 @@ fn status(s: Status, diagnostics: bool) -> Result<Value> {
     out["panel_visible"] = json!(s.probe.as_ref().map(|p| p.panel_visible));
     out["qmp"] = json!(s.probe.as_ref().map(|p| &p.qmp));
     out["time_sent"] = json!(s.time_sent);
-    if let Some(prefs) = &s.guest_preferences {
-        out["guest_preferences"] = json!(prefs);
-    }
     if let Some(error) = &s.clock_error {
         out["clock_error"] = json!(error);
     }
@@ -286,14 +293,13 @@ impl Server {
     #[tool(annotations(destructive_hint = false))]
     async fn device_start(&self, Parameters(p): Parameters<Start>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
-            status(
+            started(
                 d.start(emulator::StartOptions {
                     wait: p.wait,
                     wait_timeout: p.timeout_seconds.map(Duration::from_secs),
                     debug: p.debug,
                 })
                 .await?,
-                false,
             )
         })
         .await
@@ -313,7 +319,7 @@ impl Server {
     #[tool(annotations(destructive_hint = true))]
     async fn device_restart(&self, Parameters(p): Parameters<Restart>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
-            status(
+            started(
                 d.restart(
                     p.force,
                     emulator::StartOptions {
@@ -323,7 +329,6 @@ impl Server {
                     },
                 )
                 .await?,
-                false,
             )
         })
         .await
@@ -368,12 +373,17 @@ impl Server {
     async fn device_logs(&self, Parameters(p): Parameters<Logs>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
             if let Some(source) = p.source {
-                if p.online || p.cursor.is_some(){
-                    let log=d.guest_log(source,p.lines,p.errors_only,p.cursor.as_ref()).await?;
-                    return Ok(json!({"instance":d.name(),"source":source,"path":log.cursor.path(),"entries":log.entries,"cursor":log.cursor,"gap":log.gap,"truncated":log.truncated}));
+                if p.online || p.cursor.is_some() {
+                    let log = d.guest_log(source, p.lines, p.errors_only, p.cursor.as_ref()).await?;
+                    return Ok(json!({
+                        "instance": d.name(), "source": source, "path": log.cursor.path(),
+                        "entries": log.entries, "cursor": log.cursor,
+                        "gap": log.gap, "truncated": log.truncated,
+                    }));
                 }
-                let mut log = tokio::task::spawn_blocking(move || d.firmware_log(source, p.lines)).await??;
-                if p.errors_only {log.entries.retain(emulator::LogEntry::is_error);}
+                let log = tokio::task::spawn_blocking(move || {
+                    d.firmware_log(source, p.lines, p.errors_only)
+                }).await??;
                 return Ok(serde_json::to_value(log)?);
             }
             anyhow::ensure!(!p.online && p.cursor.is_none() && !p.errors_only,"在线读取或筛选错误需要指定 source");
@@ -388,6 +398,7 @@ impl Server {
         let shot = async {
             self.host
                 .device(&p.instance)?
+                .session()?
                 .with_raw_screen(p.raw)
                 .screenshot(None)
                 .await
@@ -431,7 +442,12 @@ impl Server {
         let text = p.text.as_deref();
         let after = p.after.as_deref();
         let read = self.on_device(&p.instance, |d| async move {
-            let mut tree = if p.timeout_ms == 0 { d.inspect().await? } else { d.wait_for_widgets(text, after).await? };
+            let session = d.session()?;
+            let mut tree = if p.timeout_ms == 0 {
+                session.inspect().await?
+            } else {
+                session.wait_for_widgets(text, after).await?
+            };
             if let Some(at) = p.at {
                 tree.retain_at(at)?;
             }
@@ -456,7 +472,7 @@ impl Server {
         }
     }
 
-    /// 顺序发送唤醒、点按、滑动、按键或表冠输入。触摸默认限于屏幕可视区域。失败即停，sent 表示已发送数量，画面变化需另查。
+    /// 在同一次运行中顺序发送唤醒、点按、滑动、按键或表冠输入。触摸默认限于屏幕可视区域。失败即停，sent 表示已发送数量，画面变化需另查。
     #[tool(annotations(destructive_hint = false))]
     async fn device_input(&self, Parameters(p): Parameters<Inputs>) -> CallToolResult {
         if p.actions.is_empty() {
@@ -466,23 +482,26 @@ impl Server {
                 "invalid_argument",
             );
         }
-        let device = match self.host.device(&p.instance) {
-            Ok(d) => d.with_raw_screen(p.raw),
-            Err(e) => return device_reply(&p.instance, Err(e), "input_failed"),
-        };
         let mut results = Vec::new();
-        for action in p.actions {
-            match action.apply(&device).await {
-                Ok(step) => results.push(step),
-                Err(e) => {
-                    let mut error = error_response(e, "input_failed");
-                    error["instance"] = json!(p.instance);
-                    error["sent"] = json!(results.len());
-                    error["failed_index"] = json!(results.len());
-                    error["results"] = Value::Array(results);
-                    return CallToolResult::structured_error(error);
-                }
+        let outcome: Result<()> = async {
+            let session = self
+                .host
+                .device(&p.instance)?
+                .session()?
+                .with_raw_screen(p.raw);
+            for action in p.actions {
+                results.push(action.apply(&session).await?);
             }
+            Ok(())
+        }
+        .await;
+        if let Err(e) = outcome {
+            let mut error = error_response(e, "input_failed");
+            error["instance"] = json!(p.instance);
+            error["sent"] = json!(results.len());
+            error["failed_index"] = json!(results.len());
+            error["results"] = Value::Array(results);
+            return CallToolResult::structured_error(error);
         }
         CallToolResult::structured(
             json!({"instance":p.instance,"sent":results.len(),"results":results}),
@@ -495,7 +514,7 @@ impl Server {
         self.on_device(&p.instance, |d| async move {
             Ok(serde_json::to_value(SensorReply {
                 instance: d.name().to_owned(),
-                inputs: d.sensor_inputs().await?,
+                inputs: d.session()?.sensor_inputs().await?,
             })?)
         })
         .await
@@ -505,7 +524,7 @@ impl Server {
     #[tool(annotations(destructive_hint = false))]
     async fn device_set_sensor(&self, Parameters(p): Parameters<SetSensor>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
-            d.set_sensor(p.input).await?;
+            d.session()?.set_sensor(p.input).await?;
             Ok(json!({"instance":d.name(),"accepted":true}))
         })
         .await

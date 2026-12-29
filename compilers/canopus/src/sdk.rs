@@ -1,6 +1,8 @@
 //! Native Canopus. Detection never invokes the upstream CLI, a package
 //! manager, a project build script or a command that updates the SDK.
-use crate::{API_VERSION, Module, Plan, TRIPLE, Target, catalog, manifest, packs};
+use crate::{
+    API_VERSION, Module, ModuleManifest, Plan, TRIPLE, Target, compile::Sources, manifest, packs,
+};
 use anyhow::{Context, Result, ensure};
 use node_semver::Version;
 use std::{
@@ -410,19 +412,15 @@ pub struct Request<'a> {
     pub path: Option<&'a Path>,
 }
 
-pub(crate) async fn plan(req: Request<'_>) -> Result<Plan> {
+pub async fn targets(req: Request<'_>) -> Result<Vec<Target>> {
     let project = Module::from_entry(req.entry)?;
     let version = req.version.map(str::to_owned);
     let path = req.path.map(Path::to_owned);
     tokio::task::spawn_blocking(move || {
         let (path, commit) = selected_sdk(version.as_deref(), path.as_deref())?;
-        Plan::load(project, path, commit)
+        Ok(Plan::load(project, path, commit)?.targets)
     })
     .await?
-}
-
-pub async fn targets(req: Request<'_>) -> Result<Vec<Target>> {
-    Ok(plan(req).await?.targets)
 }
 
 // A developer may be starting with an empty directory. Resolve identical
@@ -430,20 +428,56 @@ pub async fn targets(req: Request<'_>) -> Result<Vec<Target>> {
 #[derive(Clone, Copy)]
 enum Input<'a> {
     Module(&'a Module),
-    Language(&'a str),
+    Language(bool),
+}
+
+struct Parsed {
+    rust: bool,
+    module: Option<(Module, ModuleManifest)>,
+}
+
+impl Parsed {
+    fn prepare(
+        self,
+        dir: PathBuf,
+        commit: Option<String>,
+        packs: Vec<crate::TargetPack>,
+    ) -> Result<Option<(Plan, Sources)>> {
+        let Some((project, manifest)) = self.module else {
+            return Ok(None);
+        };
+        let plan = Plan::from_manifest(project, manifest, dir, commit, packs)?;
+        let sources = plan.check_sources()?;
+        Ok(Some((plan, sources)))
+    }
 }
 
 impl Input<'_> {
-    fn rust(self) -> Result<bool> {
-        match self {
-            Self::Module(project) => Ok(manifest(&project.entry)?.module.language == "rust"),
-            Self::Language("rust") => Ok(true),
-            Self::Language("c") => Ok(false),
-            Self::Language(other) => {
-                anyhow::bail!("Canopus 工具语言必须为 c 或 rust，收到 {other:?}")
-            }
+    fn language(language: &str) -> Result<Self> {
+        match language {
+            "rust" => Ok(Self::Language(true)),
+            "c" => Ok(Self::Language(false)),
+            other => anyhow::bail!("Canopus 工具语言必须为 c 或 rust，收到 {other:?}"),
         }
     }
+
+    fn parse(self) -> Result<Parsed> {
+        match self {
+            Self::Module(project) => {
+                let manifest = manifest(&project.entry)?;
+                Ok(Parsed {
+                    rust: manifest.module.language == "rust",
+                    module: Some((project.clone(), manifest)),
+                })
+            }
+            Self::Language(rust) => Ok(Parsed { rust, module: None }),
+        }
+    }
+}
+
+struct Inspection {
+    status: ToolchainStatus,
+    build: Option<(Plan, Sources)>,
 }
 
 async fn inspect(
@@ -451,7 +485,7 @@ async fn inspect(
     input: Input<'_>,
     version: Option<&str>,
     path: Option<&Path>,
-) -> Result<ToolchainStatus> {
+) -> Result<Inspection> {
     let mut missing = vec![];
     let mut details = Details {
         sdk_versions: SNAPSHOTS.iter().map(|s| s.id.to_owned()).collect(),
@@ -472,52 +506,41 @@ async fn inspect(
             None
         }
     };
-    let rust = input.rust();
-    if let Err(e) = &rust {
-        missing.push(format!("{e:#}"));
-    } else if let Some(dir) = dir.clone() {
-        let project = match input {
-            Input::Module(p) => Some(p.clone()),
-            Input::Language(_) => None,
-        };
-        let version = version.map(str::to_owned);
-        let commit = details.sdk_commit.clone();
-        let inspected = tokio::task::spawn_blocking(move || -> Result<_> {
-            validate_sdk(version.as_deref(), &dir, commit.as_deref())?;
-            let (packs, sources) = if let Some(project) = project {
-                let plan = Plan::load(project, dir, commit)?;
-                let sources = plan.check_sources();
-                (plan.packs, sources)
-            } else {
-                (packs(&dir)?, Ok(()))
+    let parsed = input.parse();
+    let rust = parsed.as_ref().is_ok_and(|p| p.rust);
+    let version = version.map(str::to_owned);
+    let (dir, mut details, build) = tokio::task::spawn_blocking(move || {
+        let build = parsed.and_then(|parsed| {
+            let Some(dir) = dir.as_ref() else {
+                return Ok(None);
             };
-            let ids = packs
-                .into_iter()
+            let commit = details.sdk_commit.clone();
+            validate_sdk(version.as_deref(), dir, commit.as_deref())?;
+            let packs = packs(dir)?;
+            details.sdk_target_ids = packs
+                .iter()
                 .filter(|pack| pack.status.as_deref() != Some("frozen"))
-                .map(|pack| pack.target_id)
+                .map(|pack| pack.target_id.clone())
                 .collect();
-            Ok((ids, sources))
-        })
-        .await?;
-        match inspected {
-            Ok((ids, sources)) => {
-                details.sdk_target_ids = ids;
-                if let Err(e) = sources {
-                    missing.push(format!("{e:#}"));
-                }
-            }
-            Err(e) => missing.push(format!("{e:#}")),
+            parsed.prepare(dir.clone(), commit, packs)
+        });
+        (dir, details, build)
+    })
+    .await?;
+    let build = match build {
+        Ok(build) => build,
+        Err(e) => {
+            missing.push(format!("{e:#}"));
+            None
         }
-    }
-    if let Input::Module(p) = input
-        && let Err(e) = catalog::read(&p.root)
-    {
-        missing.push(format!("Canopus 翻译错误，{e:#}"));
-    }
-    host(root, rust.unwrap_or(false), &mut details, &mut missing).await;
+    };
+    host(root, rust, &mut details, &mut missing).await;
     let mut result = status(dir, Some(API_VERSION.to_owned()), missing);
     result.canopus = Some(details);
-    Ok(result)
+    Ok(Inspection {
+        status: result,
+        build,
+    })
 }
 
 async fn provision(
@@ -526,7 +549,7 @@ async fn provision(
     version: Option<&str>,
     path: Option<&Path>,
 ) -> Result<()> {
-    let rust = input.rust()?;
+    let parsed = input.parse()?;
     let snap = snapshot(version)?;
     let base = home()?;
     fs::create_dir_all(&base)
@@ -536,21 +559,34 @@ async fn provision(
         install::sdk(version, snap).await?;
     }
     let (dir, commit) = selected_sdk(version, path)?;
-    match input {
-        Input::Module(project) => {
-            Plan::load(project.clone(), dir, commit)?.check_sources()?;
-            catalog::read(root)?;
-        }
-        Input::Language(_) => {
-            packs(&dir)?;
-        }
-    }
+    let rust = parsed.rust;
+    let packs = packs(&dir)?;
+    parsed.prepare(dir, commit, packs)?;
     install::host(root, rust).await
 }
 
-pub async fn check(req: Request<'_>) -> Result<ToolchainStatus> {
+async fn inspect_module(req: Request<'_>) -> Result<Inspection> {
     let module = Module::from_entry(req.entry)?;
     inspect(&module.root, Input::Module(&module), req.version, req.path).await
+}
+
+pub async fn check(req: Request<'_>) -> Result<ToolchainStatus> {
+    Ok(inspect_module(req).await?.status)
+}
+
+pub(crate) async fn prepare(req: Request<'_>) -> Result<(Plan, Sources, Details)> {
+    let Inspection { status, build } = inspect_module(req).await?;
+    ensure!(
+        status.ready,
+        "工具链未就绪，请先检查或显式安装。{}",
+        status.missing.join("；")
+    );
+    let (plan, sources) = build.context("缺少 Canopus 构建计划")?;
+    Ok((
+        plan,
+        sources,
+        status.canopus.context("缺少 Canopus 工具检测结果")?,
+    ))
 }
 
 pub async fn install(req: Request<'_>) -> Result<()> {
@@ -565,9 +601,10 @@ pub async fn check_canopus_sdk(
     version: Option<&str>,
     path: Option<&Path>,
 ) -> Result<ToolchainStatus> {
-    let input = Input::Language(language);
-    input.rust()?;
-    inspect(&env::current_dir()?, input, version, path).await
+    let input = Input::language(language)?;
+    Ok(inspect(&env::current_dir()?, input, version, path)
+        .await?
+        .status)
 }
 
 /// Explicit installation for an empty workspace. Uses the same per-user lock
@@ -578,12 +615,11 @@ pub async fn install_canopus_sdk(
     path: Option<&Path>,
 ) -> Result<ToolchainStatus> {
     let cwd = env::current_dir()?;
-    let input = Input::Language(language);
-    input.rust()?;
-    let current = inspect(&cwd, input, version, path).await?;
+    let input = Input::language(language)?;
+    let current = inspect(&cwd, input, version, path).await?.status;
     if current.ready {
         return Ok(current);
     }
     provision(&cwd, input, version, path).await?;
-    inspect(&cwd, input, version, path).await
+    Ok(inspect(&cwd, input, version, path).await?.status)
 }

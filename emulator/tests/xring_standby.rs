@@ -108,7 +108,7 @@ fn exercise(var: &str, board: &str, screen: [u32; 2]) -> Result<()> {
         );
         lab.capture("after.png", screen)?;
         lab.command(&["widget-tree"])?;
-        let tree = lab.rt.block_on(lab.device()?.inspect())?;
+        let tree = lab.rt.block_on(lab.device()?.session()?.inspect())?;
         ensure!(tree.nodes.len() > 1, "{board} 唤醒后没有控件树");
         Ok(())
     })();

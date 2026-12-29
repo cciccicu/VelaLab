@@ -206,10 +206,17 @@ fn aod_conflicts_are_not_silently_dropped() {
     lab.write("src/AOD/second.fprj", xml(466, "标题", STATIC));
     assert!(compile(&req).unwrap_err().to_string().contains("466"));
     lab.write("src/AOD/second.fprj", xml(362, "标题", LUA));
+    let candidate = lab.path("src/AOD/second.fprj");
+    assert!(velalab_watchface::is_aod_page(&req.project, &candidate).unwrap());
     assert!(compile(&req).unwrap_err().to_string().contains("AOD"));
     lab.write("src/AOD/another.fprj", xml(362, "标题", ""));
+    assert!(!velalab_watchface::is_aod_page(&req.project, &candidate).unwrap());
     assert!(compile(&req).unwrap_err().to_string().contains("唯一"));
     assert!(!req.output.exists());
+    fs::remove_file(lab.path("src/AOD/another.fprj")).unwrap();
+    lab.write("src/AOD/velalab.json", br#"{"type":"watchface"}"#);
+    assert!(!velalab_watchface::is_aod_page(&req.project, &candidate).unwrap());
+    compile(&req).unwrap();
 }
 
 #[test]

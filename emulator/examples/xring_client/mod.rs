@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Requesting exclusive virtual HCI access releases the built-in companion.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use companion::{Operation, Radio};
 use std::{env, path::PathBuf};
-use velalab_emulator::{Device, Host};
+use velalab_emulator::{Host, Session};
 
 pub struct Client {
-    pub device: Device,
-    pub session: String,
+    pub session: Session,
     pub radio: Radio,
 }
 
@@ -18,25 +17,18 @@ impl Client {
             .unwrap_or_else(|| PathBuf::from("instances"));
         let host = Host::new(env::current_exe()?, "qemu-system-arm", &root);
         let device = host.device(name)?;
-        let session = device.status().await?.session.context("请先启动实例")?;
+        let session = device.session()?;
         let port = device.xring_hci_port().await?;
         let radio = Radio::new(
             device.config().mac.clone(),
             root.join(name).join("companion"),
             port,
         )?;
-        Ok(Self {
-            device,
-            session,
-            radio,
-        })
+        Ok(Self { session, radio })
     }
 
     pub async fn connect(&self) -> Result<()> {
-        ensure!(
-            self.device.status().await?.session.as_ref() == Some(&self.session),
-            "开发实例会话已改变"
-        );
+        self.session.status().await?;
         self.radio
             .run(Operation::Connect)
             .await

@@ -1,5 +1,5 @@
 //! Read-only RFB 3.8 viewer for QEMU's loopback display. No window or event loop.
-use crate::{Device, Model, Subscription, replace, stamp};
+use crate::{Model, Session, Subscription, replace, stamp};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     path::{Path, PathBuf},
@@ -205,16 +205,15 @@ pub struct Screenshot {
     pub png: Vec<u8>,
 }
 
-impl Device {
+impl Session {
     async fn viewer(&self) -> Result<(Viewer, Frame)> {
         let run = self.active()?;
         timeout(Duration::from_secs(3), async {
-            let mut viewer = Viewer::open(run.endpoints.vnc, self.model, self.raw_screen).await?;
+            let mut viewer = Viewer::open(run.endpoints.vnc, self.model(), self.raw_screen).await?;
             let frame = viewer.next().await?;
-            ensure!(
-                self.active()?.session == run.session,
-                crate::WorkerError::changed()
-            );
+            // RFB does not carry the worker session id. Check the binding
+            // once the first frame has arrived.
+            self.active()?;
             Ok((viewer, frame))
         })
         .await
@@ -246,7 +245,7 @@ impl Device {
     pub async fn screenshot(&self, output: Option<&Path>) -> Result<Screenshot> {
         let path = match output {
             Some(path) => std::path::absolute(path)?,
-            None => self.path.join("screenshot.png"),
+            None => self.device.path.join("screenshot.png"),
         };
         let frame = self.frame().await?;
         let png = frame.png()?;
@@ -254,13 +253,13 @@ impl Device {
         // been deleted and re-created during capture.
         let _lock = output
             .is_none()
-            .then(|| self.lifecycle_lock())
+            .then(|| self.device.lifecycle_lock())
             .transpose()?;
         replace(&path, &png)?;
         Ok(Screenshot {
-            instance: self.name.clone(),
+            instance: self.device.name.clone(),
             path,
-            screen: self.model.screen,
+            screen: self.model().screen,
             captured: frame.captured,
             raw: self.raw_screen,
             png,

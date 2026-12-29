@@ -77,7 +77,7 @@ pub struct Build {
     /// 构建发布版快应用，表盘和 Canopus 默认构建发布版
     #[arg(long)]
     release: bool,
-    /// 指定编译目标
+    /// 表盘资源目标或 Canopus 固件目标
     #[arg(long)]
     target: Option<String>,
     /// 表盘编译器，默认使用内置 Rust 编译器
@@ -86,7 +86,7 @@ pub struct Build {
     /// 覆盖表盘 ID，保留前导零
     #[arg(long)]
     pub id: Option<String>,
-    /// 产物目录，默认为工程内的 dist
+    /// 将产物输出到指定目录，快应用省略时保留构建器的原始位置
     #[arg(short, long)]
     output: Option<PathBuf>,
     #[command(flatten)]
@@ -178,6 +178,7 @@ impl Inspect {
     pub fn run(self) -> Result<()> {
         use artifacts::Contents;
         if self.path.is_dir()
+            || self.path.ends_with("velalab.json")
             || velalab_project::entry_kind(&self.path).is_some()
             || self.path.extension().is_some_and(|e| e == "code-workspace")
         {

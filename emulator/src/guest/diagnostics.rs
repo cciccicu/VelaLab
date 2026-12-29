@@ -338,9 +338,10 @@ impl Device {
             ProcessRefreshKind::nothing().with_cpu().with_memory(),
         );
         let process = sys.process(pid).context("QEMU 已退出")?;
+        self.active_in(&run.session)?;
         ensure!(
-            process.start_time() == run.created as u64 && self.active()?.session == run.session,
-            "诊断时实例已重启"
+            process.start_time() == run.created as u64,
+            crate::WorkerError::changed()
         );
         Ok(GuestDiagnostics {
             preferences,

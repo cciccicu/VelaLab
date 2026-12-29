@@ -78,6 +78,7 @@ pub fn remove(kind: &str, version: Option<&str>) -> Result<String> {
 #[derive(Serialize)]
 pub struct Report {
     pub kind: String,
+    pub custom_build: bool,
     #[serde(flatten)]
     pub status: ToolchainStatus,
 }
@@ -130,18 +131,44 @@ pub async fn run(
             "Canopus 编译语言应为 c 或 rust"
         );
     }
+    if kind == "quickapp"
+        && project
+            .as_ref()
+            .is_some_and(crate::Project::custom_build_only)
+        && version.is_none()
+        && path.is_none()
+    {
+        ensure!(
+            operation == Operation::Check,
+            "工程使用自定义命令。如需管理共享 Toolkit，请单独指定 quickapp 类型并省略工程路径"
+        );
+        return Ok(Report {
+            kind: kind.to_owned(),
+            custom_build: true,
+            status: status(None, None, vec![]),
+        });
+    }
+    let (version, path) = crate::config::tools(
+        project.as_ref(),
+        version.map(str::to_owned),
+        path.map(Path::to_owned),
+    );
+    let version = version.as_deref();
+    let path = path.as_deref();
     ensure!(
         operation != Operation::Update || path.is_none(),
         "不能更新指定路径的外部工具"
     );
     let status = match kind {
         "quickapp" => {
-            let root = project.as_ref().map(|p| p.root.as_path());
-            if operation != Operation::Check {
+            if operation == Operation::Check {
+                aiot::check_toolkit(project.as_ref().map(|p| p.root.as_path()), version, path)
+                    .await?
+            } else {
                 ensure!(path.is_none(), "不能覆盖外部 Toolkit，请单独检查已有工具");
-                aiot::managed::install(root, version, operation == Operation::Update).await?;
+                aiot::managed::install(version, operation == Operation::Update).await?;
+                aiot::check_toolkit(None, version, None).await?
             }
-            aiot::check_toolkit(root, version, path).await?
         }
         "canopus" => {
             let selected = if operation == Operation::Update {
@@ -191,6 +218,7 @@ pub async fn run(
     };
     Ok(Report {
         kind: kind.to_owned(),
+        custom_build: false,
         status,
     })
 }

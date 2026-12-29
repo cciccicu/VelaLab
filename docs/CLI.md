@@ -32,20 +32,56 @@ velalab device lab9 stop
 
 | 命令 | 用途 |
 |---|---|
-| `init quickapp` | 在当前目录创建快应用，默认包名根据目录名生成，可用 `--id` 指定 |
+| `init quickapp` | 创建快应用。可用 `--id` 指定包名，用 `--version` 或 `--path` 指定 Toolkit |
 | `init watchface` | 创建动态时钟，默认目标 `xmb10`。将表盘 ID 和目标记入 `velalab.json` |
 | `init canopus` | 从已安装的 SDK 初始化模块。`--template` 可选 `c`、`rust`、`c-ui`、`rust-ui`，默认 `c` |
 | `inspect [路径]` | 列出目录或工作区中的工程，也可直接检查 RPK、表盘或 Canopus 包。用 `--target` 核对 Canopus 固件目标 |
 | `targets [watchface或canopus]` | 省略类型时从当前工程推断。指定类型时列出全部目标，加 `--project 路径` 可按工程筛选 |
-| `build [路径]` | 按工程类型选择工具链，默认写入工程内的 `dist`。用 `-o 目录` 或 `--output 目录` 改变输出位置 |
+| `build [路径]` | 构建指定工程。表盘和 Canopus 默认写入 `dist/`，快应用保留构建器的输出位置。可用 `-o 目录` 或 `--output 目录` 指定产物目录 |
 | `unpack 文件 [-o 目录]` | 解包表盘的图片、脚本和清单。默认新建同名无扩展名目录 |
 
-初始化只在当前目录写入模板，不创建外层目录，不覆盖同名文件。构建、安装、启动彼此独立。构建不会自动安装工具、创建实例或运行设备。
+初始化只在当前目录写入模板，不创建外层目录，不覆盖同名文件。新工程在根目录的 `velalab.json` 声明 `type`，可选 `quickapp`、`watchface` 或 `canopus`。可直接用工程目录、`velalab.json` 或具体入口构建。已有官方工程无需补配置，打开时不会改写文件。构建、安装、启动彼此独立。
 
 - 工程路径 优先使用检测返回的具体文件。目录或本地 `.code-workspace` 只在唯一候选时可直接使用。支持 JSONC 注释、多根、嵌套工程和同目录多个入口。跳过依赖、常见生成目录及目录符号链接。主表盘下的 `AOD` 息屏工程不单列为候选。检测不会执行 JS。构建时独占该工程，多个进程争用时会报错，检查仍可单独执行。
 - 快应用默认构建调试版，加 `--release` 使用发布配置。表盘和 Canopus 直接构建发布版。
 - 表盘默认使用内置 Rust 编译器。可用 `--id` 和 `--target` 覆盖项目设置。ID 为十进制字符串，保留前导零。传统 `.fprj` 可按 DeviceType 和画布筛选目标，`manifest.xml` 与 `wfDef.json` 需明确指定资源目标。资源目标与模拟器预设的对应关系见[设备清单](DEVICES.md)。
 - 在 Windows 使用 EasyFace 时添加 `--compiler easyface --path C:\EasyFace\Compiler.exe`，仅适用于 `.fprj`。工具由用户合法取得。若同目录存在 `adb.exe` 会拒绝运行。将所选工程及其 AOD 子工程复制到临时目录，排除旧产物、其他表盘工程和 adb，清除子进程 PATH 后按 `Compiler.exe -b 工程文件 输出目录 输出文件名 ID` 调用。对已知头部布局使用用户给出的 1 到 10 位十进制 ID 并读回验证。工程引用的素材应位于入口目录内。
+
+### 快应用工程
+
+在准备好的空目录执行以下命令。首次安装共享工具需要 Node.js 和 npm，日常构建只需要 Node.js 和已安装的 Toolkit。
+
+```sh
+velalab toolchain install quickapp
+velalab init quickapp --id com.example.clock
+velalab build
+velalab build --release --output ../packages
+```
+
+最后一条命令需要准备发布签名。官方默认在 `sign/release/` 下查找 `private.pem` 和 `certificate.pem`，也支持直接放在 `sign/` 下。
+
+新工程只生成 `src/`、`.gitignore` 和内容为 `{"type":"quickapp"}` 的 `velalab.json`。应用包名、版本、设备类型、页面入口仍写在 `src/manifest.json`。需要 npm 依赖时可自行添加 `package.json` 并安装。添加依赖、脚本或本地 Toolkit 都不会改变默认构建方式。
+
+- 默认用 Node.js 调用官方 `VelaUxBuilder`。所选清单决定源码目录，`--release` 决定编译模式。其余编译选项由官方 `quickapp.config.js` 管理。两种模式都沿用官方 JSC 默认值。显式启用字节码时可在该文件中写 `module.exports = { enableJsc: true }`。
+- 官方默认将中间代码写入 `build/`，将本次 RPK 写入 `dist/`。两种模式都会整目录替换这两个输出目录。需要保留包时用 `--output` 导出到它们之外。自定义 `outputPath` 和 `releasePath` 应使用工程内相互独立的目录，避开源码和签名目录。构建成功后直接读取构建器返回的 RPK 路径。
+- 同一工程有多个入口时可用 `velalab build extra/manifest.json` 选定入口。工程根目录的 `velalab.json` 或 `quickapp.config.js` 可让非标准入口共用工程设置。单独的上级 `package.json` 不会接管产物目录。构建会核对 RPK 根清单的包名和 `versionCode`。要完整检查包内容，请使用 `velalab inspect 文件.rpk`。
+
+如果原工程需要 npm 脚本或其他构建程序，在 `velalab.json` 中按模式显式指定。下面展示两种写法。
+
+```json
+{
+  "type": "quickapp",
+  "build": {
+    "debug": "npm run build",
+    "release": {
+      "command": "npm run release",
+      "artifact": "out/clock.rpk"
+    }
+  }
+}
+```
+
+命令在工程根目录执行，Windows 使用 `cmd.exe`，Linux 使用 `/bin/sh`。多入口脚本可以从环境变量 `VELALAB_ENTRY` 读取所选 `manifest.json` 的绝对路径。字符串写法要求 `dist/` 顶层有唯一新增或更新的 RPK。自定义位置或多个产物时用 `artifact` 指定文件。未配置的模式仍使用官方构建器。已配置命令的模式不能同时传入 `--path` 或 `--version`。自定义命令自行管理工具和依赖，执行失败或没有新包时直接报错。
 
 ## 工具链
 
@@ -61,8 +97,9 @@ velalab toolchain remove quickapp@2.0.5
 
 - `check`、`install`、`update` 省略类型时使用当前工程，也可用 `--project` 指定工程。类型后加 `@版本` 选择具体版本。用 `check easyface --path 路径` 检查外部编译器。内置表盘编译器随 VelaLab 更新。
 - 共享 AIoT Toolkit 和 Canopus SDK 按版本独立存放。更新保留其他版本，移除只处理对应的受管版本。Canopus 的更新和移除不清理公用宿主编译器。存放位置见[程序与数据目录](BUILD.md#程序与数据目录)。
-- 快应用优先使用工程已有的 Toolkit，否则按锁文件和依赖声明选择共享版本。可用 `--path` 显式选择现有工具。共享安装使用 npm，需先有 Node.js 和 npm。工程本身的依赖和所需的 JSC 仍由该工程管理，检查会指出缺项。无需链接项目目录。
-- `debug` 和 `release` 分别执行 `npm run build`、`npm run release`。没有对应脚本时用 Node 直接执行已选 Toolkit 的 `build` 或 `release`。运行脚本时禁用 npm 在线补装。请将部署、调试和持续监听拆出构建脚本。`--target watch` 可校验 `deviceTypeList`。构建扫描工程内新生成或更新的 RPK，核验包名、版本、入口、Toolkit 和证书条目。日志提供有效配置时也核对源码入口、模式和 JSC。即使 npm 后置脚本产生大量输出，前面报告的配置或签名错误仍会使构建失败。离线检查中的 `certificate_present` 只表示存在非空 `META-INF/CERT`，没有判定签名信任链。
+- 快应用首次默认安装 Toolkit 2.0.5 和 JSC 1.0.8。没有指定版本时使用已安装的最高受管版本。受管 JSC 只在启用时加载。外部 Toolkit 按自己的规则加载 JSC。VelaLab 不修改外部工具或向工程写入依赖。
+- 在 `velalab.json` 用 `"toolkit": "2.0.5"` 固定版本，或用 `"toolkitPath": "node_modules/aiot-toolkit"` 选择外部包。Canopus 使用 `sdk`、`sdkPath` 和 `target`。配置文件中的路径相对于工程根目录。命令行显式指定的版本或路径会取代工程的工具选择。
+- `toolchain check` 会实际加载构建器，并检查工程声明的依赖。如果调试和发布都使用自定义命令，且未另选工具，检查会说明依赖由命令管理，不执行脚本。安装共享工具和常规构建都不要求先装齐所有开发依赖。
 
 ## 模拟器与设备
 
@@ -83,7 +120,7 @@ velalab toolchain remove quickapp@2.0.5
 |---|---|
 | `start`、`stop`、`restart` | 默认等待固件启动就绪，启动或重启可加 `--no-wait` 提前返回、加 `--debug` 在本次启动开放本机 GDB 和串口。停止或重启可加 `--force` 处理无响应实例 |
 | `status`、`logs [-n 数量]` | 查看运行状态或串口、模拟器、蓝牙输出。每类默认 40 行 |
-| `logs --source quickapp`、`logs --source system` | 快应用 Console 与 JS 调用栈，或全部系统日志。按文件顺序取最后 1 至 500 条，默认 40 条 |
+| `logs --source quickapp`、`logs --source system` | 快应用 Console 与 JS 调用栈，或全部系统日志。按文件顺序取最后 1 至 500 条，默认 40 条。加 `--errors` 时先筛出异常 |
 | `faults` | 当前 CPU 寄存器、本次运行最后一次 QMP 复位和串口中的异常。独立于原生服务 |
 | `tools status`、`tools enable [--setup [语言]]`、`tools disable`、`tools remove` | 查看本地设置或在停机时切换服务。`--setup` 的授权与创建时的 `--tools` 相同 |
 | `tools info [整数]`、`tools diag`、`tools tasks`、`tools storage 路径` | 在线回显、时钟与内存池、任务与栈、指定挂载点空间 |

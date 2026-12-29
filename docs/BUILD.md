@@ -34,7 +34,7 @@ rustup target add thumbv7m-none-eabi
 
 运行时默认在根目录下的 `instances/` 保存实例，在 `.local/firmware/` 缓存 OTA。两者均为本机数据。设置 `VELALAB_INSTANCES` 可指定其他存档根目录，`VELALAB_QEMU` 可指定 QEMU 可执行文件。构建缓存和上游源码也位于 `.local/`，无需加入 PATH。
 
-`velalab toolchain list` 列出受管工具版本。共享工具存放在 Windows 的 `%LOCALAPPDATA%\velalab` 或 Linux 的 `$XDG_DATA_HOME/velalab`（通常为 `~/.local/share/velalab`）。其中 `toolchains/quickapp/` 按版本保存 AIoT Toolkit，`canopus/` 保存 [Canopus SDK 和编译工具](CANOPUS.md#工具来源与离线构建)。
+`velalab toolchain list` 列出受管工具版本。共享工具存放在 Windows 的 `%LOCALAPPDATA%\velalab` 或 Linux 的 `$XDG_DATA_HOME/velalab`（通常为 `~/.local/share/velalab`）。其中 `toolchains/quickapp/<版本>/` 一起保存 AIoT Toolkit 和 JSC，`canopus/` 保存 [Canopus SDK 和编译工具](CANOPUS.md#工具来源与离线构建)。
 
 首次准备好 `.local/AstroBox-NG` 后，可以在 [Cargo 工作区](../Cargo.toml) 单独检查[模拟器库](../emulator/Cargo.toml)，复用构建缓存。
 

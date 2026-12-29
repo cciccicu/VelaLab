@@ -76,26 +76,12 @@ pub fn command(path: &Path, cwd: &Path) -> Command {
     child
 }
 
-// Inspect overlapping windows before dropping any bytes. This keeps a
-// diagnostic or a JSON record split at the discard boundary observable.
-// Continue draining after the first diagnostic so the child can finish.
-async fn drain<T: Default>(
-    mut reader: impl AsyncRead + Unpin,
-    inspect: &impl Fn(&str, &mut T) -> Result<()>,
-) -> Result<(String, Result<T>)> {
+async fn drain(mut reader: impl AsyncRead + Unpin) -> std::io::Result<String> {
     const LIMIT: usize = 512 * 1024;
     // Both pipe readers live across await points. Keep their buffers out
     // of the nested build / install futures on the Windows main stack.
     let mut buf = vec![0; 8192];
     let mut bytes = Vec::new();
-    let mut observed = Ok(T::default());
-    let mut visit = |text: &str| {
-        if let Ok(state) = &mut observed
-            && let Err(error) = inspect(text, state)
-        {
-            observed = Err(error);
-        }
-    };
     loop {
         let n = reader.read(&mut buf).await?;
         if n == 0 {
@@ -103,13 +89,10 @@ async fn drain<T: Default>(
         }
         bytes.extend_from_slice(&buf[..n]);
         if bytes.len() > 2 * LIMIT {
-            visit(&String::from_utf8_lossy(&bytes));
             bytes.drain(..LIMIT);
         }
     }
-    let tail = String::from_utf8_lossy(&bytes).into_owned();
-    visit(&tail);
-    Ok((tail, observed))
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 pub struct Output {
@@ -128,20 +111,7 @@ impl Output {
     }
 }
 
-pub async fn run(command: Command, stage: &str, seconds: u64) -> Result<Output> {
-    Ok(
-        run_inspected(command, stage, seconds, |_, _: &mut ()| Ok(()))
-            .await?
-            .0,
-    )
-}
-
-pub async fn run_inspected<T: Default>(
-    mut command: Command,
-    stage: &str,
-    seconds: u64,
-    inspect: impl Fn(&str, &mut T) -> Result<()> + Sync,
-) -> Result<(Output, [T; 2])> {
+pub async fn run(mut command: Command, stage: &str, seconds: u64) -> Result<Output> {
     let path = command
         .as_std()
         .get_program()
@@ -153,28 +123,25 @@ pub async fn run_inspected<T: Default>(
     // A caller can redirect machine-readable stdout to a staging file,
     // preserving complete large JSON documents outside the diagnostic tail.
     let stdout = child.stdout.take();
-    let mut stderr = child.stderr.take().context("没有工具 stderr")?;
+    let stderr = child.stderr.take().context("没有工具 stderr")?;
     let task = async {
-        let (status, (out, first), (err, second)) = tokio::try_join!(
-            async { Ok::<_, anyhow::Error>(child.wait().await?) },
+        let (status, stdout, stderr) = tokio::try_join!(
+            child.wait(),
             async {
                 match stdout {
-                    Some(pipe) => drain(pipe, &inspect).await,
-                    None => Ok((String::new(), Ok(T::default()))),
+                    Some(pipe) => drain(pipe).await,
+                    None => Ok(String::new()),
                 }
             },
-            drain(&mut stderr, &inspect)
+            drain(stderr)
         )?;
-        let output = Output {
-            stdout: out,
-            stderr: err,
-        };
+        let output = Output { stdout, stderr };
         ensure!(
             status.success(),
             "{stage} 失败（{path}，{status}）\n{}",
             output.diagnostic()
         );
-        Ok((output, [first?, second?]))
+        Ok(output)
     };
     match timeout(Duration::from_secs(seconds), task).await {
         Ok(result) => result,
@@ -196,24 +163,13 @@ pub async fn probe(path: &Path, cwd: &Path, args: &[&str]) -> Result<String> {
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn preserve_early_diagnostics_and_partial_records_while_bounding_memory() {
-        let mut input = "x".repeat(512 * 1024 - 3);
-        input.push_str("early error\n");
+    async fn bounded_tail_keeps_latest_diagnostics() {
+        let mut input = String::from("early output\n");
         input.push_str(&"z".repeat(2 * 1024 * 1024));
-        let (tail, checked) = drain(input.as_bytes(), &|part: &str, _: &mut ()| {
-            ensure!(!part.contains("early error"), "diagnostic");
-            Ok(())
-        })
-        .await
-        .unwrap();
-        assert!(tail.len() <= 1024 * 1024 && !tail.contains("early error"));
-        assert_eq!(checked.unwrap_err().to_string(), "diagnostic");
-        let (_, state) = drain(input.as_bytes(), &|part: &str, found: &mut bool| {
-            *found |= part.contains("early error");
-            Ok(())
-        })
-        .await
-        .unwrap();
-        assert!(state.unwrap());
+        input.push_str("latest error\n");
+        let tail = drain(input.as_bytes()).await.unwrap();
+        assert!(tail.len() <= 1024 * 1024);
+        assert!(!tail.contains("early output"));
+        assert!(tail.ends_with("latest error\n"));
     }
 }

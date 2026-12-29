@@ -79,7 +79,7 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 | 工程入口 | 构建选择 | 设备端确认 |
 |---|---|---|
-| 快应用 `src/manifest.json` | 使用 AIoT Toolkit 和项目 npm 脚本，发布包加 `--release` | 安装 RPK 后查 `device band10 quickapp list`，再用 `device band10 quickapp launch <包名>` 启动 |
+| 快应用 `src/manifest.json` | 默认使用共享 AIoT Toolkit，发布包加 `--release`。新建工程无需 npm，支持[显式自定义命令](docs/CLI.md#快应用工程) | 安装 RPK 后查 `device band10 quickapp list`，再用 `device band10 quickapp launch <包名>` 启动 |
 | 原生模块 `Canopus.toml` | 从 `targets canopus` 中选择固件目标，用 `build --target <目标>` 编译 | 先查 `device band10 canopus info` 核对 Supervisor 的固件目标，再安装和激活 |
 
 把 `bin/` 加入 PATH 后，在准备好的目录执行 `velalab init quickapp`、`velalab init watchface` 或 `velalab init canopus`，工程文件直接写入当前目录。Canopus 模板需要先准备 SDK。`velalab toolchain check` 报告缺少的工具，`velalab toolchain install` 按需安装。`velalab build` 在当前目录识别工程。多台设备可用 `velalab device band10,band11 install <文件>` 安装同一产物。参见 [Canopus 原生开发指南](docs/CANOPUS.md)、[快应用示例](examples/quickapp/pulsepad/)和[工程与部署接口](docs/CLI.md)。

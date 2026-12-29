@@ -90,6 +90,10 @@ impl Selection {
         )
         .await?;
         report.require_ready()?;
+        if report.custom_build {
+            println!("quickapp  调试和发布均使用自定义命令，工具和依赖由命令自行管理");
+            return Ok(());
+        }
         let mut version = report.status.version.unwrap_or_default();
         if let Some(commit) = report.status.canopus.and_then(|d| d.sdk_commit) {
             version.push('+');

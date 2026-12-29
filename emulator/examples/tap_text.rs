@@ -30,14 +30,13 @@ async fn main() -> Result<()> {
         .try_into()
         .map_err(|_| anyhow::anyhow!("用法：tap_text <实例> <控件文字>"))?;
     let host = Host::at_root(&env::current_dir()?)?;
-    let device = host.device(&name)?;
-    let tree = device.inspect().await?;
+    let session = host.device(&name)?.session()?;
+    let tree = session.inspect().await?;
     let point = center(&tree, &text)?;
-    ensure!(
-        device.status().await?.session.as_deref() == Some(&tree.session),
-        "实例已重启"
+    session.tap(point, 100).await?;
+    println!(
+        "{}",
+        serde_json::json!({"instance": name, "point": point, "sent": true})
     );
-    let result = device.tap(point, 100).await?;
-    println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())
 }

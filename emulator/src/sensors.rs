@@ -1,5 +1,5 @@
 //! Physical inputs reach emulated peripherals. Firmware owns sampling, calibration and policy.
-use crate::{Device, Model, model::SensorSet, protocol, qmp};
+use crate::{Model, Session, model::SensorSet, protocol, qmp};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -317,7 +317,7 @@ impl Physical {
     }
 }
 
-impl Device {
+impl Session {
     async fn physical(&self, event: Physical) -> Result<Option<SensorInputs>> {
         let run = self.active()?;
         timeout(
@@ -325,7 +325,7 @@ impl Device {
             protocol::request(&run, protocol::Request::Physical(event)),
         )
         .await
-        .with_context(|| format!("{} 等待设备传感器响应超时", self.name))?
+        .with_context(|| format!("{} 等待设备传感器响应超时", self.device().name()))?
     }
 
     /// Read the current physical inputs and conversion counters from the hardware model.

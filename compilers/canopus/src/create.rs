@@ -1,5 +1,5 @@
 //! Instantiate the SDK's four module templates without running its host CLI.
-use super::{Plan, catalog, source};
+use super::{Plan, source};
 use crate::{Module, sdk::selected_sdk};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -193,8 +193,6 @@ pub fn create(
         !template.starts_with("rust") || stage.path().join("src/lib.rs").is_file(),
         "Rust 模板 {template} 缺少 src/lib.rs"
     );
-    // Pre-i18n SDKs ship UI templates with literal labels and no catalog.
-    catalog::read(stage.path())?;
     let _lock = paths::writer(&parent)?;
     ensure!(!root.try_exists()?, "工程目录已存在 {}", root.display());
     fs::rename(stage.path(), &root).with_context(|| format!("发布新工程 {}", root.display()))?;

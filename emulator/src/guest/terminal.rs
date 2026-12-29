@@ -68,10 +68,7 @@ impl Device {
             "NSH 终端仅在 --debug 启动时可用"
         );
         let mut client = self.guest().await?;
-        ensure!(
-            self.active()?.session == run.session,
-            "打开终端时实例已重启"
-        );
+        self.active_in(&run.session)?;
         let id = getrandom::u32()?;
         client.exchange(Op::ShellOpen, id, args).await?;
         Ok(GuestTerminal {

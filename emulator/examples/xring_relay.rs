@@ -11,8 +11,7 @@ use tokio::{
     sync::broadcast::Receiver,
     time::{sleep, timeout},
 };
-use velalab_emulator::SensorInput;
-use velalab_emulator::{Device, XringDiagnostics};
+use velalab_emulator::{SensorInput, Session, XringDiagnostics};
 use xring_client::Client;
 
 const APP: &str = "org.velalab.relay";
@@ -37,10 +36,10 @@ async fn receive(rx: &mut Receiver<CoreEvent>, addr: &str, kind: &str) -> Result
     .with_context(|| format!("等待 Pressure Lab 的 {kind} 消息超时"))?
 }
 
-async fn snapshot(device: &Device, session: &str) -> Result<XringDiagnostics> {
-    let state = device.status().await?;
-    ensure!(state.session.as_deref() == Some(session), "实例已重启");
-    state
+async fn snapshot(session: &Session) -> Result<XringDiagnostics> {
+    session
+        .status()
+        .await?
         .probe
         .and_then(|p| p.xring)
         .context("无法读气压计状态")
@@ -58,14 +57,14 @@ fn check_reply(reply: &Value, ticket: &str, pa: u32, previous: u64) -> Result<u6
     Ok(count)
 }
 
-async fn measure(device: &Device, radio: &Radio, session: &str, path: &Path) -> Result<Value> {
-    let addr = &device.config().mac;
+async fn measure(session: &Session, radio: &Radio, path: &Path) -> Result<Value> {
+    let addr = &session.device().config().mac;
     let Outcome::Apps { apps } = radio.run(Operation::Apps).await? else {
         anyhow::bail!("应用列表响应类型异常");
     };
     ensure!(apps.iter().any(|app| app.package == APP), "请先安装 {APP}");
     let mut rx = events::subscribe();
-    device.wake().await?;
+    session.wake().await?;
     radio
         .run(Operation::Launch {
             package: APP.into(),
@@ -76,18 +75,18 @@ async fn measure(device: &Device, radio: &Radio, session: &str, path: &Path) -> 
     let mut rows = Vec::new();
     let mut previous = 0;
     for pa in [101325, 95500, 101325] {
-        let start = snapshot(device, session).await?;
-        device
+        let start = snapshot(session).await?;
+        session
             .set_sensor(SensorInput::Barometer { pa, centi_c: 2500 })
             .await?;
         // The S4 applies an eight-sample moving average. Wait for a full
         // window plus an in-flight transfer and one publication interval.
         // Avoid relying on a particular TCG speed or host load.
-        let baseline = snapshot(device, session).await?.baro_samples;
+        let baseline = snapshot(session).await?.baro_samples;
         timeout(Duration::from_secs(8), async {
             loop {
                 sleep(Duration::from_millis(100)).await;
-                let d = snapshot(device, session).await?;
+                let d = snapshot(session).await?;
                 ensure!(d.baro_pa == Some(pa), "采样期间输入已改变");
                 if d.baro_samples.saturating_sub(baseline) >= 10 {
                     return Ok::<_, anyhow::Error>(());
@@ -112,7 +111,7 @@ async fn measure(device: &Device, radio: &Radio, session: &str, path: &Path) -> 
         .context("下发请求超时")?
         .context("下发读数请求")?;
         let response = receive(&mut rx, addr, "sample").await?;
-        let end = snapshot(device, session).await?;
+        let end = snapshot(session).await?;
         ensure!(
             end.baro_samples > start.baro_samples
                 && end.acl_tx > start.acl_tx
@@ -134,11 +133,11 @@ async fn measure(device: &Device, radio: &Radio, session: &str, path: &Path) -> 
         sleep(Duration::from_millis(120)).await;
         fs::write(
             path.join(format!("sample-{index}.png")),
-            device.frame().await?.png()?,
+            session.frame().await?.png()?,
         )?;
         rows.push(row);
     }
-    Ok(json!({"app":APP,"session":session,"hello":hello,"readings":rows}))
+    Ok(json!({"app":APP,"session":session.id(),"hello":hello,"readings":rows}))
 }
 
 #[tokio::main]
@@ -149,24 +148,23 @@ async fn main() -> Result<()> {
         .try_into()
         .map_err(|_| anyhow::anyhow!("用法 xring_relay <S4 开发实例> <新输出目录>"))?;
     let client = Client::open(&name).await?;
-    let device = &client.device;
-    let session = client.session.as_str();
+    let session = &client.session;
     ensure!(
-        device.model().board == "o62m",
+        session.model().board == "o62m",
         "{name} 需要 S4 周年版开发实例"
     );
-    let original = snapshot(device, session).await?;
+    let original = snapshot(session).await?;
     let pressure = original.baro_pa.context("缺少气压输入")?;
     let temperature = original.baro_centi_c.context("缺少温度输入")?;
     let path = Path::new(&folder);
     fs::create_dir(path).with_context(|| format!("需要新目录 {}", path.display()))?;
     client.connect().await?;
-    let result = measure(device, &client.radio, session, path).await;
+    let result = measure(session, &client.radio, path).await;
     let end = client.disconnect().await;
     let restore = async {
-        let d = snapshot(device, session).await?;
+        let d = snapshot(session).await?;
         if d.baro_pa != Some(pressure) || d.baro_centi_c != Some(temperature) {
-            device
+            session
                 .set_sensor(SensorInput::Barometer {
                     pa: pressure,
                     centi_c: temperature,

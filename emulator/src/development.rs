@@ -57,7 +57,6 @@ impl Host {
                         name: instance,
                         model: selected.model,
                         config,
-                        raw_screen: false,
                     };
                     d.stage_guest(Some(settings))?;
                     return Ok(d.config);

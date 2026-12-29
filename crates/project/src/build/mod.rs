@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::{fs::File, path::PathBuf};
 use velalab_toolchain::paths::publish;
 
 mod options;
@@ -19,7 +19,8 @@ pub struct BuildRequest {
     pub toolchain: ToolchainRequest,
     pub profile: String,
     pub target: Option<String>,
-    pub output_dir: PathBuf,
+    /// Copy a quick app's RPK here only on request. Other kinds default to dist/.
+    pub output_dir: Option<PathBuf>,
     pub watchface_id: Option<String>,
 }
 
@@ -32,56 +33,59 @@ pub struct Artifact {
 
 pub async fn build(request: &BuildRequest) -> Result<Vec<Artifact>> {
     let mut request = request.clone();
-    request.toolchain = toolchain::resolve(&request.toolchain).await?;
-    let _lock = project::writer(&request.toolchain.project.root)?;
-    build_resolved(&request).await.with_context(|| {
+    request.toolchain = toolchain::validate(request.toolchain).await?;
+    if request.toolchain.project.kind != ProjectKind::QuickApp {
+        request.toolchain = request.toolchain.with_defaults();
+    }
+    let lock = project::writer(&request.toolchain.project.root)?;
+    let artifact = build_resolved(&request, lock).await.with_context(|| {
         format!(
-            "构建 {}（{}，{}）",
+            "构建 {}（{}）",
             request.toolchain.project.entry.display(),
-            request.toolchain.provider,
             request.profile
         )
-    })
+    })?;
+    Ok(vec![artifact])
 }
 
-async fn build_resolved(request: &BuildRequest) -> Result<Vec<Artifact>> {
+async fn build_resolved(request: &BuildRequest, lock: File) -> Result<Artifact> {
     let kind = request.toolchain.project.kind;
-    ensure!(!request.output_dir.as_os_str().is_empty(), "请指定输出目录");
+    ensure!(
+        request
+            .output_dir
+            .as_ref()
+            .is_none_or(|p| !p.as_os_str().is_empty()),
+        "请指定输出目录"
+    );
     ensure!(
         kind == ProjectKind::Watchface || request.watchface_id.is_none(),
         "只有表盘工程可指定 watchface_id"
     );
-    match kind {
-        ProjectKind::QuickApp => ensure!(
-            matches!(request.profile.as_str(), "debug" | "release"),
-            "快应用 profile 应为 debug 或 release"
-        ),
-        _ => ensure!(request.profile == "release", "此工具链仅提供 release 构建"),
+    if kind == ProjectKind::QuickApp {
+        ensure!(
+            request.target.is_none(),
+            "快应用由 manifest.json 声明设备类型，不接受 --target"
+        );
+        return quick_app::build(request).await;
     }
-    let status = toolchain::check_resolved(&request.toolchain).await?;
-    ensure!(
-        status.ready,
-        "工具链未就绪，请先检查或显式安装。{}",
-        status.missing.join("；")
-    );
-    let out = std::path::absolute(&request.output_dir)?;
-    let artifact = match kind {
-        ProjectKind::QuickApp => quick_app::build(request, &out, &status).await?,
-        ProjectKind::Canopus => {
-            let selection = request
-                .target
-                .as_deref()
-                .context("请指定完整的 Canopus 固件目标")?;
-            let result =
-                velalab_canopus::compile(request.toolchain.canopus(), selection, &out, &status)
-                    .await?;
-            Artifact {
-                path: result.path,
-                kind,
-                target: result.target,
-            }
-        }
-        ProjectKind::Watchface => watchface::build(request, &out, status.path.as_deref()).await?,
+    ensure!(request.profile == "release", "此工具链仅提供 release 构建");
+    let out = match &request.output_dir {
+        Some(dir) => std::path::absolute(dir)?,
+        None => request.toolchain.project.root.join("dist"),
     };
-    Ok(vec![artifact])
+    if kind == ProjectKind::Watchface {
+        let status = toolchain::check_resolved(&request.toolchain).await?;
+        ensure!(status.ready, "{}", status.missing.join("；"));
+        return watchface::build(request, &out, status.path.as_deref(), lock).await;
+    }
+    let selection = request
+        .target
+        .as_deref()
+        .context("请指定完整的 Canopus 固件目标")?;
+    let result = velalab_canopus::compile(request.toolchain.canopus(), selection, &out).await?;
+    Ok(Artifact {
+        path: result.path,
+        kind,
+        target: result.target,
+    })
 }

@@ -238,27 +238,11 @@ impl Project {
         let device = main.device;
         let mut pages = vec![main.page];
         let mut names = vec![main.title.clone()];
-        if let Some(aod) = subdirectory(&pages[0].dir, "AOD")? {
-            let mut choices = vec![];
-            for entry in fs::read_dir(&aod)? {
-                let entry = entry?;
-                if entry
-                    .path()
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("fprj"))
-                {
-                    ensure!(entry.file_type()?.is_file(), "AOD 工程必须是普通文件");
-                    choices.push(entry.path());
-                }
-            }
-            ensure!(
-                choices.len() == 1,
-                "{} 中应有唯一的 .fprj，实际找到 {} 个",
-                aod.display(),
-                choices.len()
-            );
-            let aod = source_page(&choices[0], true, profile)
-                .with_context(|| format!("读取息屏工程 {} 失败", choices[0].display()))?;
+        if let Some(aod) = aod_directory(&pages[0].dir)? {
+            let source = aod_source(&aod)?
+                .with_context(|| format!("{} 中应有唯一的 .fprj", aod.display()))?;
+            let aod = source_page(&source, true, profile)
+                .with_context(|| format!("读取息屏工程 {} 失败", source.display()))?;
             ensure!(aod.themes.is_empty(), "AOD 工程不能再指定主题");
             ensure!(aod.format == Format::Standard, "仅主工程能指定 v:format");
             ensure!(
@@ -267,7 +251,7 @@ impl Project {
                 aod.device
             );
             ensure!(
-                subdirectory(&aod.page.dir, "AOD")?.is_none(),
+                aod_directory(&aod.page.dir)?.is_none(),
                 "不支持嵌套 AOD 工程"
             );
             names.push(main.title.clone());
@@ -383,6 +367,53 @@ pub fn subdirectory(dir: &Path, name: &str) -> Result<Option<PathBuf>> {
         }
     }
     Ok(found)
+}
+
+// A nested project can live under a directory named AOD. Its own project
+// file takes precedence over the EasyFace directory convention.
+fn aod_directory(root: &Path) -> Result<Option<PathBuf>> {
+    let Some(dir) = subdirectory(root, "AOD")? else {
+        return Ok(None);
+    };
+    Ok((!dir.join("velalab.json").is_file()).then_some(dir))
+}
+
+fn is_fprj(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("fprj"))
+}
+
+fn aod_source(dir: &Path) -> Result<Option<PathBuf>> {
+    let mut source = None;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if is_fprj(&path) {
+            ensure!(entry.file_type()?.is_file(), "AOD 工程必须是普通文件");
+            if source.replace(path).is_some() {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(source)
+}
+
+/// Whether a discovered entry is the separate always-on page of a main
+/// EasyFace project. An ambiguous folder stays visible for manual selection.
+pub fn is_aod_page(main: &Path, candidate: &Path) -> Result<bool> {
+    if !is_fprj(main) || !is_fprj(candidate) {
+        return Ok(false);
+    }
+    let Some(dir) = aod_directory(files::parent(main))? else {
+        return Ok(false);
+    };
+    if candidate.parent() != Some(dir.as_path()) || aod_source(&dir)?.as_deref() != Some(candidate)
+    {
+        return Ok(false);
+    }
+    let text = project_text(main)?;
+    let doc = xml::parse(&text)?;
+    Ok(!themes::inline(doc.root_element()))
 }
 
 pub(super) fn project_text(path: &Path) -> Result<String> {

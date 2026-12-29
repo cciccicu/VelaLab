@@ -1,5 +1,6 @@
 use crate::{
-    Button, Device, Model, WakeMethod, WorkerError,
+    Button, Model, Session, WakeMethod, WorkerError,
+    lifecycle::Run,
     protocol::{self, Channel, Motion, PRESS_TIMEOUT, REQUEST_TIMEOUT, Request},
 };
 use anyhow::{Context, Result, ensure};
@@ -86,44 +87,35 @@ impl Touch {
 }
 
 #[derive(Debug, Serialize)]
-pub struct Gesture {
-    pub instance: String,
-    pub sent: bool,
-    pub start: [u16; 2],
-    pub end: [u16; 2],
-    pub duration_ms: u32,
-}
-
-#[derive(Debug, Serialize)]
 pub struct Wake {
-    pub instance: String,
     pub taps: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button: Option<Button>,
     pub panel_visible: bool,
 }
 
-impl Device {
+impl Session {
     pub async fn touch_down(&self, pos: [u16; 2]) -> Result<Touch> {
-        let raw = self.raw_screen;
-        validate(self.model, raw, pos)?;
-        let run = self.active()?;
+        validate(self.model(), self.raw_screen, pos)?;
+        self.press(&self.active()?, pos).await
+    }
+    async fn press(&self, run: &Run, pos: [u16; 2]) -> Result<Touch> {
         timeout(PRESS_TIMEOUT, async {
-            let mut io = protocol::open(&run, Request::Down(pos)).await?;
+            let mut io = protocol::open(run, Request::Down(pos)).await?;
             protocol::response::<()>(&mut io).await?;
             Ok(Touch {
                 io: Some(io),
-                model: self.model,
-                raw,
+                model: self.model(),
+                raw: self.raw_screen,
             })
         })
         .await
         .context("等待按下响应超时，操作结果未知")?
     }
-    pub async fn tap(&self, pos: [u16; 2], duration_ms: u32) -> Result<Gesture> {
+    pub async fn tap(&self, pos: [u16; 2], duration_ms: u32) -> Result<()> {
         self.swipe(pos, pos, duration_ms).await
     }
-    pub async fn swipe(&self, start: [u16; 2], end: [u16; 2], duration_ms: u32) -> Result<Gesture> {
+    pub async fn swipe(&self, start: [u16; 2], end: [u16; 2], duration_ms: u32) -> Result<()> {
         ensure!(
             (1..=10000).contains(&duration_ms),
             "按压或滑动时长须在 1 到 10000 ms 之间"
@@ -131,7 +123,7 @@ impl Device {
         // The panel is convex. Only the two requested endpoints matter;
         // rounding intermediate coordinates can cross the mask by one pixel.
         if start != end {
-            validate(self.model, self.raw_screen, end)?;
+            validate(self.model(), self.raw_screen, end)?;
         }
         let mut touch = self.touch_down(start).await?;
         let duration = Duration::from_millis(duration_ms.into());
@@ -149,28 +141,24 @@ impl Device {
             }
             touch.up().await?;
         }
-        Ok(Gesture {
-            instance: self.name.clone(),
-            sent: true,
-            start,
-            end,
-            duration_ms,
-        })
+        Ok(())
     }
     pub async fn button(&self, button: Button, duration_ms: u32) -> Result<()> {
         ensure!(
-            self.model.buttons.contains(&button),
+            self.model().buttons.contains(&button),
             "{} 没有此实体键",
-            self.model.name
+            self.model().name
         );
         ensure!(
             (1..=10000).contains(&duration_ms),
             "按键时长须在 1 到 10000 ms 之间"
         );
-        let run = self.active()?;
+        Self::send_button(&self.active()?, button, duration_ms).await
+    }
+    async fn send_button(run: &Run, button: Button, duration_ms: u32) -> Result<()> {
         timeout(
             PRESS_TIMEOUT + Duration::from_millis(duration_ms.into()),
-            protocol::request(&run, Request::Button(button, duration_ms)),
+            protocol::request(run, Request::Button(button, duration_ms)),
         )
         .await
         .context("等待按键响应超时，操作结果未知")?
@@ -178,7 +166,7 @@ impl Device {
     /// Rotate the crown. A positive value scrolls downwards in a list.
     /// The firmware decides whether the current screen accepts rotation.
     pub async fn crown(&self, steps: i16) -> Result<()> {
-        ensure!(self.model.crown, "{} 未接入旋转表冠", self.model.name);
+        ensure!(self.model().crown, "{} 未接入旋转表冠", self.model().name);
         let duration = crown_duration(steps)?;
         let run = self.active()?;
         timeout(
@@ -190,19 +178,20 @@ impl Device {
     }
 
     pub async fn wake(&self) -> Result<Wake> {
-        let state = self.probe().await?;
+        // The worker checks this session on every input and status request.
+        let run = self.active()?;
+        let state = self.device.probe(&run).await?;
         let mut result = Wake {
-            instance: self.name.clone(),
             taps: 0,
             button: None,
             panel_visible: state.panel_visible,
         };
-        if !result.panel_visible || state.xring.as_ref().is_some_and(|d| d.panel_idle) {
-            match self.model.wake {
+        if !state.panel_awake() {
+            match self.model().wake {
                 WakeMethod::Tap => result.taps = 1,
                 WakeMethod::DoubleTap => result.taps = 2,
                 WakeMethod::Home => {
-                    self.button(Button::Home, 100).await?;
+                    Self::send_button(&run, Button::Home, 100).await?;
                     result.button = Some(Button::Home);
                 }
             }
@@ -210,10 +199,13 @@ impl Device {
                 if i != 0 {
                     sleep(Duration::from_millis(100)).await;
                 }
-                self.tap(self.model.screen.map(|v| v / 2), 80).await?;
+                let mut touch = self.press(&run, self.model().screen.map(|v| v / 2)).await?;
+                touch
+                    .send(Motion::Up, sleep(Duration::from_millis(80)))
+                    .await?;
             }
             if let Some(display) = state.xring {
-                result.panel_visible = self.wait_xring_panel(display.frames).await?;
+                result.panel_visible = self.device.wait_xring_panel(&run, display.frames).await?;
                 return Ok(result);
             }
             // A wake gesture is sent exactly once. Observe the LCDC's
@@ -222,7 +214,7 @@ impl Device {
             // displayed without a new transfer.
             timeout(Duration::from_secs(3), async {
                 loop {
-                    let probe = self.probe().await?;
+                    let probe = self.device.probe(&run).await?;
                     ensure!(probe.qmp == "running", "QEMU 当前状态为 {}", probe.qmp);
                     if probe.panel_visible {
                         return Ok::<(), anyhow::Error>(());
@@ -231,7 +223,7 @@ impl Device {
                 }
             })
             .await
-            .with_context(|| format!("{} 唤醒后 3 秒内屏幕未点亮", self.name))??;
+            .with_context(|| format!("{} 唤醒后 3 秒内屏幕未点亮", self.device.name))??;
             result.panel_visible = true;
         }
         Ok(result)

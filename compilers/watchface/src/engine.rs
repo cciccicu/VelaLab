@@ -13,6 +13,8 @@ mod project;
 mod themes;
 mod widgets;
 
+pub use project::is_aod_page;
+
 /// Read the EasyFace DeviceType without loading resources or compiling widgets.
 pub fn project_device_type(path: &Path) -> Result<u32> {
     let text = project::project_text(path)?;

@@ -25,9 +25,11 @@ pub use sensors::{GnssFix, MotionReadings, SensorInput, SensorInputs};
 pub use xring::Diagnostics as XringDiagnostics;
 
 pub use companion::{App, CanopusInfo, Deployment, Module, State as BluetoothState, Watchface};
-pub use input::{Gesture, Touch, Wake};
+pub use input::{Touch, Wake};
 pub use inspection::{WidgetLayer, WidgetNode, WidgetProperty, WidgetTree};
-pub use lifecycle::{DebugPorts, DeviceInfo, Exit, Logs, Probe, StartOptions, Status, Stopped};
+pub use lifecycle::{
+    DebugPorts, DeviceInfo, Exit, Logs, Probe, StartOptions, Started, Status, Stopped,
+};
 pub use model::{
     Button, Firmware, MODELS, Model, Platform, QuickAppNote, ScreenShape, Storage, WakeMethod,
 };
@@ -124,6 +126,7 @@ pub struct Host {
     qemu: PathBuf,
 }
 
+/// Persistent instance. Use a [Session] for display and user input.
 #[derive(Clone, Debug)]
 pub struct Device {
     host: Host,
@@ -131,7 +134,41 @@ pub struct Device {
     name: String,
     config: Config,
     model: &'static Model,
+}
+
+/// A window's view of one running instance. Cloning preserves the binding.
+/// Closing the last window does not stop the device.
+#[derive(Clone, Debug)]
+pub struct Session {
+    device: Device,
+    id: String,
     raw_screen: bool,
+}
+
+impl Session {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn device(&self) -> &Device {
+        &self.device
+    }
+
+    pub fn model(&self) -> &'static Model {
+        self.device.model()
+    }
+
+    /// Use the entire framebuffer for PNGs and touch input on this handle only.
+    pub fn with_raw_screen(mut self, raw: bool) -> Self {
+        self.raw_screen = raw;
+        self
+    }
+
+    // Resolve once at the start of an operation. The worker also checks
+    // the same session id on the wire before accepting a new request.
+    fn active(&self) -> Result<lifecycle::Run> {
+        self.device.active_in(self.id())
+    }
 }
 
 /// A lifecycle failure that callers can handle without parsing diagnostics.
@@ -278,7 +315,6 @@ impl Host {
             path,
             config,
             model,
-            raw_screen: false,
         })
     }
 
@@ -332,10 +368,13 @@ impl Host {
 }
 
 impl Device {
-    /// Use the entire framebuffer for PNGs and touch input on this handle only.
-    pub fn with_raw_screen(mut self, raw: bool) -> Self {
-        self.raw_screen = raw;
-        self
+    /// Attach to this run. After a restart the caller must attach again.
+    pub fn session(&self) -> Result<Session> {
+        Ok(Session {
+            device: self.clone(),
+            id: self.active()?.session,
+            raw_screen: false,
+        })
     }
 
     pub fn model(&self) -> &'static Model {
@@ -348,8 +387,7 @@ impl Device {
         &self.config
     }
 
-    async fn radio(&self, op: Operation) -> Result<Outcome> {
-        let run = self.active()?;
+    async fn radio(&self, run: &lifecycle::Run, op: Operation) -> Result<Outcome> {
         let limit = op.timeout() + self.boot_wait_limit(true);
         match (self.model.quick_app_note, &op) {
             (
@@ -366,28 +404,36 @@ impl Device {
             }
             _ => {}
         }
-        timeout(limit, protocol::request(&run, protocol::Request::Radio(op)))
+        timeout(limit, protocol::request(run, protocol::Request::Radio(op)))
             .await
             .context("等待蓝牙管理进程超时")?
     }
 
     pub async fn apps(&self) -> Result<Vec<App>> {
-        let Outcome::Apps { apps } = self.radio(Operation::Apps).await? else {
+        let Outcome::Apps { apps } = self.radio(&self.active()?, Operation::Apps).await? else {
             anyhow::bail!("应用列表响应无效")
         };
         Ok(apps)
     }
     pub async fn launch(&self, package: &str, page: &str) -> Result<()> {
-        self.radio(Operation::Launch {
-            package: package.to_owned(),
-            page: page.to_owned(),
-        })
+        self.launch_in(&self.active()?, package, page).await
+    }
+    async fn launch_in(&self, run: &lifecycle::Run, package: &str, page: &str) -> Result<()> {
+        self.radio(
+            run,
+            Operation::Launch {
+                package: package.to_owned(),
+                page: page.to_owned(),
+            },
+        )
         .await?;
         Ok(())
     }
     /// Set an instant while keeping the same host time zone as boot synchronization.
     pub async fn set_time(&self, time: DateTime<FixedOffset>) -> Result<String> {
-        let Outcome::Time { time_sent } = self.radio(Operation::SyncTime(Some(time), None)).await?
+        let Outcome::Time { time_sent } = self
+            .radio(&self.active()?, Operation::SyncTime(Some(time), None))
+            .await?
         else {
             anyhow::bail!("校时响应无效")
         };

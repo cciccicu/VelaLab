@@ -20,7 +20,7 @@ fn module_result(reply: Outcome, op: &Operation) -> Result<Deployment> {
 
 impl Device {
     async fn deployment_request(&self, op: Operation, stage: &str) -> Result<Outcome> {
-        self.radio(op)
+        self.radio(&self.active()?, op)
             .await
             .and_then(|reply| match reply {
                 // Preserve the device's reply even if the operation failed.

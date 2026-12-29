@@ -13,7 +13,7 @@ use super::{
 };
 use crate::scale::{Limit, Scale};
 use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use std::path::Path;
 
 mod groups;
@@ -163,22 +163,35 @@ fn read(path: &Path) -> Result<Definition> {
             d.faces.len() <= 32 && d.face_style_count.is_none_or(|n| n == d.faces.len()),
             "仅支持 faces 的 1..32 个独立正常样式，息屏请用 elementsAod"
         );
-        for face in &d.faces {
-            ensure!(!face.elements.is_empty(), "faces 需要控件");
-            ensure!(
-                !face
-                    .image_dir
-                    .to_ascii_lowercase()
-                    .starts_with("images_aod"),
-                "faces 的息屏页请用 elementsAod 表达"
-            );
-        }
+        ensure!(
+            d.faces.iter().all(|face| !face.elements.is_empty()),
+            "faces 需要控件"
+        );
     }
     Ok(d)
 }
 
 pub(in crate::engine) fn device_type(path: &Path) -> Result<Option<String>> {
-    Ok(read(path)?.device_type)
+    // Discovery and target selection only need the project signature and
+    // optional product tag. Decode widgets and report their errors at build time.
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Header {
+        device_type: Option<String>,
+        #[serde(rename = "previewImg")]
+        _preview: IgnoredAny,
+        #[serde(default)]
+        elements_normal: Vec<IgnoredAny>,
+        #[serde(default)]
+        faces: Vec<IgnoredAny>,
+    }
+    let text = super::project_text(path)?;
+    let header: Header = serde_json::from_str(&text).context("wfDef.json 工程头无效")?;
+    ensure!(
+        !header.elements_normal.is_empty() || !header.faces.is_empty(),
+        "wfDef.json 缺少 elementsNormal 或 faces"
+    );
+    Ok(header.device_type)
 }
 
 struct Resources<'a> {

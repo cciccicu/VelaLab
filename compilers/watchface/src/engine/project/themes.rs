@@ -1,7 +1,7 @@
 //! One-file style projects. Bind each optional AOD by style name.
 //! Color alternatives are PNG inputs (the editor does not imply a tint).
 use super::{
-    Format, Page, Project, THEME_NAMESPACE, check_tag, files, required, resource, subdirectory,
+    Format, Page, Project, THEME_NAMESPACE, aod_directory, check_tag, files, required, resource,
     validate_id, walk,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -64,7 +64,7 @@ pub(super) fn project(
     }
     ensure!(
         root.attribute((THEME_NAMESPACE, "themes")).is_none()
-            && subdirectory(files::parent(path), "AOD")?.is_none(),
+            && aod_directory(files::parent(path))?.is_none(),
         "内联主题在同一个工程列出主题及息屏 Screen，不能混用 AOD 目录或 v:themes"
     );
     let default_colors = root

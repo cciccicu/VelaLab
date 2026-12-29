@@ -100,17 +100,21 @@ mod tests {
 [12/28 20:50:11] [40] [INFO] [ap] [qapp] demo.pad: [toFG]-->[forground]
 [12/28 20:50:11] [71] [INFO] [ap] [quickapp] new Page pages/index
 [12/28 20:50:11] [71] [INFO] [ap] [quickapp] other console message
+Uncaught Error: example
 [12/28 20:50:11] [72] [INFO] [ap] [other] demo.pad: [toFG]-->[forground]
 [12/28 20:50:12] [72] [INFO] [ap] [AIOTJS] [show:91] Page show page_info:name:pages/stats,component:card
 [12/28 20:50:16] [40] [INFO] [ap] [pagemanager] on_ui_destroy: delete view 0x3c825570:{90, 0}";
-        let entries = parse(data, LogSource::Navigation, 10)?;
+        let entries = parse(data, LogSource::Navigation, 10, false)?;
         let tags: Vec<_> = entries.iter().filter_map(|e| e.tag.as_deref()).collect();
         assert_eq!(
             tags,
             ["pagemanager", "qapp", "quickapp", "AIOTJS", "pagemanager"]
         );
-        assert_eq!(parse(data, LogSource::Quickapp, 10)?.len(), 4);
-        assert_eq!(parse(data, LogSource::System, 10)?.len(), 7);
+        assert_eq!(parse(data, LogSource::Quickapp, 10, false)?.len(), 4);
+        assert_eq!(parse(data, LogSource::System, 10, false)?.len(), 7);
+        let errors = parse(data, LogSource::Quickapp, 1, true)?;
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].message.ends_with("Uncaught Error: example"));
         Ok(())
     }
 }

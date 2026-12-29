@@ -52,11 +52,10 @@ impl Device {
         let profile = self.guest_profile()?;
         let (elf, code) = code(self)?;
         let image = fs::read(self.path.join(super::ROM))?;
+        self.active_in(&run.session)?;
         ensure!(
-            image.len() == ROM_SIZE
-                && image.starts_with(&code)
-                && self.active()?.session == run.session,
-            "运行中的 Guest Tools 与调试符号不匹配或实例已经重启"
+            image.len() == ROM_SIZE && image.starts_with(&code),
+            "运行中的 Guest Tools 与调试符号不匹配"
         );
         let path = dunce::canonicalize(elf)?;
         let path = path.to_str().context("调试文件路径不是 UTF-8")?;

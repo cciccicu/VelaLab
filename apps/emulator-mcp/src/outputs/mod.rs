@@ -56,8 +56,8 @@ fn preset() -> Value {
     )
 }
 
-fn instance(status: bool) -> Value {
-    let mut fields = vec![
+fn instance_fields() -> Vec<(&'static str, Value)> {
+    vec![
         ("instance", string()),
         ("preset", string()),
         ("model", string()),
@@ -65,10 +65,11 @@ fn instance(status: bool) -> Value {
         ("screen", dimensions(2)),
         ("watchface_target", string()),
         ("running", boolean()),
-    ];
-    if !status {
-        return object(&fields, &[]);
-    }
+    ]
+}
+
+fn status(started: bool) -> Value {
+    let mut fields = instance_fields();
     let error = object(&[("code", string()), ("message", string())], &[]);
     let boot = object(
         &[("state", json!({"enum":["starting","ready","failed"]}))],
@@ -95,26 +96,29 @@ fn instance(status: bool) -> Value {
         ],
         &[("requested", string())],
     );
-    object(
-        &fields,
-        &[
-            ("clock_error", error.clone()),
-            ("qmp_error", error.clone()),
-            ("worker_error", error),
-            ("exit", exit),
+    let mut optional = vec![
+        ("clock_error", error.clone()),
+        ("qmp_error", error.clone()),
+        ("worker_error", error),
+        ("exit", exit),
+    ];
+    if started {
+        optional.push((
+            "guest_preferences",
+            json!(schemars::schema_for!(emulator::guest::GuestPreferences)),
+        ));
+    } else {
+        optional.extend([
             ("diagnostics", json!({"type":"object"})),
             (
                 "tools",
                 nullable(json!(schemars::schema_for!(emulator::guest::GuestSettings))),
             ),
             ("tools_error", string()),
-            (
-                "guest_preferences",
-                json!(schemars::schema_for!(emulator::guest::GuestPreferences)),
-            ),
             ("tools_gdb", string()),
-        ],
-    )
+        ]);
+    }
+    object(&fields, &optional)
 }
 
 fn widget() -> Value {
@@ -144,15 +148,16 @@ fn device(name: &str) -> Option<Value> {
             let issue = object(&[("instance", string()), ("message", string())], &[]);
             return Some(object(
                 &[
-                    ("instances", array(instance(false))),
+                    ("instances", array(object(&instance_fields(), &[]))),
                     ("issues", array(issue)),
                 ],
                 &[],
             ));
         }
-        "emulator_create_instance" => return Some(instance(false)),
+        "emulator_create_instance" => return Some(object(&instance_fields(), &[])),
         "emulator_delete_instance" => fields.push(("deleted", boolean())),
-        "device_start" | "device_restart" | "device_status" => return Some(instance(true)),
+        "device_start" | "device_restart" => return Some(status(true)),
+        "device_status" => return Some(status(false)),
         "device_faults" => {
             return Some(json!(schemars::schema_for!(emulator::faults::FaultReport)));
         }

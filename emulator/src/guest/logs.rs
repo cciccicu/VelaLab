@@ -186,8 +186,8 @@ fn lines(
         "日志单行过长或续读位置无效"
     );
     let body = &data[skip..end];
-    let entries =
-        console::parse(body, source, usize::MAX).with_context(|| format!("解析日志 {path}"))?;
+    let entries = console::parse(body, source, usize::MAX, false)
+        .with_context(|| format!("解析日志 {path}"))?;
     Ok(GuestLog {
         cursor: GuestLogCursor {
             boot: boot.into(),

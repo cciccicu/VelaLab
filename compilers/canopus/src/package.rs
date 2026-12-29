@@ -1,5 +1,8 @@
 //! Target-aware ELF verification and deterministic SDK archives.
-use super::{API_VERSION, Plan, catalog::Catalog, compile::Compiled, images::Images};
+use super::{
+    API_VERSION, Plan,
+    compile::{Compiled, Sources},
+};
 use anyhow::{Context, Result, ensure};
 use canopus_core::{
     model::{
@@ -9,7 +12,7 @@ use canopus_core::{
     receipt,
 };
 use canopus_elf::Verifier;
-use canopus_package::{build_archive_with_receipts, hex_sha256, verify_archive};
+use canopus_package::{build_archive_with_receipts, hex_sha256};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -154,12 +157,12 @@ fn resources(
     plan: &Plan,
     outputs: &BTreeMap<String, Compiled>,
     stage: &Path,
-    catalog: Option<&Catalog>,
+    sources: &Sources,
 ) -> Result<Resources> {
     let mut resources = Resources::default();
-    let reserve = catalog.is_some();
+    let reserve = sources.catalog.is_some();
     if let Some(res) = &plan.manifest.resources {
-        let images = Images::read(&plan.project.root)?;
+        let images = &sources.images;
         for file in res.files.iter().flatten() {
             resources.add(
                 images.resolve(plan, file, stage, resources.entries.len())?,
@@ -187,7 +190,7 @@ fn resources(
             resources.add(asset.clone(), target, reserve)?;
         }
     }
-    if let Some(catalog) = catalog {
+    if let Some(catalog) = &sources.catalog {
         let path = stage.join("i18n.bin");
         fs::write(&path, &catalog.bytes)?;
         resources.add(path, None, false)?;
@@ -200,7 +203,7 @@ pub fn write(
     tools: &CanopusDetails,
     outputs: &BTreeMap<String, Compiled>,
     stage: &Path,
-    catalog: Option<&Catalog>,
+    sources: &Sources,
 ) -> Result<PathBuf> {
     let m = &plan.manifest.module;
     let lifecycle = receipt::lifecycle_code(&m.lifecycle)?;
@@ -253,7 +256,7 @@ pub fn write(
             .join(",");
         format!("multi-{}", &hex_sha256(ids.as_bytes())[..12])
     };
-    let resources = resources(plan, outputs, stage, catalog)?;
+    let resources = resources(plan, outputs, stage, sources)?;
     let versions = tools
         .tools
         .values()
@@ -291,7 +294,6 @@ pub fn write(
         }),
     };
     let contents = build_archive_with_receipts(&manifest, &files, &resources.files, &receipts)?;
-    verify_archive(&contents).context("Canopus 包结构或哈希校验失败")?;
     // The consumer enforces its own transfer limits, ABI, descriptor and
     // flattened resource rules. Do not publish an archive it would reject.
     artifacts::native(&contents, None).context("Canopus 离线安装预检失败")?;

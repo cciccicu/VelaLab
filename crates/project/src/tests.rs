@@ -168,7 +168,7 @@ async fn check_and_build_do_not_provision_or_change_project() {
         build(&BuildRequest {
             toolchain: request.clone(),
             profile: "debug".into(),
-            output_dir: tmp.path().join("out"),
+            output_dir: Some(tmp.path().join("out")),
             target: None,
             watchface_id: None
         })
@@ -199,7 +199,7 @@ async fn no_implicit_face_provider_id_or_device_mapping() {
         },
         profile: "release".into(),
         target: Some("466".into()),
-        output_dir: tmp.path().join("out"),
+        output_dir: Some(tmp.path().join("out")),
         watchface_id: None,
     };
     assert!(check(&req.toolchain).await.is_err());
@@ -212,7 +212,7 @@ async fn no_implicit_face_provider_id_or_device_mapping() {
         let error = format!("{:#}", build(&req).await.unwrap_err());
         assert!(error.contains(expected), "{error}");
     }
-    assert!(!req.output_dir.exists());
+    assert!(!req.output_dir.unwrap().exists());
 }
 
 #[test]
@@ -234,6 +234,36 @@ fn an_aiot_dependency_does_not_own_arbitrary_manifest_files() {
             .is_empty()
     );
     assert!(select_project(&tmp.path().join("node_modules/child/src/manifest.json")).is_err());
+}
+
+#[test]
+fn flat_app_does_not_own_its_npm_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = absolute(tmp.path()).unwrap();
+    file(&root, "package.json", r#"{"private":true}"#);
+    file(&root, "demo/app.ux", "<script></script>");
+    let entry = file(
+        &root,
+        "demo/manifest.json",
+        r#"{"package":"demo.test","deviceTypeList":["band"]}"#,
+    );
+    assert_eq!(select_project(&entry).unwrap().root, root.join("demo"));
+}
+
+#[test]
+fn missing_main_app_does_not_select_another_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    quick(root);
+    quick(&root.join("sibling"));
+    fs::remove_file(root.join("src/app.ux")).unwrap();
+    let check = || {
+        assert_eq!(detect_projects(root).unwrap().len(), 1);
+        assert!(format!("{:#}", select_project(root).unwrap_err()).contains("app.ux"));
+    };
+    check();
+    file(root, "velalab.json", r#"{"type":"quickapp"}"#);
+    check();
 }
 
 #[test]

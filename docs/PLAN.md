@@ -25,17 +25,17 @@ VelaLab 是暂定名。目标是让开发者在同一个工作区完成 **Vela �
 
 **文档和 Skills 分开维护。** [开发文档](../docs/)供人查阅，解释各类工程、命令、机型差异与限制。[Skills](../skills/) 目录暂时留空，等开发流程稳定后再整理。
 
-**Desktop 是独立模拟器窗口。** 采用 Rust + Slint，显示设备画面、接收触摸和按键、查看实例状态。通过[同一套 Rust 接口](RUST.md)接入，启动时无需打开浏览器。图形界面暂缓。
+**Desktop 是独立模拟器窗口。** 采用 Rust + Slint，显示设备画面、接收触摸和按键、查看实例状态。按 [Desktop 接口约定](RUST.md#desktop-接口约定)接入。实例列表使用 `Device`，窗口绑定一个 `Session`。底层实现的调整应保留窗口所用的公开接口和会话语义。
 
 ## 三类项目怎样构建和验证
 
 | 项目 | 构建选择 | 在设备上验证 |
 |---|---|---|
-| Vela 快应用 | 保留现有 UX、JS、CSS、工程配置、签名和 npm 脚本，直接交给小米 [AIoT Toolkit](https://iot.mi.com/vela/quickapp/zh/tools/toolkit/start.html) 生成 RPK。已有项目无需改源码。 | 安装后读回包名和版本，启动后查看实际页面、输入响应和日志。 |
+| Vela 快应用 | 保留官方 UX、JS、CSS、清单与签名结构。默认通过 [AIoT Toolkit](https://iot.mi.com/vela/quickapp/zh/tools/toolkit/start.html) 的 `VelaUxBuilder` 生成 RPK。自定义命令由工程显式指定。 | 安装后读回包名和版本，启动后查看实际页面、输入响应和日志。 |
 | Canopus | 识别 `Canopus.toml`，根据机型和固件选择匹配的 SDK，用 [Canopus 工具链](https://abox.run/docs/canopus-dev/getting-started) 构建 `.canopus`。 | 先确认设备端的 Supervisor 或 Manager 正在运行且支持 CPC2，再验证模块安装、启用和状态读回。需要重启时明确提示。 |
 | 表盘 | 选择[自主 Rust 编译器](../compilers/watchface/README.md)构建 `.fprj`、Vela XML 或 GMF 工程。Windows 上也能显式选择 EasyFace `Compiler.exe` 编译 `.fprj`。 | 读回 ID 和版本，核对当前表盘、画面、交互及数据刷新。 |
 
-快应用默认优先使用项目已有的 AIoT Toolkit。未在项目中安装时，可复用满足版本要求的[受管工具](BUILD.md#程序与数据目录)。新建快应用可以共享 Toolkit，项目自身依赖和启用 JSC 时所需的 `@aiot-toolkit/jsc` 仍需在项目中准备。工程具体命令和部署回执见[接口手册](CLI.md)。工具选择失败时直接报告错误，不自动切换编译器。
+新工程用 `velalab.json` 声明类型。快应用默认共享按版本安装的 [Toolkit 和 JSC](BUILD.md#程序与数据目录)，无需 npm 工程。已有官方工程可以直接打开。只有显式指定时才使用外部工具或自定义命令，失败后直接报告错误。见[工程配置与构建](CLI.md#快应用工程)。
 
 ## 调试与稳定性
 

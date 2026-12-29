@@ -1,9 +1,9 @@
 mod quickapp;
 mod sensor;
 mod tools;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::{Subcommand, ValueEnum};
-use emulator::{BluetoothState, BootState, Device, Status, local_host, parse_time};
+use emulator::{BluetoothState, BootState, Device, Started, Status, local_host, parse_time};
 use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -191,6 +191,17 @@ pub enum Canopus {
     Remove { id: String },
 }
 
+fn started(result: Started) {
+    status(result.status);
+    if let Some(prefs) = result.guest_preferences {
+        println!(
+            "固件保存的语言和时区  {}  {}",
+            prefs.locale.as_deref().unwrap_or("-"),
+            prefs.time_zone.as_deref().unwrap_or("-")
+        );
+    }
+}
+
 fn status(s: Status) {
     let d = s.device;
     if let Some(ports) = s.debug {
@@ -251,13 +262,6 @@ fn status(s: Status) {
     println!("蓝牙  {connection}");
     if let Some(ref time) = s.time_sent {
         println!("最近发送的时间  {time}");
-    }
-    if let Some(prefs) = &s.guest_preferences {
-        println!(
-            "固件保存的语言和时区  {}  {}",
-            prefs.locale.as_deref().unwrap_or("-"),
-            prefs.time_zone.as_deref().unwrap_or("-")
-        );
     }
     if let Some(e) = s.clock_error {
         eprintln!("自动校时失败  {e}");
@@ -323,7 +327,7 @@ impl Action {
                 no_wait,
                 debug,
                 timeout,
-            } => status(
+            } => started(
                 d.start(emulator::StartOptions {
                     wait: !no_wait,
                     wait_timeout: timeout.map(std::time::Duration::from_secs),
@@ -336,7 +340,7 @@ impl Action {
                 no_wait,
                 timeout,
                 debug,
-            } => status(
+            } => started(
                 d.restart(
                     force,
                     emulator::StartOptions {
@@ -415,11 +419,8 @@ impl Action {
                         tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                     }
                 }
-                let mut log = d.firmware_log(source, lines)?;
+                let log = d.firmware_log(source, lines, errors)?;
                 println!("【{}】", log.path);
-                if errors {
-                    log.entries.retain(emulator::LogEntry::is_error);
-                }
                 if log.entries.is_empty() {
                     println!("没有匹配的日志");
                 }
@@ -442,16 +443,21 @@ impl Action {
                 }
             }
             Self::Screenshot { output, raw } => {
-                let shot = d.with_raw_screen(raw).screenshot(output.as_deref()).await?;
+                let shot = d
+                    .session()?
+                    .with_raw_screen(raw)
+                    .screenshot(output.as_deref())
+                    .await?;
                 println!("{}", shot.path.display());
             }
             Self::WidgetTree { details, watch, at } => {
+                let session = d.session()?;
                 let mut after = None;
                 loop {
                     let mut tree = if watch {
-                        d.wait_for_widgets(None, after.as_deref()).await?
+                        session.wait_for_widgets(None, after.as_deref()).await?
                     } else {
-                        d.inspect().await?
+                        session.inspect().await?
                     };
                     if let [x, y] = at.as_slice() {
                         tree.retain_at([*x, *y])?;
@@ -496,7 +502,7 @@ impl Action {
             }
             Self::Wake => println!(
                 "{}",
-                if d.wake().await?.panel_visible {
+                if d.session()?.wake().await?.panel_visible {
                     "已亮屏"
                 } else {
                     "已发送唤醒，屏幕尚未点亮"
@@ -508,7 +514,10 @@ impl Action {
                 duration,
                 raw,
             } => {
-                d.with_raw_screen(raw).tap([x, y], duration).await?;
+                d.session()?
+                    .with_raw_screen(raw)
+                    .tap([x, y], duration)
+                    .await?;
             }
             Self::Swipe {
                 x,
@@ -518,7 +527,8 @@ impl Action {
                 duration,
                 raw,
             } => {
-                d.with_raw_screen(raw)
+                d.session()?
+                    .with_raw_screen(raw)
                     .swipe([x, y], [to_x, to_y], duration)
                     .await?;
             }
@@ -528,10 +538,10 @@ impl Action {
                     Button::Down => emulator::Button::Down,
                     Button::Sport => emulator::Button::Sport,
                 };
-                d.button(key, duration).await?;
+                d.session()?.button(key, duration).await?;
             }
-            Self::Crown { steps } => d.crown(steps).await?,
-            Self::Sensor { input } => sensor::run(&d, input).await?,
+            Self::Crown { steps } => d.session()?.crown(steps).await?,
+            Self::Sensor { input } => sensor::run(&d.session()?, input).await?,
             Self::SetTime { time } => {
                 println!("已发送时间  {}", d.set_time(parse_time(&time)?).await?)
             }
@@ -634,7 +644,7 @@ impl Canopus {
                     yes_no(Some(info.safe_mode))
                 );
                 if info.error_code != 0 {
-                    bail!("设备报告错误 {}", info.error_code);
+                    println!("Supervisor 最近错误码  {}", info.error_code);
                 }
                 return Ok(());
             }

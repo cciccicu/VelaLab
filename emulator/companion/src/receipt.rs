@@ -14,7 +14,16 @@ pub struct ReadbackFailure {
 
 impl fmt::Display for ReadbackFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} 已获回执，未能确认设备状态，{}", self.id, self.reason)
+        let reboot = match self.reboot_required {
+            Some(true) => "（需要重启）",
+            Some(false) => "（无需重启）",
+            None => "",
+        };
+        write!(
+            f,
+            "{} 已获回执{reboot}，未能确认设备状态，{}",
+            self.id, self.reason
+        )
     }
 }
 
@@ -53,13 +62,21 @@ mod tests {
             Progress::default().failure(lost()).unwrap_err().to_string(),
             "连接已断开"
         );
-        for reboot in [None, Some(false), Some(true)] {
+        for (reboot, note) in [
+            (None, ""),
+            (Some(false), "（无需重启）"),
+            (Some(true), "（需要重启）"),
+        ] {
             let mut progress = Progress::default();
             progress.accepted("00123", reboot);
             let failure = progress.failure(lost()).unwrap();
             assert_eq!(failure.id, "00123");
             assert_eq!(failure.reboot_required, reboot);
             assert_eq!(failure.reason, "连接已断开");
+            assert_eq!(
+                failure.to_string(),
+                format!("00123 已获回执{note}，未能确认设备状态，连接已断开")
+            );
         }
     }
 }

@@ -13,36 +13,21 @@
 | [velalab-artifacts](../crates/artifacts/) | `inspect_artifact` 离线读取 RPK、表盘或 Canopus 包 |
 | [velalab-emulator](../emulator/src/lib.rs) | `Host` 和 `Device` 管理实例、画面和交互。用 `install::deploy` 把已有产物部署到指定实例 |
 
-CLI 用 `init::init` 在已有目录中初始化三类工程，可指定 ID、模板、目标、工具版本及路径。CLI 通过 `toolchain::manage` 管理工具链，用 `build::BuildOptions::resolve` 根据工程生成 `BuildRequest`，包括从表盘工程的 `velalab.json` 读取 ID 和目标。也可像下例一样直接指定构建参数。
+CLI 用 `init::init` 在已有目录中初始化三类工程。`build::BuildOptions::resolve` 读取工程配置，补齐表盘 ID、表盘或 Canopus 目标。`toolchain::manage` 和构建器使用相同的工程工具选择。`output_dir` 为 `None` 时保留快应用原始输出位置，其他工程默认输出到 `dist/`。
 
 以下两个函数相互独立。只构建时无需创建 `Host`。部署已有文件时无需准备构建环境。异步服务中，大目录扫描与大文件检查可移入 `tokio::task::spawn_blocking`。
 
 ```rust,no_run
 use std::path::Path;
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use velalab_artifacts::{Inspection, inspect_artifact};
 use velalab_emulator::{Host, install};
-use velalab_project::{
-    build::{BuildRequest, build}, select_project,
-    toolchain::{self, ToolchainRequest},
-};
+use velalab_project::build::{BuildOptions, build};
 
 async fn build_app(entry: &Path, out: &Path) -> Result<Inspection> {
-    let toolchain = ToolchainRequest {
-        project: select_project(entry)?,
-        provider: "aiot".into(),
-        version: None,
-        path: None,
-    };
-    let status = toolchain::check(&toolchain).await?;
-    ensure!(status.ready, "{}", status.missing.join(", "));
-    let result = build(&BuildRequest {
-        toolchain,
-        profile: "debug".into(),
-        target: Some("watch".into()),
-        output_dir: out.into(),
-        watchface_id: None,
-    }).await?;
+    let options = BuildOptions { output: Some(out.into()), ..Default::default() };
+    let request = options.resolve(entry.into()).await?;
+    let result = build(&request).await?;
     inspect_artifact(&result[0].path, None)
 }
 
@@ -64,14 +49,14 @@ use velalab_emulator::local_host;
 
 async fn page_text(name: &str) -> anyhow::Result<Vec<String>> {
     let device = local_host()?.device(name)?;
-    let tree = device.inspect().await?;
+    let tree = device.session()?.inspect().await?;
     Ok(tree.nodes.into_iter().filter_map(|node| node.text).collect())
 }
 ```
 
 ## 实例管理
 
-[Host 和 Device](../emulator/src/lib.rs) 都能克隆。外部程序通过 `Host::at_root` 指定[安装根目录](BUILD.md#程序与数据目录)。需要分别指定模拟器管理程序、QEMU 可执行文件和实例目录时使用 `Host::new`。只有启动实例时才会创建管理进程。已有实例可以直接打开。
+[Host、Device 和 Session](../emulator/src/lib.rs) 都能克隆。外部程序通过 `Host::at_root` 指定[安装根目录](BUILD.md#程序与数据目录)。需要分别指定模拟器管理程序、QEMU 可执行文件和实例目录时使用 `Host::new`。只有启动实例时才会创建管理进程。已有实例可以直接打开。
 
 ```rust
 use std::path::Path;
@@ -91,13 +76,13 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 |---|---|
 | 机型能力 | `velalab_emulator::MODELS` 每款设备一条。`Model::find(board)` 查找预设，`Model::from_config(config)` 核对代号、产品和固件版本。`device.model()` 返回预设，`device.config().version` 给出实例使用的版本 |
 | 实例管理 | `host.devices()` 列出实例，`host.device(name)` 打开指定实例。`host.create(board, version, name, ota, None).await` 从原厂全量 OTA 创建实例 |
-| 电源与诊断 | `device.start(options)`、`stop(force)`、`restart(force, options)`、`status()` 均为异步。普通启动传 `StartOptions { wait: true, wait_timeout: None, debug: false }`。调试启动可从 `Status.debug` 取得端口，用 `nsh(command).await` 读取 NSH 回显。停机后 `delete()` 删除实例及其存档 |
-| 日志 | 同步调用 `logs(lines)` 读串口和宿主日志，`firmware_log(LogSource::Quickapp, lines)` 读快应用输出和 JS 调用栈，`LogSource::System` 读系统日志 |
-| 硬件输入 | `sensor_inputs().await` 读取当前输入，`set_sensor(input).await` 设置 `SensorInput`。支持范围见[传感器](SENSORS.md) |
-| 实时画面 | `frame().await` 获取一帧，`subscribe_frames().await` 持续接收原始画面 |
-| 截图 | `screenshot(None).await` 保存当前画面至实例目录的 `screenshot.png`。`screenshot(Some(path)).await` 只保存至指定路径。仅需内存中的 PNG 时使用 `frame().await?.png()?` |
-| 触摸 | `touch_down([x, y])`、`Touch::move_to([x, y])` 和 `Touch::up()`，或直接使用 `tap`、`swipe`、`wake` |
-| 手表按键 | `device.button(velalab_emulator::Button::Home, 100).await` 按压上键或表冠 100 毫秒，`Button::Down` 对应下键。可用按键见 `device.model().buttons`，支持旋转时可调用 `device.crown(steps).await` |
+| 电源与诊断 | `device.start(options)`、`stop(force)`、`restart(force, options)`、`status()` 均为异步。启动和重启返回 `Started`，从 `started.status` 读取当次状态。普通启动传 `StartOptions { wait: true, wait_timeout: None, debug: false }`。调试启动可从 `Status.debug` 取得端口，用 `nsh(command).await` 读取 NSH 回显。停机后 `delete()` 删除实例及其存档 |
+| 日志 | 同步调用 `logs(lines)` 读串口和宿主日志，`firmware_log(LogSource::Quickapp, lines, false)` 读快应用输出和 JS 调用栈，`LogSource::System` 读系统日志。第三个参数为 `true` 时先筛选错误，再取最近 `lines` 条 |
+| 硬件输入 | `session.sensor_inputs().await` 读取当前输入，`session.set_sensor(input).await` 设置 `SensorInput`。支持范围见[传感器](SENSORS.md) |
+| 实时画面 | `session.frame().await` 获取一帧，`session.subscribe_frames().await` 持续接收原始画面 |
+| 截图 | `session.screenshot(None).await` 保存当前画面至实例目录的 `screenshot.png`。`session.screenshot(Some(path)).await` 只保存至指定路径。仅需内存中的 PNG 时使用 `session.frame().await?.png()?` |
+| 触摸 | `session.touch_down([x, y])`、`Touch::move_to([x, y])` 和 `Touch::up()`，或直接使用 `tap`、`swipe`、`wake` |
+| 手表按键 | `session.button(velalab_emulator::Button::Home, 100).await` 按压上键或表冠 100 毫秒，`Button::Down` 对应下键。可用按键见 `device.model().buttons`，支持旋转时可调用 `session.crown(steps).await` |
 | 快应用 | 用 `apps` 列出应用，`launch` 启动，`uninstall` 卸载。安装用 `install::deploy`，它通过 `install_app_and_read_back` 读取设备上的应用信息并核对包名和版本码 |
 | 设备时钟 | 每次开机自动校时一次。用 `set_time(time).await` 手动设定 `chrono::DateTime<FixedOffset>`，以宿主机时区显示并保留时区名称 |
 | 表盘 | `watchfaces`、`install_watchface`、`set_watchface`、`uninstall_watchface`。`Watchface.version_code` 为 `Option<u64>`，缺失时无法确认同 ID 的更新已生效 |
@@ -155,11 +140,21 @@ async fn inspect_lab(d: &Device) -> anyhow::Result<()> {
 
 对完整的 `WidgetTree` 调用 `tree.retain_at([x, y])?`，按前序保留覆盖像素的节点。该操作仅修改本地结果，输出仍使用完整页面的 `revision`。
 
-页面的 `layer` 和 `revision`、节点的 `properties` 和 `unclipped_bounds` 可用于突出可交互区域、当前按下或选中状态以及裁剪情况。调用 `device.wait_for_widgets(text, Some(&tree.revision)).await` 等待满足可选文本条件且内容有变化的新页面。用 `tokio::time::timeout` 给等待设置上限。`inspect` 可能返回表示排版或控件关系变化的 `widget_pending`。只有显式等待会继续观察该状态。其他错误和会话变化直接返回。该接口采样 LVGL，只报告成功观测到的变化，不保证抓住两帧之间的每个事件。
+页面的 `layer` 和 `revision`、节点的 `properties` 和 `unclipped_bounds` 可用于突出可交互区域、当前按下或选中状态以及裁剪情况。调用 `session.wait_for_widgets(text, Some(&tree.revision)).await` 等待满足可选文本条件且内容有变化的新页面。用 `tokio::time::timeout` 给等待设置上限。`inspect` 可能返回表示排版或控件关系变化的 `widget_pending`。只有显式等待会继续观察该状态。其他错误和会话变化直接返回。该接口采样 LVGL，只报告成功观测到的变化，不保证抓住两帧之间的每个事件。
 
-`device.inspect().await?` 返回 `WidgetTree`，包含实例名、会话、屏幕尺寸和前序排列的 `nodes`。每个节点的 `id` 和 `parent` 只在本次结果中有效。`kind` 表示固件运行时对象类型，`text` 仅含可确认的文本。`bounds` 使用裁剪后的设备像素坐标 `[左, 上, 右, 下]`，包括右边和下边。`visible=None` 表示可见性未知，不能据此推断遮挡、圆屏掩模或是否可以点击。
+`session.inspect().await?` 返回 `WidgetTree`，包含实例名、会话、屏幕尺寸和前序排列的 `nodes`。每个节点的 `id` 和 `parent` 只在本次结果中有效。`kind` 表示固件运行时对象类型，`text` 仅含可确认的文本。`bounds` 使用裁剪后的设备像素坐标 `[左, 上, 右, 下]`，包括右边和下边。`visible=None` 表示可见性未知，不能据此推断遮挡、圆屏掩模或是否可以点击。
 
 观察不会唤醒屏幕或发送输入。熄屏、切换中的不稳定页面、会话变化等会返回错误。需要操作时先定位目标，再显式发送输入，最后读取新的控件树或画面确认结果。原始 UX 节点 ID、CSS 和事件处理器不包含在运行时树中。
+
+## Desktop 接口约定
+
+实例列表持有 `Device`，打开窗口时调用一次 `let session = device.session()?;`。窗口用同一个 `Session` 订阅画面和状态、检查控件、发送触摸和按键。克隆句柄保留原会话。不要在每次点击时重新取会话。
+
+- `session.id()` 标识本次运行。实例重启后旧会话结束，窗口停止转发输入。用户再次连接时获取新会话和订阅。固件内部复位由 `Status.boot_generation` 区分。
+- `session.model()` 提供屏幕尺寸、轮廓和输入能力。窗口按设备像素处理 `Frame.rgb` 和触点。按下后持有 `Touch`，手势结束时释放。
+- `session.status()` 和 `session.subscribe_status()` 只观察本次运行。实例列表用 `device.status()` 和 `device.subscribe_status()` 观察停机、退出记录和后续运行。关闭窗口时释放订阅和触摸句柄，关机单独调用 `device.stop(false)`。
+
+底层调整通信、取帧或机型适配时，保持上述公开调用和行为稳定。窗口无需读取实例目录、连接 QEMU、解析 CLI 文本或识别机型代号。
 
 ## 订阅画面和状态
 
@@ -167,10 +162,10 @@ async fn inspect_lab(d: &Device) -> anyhow::Result<()> {
 
 ```rust
 use std::sync::Arc;
-use velalab_emulator::{Device, Frame};
+use velalab_emulator::{Frame, Session};
 
-async fn observe(device: &Device, draw: impl Fn(Frame)) -> Result<(), Arc<anyhow::Error>> {
-    let mut frames = device.subscribe_frames().await?;
+async fn observe(session: &Session, draw: impl Fn(Frame)) -> Result<(), Arc<anyhow::Error>> {
+    let mut frames = session.subscribe_frames().await?;
     loop {
         let frame = frames.borrow_and_update().clone()?;
         draw(frame);
@@ -183,8 +178,8 @@ async fn observe(device: &Device, draw: impl Fn(Frame)) -> Result<(), Arc<anyhow
 ```
 
 - `Frame.model.screen` 是 `[宽, 高]`，`Frame.rgb` 是按行紧密排列的 RGB888，共 `宽 × 高 × 3` 字节。`Frame::png()` 默认按机型轮廓输出透明背景，保持设备像素坐标不变。`Arc<[u8]>` 可以跨线程传递。`captured` 是宿主收到画面的时间，设备实际送帧时间在 `Status.probe.last_frame`。
-- `subscribe_frames` 通过本机 RFB 连接接收增量更新。画面静止时允许长时间没有新帧。连接中断会发送错误并结束。实例重启后应重新订阅画面。
-- `subscribe_status` 每次检查后等待 500 毫秒，只通知变化，订阅可以跨越停机和重启。用 `Status.device.pid` 判断进程是否在运行。停机后仍可查看上次的 `session` 和退出记录 `exit`。
+- `subscribe_frames` 通过本机 RFB 连接接收增量更新。画面静止时允许长时间没有新帧。连接中断会发送错误并结束。实例重启后应在新会话上订阅画面。
+- 状态订阅只通知变化。仅 `device.subscribe_status()` 可以跨越停机和重启。用 `Status.device.pid` 判断进程是否在运行。停机后仍可查看上次的 `session` 和退出记录 `exit`。
 - 实例重启会更换 `session`。同一会话内的 `boot_generation` 从 0 开始，每次固件复位加 1，同时清空旧校时结果，`boot` 回到 `BootState::Starting`。就绪后为 `Ready`，启动检查失败为 `Failed { error }`。
 - `worker_error` 表示管理进程查询失败，`qmp_error` 表示管理进程未能取得 QMP 观测 `probe`。这两类错误随 `Status` 返回，订阅继续。
 - 订阅返回终止错误时由调用方处理。宿主不自动重连、重启或用缓存图替代现场。
@@ -196,7 +191,7 @@ async fn observe(device: &Device, draw: impl Fn(Frame)) -> Result<(), Arc<anyhow
 默认情况下，`tap`、`swipe`、`touch_down`、`move_to` 均按 `Model::visible_span` 检查可视区域。直线滑动仅校验起点和终点，连续拖动则逐个校验调用方传入的目标点。要使用完整矩形画布，可单独创建一个句柄，实例和其他句柄不受影响。
 
 ```rust
-let raw = device.clone().with_raw_screen(true);
+let raw = session.clone().with_raw_screen(true);
 let shot = raw.screenshot(None).await?;
 raw.tap([0, 0], 100).await?;
 ```
@@ -204,16 +199,16 @@ raw.tap([0, 0], 100).await?;
 `raw` 输出完整 RGB 图片，触点仍须落在画布内。
 
 ```rust
-let mut finger = device.touch_down([168, 370]).await?;
+let mut finger = session.touch_down([168, 370]).await?;
 finger.move_to([168, 245]).await?;
 finger.move_to([168, 120]).await?;
 finger.up().await?;
 ```
 
-每台设备同时只处理一个输入和一个蓝牙操作。触摸与实体按键共用输入通道。同类并发请求会明确报告忙。两者彼此独立，首次连接时可以一边等蓝牙，一边看屏幕点击确认。
+`tap`、`swipe`、`button` 和 `crown` 均返回 `Result<()>`。输入成功只表示发送完成，页面变化需另行观察。每台设备同时只处理一个输入和一个蓝牙操作。触摸与实体按键共用输入通道。同类并发请求会明确报告忙。两者彼此独立，首次连接时可以一边等蓝牙，一边看屏幕点击确认。
 
 固件复位会中断正在进行的输入。丢弃旧的 `Touch`，待新画面出现后再按下。可用 `operation_error(&error, "device_operation_failed")` 取得错误码和消息，区分 `busy`、`timeout`、`session_changed` 和 `transport_failed`。
 
-`StartOptions.wait` 决定 `start` 和 `restart` 是否等待固件就绪。`wait_timeout` 接受 `Option<Duration>`，默认根据机型和初始化选项确定。等待超时或取消时，管理进程继续观察固件启动。启用 Guest Tools 后还会核对原生应答。若同时授权了开发初始化，等待式启动将实际读到的固件偏好放入 `Status.guest_preferences`。调用 `status()` 时该字段为空，在线偏好可从 `guest_diagnostics().await?.preferences` 另取。无论是否等待，管理进程都会在固件就绪后自动连接并校时一次。未授权开发初始化时，首次配对需要在设备屏幕上确认。查看 `Status.bluetooth` 判断连接状态，`Status.time_sent` 和 `Status.clock_error` 分别记录最近发送的时间和开机校时错误。`launch` 和 `set_time` 返回表示请求已发送，实际结果通过画面或设备回读确认。
+`StartOptions.wait` 决定 `start` 和 `restart` 是否等待固件就绪。等待时可通过 `wait_timeout` 指定正的 `Duration`，默认根据机型和初始化选项确定。无需等待时传 `None`。等待超时或取消时，管理进程继续观察固件启动。启用 Guest Tools 后还会核对原生应答。若同时授权了开发初始化，等待式启动将实际读到的固件偏好放入 `Started.guest_preferences`。后续在线偏好可从 `guest_diagnostics().await?.preferences` 另取。无论是否等待，管理进程都会在固件就绪后自动连接并校时一次。未授权开发初始化时，首次配对需要在设备屏幕上确认。查看 `Status.bluetooth` 判断连接状态，`Status.time_sent` 和 `Status.clock_error` 分别记录最近发送的时间和开机校时错误。`launch` 和 `set_time` 返回表示请求已发送，实际结果通过画面或设备回读确认。
 
-关闭窗口只需释放订阅。需要关机时显式调用 `stop(false)`。若 QEMU 无响应，仍可从宿主读取日志或调用 `stop(true)`。
+若 QEMU 无响应，仍可从宿主读取日志或调用 `stop(true)`。

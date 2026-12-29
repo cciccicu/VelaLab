@@ -6,8 +6,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{env, path::PathBuf, time::Duration};
 use tokio::time::{sleep, timeout};
-use velalab_emulator::SensorInput;
-use velalab_emulator::{Device, Host, WidgetTree, XringDiagnostics};
+use velalab_emulator::{Host, SensorInput, Session, WidgetTree, XringDiagnostics};
 
 const REST: [i16; 3] = [0, 0, 1000];
 
@@ -21,21 +20,20 @@ fn text(tree: &WidgetTree, label: &str) -> Result<[i32; 4]> {
     Ok(node.bounds)
 }
 
-async fn sample(device: &Device, session: &str) -> Result<XringDiagnostics> {
-    let state = device.status().await?;
-    ensure!(state.session.as_deref() == Some(session), "实例已重启");
+async fn sample(session: &Session) -> Result<XringDiagnostics> {
+    let state = session.status().await?;
     let p = state.probe.context("QEMU 未运行")?;
     ensure!(p.qmp == "running" && p.panel_visible, "设备暂停或已息屏");
     p.xring.context("缺少 XRING 诊断")
 }
 
-async fn play(device: &Device, session: &str, peak: i16) -> Result<Value> {
-    let start = sample(device, session).await?;
+async fn play(session: &Session, peak: i16) -> Result<Value> {
+    let start = sample(session).await?;
     let mut events = Vec::new();
     // Use guest time, which can run slower than wall time under TCG.
     for (i, at) in (2650..8830).step_by(180).enumerate() {
         let stamp = loop {
-            let hw = sample(device, session).await?;
+            let hw = sample(session).await?;
             let elapsed = hw
                 .virtual_ms
                 .checked_sub(start.virtual_ms)
@@ -48,34 +46,31 @@ async fn play(device: &Device, session: &str, peak: i16) -> Result<Value> {
         // A 5 s display timeout otherwise unsubscribes the app before
         // results arrive. Touch an empty margin only on the expected page.
         if matches!(at, 3910 | 6970) {
-            let tree = device.inspect().await?;
-            ensure!(
-                tree.session == session && tree.screen == [432, 514],
-                "设备发生变化"
-            );
+            let tree = session.inspect().await?;
+            ensure!(tree.screen == [432, 514], "设备发生变化");
             if text(&tree, "请正确佩戴手环或加大挥拳力度").is_ok() {
                 text(&tree, "再来一次")?;
             } else {
                 text(&tree, "最大力度(G)")?;
                 text(&tree, "最大速度(毫秒)")?;
             }
-            device.tap([40, 272], 110).await?;
+            session.tap([40, 272], 110).await?;
         }
         let axes = if i % 2 == 0 {
             [peak, peak / 2, 1000]
         } else {
             REST
         };
-        device.set_sensor(SensorInput::Acceleration(axes)).await?;
+        session.set_sensor(SensorInput::Acceleration(axes)).await?;
         events.push(json!({
             "scheduled_ms": at, "observed_ms": stamp.virtual_ms - start.virtual_ms,
             "imu_samples": stamp.imu_samples, "acceleration_mg": axes
         }));
     }
-    let end = sample(device, session).await?;
+    let end = sample(session).await?;
     ensure!(end.imu_samples > start.imu_samples, "虚拟加速度计未采样");
     Ok(
-        json!({"session":session,"start_ms": start.virtual_ms, "events": events,
+        json!({"session":session.id(),"start_ms": start.virtual_ms, "events": events,
         "end_ms":end.virtual_ms, "frames":end.frames, "imu_samples":end.imu_samples}),
     )
 }
@@ -95,20 +90,21 @@ async fn main() -> Result<()> {
     let host = Host::new(env::current_exe()?, "qemu-system-arm", root);
     let device = host.device(&name)?;
     ensure!(device.model().board == "o65m", "请使用 REDMI Watch 5 eSIM");
-    let menu = device.inspect().await?;
+    let session = device.session()?;
+    let menu = session.inspect().await?;
     text(&menu, "游戏记录")?;
     let [l, t, r, b] = text(&menu, "开始游戏")?;
-    let original = sample(&device, &menu.session).await?.acceleration_mg;
+    let original = sample(&session).await?.acceleration_mg;
     let result = timeout(Duration::from_secs(45), async {
-        device.set_sensor(SensorInput::Acceleration(REST)).await?;
-        device
+        session.set_sensor(SensorInput::Acceleration(REST)).await?;
+        session
             .tap([((l + r) / 2).try_into()?, ((t + b) / 2).try_into()?], 180)
             .await?;
-        play(&device, &menu.session, peak).await
+        play(&session, peak).await
     })
     .await;
-    if device.status().await?.session.as_deref() == Some(&menu.session) {
-        device
+    if device.status().await?.session.as_deref() == Some(session.id()) {
+        session
             .set_sensor(SensorInput::Acceleration(original))
             .await
             .context("恢复原加速度输入")?;

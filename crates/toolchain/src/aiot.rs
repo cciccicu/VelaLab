@@ -1,11 +1,9 @@
+//! Toolkit selection is independent of the project's npm environment.
 use super::{ToolchainStatus, paths, process, status};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use node_semver::{Range, Version};
 use serde_json::Value;
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub mod managed;
 
@@ -18,56 +16,20 @@ pub fn json(path: &Path) -> Result<Value> {
         .with_context(|| format!("JSON 无效 {}", path.display()))
 }
 
-pub fn dependency<'a>(package: &'a Value, name: &str) -> Option<&'a str> {
-    ["dependencies", "devDependencies", "optionalDependencies"]
-        .iter()
-        .find_map(|key| package[*key][name].as_str())
-}
-
-pub fn package(root: &Path) -> Result<Value> {
-    let path = root.join("package.json");
-    if path.try_exists()? {
-        json(&path)
-    } else {
-        Ok(Value::Null)
-    }
-}
-
-fn node_module(root: &Path, name: &str) -> Option<PathBuf> {
-    root.ancestors()
-        .map(|p| p.join("node_modules").join(name))
-        .find(|p| p.join("package.json").is_file())
-}
-
-fn launcher(root: &Path) -> Option<PathBuf> {
-    root.ancestors()
-        .map(|p| {
-            p.join("node_modules/.bin")
-                .join(if cfg!(windows) { "aiot.cmd" } else { "aiot" })
-        })
-        .find(|p| p.is_file())
-}
-
-struct Toolkit {
-    executable: PathBuf,
-    version: String,
-    node: Option<String>,
-}
-
-fn read_toolkit(selected: &Path) -> Result<Toolkit> {
+/// Accept the package directory, its CLI or npm's Windows shim. The bridge
+/// imports the package itself and never executes the CLI.
+fn read_toolkit(selected: &Path) -> Result<(PathBuf, String)> {
     let selected = paths::absolute(selected)?;
-    // npm on Windows installs a .cmd shim, not a symlink. Use the package
-    // adjacent to that shim and launch its real JS entry with Node.
-    let dir = if selected.is_dir() {
+    let shim = selected.parent().is_some_and(|p| p.ends_with(".bin"))
+        && selected.file_stem().is_some_and(|s| s == "aiot");
+    let root = if selected.is_dir() {
         selected.clone()
-    } else if selected.parent().is_some_and(|p| p.ends_with(".bin"))
-        && selected.file_stem().is_some_and(|s| s == "aiot")
-    {
-        selected
+    } else if shim {
+        let modules = selected
             .parent()
             .and_then(Path::parent)
-            .context("无效的 npm 路径")?
-            .join(TOOL)
+            .context("无效的 npm 路径")?;
+        paths::absolute(&modules.join(TOOL))?
     } else {
         selected
             .ancestors()
@@ -76,268 +38,158 @@ fn read_toolkit(selected: &Path) -> Result<Toolkit> {
             .context("找不到 aiot-toolkit/package.json")?
             .to_owned()
     };
-    let metadata = json(&dir.join("package.json"))?;
-    ensure!(metadata["name"] == TOOL, "所选文件不属于 aiot-toolkit");
-    let js = metadata["bin"]["aiot"]
-        .as_str()
-        .or_else(|| metadata["bin"].as_str())
-        .context("aiot-toolkit 缺少 bin.aiot")?;
-    let executable = paths::absolute(&dir.join(js))?;
-    ensure!(
-        executable.is_file() && executable.starts_with(paths::absolute(&dir)?),
-        "aiot-toolkit 的入口无效"
-    );
-    if selected.is_file() && !selected.parent().is_some_and(|p| p.ends_with(".bin")) {
+    let metadata = json(&root.join("package.json"))?;
+    ensure!(metadata["name"] == TOOL, "所选路径不属于 aiot-toolkit");
+    if selected.is_file() && !shim {
+        let bin = metadata["bin"]["aiot"]
+            .as_str()
+            .or_else(|| metadata["bin"].as_str())
+            .context("aiot-toolkit 缺少 bin.aiot")?;
         ensure!(
-            selected == executable,
-            "请指定实际 aiot 入口 {}",
-            executable.display()
+            selected == paths::absolute(&root.join(bin))?,
+            "请指定 aiot-toolkit 包目录或实际 aiot 入口"
         );
     }
-    Ok(Toolkit {
-        executable,
-        version: metadata["version"]
-            .as_str()
-            .context("aiot-toolkit 缺少版本")?
-            .into(),
-        node: metadata["engines"]["node"].as_str().map(str::to_owned),
-    })
+    let version = metadata["version"]
+        .as_str()
+        .context("aiot-toolkit 缺少版本")?;
+    Ok((root, version.to_owned()))
 }
 
-fn compatible(actual: &str, spec: &str) -> Result<()> {
-    let parsed = Version::parse(actual).with_context(|| format!("版本无效 {actual}"))?;
-    let range = Range::parse(spec).with_context(|| format!("无法核对 npm 版本约束 {spec}"))?;
-    ensure!(range.satisfies(&parsed), "版本 {actual} 不符合 {spec}");
-    Ok(())
-}
-
-/// Import the real Toolkit with --version, never via npm run or npx. This
-/// checks its transitive dependencies and runtime checks (2.0.5 declares
-/// Node >=18 in bin.js, not in package.json). It must not run a build.
-async fn probe_toolkit(node: &Path, root: &Path, toolkit: &Toolkit) -> Result<()> {
-    let mut cmd = process::command(node, root);
-    cmd.arg(&toolkit.executable)
-        .arg("--version")
-        .env("npm_config_offline", "true")
-        .env("npm_config_yes", "false");
-    // 2.0.5 imports the build dependencies even for --version. On a cold
-    // filesystem under parallel builds this can take more than 45 seconds.
-    let result = process::run(cmd, "读取 AIoT Toolkit 版本", 120).await?;
-    ensure!(
-        result.stdout.trim() == toolkit.version,
-        "aiot --version 与安装包声明的 {} 不一致，请检查 Node.js 和本地依赖。{}",
-        toolkit.version,
-        result.diagnostic()
-    );
-    Ok(())
-}
-
-fn locked(root: &Path, name: &str) -> Result<Option<String>> {
-    for file in ["npm-shrinkwrap.json", "package-lock.json"] {
-        let path = root.join(file);
-        if path.try_exists()? {
-            let lock = json(&path)?;
-            return Ok(lock["packages"][format!("node_modules/{name}")]["version"]
-                .as_str()
-                .or_else(|| lock["dependencies"][name]["version"].as_str())
-                .map(str::to_owned));
-        }
-    }
-    Ok(None)
-}
-
-fn check_version(root: &Path, pkg: &Value, name: &str, actual: &str) -> Result<()> {
-    let pin = locked(root, name)?;
-    if let Some(spec) = dependency(pkg, name)
-        && !spec.starts_with("file:")
-        && !spec.starts_with("workspace:")
-    {
-        compatible(actual, spec)?;
-    }
-    if let Some(pin) = pin {
-        ensure!(actual == pin, "已安装 {actual}，项目锁定 {pin}");
-    }
-    Ok(())
-}
-
-fn uses_jsc(pkg: &Value) -> bool {
-    dependency(pkg, JSC).is_some()
-        || pkg["scripts"].as_object().is_some_and(|scripts| {
-            scripts
-                .values()
-                .filter_map(Value::as_str)
-                .any(|s| s.contains("--enable-jsc"))
-        })
-}
-
-fn check_jsc(root: &Path, pkg: &Value) -> Result<()> {
-    // shared-utils resolves this package directly below the project, even
-    // if npm would normally have hoisted it into the workspace.
-    let dir = root.join("node_modules").join(JSC);
-    let meta = json(&dir.join("package.json"))?;
-    ensure!(meta["name"] == JSC, "JSC 包名不匹配");
-    check_version(
-        root,
-        pkg,
-        JSC,
-        meta["version"].as_str().context("缺少版本")?,
-    )?;
-    let program = match (env::consts::OS, env::consts::ARCH) {
-        ("linux", "x86_64") => "linux_aiotjsc",
-        ("windows", "x86_64") => "win32_aiotjsc.exe",
-        ("macos", "aarch64") => "darwin_arm64_aiotjsc",
-        ("macos", "x86_64") => "darwin_aiotjsc",
-        _ => bail!("当前系统没有匹配的 JSC 二进制文件"),
+/// Builds need a package path only. Do not probe Node or evaluate any project
+/// files just to select the tool.
+pub fn resolve(version: Option<&str>, path: Option<&Path>) -> Result<ToolchainStatus> {
+    let selected = if let Some(path) = path {
+        path.to_owned()
+    } else if let Some(path) = managed::resolve(version)? {
+        path
+    } else {
+        let spec = version.map(|v| format!("@{v}")).unwrap_or_default();
+        let message = format!(
+            "缺少共享 {TOOL}{spec}，请运行 velalab toolchain install quickapp{spec} 或指定已有工具路径"
+        );
+        return Ok(status(None, None, vec![message]));
     };
-    ensure!(
-        process::executable(&dir.join("lib/jsc").join(program)),
-        "缺少可执行的 {program}"
-    );
+    let (root, actual) = match read_toolkit(&selected) {
+        Ok(toolkit) => toolkit,
+        Err(e) => {
+            return Ok(status(
+                None,
+                None,
+                vec![format!("{} 无效，{e:#}", selected.display())],
+            ));
+        }
+    };
+    let mut missing = Vec::new();
+    if let Some(want) = version
+        && want != actual
+    {
+        missing.push(format!("所选 {TOOL} 为 {actual}，要求 {want}"));
+    }
+    Ok(status(Some(root), Some(actual), missing))
+}
+
+/// Run a single official Vela build and return the path reported by its
+/// success event, independent of stdout and any old packages in dist/.
+pub async fn build(
+    root: &Path,
+    entry: &Path,
+    profile: &str,
+    version: Option<&str>,
+    path: Option<&Path>,
+) -> Result<PathBuf> {
+    let toolkit = resolve(version, path)?;
+    ensure!(toolkit.ready, "{}", toolkit.missing.join("；"));
+    let node = process::find("node").context("未在 PATH 找到 Node.js")?;
+    let temp = tempfile::tempdir()?;
+    let script = temp.path().join("builder.cjs");
+    std::fs::write(&script, include_str!("aiot/builder.cjs"))?;
+    std::fs::write(
+        temp.path().join("adapter.cjs"),
+        include_str!("aiot/adapter.cjs"),
+    )?;
+    let mut cmd = process::command(&node, root);
+    cmd.arg(script)
+        .arg(toolkit.path.context("缺少 AIoT Toolkit")?)
+        .arg(entry)
+        .arg(profile)
+        .arg(if path.is_some() {
+            "external"
+        } else {
+            "managed"
+        });
+    let output = process::run(cmd, "VelaUxBuilder 构建", 900).await?;
+    let result = std::fs::read_to_string(temp.path().join("rpk"))
+        .with_context(|| format!("未收到构建成功事件\n{}", output.diagnostic()))?;
+    Ok(PathBuf::from(result))
+}
+
+async fn probe_toolkit(root: &Path, toolkit: &Path, project: &Value) -> Result<()> {
+    let node = process::find("node").context("未在 PATH 找到 Node.js")?;
+    let mut cmd = process::command(&node, root);
+    cmd.arg("-e")
+        .arg(
+            r#"
+            if (typeof require(process.argv[1]).VelaUxBuilder !== 'function')
+                throw new Error('所选 AIoT Toolkit 未导出 VelaUxBuilder');
+            console.log(process.versions.node);
+        "#,
+        )
+        .arg(toolkit);
+    let out = process::run(cmd, "加载 AIoT Toolkit", 120).await?;
+    let actual = Version::parse(out.stdout.trim()).context("无法确认 Node.js 版本")?;
+    // Toolkit 2.0.5 declares its minimum in bin.js, outside the module entry.
+    let metadata = json(&toolkit.join("package.json"))?;
+    let engine = metadata["engines"]["node"].as_str().unwrap_or(">=18");
+    for spec in [Some(engine), project["engines"]["node"].as_str()]
+        .into_iter()
+        .flatten()
+    {
+        let range =
+            Range::parse(spec).with_context(|| format!("无效的 Node.js 版本约束 {spec}"))?;
+        ensure!(range.satisfies(&actual), "Node.js {actual} 不符合 {spec}");
+    }
     Ok(())
 }
 
-fn check_deps(root: &Path, pkg: &Value) -> Vec<String> {
-    let mut missing = Vec::new();
+fn check_deps(root: &Path, pkg: &Value, missing: &mut Vec<String>) {
     for key in ["dependencies", "devDependencies"] {
-        if let Some(deps) = pkg[key].as_object() {
-            for name in deps.keys() {
-                if !matches!(name.as_str(), TOOL | JSC)
-                    && pkg["optionalDependencies"][name].is_null()
-                    && node_module(root, name).is_none()
-                {
-                    missing.push(format!(
-                        "缺少工程依赖 {name}，请在工程目录执行 npm install --include=dev"
-                    ));
-                }
+        let Some(deps) = pkg[key].as_object() else {
+            continue;
+        };
+        for name in deps.keys() {
+            if matches!(name.as_str(), TOOL | JSC) || !pkg["optionalDependencies"][name].is_null() {
+                continue;
+            }
+            let module = Path::new("node_modules").join(name).join("package.json");
+            if !root.ancestors().any(|p| p.join(&module).is_file()) {
+                missing.push(format!(
+                    "缺少工程依赖 {name}，请在工程目录执行 npm install --include=dev"
+                ));
             }
         }
     }
-    if uses_jsc(pkg)
-        && let Err(e) = check_jsc(root, pkg)
-    {
-        let install = if dependency(pkg, JSC).is_some() {
-            "npm install --include=dev"
-        } else {
-            "npm install --no-save @aiot-toolkit/jsc"
-        };
-        missing.push(format!(
-            "{JSC} 不可用，{e:#}。请在工程目录执行 {install} 安装本地 JSC 依赖"
-        ));
-    }
-    missing
 }
 
-pub async fn check(
-    root: &Path,
-    version: Option<&str>,
-    path: Option<&Path>,
-) -> Result<ToolchainStatus> {
-    check_toolkit(Some(root), version, path).await
-}
-
-/// Without a project, inspect the shared Toolkit only. A package.json in the
-/// current directory need not belong to a Vela application.
+/// Only explicit diagnostics check project dependencies and load the builder.
 pub async fn check_toolkit(
     project: Option<&Path>,
     version: Option<&str>,
     path: Option<&Path>,
 ) -> Result<ToolchainStatus> {
-    let cwd = env::current_dir()?;
-    let root = project.unwrap_or(&cwd);
-    let pkg = project.map(package).transpose()?.unwrap_or_default();
-    let mut missing = vec![];
-    let node = if let Some(path) = process::find("node") {
-        match process::probe(&path, root, &["--version"]).await {
-            Ok(out) if out.starts_with('v') => Some((path, out[1..].to_string())),
-            _ => {
-                missing.push(format!("无法确认 Node.js 版本 {}", path.display()));
-                None
-            }
-        }
-    } else {
-        missing.push("未在 PATH 找到 Node.js".into());
-        None
-    };
-
-    if pkg["scripts"].is_object() && process::find("npm").is_none() {
-        missing.push("运行项目脚本需要 npm".into());
-    }
-    missing.extend(check_deps(root, &pkg));
-    let selected = match path
-        .map(Path::to_owned)
-        .or_else(|| project.and_then(|root| node_module(root, TOOL)))
+    let mut result = resolve(version, path)?;
+    let mut pkg = Value::Null;
+    if let Some(root) = project
+        && root.join("package.json").try_exists()?
     {
-        Some(path) => Some(path),
-        None => managed::resolve(project, version)?,
-    };
-    let Some(selected) = selected else {
-        let spec = version
-            .or_else(|| dependency(&pkg, TOOL))
-            .map(|s| format!("@{s}"))
-            .unwrap_or_default();
-        missing.push(format!(
-            "缺少 {TOOL}{spec}，请安装匹配的共享 AIoT Toolkit 或指定已有工具路径"
-        ));
-        return Ok(status(None, None, missing));
-    };
-    let toolkit = match read_toolkit(&selected) {
-        Ok(toolkit) => toolkit,
-        Err(e) => {
-            missing.push(format!("{} 无效，{e:#}", selected.display()));
-            return Ok(status(None, None, missing));
-        }
-    };
-    if project.is_some()
-        && let Err(e) = check_version(root, &pkg, TOOL, &toolkit.version)
+        pkg = json(&root.join("package.json"))?;
+        check_deps(root, &pkg, &mut result.missing);
+    }
+    if let Some(toolkit) = &result.path
+        && let Err(e) = probe_toolkit(project.unwrap_or(toolkit), toolkit, &pkg).await
     {
-        missing.push(format!("{TOOL} {e:#}"));
+        result.missing.push(format!("{e:#}"));
     }
-    if let Some(want) = version
-        && let Err(e) = compatible(&toolkit.version, want)
-    {
-        missing.push(format!("指定的 {TOOL} {e:#}"));
-    }
-    if let Some((path, node)) = node {
-        for spec in [pkg["engines"]["node"].as_str(), toolkit.node.as_deref()]
-            .into_iter()
-            .flatten()
-        {
-            if let Err(e) = compatible(&node, spec) {
-                missing.push(format!("Node.js {e:#}"));
-            }
-        }
-        if let Err(e) = probe_toolkit(&path, root, &toolkit).await {
-            missing.push(format!("AIoT Toolkit 启动检查失败，{e:#}"));
-        }
-    }
-    if pkg["scripts"].is_object() {
-        if let Some(shim) = launcher(root) {
-            if !process::executable(&shim)
-                || !read_toolkit(&shim).is_ok_and(|t| t.executable == toolkit.executable)
-            {
-                missing.push(format!(
-                    "npm 脚本实际使用的 {} 与所选工具不一致或不可执行",
-                    shim.display()
-                ));
-            }
-        } else if toolkit_bin_dir(&toolkit.executable).is_err() {
-            missing.push("npm 脚本找不到所选 Toolkit 的 .bin/aiot 入口".into());
-        }
-    }
-    Ok(status(
-        Some(toolkit.executable),
-        Some(toolkit.version),
-        missing,
-    ))
-}
-
-pub fn toolkit_bin_dir(exe: &Path) -> Result<PathBuf> {
-    for dir in exe.ancestors().filter(|p| p.ends_with("node_modules")) {
-        let bin = dir.join(".bin");
-        let shim = bin.join(if cfg!(windows) { "aiot.cmd" } else { "aiot" });
-        if process::executable(&shim) && read_toolkit(&shim).is_ok_and(|t| t.executable == exe) {
-            return Ok(bin);
-        }
-    }
-    bail!("没有与 {} 匹配的 npm aiot 入口", exe.display())
+    result.ready = result.missing.is_empty();
+    Ok(result)
 }

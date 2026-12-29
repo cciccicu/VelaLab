@@ -1,5 +1,5 @@
 use crate::{
-    BluetoothState, BootState, Device, Subscription, WorkerCode, WorkerError, format_time,
+    BluetoothState, BootState, Device, Session, Subscription, WorkerCode, WorkerError, format_time,
     model::BootGate, protocol, qmp, read_json, timestamp, worker,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -25,6 +25,25 @@ pub struct StartOptions {
     pub wait_timeout: Option<Duration>,
     /// Open loopback GDB and UART sockets for this boot only.
     pub debug: bool,
+}
+
+impl StartOptions {
+    fn validate(self) -> Result<()> {
+        if let Some(limit) = self.wait_timeout {
+            ensure!(
+                self.wait && !limit.is_zero(),
+                "仅等待启动时可指定大于零的超时时间"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Setup readback is independent of subsequent host status updates.
+#[derive(Clone, Debug, Serialize)]
+pub struct Started {
+    pub status: Status,
+    pub guest_preferences: Option<crate::guest::GuestPreferences>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -89,6 +108,13 @@ pub struct Probe {
     pub bt_page_scan: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xring: Option<crate::XringDiagnostics>,
+}
+
+impl Probe {
+    pub(crate) fn panel_awake(&self) -> bool {
+        // XRING can still display the always-on face while idle.
+        self.panel_visible && !self.xring.as_ref().is_some_and(|d| d.panel_idle)
+    }
 }
 
 /// Keep timing relative to signals from the guest. Formatting a fresh
@@ -260,9 +286,6 @@ pub struct Status {
     /// Last clock message sent this boot, not a readback from the guest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_sent: Option<String>,
-    /// Observed on a waiting development start. status() stays host-only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub guest_preferences: Option<crate::guest::GuestPreferences>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock_error: Option<WorkerError>,
     #[serde(flatten)]
@@ -381,6 +404,11 @@ impl Device {
         }
         Err(crate::InstanceError::NotRunning).context(self.name.clone())
     }
+    pub(super) fn active_in(&self, session: &str) -> Result<Run> {
+        let run = self.active()?;
+        ensure!(run.session == session, WorkerError::changed());
+        Ok(run)
+    }
     pub(super) fn info(&self, pid: Option<u32>) -> DeviceInfo {
         DeviceInfo {
             instance_id: self.config.instance_id,
@@ -456,13 +484,16 @@ impl Device {
         }
     }
 
-    pub(crate) async fn probe(&self) -> Result<Probe> {
-        Self::health(&self.active()?, self.probe_seconds())
+    pub(crate) async fn probe(&self, run: &Run) -> Result<Probe> {
+        Self::health(run, self.probe_seconds())
             .await?
             .probe
             .map_err(anyhow::Error::new)
     }
     pub async fn status(&self) -> Result<Status> {
+        self.status_for(None).await
+    }
+    async fn status_for(&self, session: Option<&str>) -> Result<Status> {
         let mut s = Status {
             device: self.info(None),
             session: None,
@@ -475,15 +506,19 @@ impl Device {
             worker_error: None,
             bluetooth: None,
             time_sent: None,
-            guest_preferences: None,
             clock_error: None,
             probe: None,
             qmp_error: None,
             exit: None,
         };
         let Some(run) = self.current()? else {
+            ensure!(session.is_none(), crate::InstanceError::NotRunning);
             return Ok(s);
         };
+        ensure!(
+            session.is_none_or(|id| id == run.session),
+            WorkerError::changed()
+        );
         let dir = self.logs_dir(&run.session);
         s.session = Some(run.session.clone());
         s.started = Some(timestamp((run.created * 1000.0) as i64)?);
@@ -509,6 +544,7 @@ impl Device {
                 Err(e) => s.worker_error = Some(WorkerError::new(e, WorkerCode::Transport)),
             }
         } else {
+            ensure!(session.is_none(), crate::InstanceError::NotRunning);
             let path = dir.join("exit.json");
             let mut exit: Exit = if path.try_exists()? {
                 read_json(&path)?
@@ -531,7 +567,10 @@ impl Device {
 
     /// Observe state across restarts. A hung guest appears as Status::qmp_error.
     pub async fn subscribe_status(&self) -> Result<Subscription<Status>> {
-        let (tx, rx) = watch::channel(Ok(self.status().await?));
+        self.watch_status(None).await
+    }
+    async fn watch_status(&self, session: Option<String>) -> Result<Subscription<Status>> {
+        let (tx, rx) = watch::channel(Ok(self.status_for(session.as_deref()).await?));
         let d = self.clone();
         tokio::spawn(async move {
             loop {
@@ -539,7 +578,10 @@ impl Device {
                     _=tx.closed()=>break,
                     _=sleep(Duration::from_millis(500))=>{}
                 }
-                let next = d.status().await.map_err(std::sync::Arc::new);
+                let next = d
+                    .status_for(session.as_deref())
+                    .await
+                    .map_err(std::sync::Arc::new);
                 let terminal = next.is_err();
                 tx.send_if_modified(|v| {
                     if matches!((&*v, &next), (Ok(a), Ok(b)) if a == b) {
@@ -555,6 +597,18 @@ impl Device {
             }
         });
         Ok(rx)
+    }
+}
+
+impl Session {
+    /// Read only this run. Use Device::status for the last exit or a later run.
+    pub async fn status(&self) -> Result<Status> {
+        self.device.status_for(Some(self.id())).await
+    }
+
+    /// Like the frame stream, this subscription ends when this run ends.
+    pub async fn subscribe_status(&self) -> Result<Subscription<Status>> {
+        self.device.watch_status(Some(self.id.clone())).await
     }
 }
 
@@ -748,7 +802,7 @@ impl Device {
             sleep(Duration::from_millis(interval)).await;
         }
     }
-    async fn started(&self, run: Run, options: StartOptions) -> Result<Status> {
+    async fn started(&self, run: Run, options: StartOptions) -> Result<Started> {
         let preferences = if options.wait {
             let setup = run.endpoints.guest.is_some()
                 && self.guest_settings()?.is_some_and(|s| s.setup.is_some());
@@ -775,16 +829,19 @@ impl Device {
         } else {
             None
         };
-        let mut s = self.status().await?;
-        s.guest_preferences = preferences;
-        ensure!(
-            s.session.as_ref() == Some(&run.session) && s.device.pid == Some(run.pid),
-            "启动的实例已停止或重启，日志 {}",
-            self.logs_dir(&run.session).display()
-        );
-        Ok(s)
+        let status = self.status_for(Some(&run.session)).await.with_context(|| {
+            format!(
+                "读取启动结果，日志 {}",
+                self.logs_dir(&run.session).display()
+            )
+        })?;
+        Ok(Started {
+            status,
+            guest_preferences: preferences,
+        })
     }
-    pub async fn start(&self, options: StartOptions) -> Result<Status> {
+    pub async fn start(&self, options: StartOptions) -> Result<Started> {
+        options.validate()?;
         let run = {
             let _lock = self.lifecycle_lock()?;
             self.spawn(options.debug).await?
@@ -834,7 +891,8 @@ impl Device {
         let _lock = self.lifecycle_lock()?;
         self.stop_run(self.active()?, force).await
     }
-    pub async fn restart(&self, force: bool, options: StartOptions) -> Result<Status> {
+    pub async fn restart(&self, force: bool, options: StartOptions) -> Result<Started> {
+        options.validate()?;
         let run = {
             let _lock = self.lifecycle_lock()?;
             if let Some(run) = self.current()?
@@ -1003,29 +1061,19 @@ mod tests {
         assert!(!page_drawn(&[root, layer]));
     }
 
-    #[test]
-    fn worker_owns_startup_until_pid_is_published() -> Result<()> {
-        let root = tempfile::tempdir()?;
-        let host = crate::Host::new("worker", "qemu", root.path());
-        let mut devices = Vec::new();
-        for name in ["one", "two"] {
-            let dir = root.path().join(name);
-            fs::create_dir(&dir)?;
-            let config = crate::Model::select("o66", None)?.config("test".into(), String::new());
-            crate::write_json(&dir.join("device.json"), &config)?;
-            devices.push(host.device(name)?);
-        }
-        let d = &devices[0];
-        let client = d.lifecycle_lock()?;
-        let starting = d.startup_lock()?;
-        drop(client); // Client cancelled before the worker published its PID.
-        let _second_client = d.lifecycle_lock()?;
-        assert!(host.device("one")?.startup_lock().is_err());
-        drop(devices[1].startup_lock()?);
+    fn test_device(host: &crate::Host, name: &str) -> Result<Device> {
+        let dir = host.path(name)?;
+        fs::create_dir(&dir)?;
+        let config = crate::Model::select("o66", None)?.config("test".into(), String::new());
+        crate::write_json(&dir.join("device.json"), &config)?;
+        host.device(name)
+    }
+
+    fn publish_run(d: &Device, session: &str) -> Result<()> {
         let pid = std::process::id();
         let run = Run {
             instance_id: d.config.instance_id,
-            session: "1".into(),
+            session: session.into(),
             pid,
             created: process_time(pid)?.context("缺少测试进程")? as f64,
             endpoints: Endpoints {
@@ -1036,7 +1084,49 @@ mod tests {
                 vnc: 0,
             },
         };
-        crate::write_json(&d.path.join("current.json"), &run)?;
+        crate::write_json(&d.path.join("current.json"), &run)
+    }
+
+    #[tokio::test]
+    async fn window_cannot_follow_a_restarted_device() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let host = crate::Host::new("worker", "qemu", root.path());
+        let device = test_device(&host, "band")?;
+        publish_run(&device, "1")?;
+        let window = device.session()?;
+        // Same device and PID, only the published run changes. Every old
+        // operation must fail before trying to reach any worker endpoint.
+        publish_run(&device, "2")?;
+        assert_eq!(device.session()?.id(), "2");
+        assert_eq!(window.id(), "1");
+        for error in [
+            window.subscribe_frames().await.unwrap_err(),
+            window.subscribe_status().await.unwrap_err(),
+            window.inspect().await.unwrap_err(),
+            window.tap([100, 250], 80).await.unwrap_err(),
+            window.sensor_inputs().await.unwrap_err(),
+        ] {
+            assert_eq!(
+                crate::operation_error(&error, "unexpected").0,
+                "session_changed"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn worker_owns_startup_until_pid_is_published() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let host = crate::Host::new("worker", "qemu", root.path());
+        let d = test_device(&host, "one")?;
+        let other = test_device(&host, "two")?;
+        let client = d.lifecycle_lock()?;
+        let starting = d.startup_lock()?;
+        drop(client); // Client cancelled before the worker published its PID.
+        let _second_client = d.lifecycle_lock()?;
+        assert!(host.device("one")?.startup_lock().is_err());
+        drop(other.startup_lock()?);
+        publish_run(&d, "1")?;
         drop(starting);
         assert!(d.startup_lock().is_err());
         Ok(())

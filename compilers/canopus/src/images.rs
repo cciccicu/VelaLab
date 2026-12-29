@@ -11,7 +11,7 @@ use std::{
 };
 use velalab_images::lvgl::{self, Format};
 
-#[derive(Default, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Images {
     lvgl8: BTreeMap<String, String>,

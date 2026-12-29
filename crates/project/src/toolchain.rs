@@ -22,6 +22,12 @@ pub struct ToolchainRequest {
 }
 
 impl ToolchainRequest {
+    pub(crate) fn with_defaults(mut self) -> Self {
+        (self.version, self.path) =
+            crate::config::tools(Some(&self.project), self.version, self.path);
+        self
+    }
+
     pub(crate) fn canopus(&self) -> sdk::Request<'_> {
         sdk::Request {
             entry: &self.project.entry,
@@ -32,7 +38,7 @@ impl ToolchainRequest {
 }
 
 pub async fn canopus_targets(request: &ToolchainRequest) -> Result<Vec<CanopusTarget>> {
-    let request = resolve(request).await?;
+    let request = validate(request.clone()).await?.with_defaults();
     anyhow::ensure!(
         request.provider == "canopus",
         "仅 Canopus 工程有固件构建计划"
@@ -41,7 +47,11 @@ pub async fn canopus_targets(request: &ToolchainRequest) -> Result<Vec<CanopusTa
 }
 
 pub async fn check(request: &ToolchainRequest) -> Result<ToolchainStatus> {
-    let request = resolve(request).await?;
+    let request = validate(request.clone()).await?;
+    if request.project.custom_build_only() && request.path.is_none() && request.version.is_none() {
+        return Ok(status(None, None, vec![]));
+    }
+    let request = request.with_defaults();
     check_resolved(&request).await.with_context(|| {
         format!(
             "检查 {} 工具链（{}）",
@@ -52,7 +62,12 @@ pub async fn check(request: &ToolchainRequest) -> Result<ToolchainStatus> {
 }
 
 pub async fn install(request: &ToolchainRequest) -> Result<ToolchainStatus> {
-    let request = resolve(request).await?;
+    let request = validate(request.clone()).await?;
+    ensure!(
+        !request.project.custom_build_only() || request.path.is_some() || request.version.is_some(),
+        "工程使用自定义命令，请单独指定要安装的 Toolkit"
+    );
+    let request = request.with_defaults();
     let _lock = project::writer(&request.project.root)?;
     install_resolved(&request).await.with_context(|| {
         format!(
@@ -64,8 +79,7 @@ pub async fn install(request: &ToolchainRequest) -> Result<ToolchainStatus> {
 }
 
 // Recheck even when a Rust caller constructs the public Project manually.
-pub(super) async fn resolve(request: &ToolchainRequest) -> Result<ToolchainRequest> {
-    let mut request = request.clone();
+pub(super) async fn validate(mut request: ToolchainRequest) -> Result<ToolchainRequest> {
     tokio::task::spawn_blocking(move || {
         let entry = project::absolute(&request.project.entry)?;
         let actual = project::from_entry(&entry)
@@ -96,8 +110,8 @@ pub(super) async fn resolve(request: &ToolchainRequest) -> Result<ToolchainReque
 pub(crate) async fn check_resolved(request: &ToolchainRequest) -> Result<ToolchainStatus> {
     match request.provider.as_str() {
         "aiot" => {
-            aiot::check(
-                &request.project.root,
+            aiot::check_toolkit(
+                Some(&request.project.root),
                 request.version.as_deref(),
                 request.path.as_deref(),
             )
@@ -124,24 +138,15 @@ pub(crate) async fn check_resolved(request: &ToolchainRequest) -> Result<Toolcha
 }
 
 async fn install_resolved(request: &ToolchainRequest) -> Result<ToolchainStatus> {
+    if request.provider == "aiot" {
+        ensure!(request.path.is_none(), "不能覆盖外部 Toolkit");
+        aiot::managed::install(request.version.as_deref(), false).await?;
+        return aiot::check_toolkit(None, request.version.as_deref(), None).await;
+    }
     let current = check_resolved(request).await?;
-    if current.ready {
+    if current.ready || request.provider != "canopus" {
         return Ok(current);
     }
-    match request.provider.as_str() {
-        "aiot" => {
-            ensure!(request.path.is_none(), "不能覆盖外部 Toolkit");
-            aiot::managed::install(
-                Some(&request.project.root),
-                request.version.as_deref(),
-                false,
-            )
-            .await?
-        }
-        "canopus" => sdk::install(request.canopus()).await?,
-        // These providers have no downloadable package. Never substitute one
-        // for the other or run a closed compiler as an installation probe.
-        _ => return Ok(current),
-    }
+    sdk::install(request.canopus()).await?;
     check_resolved(request).await
 }

@@ -12,7 +12,7 @@ use std::{
 };
 use tokio::time::{sleep, timeout};
 use velalab_emulator::SensorInput;
-use velalab_emulator::{Device, Host, XringDiagnostics};
+use velalab_emulator::{Host, Session, XringDiagnostics};
 
 type Vector = [f64; 3];
 
@@ -78,9 +78,8 @@ fn inputs(t: f64, s4: bool) -> ([i16; 3], [i32; 3], [i32; 3]) {
     )
 }
 
-async fn read(device: &Device, session: &str) -> Result<XringDiagnostics> {
-    let state = device.status().await?;
-    ensure!(state.session.as_deref() == Some(session), "实例会话已改变");
+async fn read(session: &Session) -> Result<XringDiagnostics> {
+    let state = session.status().await?;
     let probe = state.probe.context("QEMU 未运行")?;
     ensure!(
         probe.qmp == "running" && probe.panel_visible,
@@ -89,11 +88,11 @@ async fn read(device: &Device, session: &str) -> Result<XringDiagnostics> {
     probe.xring.context("缺少 XRING 诊断")
 }
 
-async fn run(device: &Device, session: &str, out: &Path, changed: &mut bool) -> Result<()> {
-    let board = device.model().board;
-    let check = read(device, session).await?;
+async fn run(session: &Session, out: &Path, changed: &mut bool) -> Result<()> {
+    let board = session.model().board;
+    let check = read(session).await?;
     sleep(Duration::from_millis(650)).await;
-    let start = read(device, session).await?;
+    let start = read(session).await?;
     ensure!(
         start.mag_consumed > check.mag_consumed && start.gyro_samples > check.gyro_samples,
         "请先在原厂界面打开指南针，等待磁力计和陀螺仪开始采样"
@@ -103,7 +102,7 @@ async fn run(device: &Device, session: &str, out: &Path, changed: &mut bool) -> 
     let mut events = Vec::new();
     let mut next = 0;
     while captures.peek().is_some() {
-        let now = read(device, session).await?;
+        let now = read(session).await?;
         let ms = now
             .virtual_ms
             .checked_sub(start.virtual_ms)
@@ -114,13 +113,13 @@ async fn run(device: &Device, session: &str, out: &Path, changed: &mut bool) -> 
         }
         let (mg, mdps, nt) = inputs(ms as f64 / 1000.0, board == "o62m");
         *changed = true;
-        device
+        session
             .set_sensor(SensorInput::Motion { mg, mdps, nt })
             .await?;
         let photo = captures.next_if(|n| ms >= *n * 1000_u64);
         if let Some(n) = photo {
             let file = out.join(format!("t{n:02}.png"));
-            fs::write(&file, device.frame().await?.png()?)
+            fs::write(&file, session.frame().await?.png()?)
                 .with_context(|| format!("写入 {}", file.display()))?;
         }
         events.push(json!({
@@ -131,9 +130,9 @@ async fn run(device: &Device, session: &str, out: &Path, changed: &mut bool) -> 
         }));
         next = ms + 30;
     }
-    let end = read(device, session).await?;
+    let end = read(session).await?;
     let summary = json!({
-        "board":board,"session":session,"start_ms":start.virtual_ms,"end_ms":end.virtual_ms,
+        "board":board,"session":session.id(),"start_ms":start.virtual_ms,"end_ms":end.virtual_ms,
         "updates":events.len(), "frames":end.frames-start.frames,
         "gyro_samples":end.gyro_samples-start.gyro_samples,
         "mag_consumed":end.mag_consumed-start.mag_consumed
@@ -162,16 +161,16 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|| PathBuf::from("instances"));
     let host = Host::new(env::current_exe()?, "qemu-system-arm", root);
     let device = host.device(&name)?;
-    let session = device.status().await?.session.context("请先启动实例")?;
-    let original = read(&device, &session).await?;
+    let session = device.session()?;
+    let original = read(&session).await?;
     let mut changed = false;
     let result = timeout(
         Duration::from_secs(100),
-        run(&device, &session, Path::new(&path), &mut changed),
+        run(&session, Path::new(&path), &mut changed),
     )
     .await;
-    if changed && device.status().await?.session.as_deref() == Some(&session) {
-        device
+    if changed && device.status().await?.session.as_deref() == Some(session.id()) {
+        session
             .set_sensor(SensorInput::Motion {
                 mg: original.acceleration_mg,
                 mdps: original.angular_rate_mdps,

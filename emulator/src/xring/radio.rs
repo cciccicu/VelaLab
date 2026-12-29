@@ -1,6 +1,6 @@
 //! Access to the **peer** end of QEMU's local H4 controller. Never attach a
 //! second client to a running companion or a radio already in use.
-use crate::{Device, WorkerError, qmp::Endpoint};
+use crate::{Device, qmp::Endpoint};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -114,18 +114,14 @@ impl Device {
             self.name
         );
         let run = self.active()?;
-        self.radio(companion::Operation::Disconnect)
+        self.radio(&run, companion::Operation::Disconnect)
             .await
             .context("释放内置伴侣的 XRING H4 连接")?;
         let probe = Mutex::new(Endpoint::new(run.endpoints.control));
         let port = controller_ready(&probe)
             .await
             .with_context(|| format!("{} 获取 XRING 独占 H4 端点", self.name))?;
-        let active = self.active()?;
-        ensure!(
-            run.session == active.session && run.pid == active.pid,
-            WorkerError::changed()
-        );
+        self.active_in(&run.session)?;
         Ok(port)
     }
 }

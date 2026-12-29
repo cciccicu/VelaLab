@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A sequence of synthetic arm swings and a stationary control. No
 //! pedometer or activity service is called. Read the guest's own dial.
-use super::{Device, Observation, Path, Result, ensure, fs, json, observe};
+use super::{Observation, Path, Result, Session, ensure, fs, json, observe};
 use anyhow::Context;
 use std::{f64::consts::PI, time::Duration};
 use tokio::time::sleep;
@@ -50,30 +50,30 @@ impl Walk {
         chip.map(|v| (1000.0 * v).round() as i16)
     }
 
-    pub async fn run(&self, device: &Device, session: &str, dir: &Path) -> Result<()> {
-        let s4 = device.model().board == "o62m";
+    pub async fn run(&self, session: &Session, dir: &Path) -> Result<()> {
+        let s4 = session.model().board == "o62m";
         let duration = self.duration();
         let resting = self.axes(duration, s4);
-        let before = take_photo(device, session, dir, "before").await?;
+        let before = take_photo(session, dir, "before").await?;
         let mut phases = Vec::new();
         let mut samples = Vec::new();
         for (tag, active) in [("stationary", false), ("swing", true)] {
-            device
+            session
                 .set_sensor(SensorInput::Acceleration(resting))
                 .await?;
-            let start = observe(device, session).await?;
+            let start = observe(session).await?;
             let mut last = resting;
             let mut max_gap = 0;
             let mut previous = 0;
             let end = loop {
-                let now = observe(device, session).await?;
+                let now = observe(session).await?;
                 let t = now.ms.checked_sub(start.ms).context("虚拟时钟回退")?;
                 ensure!(now.key_edges == start.key_edges, "采样期间收到按键");
                 if active && t >= 2000 {
                     let ms = t - 2000;
                     let axes = self.axes(ms, s4);
                     if axes != last {
-                        device.set_sensor(SensorInput::Acceleration(axes)).await?;
+                        session.set_sensor(SensorInput::Acceleration(axes)).await?;
                         max_gap = max_gap.max(ms - previous);
                         samples.push((ms, axes));
                         last = axes;
@@ -93,13 +93,13 @@ impl Walk {
                 start.imu_fifo_dropped == end.imu_fifo_dropped,
                 "计步期间发生 FIFO 溢出"
             );
-            let picture = take_photo(device, session, dir, tag).await?;
+            let picture = take_photo(session, dir, tag).await?;
             phases.push(
                 json!({"phase":tag,"start":start,"end":end,"picture":picture,
                 "longest_input_gap_ms":max_gap}),
             );
         }
-        let summary = json!({"board":device.model().board,"session":session,"cadence":self.cadence,
+        let summary = json!({"board":session.model().board,"session":session.id(),"cadence":self.cadence,
             "cycles":self.cycles,"before":before,"stationary_mg":resting,"duration_ms":duration,"phases":phases});
         fs::write(dir.join("walk.json"), serde_json::to_vec_pretty(&summary)?)?;
         fs::write(dir.join("input.json"), serde_json::to_vec(&samples)?)?;
@@ -109,17 +109,17 @@ impl Walk {
 }
 
 // A Home wake, when needed, happens outside the measured interval.
-async fn take_photo(device: &Device, session: &str, dir: &Path, name: &str) -> Result<Observation> {
-    let current = observe(device, session).await?;
+async fn take_photo(session: &Session, dir: &Path, name: &str) -> Result<Observation> {
+    let current = observe(session).await?;
     if !current.visible {
-        ensure!(device.wake().await?.panel_visible, "读取表盘前未能唤醒");
+        ensure!(session.wake().await?.panel_visible, "读取表盘前未能唤醒");
     }
     sleep(Duration::from_millis(520)).await;
-    let ready = observe(device, session).await?;
+    let ready = observe(session).await?;
     ensure!(ready.visible && ready.power, "读表盘时面板已熄灭");
     fs::write(
         dir.join(format!("{name}.png")),
-        device.frame().await?.png()?,
+        session.frame().await?.png()?,
     )?;
     Ok(ready)
 }

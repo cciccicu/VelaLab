@@ -2,8 +2,8 @@
 //! Each link consumes named outputs of this invocation only. Cargo controls
 //! its own incremental cache; unrelated files there never enter the link.
 use super::{
-    Plan, TRIPLE, aeris,
-    catalog::Catalog,
+    Plan, TRIPLE, aeris, catalog,
+    images::Images,
     source::{self, SDK_CRATES, official_repo, sdk_crate_version},
 };
 use anyhow::{Context, Result, ensure};
@@ -27,6 +27,21 @@ const ARM: [&str; 4] = [
 pub(crate) struct Compiled {
     pub elf: PathBuf,
     pub assets: Vec<PathBuf>,
+}
+
+/// Inputs shared by all targets and the final archive.
+#[derive(Debug)]
+pub(crate) struct Sources {
+    pub catalog: Option<catalog::Catalog>,
+    pub images: Images,
+    rust: Option<RustManifest>,
+}
+
+#[derive(Debug)]
+struct RustManifest {
+    path: PathBuf,
+    cargo: toml::Value,
+    patches: Vec<String>,
 }
 
 pub(super) async fn cargo_command(
@@ -201,7 +216,7 @@ fn inherit_sources(path: &Path, cargo: &mut toml::Value) -> Result<()> {
 }
 
 impl Plan {
-    pub fn check_sources(&self) -> Result<()> {
+    pub fn check_sources(&self) -> Result<Sources> {
         let build = &self.manifest.build;
         for src in &build.sources {
             let path = self.source(src);
@@ -211,11 +226,14 @@ impl Plan {
             let path = self.source(dir);
             ensure!(path.is_dir(), "找不到头文件目录 {}", path.display());
         }
-        if self.manifest.resources.is_some() {
-            super::images::Images::read(&self.project.root)?;
-        }
+        let images = if self.manifest.resources.is_some() {
+            Images::read(&self.project.root)?
+        } else {
+            Images::default()
+        };
+        let catalog = catalog::read(&self.project.root).context("Canopus 翻译错误")?;
         let rust = self.manifest.module.language == "rust";
-        if self.project.root.join("i18n").try_exists()? {
+        if catalog.is_some() {
             let header = self.sdk.join("sdk/c/canopus_abi.h");
             let abi = fs::read_to_string(&header)
                 .with_context(|| format!("读取 {}", header.display()))?;
@@ -232,7 +250,6 @@ impl Plan {
             );
         }
         let inputs: &[_] = if rust {
-            self.rust_manifest()?;
             &[
                 "sdk/rust/c_shim/canopus_ctor.c",
                 "sdk/rust/canopus-abi/src/lib.rs",
@@ -251,10 +268,14 @@ impl Plan {
             let file = self.sdk.join(file);
             ensure!(file.is_file(), "SDK 缺少 {}", file.display());
         }
-        Ok(())
+        Ok(Sources {
+            catalog,
+            images,
+            rust: rust.then(|| self.rust_manifest()).transpose()?,
+        })
     }
 
-    fn rust_manifest(&self) -> Result<(PathBuf, toml::Value, Vec<String>)> {
+    fn rust_manifest(&self) -> Result<RustManifest> {
         let path = self.source(&self.manifest.build.sources[0]);
         let mut cargo: toml::Value = fs::read_to_string(&path)
             .with_context(|| format!("读取 Rust 清单 {}", path.display()))?
@@ -333,7 +354,11 @@ impl Plan {
         }
         patches.sort();
         patches.dedup();
-        Ok((path, cargo, patches))
+        Ok(RustManifest {
+            path,
+            cargo,
+            patches,
+        })
     }
 
     // Keep __FILE__ and Rust panic locations independent of the developer's
@@ -391,10 +416,11 @@ impl Plan {
         tools: &CanopusDetails,
         target: &TargetPack,
         stage: &Path,
-        catalog: Option<&Catalog>,
+        sources: &Sources,
     ) -> Result<Compiled> {
         let mut assets = Vec::new();
         let elf = stage.join("module.elf");
+        let catalog = sources.catalog.as_ref();
         if let Some(catalog) = catalog {
             fs::write(stage.join("canopus_strings.h"), &catalog.c)?;
             fs::write(stage.join("canopus_strings.rs"), &catalog.rust)?;
@@ -408,9 +434,9 @@ impl Plan {
             .arg(&elf)
             .arg("-T")
             .arg(self.sdk.join("sdk/rust/c_shim/module.ld"));
-        if self.manifest.module.language == "rust" {
+        if let Some(rust) = &sources.rust {
             let (archive, files) = self
-                .staticlib(tools, target, stage, catalog.is_some())
+                .staticlib(tools, target, stage, rust, catalog.is_some())
                 .await?;
             assets = files;
             let shim = stage.join("ctor.o");
@@ -471,9 +497,11 @@ impl Plan {
         tools: &CanopusDetails,
         pack: &TargetPack,
         stage: &Path,
+        rust: &RustManifest,
         strings: bool,
     ) -> Result<(PathBuf, Vec<PathBuf>)> {
-        let (manifest, crate_info, patches) = self.rust_manifest()?;
+        let manifest = rust.path.as_path();
+        let crate_info = &rust.cargo;
         let name = crate_info
             .get("lib")
             .and_then(|lib| lib.get("name"))
@@ -491,7 +519,7 @@ impl Plan {
         let binding = (!self.manifest.is_portable())
             .then(|| format!("target-{}", pack.target_id.replace('.', "-")));
         let id = if let Some(feature) = binding.as_deref() {
-            for deps in dependency_tables(&crate_info) {
+            for deps in dependency_tables(crate_info) {
                 for (key, dep) in deps {
                     let name = dep_name(key, dep);
                     if !firmware_bindings(name) {
@@ -521,18 +549,19 @@ impl Plan {
         } else {
             "portable-thumbv8m"
         };
-        let mut cmd = cargo_command(self, tools, &self.project.root, &manifest).await?;
+        let mut cmd = cargo_command(self, tools, &self.project.root, manifest).await?;
         cmd.env_remove("AERIS_COMPILED_THEME");
         let mut assets = Vec::new();
         let mut theme_root = None;
-        if dependency_tables(&crate_info).any(|deps| {
+        if dependency_tables(crate_info).any(|deps| {
             deps.iter()
                 .any(|(key, dep)| dep_name(key, dep) == "aeris-ui")
         }) && self.project.root.join("aeris.config.toml").is_file()
         {
-            let theme = aeris::prepare(self, tools, &pack.target_id, stage, &manifest, &patches)
-                .await
-                .context("生成 Aeris UI 主题和位图")?;
+            let theme =
+                aeris::prepare(self, tools, &pack.target_id, stage, manifest, &rust.patches)
+                    .await
+                    .context("生成 Aeris UI 主题和位图")?;
             cmd.env("AERIS_COMPILED_THEME", theme.code);
             assets = theme.assets;
             theme_root = Some(theme.workspace);
@@ -547,10 +576,10 @@ impl Plan {
             "--message-format=json-render-diagnostics",
             "--manifest-path",
         ])
-        .arg(&manifest)
+        .arg(manifest)
         .arg("--target-dir")
         .arg(&cache);
-        for patch in patches {
+        for patch in &rust.patches {
             cmd.arg("--config").arg(patch);
         }
         if !features.is_empty() {
@@ -597,7 +626,7 @@ impl Plan {
         if let Some(root) = theme_root {
             maps.push((root, "aeris".into()));
         }
-        for deps in dependency_tables(&crate_info) {
+        for deps in dependency_tables(crate_info) {
             for (key, dep) in deps {
                 if let Some(p) = dep.get("path").and_then(|v| v.as_str())
                     && let Some(dir) = manifest.parent()
@@ -628,7 +657,7 @@ impl Plan {
         // current manifest as well as the crate name. Check indirect or
         // workspace-inherited SDK crates after Cargo resolves all patches.
         let expected = format!("lib{name}.a");
-        let manifest = velalab_toolchain::paths::absolute(&manifest)?;
+        let manifest = velalab_toolchain::paths::absolute(manifest)?;
         let mut archive = None;
         for line in records.lines() {
             let msg: serde_json::Value =

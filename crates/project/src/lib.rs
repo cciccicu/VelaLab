@@ -2,26 +2,26 @@
 //! runs npm scripts or follows dependency symlinks.
 
 pub mod build;
+pub(crate) mod config;
 pub mod init;
 pub mod toolchain;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
 use velalab_toolchain::{
-    aiot::{dependency, json},
+    aiot::json,
     paths::{absolute, excluded_dir, writer},
 };
 use velalab_watchface::project_device_type as device_type;
 use walkdir::WalkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "lowercase")]
 pub enum ProjectKind {
     QuickApp,
     Canopus,
@@ -44,16 +44,8 @@ pub struct Project {
     pub root: PathBuf,
     /// Concrete manifest or project file, not just a project directory.
     pub entry: PathBuf,
-}
-
-fn is_aiot(package: &Value) -> bool {
-    dependency(package, "aiot-toolkit").is_some()
-        || package["scripts"].as_object().is_some_and(|scripts| {
-            scripts
-                .values()
-                .filter_map(Value::as_str)
-                .any(|s| s.split_whitespace().any(|word| word == "aiot"))
-        })
+    #[serde(skip)]
+    pub(crate) config: Option<config::Config>,
 }
 
 fn quick_root(entry: &Path) -> Result<PathBuf> {
@@ -71,43 +63,35 @@ fn quick_root(entry: &Path) -> Result<PathBuf> {
             .iter()
             .any(|t| matches!(t.as_str(), Some("watch" | "band")))
     });
-    let ux = src.join("app.ux").is_file();
-    // Do not turn every JSON object with a "router" under the same npm
-    // workspace into another project. Require an actual local UX entry.
-    ensure!(ux, "manifest.json 同目录没有 app.ux");
-    // The nearest package owns custom sourceRoot values as well as the default src/.
-    // A monorepo may also contain unrelated Android UX packages.
-    for parent in src.ancestors() {
-        let pkg = parent.join("package.json");
-        if pkg.is_file() {
-            let aiot = is_aiot(&json(&pkg)?);
-            ensure!(
-                wearable || (aiot && manifest["deviceTypeList"].is_null()),
-                "manifest 的设备类型不是 Vela 穿戴设备"
-            );
-            if aiot
-                || parent.join("quickapp.config.js").is_file()
-                || parent == src
-                || (src.ends_with("src") && src.parent() == Some(parent))
-            {
-                return Ok(parent.to_owned());
-            }
-            break;
-        }
-        if parent.join("quickapp.config.js").is_file() && wearable {
-            return Ok(parent.to_owned());
-        }
-    }
     ensure!(wearable, "缺少 Vela 穿戴设备类型");
-    Ok(if src.ends_with("src") {
+    ensure!(
+        src.join("app.ux").is_file(),
+        "manifest.json 同目录没有 app.ux"
+    );
+    let root = if src.ends_with("src") {
         src.parent().context("缺少工程根目录")?
     } else {
         src
+    };
+    // Only a Vela project marker can own nested sources. An npm workspace
+    // is a boundary, never a destination for the Toolkit's directory swap.
+    for dir in root.ancestors() {
+        if dir.join("quickapp.config.js").is_file() {
+            return Ok(dir.to_owned());
+        }
+        if dir.join("velalab.json").is_file() {
+            if dir == root || config::read(dir)?.is_some_and(|c| c.kind == ProjectKind::QuickApp) {
+                return Ok(dir.to_owned());
+            }
+            break;
+        }
+        if dir.join("package.json").is_file() {
+            break;
+        }
     }
-    .to_owned())
+    Ok(root.to_owned())
 }
 
-/// An AOD/*.fprj file is the always-on page of the enclosing watchface.
 fn aod_owner(entry: &Path) -> Option<&Path> {
     let dir = entry.parent()?;
     if dir.file_name()?.eq_ignore_ascii_case("AOD") {
@@ -146,9 +130,13 @@ pub fn entry_kind(entry: &Path) -> Option<ProjectKind> {
 
 pub(crate) fn from_entry(entry: &Path) -> Result<Project> {
     ensure!(!in_dependency(entry), "不能将依赖中的文件作为工程入口");
-    let kind = entry_kind(entry)
-        .context("请指定 manifest.json、Canopus.toml、.fprj、表盘 manifest.xml 或 wfDef.json")?;
     let parent = entry.parent().context("工程文件没有父目录")?;
+    if entry.ends_with("velalab.json") {
+        return select_project(parent);
+    }
+    let kind = entry_kind(entry).context(
+        "请指定 velalab.json、manifest.json、Canopus.toml、.fprj、表盘 manifest.xml 或 wfDef.json",
+    )?;
     let root = match kind {
         ProjectKind::QuickApp => quick_root(entry)?,
         ProjectKind::Canopus => {
@@ -160,10 +148,21 @@ pub(crate) fn from_entry(entry: &Path) -> Result<Project> {
             parent.to_owned()
         }
     };
+    let config = config::read(&root)?;
+    if let Some(config) = &config {
+        ensure!(
+            config.kind == kind,
+            "{} 中声明的类型 {} 与入口 {} 不符",
+            root.join("velalab.json").display(),
+            config.kind.as_str(),
+            entry.display()
+        );
+    }
     Ok(Project {
         kind,
         root,
         entry: entry.to_owned(),
+        config,
     })
 }
 
@@ -207,9 +206,8 @@ pub fn detect_projects_in(roots: &[PathBuf]) -> Result<Vec<Project>> {
                 queue.push(path.parent().context("无效的工作区路径")?.join(folder.path));
             }
         } else if path.is_file() {
-            let item =
-                from_entry(&path).with_context(|| format!("无效的工程入口 {}", path.display()))?;
-            found.insert(path, item);
+            let item = select_entry(&path)?;
+            found.insert(item.entry.clone(), item);
         } else {
             ensure!(path.is_dir(), "请输入普通文件或目录 {}", path.display());
             if in_dependency(&path) {
@@ -239,15 +237,25 @@ pub fn detect_projects_in(roots: &[PathBuf]) -> Result<Vec<Project>> {
         }
     }
     // Resolve after discovery so the order of entries and workspace roots is irrelevant.
-    let face_roots: HashSet<_> = found
-        .values()
-        .filter(|project| project.kind == ProjectKind::Watchface)
-        .map(|project| project.root.clone())
-        .collect();
-    found.retain(|entry, project| {
-        project.kind != ProjectKind::Watchface
-            || aod_owner(entry).is_none_or(|root| !face_roots.contains(root))
-    });
+    let mut faces = HashMap::<&Path, Vec<&Path>>::new();
+    for face in found.values().filter(|p| p.kind == ProjectKind::Watchface) {
+        faces.entry(&face.root).or_default().push(&face.entry);
+    }
+    let mut pages = Vec::new();
+    for candidate in faces.values().flatten() {
+        let Some(parents) = aod_owner(candidate).and_then(|p| faces.get(p)) else {
+            continue;
+        };
+        for main in parents {
+            if velalab_watchface::is_aod_page(main, candidate)? {
+                pages.push(candidate.to_path_buf());
+                break;
+            }
+        }
+    }
+    for page in pages {
+        found.remove(&page);
+    }
     Ok(found.into_values().collect())
 }
 
@@ -291,13 +299,55 @@ impl std::fmt::Display for SelectionError {
 
 impl std::error::Error for SelectionError {}
 
+fn primary_entry(root: &Path, kind: ProjectKind) -> Result<Option<PathBuf>> {
+    let entry = root.join(match kind {
+        ProjectKind::QuickApp => "src/manifest.json",
+        ProjectKind::Canopus => "Canopus.toml",
+        ProjectKind::Watchface => "watchface.fprj",
+    });
+    let present =
+        entry.try_exists()? || (kind == ProjectKind::QuickApp && root.join("src/app.ux").is_file());
+    Ok(present.then_some(entry))
+}
+
+fn select_entry(entry: &Path) -> Result<Project> {
+    from_entry(entry).with_context(|| format!("无效的工程入口 {}", entry.display()))
+}
+
 pub fn select_project(path: &Path) -> Result<Project> {
-    let mut projects = detect_projects(path)?;
-    // Named Canopus manifests are explicit variants of the same project.
-    // A directory still means its canonical Canopus.toml. Multiple project
-    // roots or kinds must never be collapsed into one.
-    if projects.len() > 1 && path.is_dir() {
-        let root = absolute(path)?;
+    let root = absolute(path)?;
+    if root.is_file() && !root.extension().is_some_and(|ext| ext == "code-workspace") {
+        return select_entry(&root);
+    }
+    let config = if root.is_dir() {
+        config::read(&root)?
+    } else {
+        None
+    };
+    if let Some(config) = &config
+        && let Some(entry) = primary_entry(&root, config.kind)?
+    {
+        return select_entry(&entry);
+    }
+    let mut projects = detect_projects(&root)?;
+    if root.is_dir() {
+        if let Some(config) = config {
+            projects.retain(|p| p.root == root);
+            ensure!(
+                !projects.is_empty(),
+                "{} 未找到声明的 {} 工程入口",
+                root.join("velalab.json").display(),
+                config.kind.as_str()
+            );
+        } else if let [only] = projects.as_slice()
+            && let Some(primary) = primary_entry(&root, only.kind)?
+            && primary != only.entry
+        {
+            // Discovery can skip broken inputs. Building an imported project
+            // must surface the original error instead of selecting its sibling.
+            return select_entry(&primary);
+        }
+        // Named Canopus manifests are explicit variants of the same project.
         if projects
             .iter()
             .all(|p| p.kind == ProjectKind::Canopus && p.root == root)

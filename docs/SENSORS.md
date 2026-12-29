@@ -53,9 +53,12 @@ velalab device s5 sensor acceleration 0 0 1000
 ```rust
 use velalab_emulator::SensorInput;
 
-device.set_sensor(SensorInput::Acceleration([500, -725, 810])).await?;
-let inputs = device.sensor_inputs().await?;
+let session = device.session()?;
+session.set_sensor(SensorInput::Acceleration([500, -725, 810])).await?;
+let inputs = session.sensor_inputs().await?;
 ```
+
+连续设置和读取传感器时复用同一个 `Session`。实例停机或重启后，旧会话的操作会报错。要操作新启动的实例，请重新调用 `device.session()?`。
 
 [SensorInput](../emulator/src/sensors.rs) 定义全部输入和单位。`SensorInputs` 区分 BES 与玄戒。BES 的 `readings` 为空时仅接入电量和电源，`magnetic_nt`、`light_adc`、`baro_pa` 为空分别表示未接入磁场、光照或气压，相关计数也为空。`imu_fifo_bytes` 和 `mag_consumed` 分别记录固件从运动传感器 FIFO 读取的字节数和取走的磁场样本数。
 

@@ -75,7 +75,12 @@ fn read_at(file: &mut File, pos: u64, buf: &mut [u8]) -> Result<()> {
 
 impl Device {
     /// Snapshot in file order. A device clock adjustment can move timestamps backwards.
-    pub fn firmware_log(&self, source: LogSource, lines: usize) -> Result<FirmwareLog> {
+    pub fn firmware_log(
+        &self,
+        source: LogSource,
+        lines: usize,
+        errors_only: bool,
+    ) -> Result<FirmwareLog> {
         ensure!((1..=500).contains(&lines), "日志条数应在 1 到 500 之间");
         self.check_identity()?;
         let emmc = |base, partition, folder, name| {
@@ -108,7 +113,7 @@ impl Device {
             }
             Storage::Emmc { .. } => emmc(0, "userlog", "offlinelog", "tmp.log")?,
         };
-        let entries = parse(&data, source, lines)?;
+        let entries = parse(&data, source, lines, errors_only)?;
         Ok(FirmwareLog {
             instance: self.name.clone(),
             source,
@@ -171,19 +176,33 @@ fn header(line: &str) -> Option<LogEntry> {
     })
 }
 
-pub(crate) fn parse(data: &[u8], source: LogSource, limit: usize) -> Result<VecDeque<LogEntry>> {
+pub(crate) fn parse(
+    data: &[u8],
+    source: LogSource,
+    limit: usize,
+    errors_only: bool,
+) -> Result<VecDeque<LogEntry>> {
     let mut entries = VecDeque::<LogEntry>::new();
     let mut recognized = false;
-    let mut keep = false;
+    let mut current: Option<LogEntry> = None;
+    // A continuation line can identify an exception in an INFO entry.
+    // Filter complete entries before applying the requested tail length.
+    let mut finish = |entry: Option<LogEntry>| {
+        if let Some(entry) = entry.filter(|e| !errors_only || e.is_error()) {
+            if entries.len() == limit {
+                entries.pop_front();
+            }
+            entries.push_back(entry);
+        }
+    };
     for line in String::from_utf8_lossy(data).lines() {
         if let Some(entry) = header(line) {
             recognized = true;
-            if keep
+            if let Some(error) = current.as_mut()
                 && entry.tag.as_deref() == Some("AIOTJS")
                 && let Some((origin, frame)) = field(&entry.message)
                 && origin.starts_with("jse_dump_obj:")
                 && frame.trim_start().starts_with("at ")
-                && let Some(error) = entries.back_mut()
                 && error.tag == entry.tag
                 && error.task == entry.task
                 && error.core == entry.core
@@ -193,26 +212,24 @@ pub(crate) fn parse(data: &[u8], source: LogSource, limit: usize) -> Result<VecD
                 error.message.push_str(frame);
                 continue;
             }
-            keep = match source {
+            finish(current.take());
+            let keep = match source {
                 LogSource::System => true,
                 LogSource::Quickapp => {
                     matches!(entry.tag.as_deref(), Some("quickapp" | "AIOTJS" | "qapp"))
                 }
                 LogSource::Navigation => navigation::includes(&entry),
             };
-            if keep {
-                if entries.len() == limit {
-                    entries.pop_front();
-                }
-                entries.push_back(entry);
-            }
-        } else if keep && !line.is_empty() {
+            current = keep.then_some(entry);
+        } else if let Some(entry) = &mut current
+            && !line.is_empty()
+        {
             // A JS backtrace can have several unprefixed lines.
-            let message = &mut entries.back_mut().unwrap().message;
-            message.push('\n');
-            message.push_str(line);
+            entry.message.push('\n');
+            entry.message.push_str(line);
         }
     }
+    finish(current);
     ensure!(recognized || data.is_empty(), "未识别出固件日志格式");
     Ok(entries)
 }

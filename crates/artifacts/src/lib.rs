@@ -49,6 +49,25 @@ pub struct RpkInfo {
     pub certificate_present: bool,
 }
 
+fn read_rpk_manifest(entry: zip::read::ZipFile<'_>) -> Result<Value> {
+    let size = entry.size();
+    ensure!(size <= 4 * 1024 * 1024, "RPK manifest 过大");
+    let mut bytes = Vec::with_capacity(size as usize);
+    let actual = entry.take(size + 1).read_to_end(&mut bytes)?;
+    ensure!(actual as u64 == size, "RPK manifest 大小不符");
+    serde_json::from_slice(&bytes).context("RPK manifest.json 无效")
+}
+
+/// Read only the root manifest when identifying a build output.
+pub fn rpk_manifest(path: &Path) -> Result<Value> {
+    let file = fs::File::open(path).with_context(|| format!("无法读取 {}", path.display()))?;
+    let mut archive = zip::ZipArchive::new(file).context("RPK ZIP 无效")?;
+    let entry = archive
+        .by_name("manifest.json")
+        .context("RPK 根目录缺少 manifest.json")?;
+    read_rpk_manifest(entry)
+}
+
 pub fn rpk(data: &[u8]) -> Result<RpkInfo> {
     let mut archive = zip::ZipArchive::new(Cursor::new(data)).context("RPK ZIP 无效")?;
     let mut names = HashSet::new();
@@ -68,12 +87,7 @@ pub fn rpk(data: &[u8]) -> Result<RpkInfo> {
         ensure!(total <= 256 * 1024 * 1024, "RPK 解压后超过 256 MiB");
         let size = entry.size();
         if entry.name() == "manifest.json" {
-            ensure!(size <= 4 * 1024 * 1024, "RPK manifest 过大");
-            let mut bytes = Vec::with_capacity(size as usize);
-            let actual = entry.take(size + 1).read_to_end(&mut bytes)?;
-            ensure!(actual as u64 == size, "RPK manifest 大小不符");
-            manifest =
-                Some(serde_json::from_slice::<Value>(&bytes).context("RPK manifest.json 无效")?);
+            manifest = Some(read_rpk_manifest(entry)?);
         } else if !entry.is_dir() && entry.size() != 0 {
             match entry.name() {
                 "app.jsc" => {
@@ -126,7 +140,7 @@ pub use native::{
 pub enum Contents {
     QuickApp(RpkInfo),
     Watchface(Face),
-    Canopus(NativeManifest),
+    Canopus(Box<NativeManifest>),
 }
 
 #[derive(Debug, Serialize)]
@@ -147,7 +161,7 @@ pub fn inspect_artifact(path: &Path, target: Option<&str>) -> Result<Inspection>
 pub fn inspect_bytes(path: PathBuf, data: &[u8], target: Option<&str>) -> Result<Inspection> {
     let contents = (|| -> Result<_> {
         if native_header(data) {
-            return Ok(Contents::Canopus(native(data, target)?));
+            return Ok(Contents::Canopus(Box::new(native(data, target)?)));
         }
         let named_module = path
             .extension()

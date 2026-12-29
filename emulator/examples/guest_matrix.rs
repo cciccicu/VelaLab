@@ -15,7 +15,9 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use velalab_emulator::{Device, Host, LogSource, MODELS, StartOptions, guest::GuestSettings};
+use velalab_emulator::{
+    Device, Host, LogSource, MODELS, Session, StartOptions, guest::GuestSettings,
+};
 
 async fn transfer(d: &Device, out: &Path) -> Result<usize> {
     let mut payload = vec![0; 32785];
@@ -50,7 +52,7 @@ async fn reboot(d: &Device, out: &Path, previous: &str) -> Result<Value> {
     let output = out.join("after-reboot");
     let file = "/data/vlcheck-reboot";
     d.guest_put(&input, file, false).await?;
-    let status = d
+    let started = d
         .restart(
             false,
             StartOptions {
@@ -60,6 +62,7 @@ async fn reboot(d: &Device, out: &Path, previous: &str) -> Result<Value> {
             },
         )
         .await?;
+    let status = started.status;
     let session = status.session.context("未找到第二次运行会话")?;
     ensure!(session != previous, "运行会话未更换");
     ensure!(
@@ -86,9 +89,9 @@ fn observe<T: Serialize>(row: &mut Value, key: &str, result: Result<T>) {
 // A sleeping panel can have a complete widget tree and a black frame.
 // Wake at most once and wait for a non-black frame on this subscription.
 // Its actual contents must still be checked against the expected app.
-async fn capture(d: &Device, path: &Path) -> Result<bool> {
-    ensure!(d.wake().await?.panel_visible, "屏幕未点亮");
-    let mut frames = d.subscribe_frames().await?;
+async fn capture(session: &Session, path: &Path) -> Result<bool> {
+    ensure!(session.wake().await?.panel_visible, "屏幕未点亮");
+    let mut frames = session.subscribe_frames().await?;
     let frame = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         frames.wait_for(|result| match result {
@@ -110,7 +113,8 @@ async fn capture(d: &Device, path: &Path) -> Result<bool> {
 
 // These checks deliberately use only public Rust APIs. An unsupported app
 // launch must not prevent checking the uninstall or the final guest nonce.
-async fn application(d: &Device, rpk: &Path, out: &Path, row: &mut Value) -> Result<()> {
+async fn application(session: &Session, rpk: &Path, out: &Path, row: &mut Value) -> Result<()> {
+    let d = session.device();
     let installed = d.install(rpk, true).await?;
     let velalab_emulator::install::Receipt::QuickApp {
         app: Some(app),
@@ -153,8 +157,8 @@ async fn application(d: &Device, rpk: &Path, out: &Path, row: &mut Value) -> Res
             );
         }
         row["sample_ms"] = json!(start.elapsed().as_millis());
-        observe(row, "screen", capture(d, &out.join("app.png")).await);
-        observe(row, "nodes", d.inspect().await.map(|t| t.nodes.len()));
+        observe(row, "screen", capture(session, &out.join("app.png")).await);
+        observe(row, "nodes", session.inspect().await.map(|t| t.nodes.len()));
         let apps = d.guest_apps().await?;
         row["state"] = json!(apps);
         ensure!(
@@ -208,9 +212,9 @@ async fn check(
         })
         .await;
     row["boot_ms"] = json!(t.elapsed().as_millis());
-    if let Ok(status) = &boot {
-        row["preferences"] = json!(status.guest_preferences);
-        if let Some(sent) = &status.time_sent {
+    if let Ok(started) = &boot {
+        row["preferences"] = json!(started.guest_preferences);
+        if let Some(sent) = &started.status.time_sent {
             let sent = chrono::DateTime::parse_from_rfc3339(sent)?;
             row["observed_after_ms"] =
                 json!(chrono::Utc::now().timestamp_millis() - sent.timestamp_millis());
@@ -222,7 +226,7 @@ async fn check(
             "unpaired",
             boot.and_then(|s| {
                 ensure!(
-                    s.time_sent.is_none() && s.guest_preferences.is_none(),
+                    s.status.time_sent.is_none() && s.guest_preferences.is_none(),
                     "意外完成开发初始化"
                 );
                 Ok(true)
@@ -232,9 +236,10 @@ async fn check(
         observe(
             row,
             "setup",
-            boot.and_then(|s| s.time_sent.context("未完成校时")),
+            boot.and_then(|s| s.status.time_sent.context("未完成校时")),
         );
     }
+    let session = d.session()?;
     let nonce = getrandom::u32()?;
     let t = Instant::now();
     let info = d.guest_info(nonce).await?;
@@ -291,8 +296,12 @@ async fn check(
         "locale":s.preferences.locale, "tutorial":s.preferences.tutorial, "setup_errno":s.preferences.setup_errno,
         "time_zone":s.preferences.time_zone, "time_zone_offset":s.preferences.time_zone_offset,
     })));
-    observe(row, "screenshot", capture(d, &out.join("screen.png")).await);
-    match d.inspect().await {
+    observe(
+        row,
+        "screenshot",
+        capture(&session, &out.join("screen.png")).await,
+    );
+    match session.inspect().await {
         Ok(tree) => {
             row["layer"] = json!(tree.layer);
             row["nodes"] = json!(tree.nodes.len());
@@ -333,7 +342,7 @@ async fn check(
         if let Some(rpk) = rpk
             && extra["apps"].is_number()
         {
-            let result = application(d, rpk, out, &mut extra["app"]).await;
+            let result = application(&session, rpk, out, &mut extra["app"]).await;
             observe(extra, "application", result.map(|_| true));
         }
     } else {

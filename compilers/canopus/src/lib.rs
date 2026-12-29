@@ -160,6 +160,16 @@ impl Plan {
     pub fn load(project: Module, sdk: PathBuf, commit: Option<String>) -> Result<Self> {
         let manifest = manifest(&project.entry)?;
         let packs = packs(&sdk)?;
+        Self::from_manifest(project, manifest, sdk, commit, packs)
+    }
+
+    fn from_manifest(
+        project: Module,
+        manifest: ModuleManifest,
+        sdk: PathBuf,
+        commit: Option<String>,
+        packs: Vec<TargetPack>,
+    ) -> Result<Self> {
         let rows = planner::expand(&manifest, &packs)
             .map_err(anyhow::Error::msg)
             .with_context(|| format!("计算模块 {} 的 Canopus 构建计划", manifest.module.id))?;

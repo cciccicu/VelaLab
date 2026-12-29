@@ -1,6 +1,6 @@
 use anyhow::Result;
 use clap::{Subcommand, ValueEnum};
-use emulator::{Device, GnssFix, MotionReadings, SensorInput, SensorInputs};
+use emulator::{GnssFix, MotionReadings, SensorInput, SensorInputs, Session};
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -128,13 +128,13 @@ fn motion(s: MotionReadings) {
     }
 }
 
-pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
+pub async fn run(session: &Session, command: Option<Command>) -> Result<()> {
     if let Some(command) = command {
-        device.set_sensor(command.into()).await?;
+        session.set_sensor(command.into()).await?;
         println!("已设置硬件输入");
         return Ok(());
     }
-    let power = match device.sensor_inputs().await? {
+    let power = match session.sensor_inputs().await? {
         SensorInputs::Bes {
             battery_percent,
             power_connected,

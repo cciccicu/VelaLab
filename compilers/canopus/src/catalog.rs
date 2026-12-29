@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, fmt::Write, fs, path::Path};
 type Table = BTreeMap<String, String>;
 const LOCALES: [&str; 4] = ["en-US", "zh-CN", "zh-TW", "ja-JP"];
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct Catalog {
     pub c: String,
     pub rust: String,

@@ -83,7 +83,7 @@ async fn real_build_and_preflight() -> Result<()> {
             toolchain: tools,
             profile: "release".into(),
             target: Some(target.into()),
-            output_dir: root.join("输出 results"),
+            output_dir: Some(root.join("输出 results")),
             watchface_id: None,
         };
         let built = build(&req).await?;

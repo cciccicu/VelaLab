@@ -7,7 +7,9 @@ mod tests;
 mod transport;
 mod tree;
 
-use crate::{Device, Model, WorkerCode, WorkerError, lifecycle, protocol, qmp, screen::Viewer};
+use crate::{
+    Device, Model, Session, WorkerCode, WorkerError, lifecycle, protocol, qmp, screen::Viewer,
+};
 use anyhow::{Context, Result, ensure};
 use display::{Layout, Locator};
 use memory::{Map, Span};
@@ -129,29 +131,24 @@ fn pending(message: &str) -> WorkerError {
     }
 }
 
-impl Device {
+impl Session {
     /// Read the current foreground LVGL page in preorder. Bounds include the
     /// last device pixel and are clipped by viewports. Hidden subtrees are
     /// omitted. A dark panel, an unstable page or invalid data is an error.
     pub async fn inspect(&self) -> Result<WidgetTree> {
         let run = self.active()?;
         let page: Page = timeout(
-            sample_timeout(self.model) + Duration::from_secs(2),
+            sample_timeout(self.model()) + Duration::from_secs(2),
             protocol::request(&run, protocol::Request::Inspect),
         )
         .await
-        .with_context(|| format!("{} 等待控件树超时", self.name))?
-        .with_context(|| format!("{} 读取控件树失败", self.name))?;
-        let after = self.active()?;
-        ensure!(
-            run.session == after.session && run.pid == after.pid,
-            WorkerError::changed()
-        );
+        .with_context(|| format!("{} 等待控件树超时", self.device.name))?
+        .with_context(|| format!("{} 读取控件树失败", self.device.name))?;
         Ok(WidgetTree {
-            instance: self.name.clone(),
+            instance: self.device.name.clone(),
             revision: page.revision(&run.session)?,
             session: run.session,
-            screen: self.model.screen,
+            screen: self.model().screen,
             layer: page.layer,
             nodes: page.nodes,
         })
@@ -165,11 +162,9 @@ impl Device {
         text: Option<&str>,
         after: Option<&str>,
     ) -> Result<WidgetTree> {
-        let session = self.active()?.session;
         loop {
             match self.inspect().await {
                 Ok(tree) => {
-                    ensure!(tree.session == session, WorkerError::changed());
                     if after != Some(&tree.revision)
                         && text.is_none_or(|s| {
                             tree.nodes
@@ -182,10 +177,7 @@ impl Device {
                 }
                 Err(e)
                     if e.downcast_ref::<WorkerError>()
-                        .is_some_and(|w| w.code == WorkerCode::WidgetPending) =>
-                {
-                    ensure!(self.active()?.session == session, WorkerError::changed());
-                }
+                        .is_some_and(|w| w.code == WorkerCode::WidgetPending) => {}
                 Err(e) => return Err(e),
             }
             tokio::time::sleep(Duration::from_millis(150)).await;

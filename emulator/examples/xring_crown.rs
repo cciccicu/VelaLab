@@ -20,12 +20,12 @@ async fn main() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("instances"));
     let host = Host::new(env::current_exe()?, "qemu-system-arm", root);
-    let device = host.device(name)?;
+    let session = host.device(name)?.session()?;
     for i in 0..repeat {
         if i != 0 {
             sleep(Duration::from_millis(65)).await;
         }
-        device
+        session
             .xring_crown(counts)
             .await
             .with_context(|| format!("{name} 表冠位移第 {} 次，已发送 {i} 次", i + 1))?;

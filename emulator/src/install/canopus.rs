@@ -5,7 +5,7 @@ use crate::{
     Device,
     guest::{GuestEntry, GuestError},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -56,7 +56,7 @@ fn targets(entries: Vec<GuestEntry>) -> Vec<String> {
 
 impl Device {
     pub async fn canopus_environment(&self) -> Result<CanopusEnvironment> {
-        let session = self.active()?.session;
+        let session = self.session()?;
         let market = super::WATCHFACE_MARKET;
         let mut installers = BTreeMap::new();
         for face in optional(self.guest_list(market).await)?.unwrap_or_default() {
@@ -104,7 +104,7 @@ impl Device {
         module_data.sort();
         resources.sort();
         let device_node = optional(self.guest_stat("/dev/canopus").await)?.is_some();
-        ensure!(self.active()?.session == session, "检查期间实例已重启");
+        session.active()?;
         Ok(CanopusEnvironment {
             installers,
             device_node,

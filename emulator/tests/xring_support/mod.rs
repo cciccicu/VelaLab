@@ -161,9 +161,9 @@ impl Lab {
     }
 
     pub(super) fn drawn_page(&self, until: Instant) -> Result<WidgetTree> {
-        let device = self.device()?;
+        let session = self.device()?.session()?;
         loop {
-            match self.rt.block_on(device.inspect()) {
+            match self.rt.block_on(session.inspect()) {
                 Err(e)
                     if Instant::now() < until
                         && e.downcast_ref::<WorkerError>()

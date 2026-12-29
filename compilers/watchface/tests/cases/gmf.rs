@@ -57,9 +57,10 @@ fn gmf_uses_typed_controls_and_page_local_images() {
 fn gmf_rejects_incomplete_or_opaque_edits_before_publication() {
     let lab = Lab::new();
     lab.set_preview(134, 328);
+    fs::rename(lab.path("src/images"), lab.path("src/images_aod_blue")).unwrap();
     let target = resolve_target("xmb11").unwrap();
     let mut input = json!({"name":"Time","id":"000000000","previewImg":"p","faces":[
-        {"name":"A","imageDir":"images","elements":[{"type":"widge_dignum","x":10,"y":3,
+        {"name":"A","imageDir":"images_aod_blue","elements":[{"type":"widge_dignum","x":10,"y":3,
         "dataSrc":"0A11","showCount":1,"imageList":["图","alt","图"]}]}
     ]});
     let req = project(&lab, input.clone());
@@ -74,9 +75,10 @@ fn gmf_rejects_incomplete_or_opaque_edits_before_publication() {
     ] {
         let mut bad = input.clone();
         bad["faces"][0]["elements"][0][key] = val;
-        let err = compile_for_target(&project(&lab, bad), target)
-            .unwrap_err()
-            .to_string();
+        let edited = project(&lab, bad);
+        velalab_watchface::validate_project(&edited.project).unwrap();
+        velalab_watchface::project_targets(&edited.project).unwrap();
+        let err = compile_for_target(&edited, target).unwrap_err().to_string();
         assert!(err.contains(reason), "{err}");
     }
     input["deviceType"] = json!("xiaomi_band_10");

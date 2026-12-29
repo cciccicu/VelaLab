@@ -106,8 +106,8 @@ pub(crate) async fn confirm_pairing(d: &Device, radio: &Radio) -> Result<()> {
         .context("当前固件尚未验证自动配对确认")?;
     // The worker cancels this stream on reset or when the bounded pairing
     // operation ends. A cold display may take longer than a screenshot.
-    let run = d.active()?;
-    let mut viewer = Viewer::open(run.endpoints.vnc, d.model, false).await?;
+    let session = d.session()?;
+    let mut viewer = Viewer::open(session.active()?.endpoints.vnc, d.model, false).await?;
     loop {
         let frame = viewer.next().await?;
         if let Some(pos) = confirmation(&frame, pairing)
@@ -124,16 +124,15 @@ pub(crate) async fn confirm_pairing(d: &Device, radio: &Radio) -> Result<()> {
             let delta = after.virtual_ms.wrapping_sub(before.virtual_ms);
             let duration = confirmation_ms(start.elapsed(), delta)?;
             ensure!(
-                before.service_start_ms == after.service_start_ms
-                    && d.active()?.session == run.session,
+                before.service_start_ms == after.service_start_ms,
                 crate::WorkerError::changed()
             );
             ensure!(
-                confirmation(&d.frame().await?, pairing) == Some(pos)
+                confirmation(&session.frame().await?, pairing) == Some(pos)
                     && radio.pairing_local_device(),
                 "配对请求已变化，未提交确认"
             );
-            d.tap(pos, duration).await?;
+            session.tap(pos, duration).await?;
             eprintln!("开发初始化已提交本机虚拟配对确认，按压 {duration} ms");
             return Ok(());
         }

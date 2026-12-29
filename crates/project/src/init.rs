@@ -1,7 +1,6 @@
 //! Initialize a project inside an existing directory without running build tools.
 use crate::{Project, ProjectKind, absolute, from_entry, writer};
 use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
 use serde_json::json;
 use std::{
     fs,
@@ -28,8 +27,12 @@ pub fn init(
         .context("需要有效的工程目录名称")?;
     ensure!(root.is_dir(), "请在现有目录中初始化工程");
     ensure!(
-        kind == ProjectKind::Canopus || (template.is_none() && version.is_none() && path.is_none()),
-        "模板和 SDK 参数仅适用于 Canopus"
+        kind == ProjectKind::Canopus || template.is_none(),
+        "模板参数仅适用于 Canopus"
+    );
+    ensure!(
+        kind != ProjectKind::Watchface || (version.is_none() && path.is_none()),
+        "表盘初始化无需指定工具版本或路径"
     );
     ensure!(
         kind != ProjectKind::QuickApp || target.is_none(),
@@ -39,14 +42,23 @@ pub fn init(
     let staging = tempfile::tempdir_in(&root)?;
     let source = staging.path().join("project");
     let slug = name.to_ascii_lowercase().replace(['-', ' '], "_");
+    let mut config = json!({"type": kind});
     let entry = match kind {
         ProjectKind::QuickApp => {
             let default = format!("com.example.{slug}");
             quickapp(&source, name, id.unwrap_or(&default))?;
+            if let Some(version) = version {
+                config["toolkit"] = json!(version);
+            }
+            if let Some(path) = path {
+                config["toolkitPath"] = serde_json::to_value(path)?;
+            }
             "src/manifest.json"
         }
         ProjectKind::Watchface => {
-            watchface(&source, name, id, target.unwrap_or("xmb10"))?;
+            let (id, target) = watchface(&source, name, id, target.unwrap_or("xmb10"))?;
+            config["id"] = json!(id);
+            config["target"] = json!(target);
             "watchface.fprj"
         }
         ProjectKind::Canopus => {
@@ -55,10 +67,31 @@ pub fn init(
                 artifacts::valid_module_id(id),
                 "请指定有效的模块 ID，须匹配 ^[a-z][a-z0-9_]{{0,15}}$"
             );
-            velalab_canopus::create(id, &source, template.unwrap_or("c"), target, version, path)?;
+            let sdk = path.map(|p| root.join(p));
+            velalab_canopus::create(
+                id,
+                &source,
+                template.unwrap_or("c"),
+                target,
+                version,
+                sdk.as_deref(),
+            )?;
+            if let Some(target) = target {
+                config["target"] = json!(target);
+            }
+            if let Some(version) = version {
+                config["sdk"] = json!(version);
+            }
+            if let Some(path) = path {
+                config["sdkPath"] = serde_json::to_value(path)?;
+            }
             "Canopus.toml"
         }
     };
+    fs::write(
+        source.join("velalab.json"),
+        serde_json::to_vec_pretty(&config)?,
+    )?;
     publish(&source, &root, entry)
 }
 
@@ -120,13 +153,6 @@ fn quickapp(root: &Path, name: &str, id: &str) -> Result<()> {
     let src = root.join("src");
     fs::create_dir_all(src.join("pages/index"))?;
     fs::create_dir_all(src.join("common"))?;
-    let package = json!({
-        "name": id.to_ascii_lowercase(),
-        "version": "1.0.0",
-        "private": true,
-        "scripts": {"build": "aiot build", "release": "aiot release"},
-        "devDependencies": {"aiot-toolkit": "2.0.5"}
-    });
     let manifest = json!({
         "package": id, "name": name, "versionName": "1.0", "versionCode": 1,
         "minPlatformVersion": 1000, "icon": "/common/logo.png",
@@ -134,10 +160,6 @@ fn quickapp(root: &Path, name: &str, id: &str) -> Result<()> {
         "config": {"designWidth": 480},
         "router": {"entry": "pages/index", "pages": {"pages/index": {"component": "index"}}}
     });
-    fs::write(
-        root.join("package.json"),
-        serde_json::to_vec_pretty(&package)?,
-    )?;
     fs::write(
         src.join("manifest.json"),
         serde_json::to_vec_pretty(&manifest)?,
@@ -154,27 +176,19 @@ fn quickapp(root: &Path, name: &str, id: &str) -> Result<()> {
         src.join("pages/index/index.ux"),
         include_str!("init/index.ux"),
     )?;
-    fs::write(root.join(".gitignore"), "node_modules/\nbuild/\ndist/\n")?;
+    fs::write(
+        root.join(".gitignore"),
+        "node_modules/\nbuild/\ndist/\nsign/\n",
+    )?;
     Ok(())
 }
 
-/// CLI overrides take precedence. An existing .fprj may have no VelaLab settings.
-pub fn watchface_defaults(root: &Path) -> Result<(Option<String>, Option<String>)> {
-    #[derive(Deserialize)]
-    struct Defaults {
-        id: Option<String>,
-        target: Option<String>,
-    }
-    let file = root.join("velalab.json");
-    if !file.try_exists()? {
-        return Ok((None, None));
-    }
-    let defaults: Defaults = serde_json::from_slice(&fs::read(&file)?)
-        .with_context(|| format!("表盘配置无效 {}", file.display()))?;
-    Ok((defaults.id, defaults.target))
-}
-
-fn watchface(root: &Path, name: &str, id: Option<&str>, target: &str) -> Result<()> {
+fn watchface(
+    root: &Path,
+    name: &str,
+    id: Option<&str>,
+    target: &str,
+) -> Result<(String, &'static str)> {
     let target = velalab_watchface::resolve_target(target)?;
     let profile = velalab_watchface::target_capabilities(target)?.profile;
     let valid_id = |s: &str| (1..=12).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
@@ -186,12 +200,7 @@ fn watchface(root: &Path, name: &str, id: Option<&str>, target: &str) -> Result<
         None if valid_id(name) => name.to_owned(),
         None => (100_000_000 + RandomState::new().hash_one(name) % 900_000_000).to_string(),
     };
-    let config = json!({"id": id, "target": target.id});
     fs::create_dir_all(root.join("images"))?;
-    fs::write(
-        root.join("velalab.json"),
-        serde_json::to_vec_pretty(&config)?,
-    )?;
     let title = name[..name.floor_char_boundary(64)]
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -213,7 +222,7 @@ fn watchface(root: &Path, name: &str, id: Option<&str>, target: &str) -> Result<
     );
     fs::write(root.join("images/cover.png"), cover(width, height)?)?;
     fs::write(root.join("watchface.fprj"), project)?;
-    Ok(())
+    Ok((id, target.id))
 }
 
 // Preview the clock at 10:08 without requiring a font on the host.
