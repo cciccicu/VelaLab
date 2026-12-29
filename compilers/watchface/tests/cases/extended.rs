@@ -26,7 +26,7 @@ fn mini_image(list: bool) -> Vec<u8> {
     b
 }
 
-fn extended() -> (Vec<u8>, usize) {
+fn extended(preview: Vec<u8>, atlas: Vec<u8>) -> (Vec<u8>, usize) {
     const PAGE: usize = 176;
     const TAB: usize = 344;
     let mut b = vec![0; TAB + 16 * 6];
@@ -59,8 +59,8 @@ fn extended() -> (Vec<u8>, usize) {
     put(&mut group, 48, 0x07000001);
     let mut rows = vec![
         (0, el),
-        (0x02000009, mini_image(false)),
-        (0x03000003, mini_image(true)),
+        (0x02000009, preview),
+        (0x03000003, atlas),
         (0x07000001, selection),
         (0x08000002, options),
         (0x09000007, group),
@@ -97,7 +97,7 @@ fn extended() -> (Vec<u8>, usize) {
 #[test]
 fn indexed_rle_multitheme_tables_shared_blocks_and_group_cycles() {
     let lab = Lab::new();
-    let (b, group) = extended();
+    let (b, group) = extended(mini_image(false), mini_image(true));
     lab.write("wide.bin", &b);
     let info = inspect(&lab.path("wide.bin")).unwrap();
     assert_eq!(info.watchface_id, "000000011220");
@@ -485,23 +485,33 @@ fn conditional_pages_are_gated_by_target_and_read_back_their_predicates() {
         </Widget>
         <Widget Shape="34" v:when="else"><Widget Shape="30" Bitmap="图.png"/></Widget>
     </Widget>"#;
-    let doc = extended_xml(462, r#"v:format="i8-rle""#, body);
-    lab.write(PROJECT, &doc);
-    lab.rejected(ID, "--target");
+    let project = |device| extended_xml(device, r#"v:format="i8-rle""#, body);
     let compile_as = |id| {
         compile_for_target(
             &lab.request(),
             velalab_watchface::catalog::by_id(id).unwrap(),
         )
     };
+    lab.write(PROJECT, project(465));
+    lab.set_preview(432, 514);
+    lab.rejected(ID, "--target");
     assert!(
-        compile_as("xmws4")
+        compile_as("xmrw5")
             .unwrap_err()
             .to_string()
             .contains("v:choose")
     );
-    let path = compile_as("xmws541").unwrap().path;
-    let mut bytes = fs::read(&path).unwrap();
+    compile_as("xmrw5xring").unwrap();
+
+    let doc = project(462);
+    lab.write(PROJECT, &doc);
+    lab.set_preview(326, 326);
+    let common = lab.build();
+    for target in ["xmws4", "xmws4xring", "xmws441", "xmws541"] {
+        let path = compile_as(target).unwrap().path;
+        assert!(fs::read(path).unwrap() == common, "{target}");
+    }
+    let mut bytes = common;
     assert_eq!(u32_field(&bytes, 16), 0x900);
     let switch = pos(&bytes, 8, 0);
     assert_eq!(u32_field(&bytes, switch), 0x700002);
@@ -517,6 +527,28 @@ fn conditional_pages_are_gated_by_target_and_read_back_their_predicates() {
     let first = records.iter().find_map(|r| r["terms"].as_array()).unwrap();
     assert_eq!(first[0]["comparisons"][1]["operator"], "<");
     assert_eq!(first[1]["comparisons"][0]["value"], 50);
+    // (battery != 30 AND second < 40) OR second == 50 fits two OR
+    // clauses joined by AND. The exception must be in both clauses.
+    lab.write(PROJECT, doc.replace("@battery >= 30", "@battery != 30"));
+    compile_as("xmws541").unwrap();
+    let desc = lab.details();
+    let condition = desc["pages"][0]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["type"] == "condition")
+        .unwrap();
+    assert_eq!(condition["all"], true);
+    let terms = condition["terms"].as_array().unwrap();
+    assert_eq!(terms.len(), 2);
+    assert_eq!(terms[0]["comparisons"][0]["operator"], "<");
+    assert_eq!(terms[0]["comparisons"][1]["operator"], ">");
+    assert_eq!(terms[1]["comparisons"][0]["value"], 40);
+    for term in terms {
+        assert_eq!(term["all"], false);
+        let last = term["comparisons"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["value"], 50);
+    }
     bytes[when + 8] ^= 1;
     lab.write("bad.face", bytes);
     assert!(inspect(&lab.path("bad.face")).is_err());
@@ -530,6 +562,44 @@ fn conditional_pages_are_gated_by_target_and_read_back_their_predicates() {
         let e = compile_as("xmws541").unwrap_err().to_string();
         assert!(e.contains(msg), "{e}");
     }
+}
+
+#[test]
+fn repeated_live_layers_stay_bound_outside_the_switch_in_paint_order() {
+    use velalab_watchface::compile_for_target;
+    let lab = Lab::new();
+    let target = velalab_watchface::catalog::by_id("xmws541").unwrap();
+    let clock =
+        r#"<Widget Shape="33" Data_Src_List="@second" Format="{0}" v:font="system" v:size="24"/>"#;
+    let text = r#"<Widget Shape="33" X="4" Y="2" Data_Src_List="@battery" Format="B {0}" v:font="system" v:size="24"/>"#;
+    let icon = r#"<Widget Shape="31" X="9" Index_Src="@step_target" BitmapList="图.png|alt.png"/>"#;
+    let body = |first: &str, last: &str| {
+        format!(
+            r#"<Widget Shape="34" X="7" Y="11" v:choose="1">
+        <Widget Shape="34" v:when="@minute != 5">{first}{clock}{last}</Widget>
+        <Widget Shape="34" v:when="else">{first}{STATIC}{last}</Widget>
+    </Widget>"#
+        )
+    };
+    let build = |s: &str| {
+        lab.write(PROJECT, extended_xml(462, r#"v:format="auto""#, s));
+        compile_for_target(&lab.request(), target).map(|_| lab.read("out/moon.face"))
+    };
+    let nested = build(&body(text, icon)).unwrap();
+    let below = text.replace(r#"X="4" Y="2""#, r#"X="11" Y="13""#);
+    let above = icon.replace(r#"X="9""#, r#"X="16" Y="11""#);
+    let flat = format!("{below}{}{above}", body("", ""));
+    assert_eq!(nested, build(&flat).unwrap());
+    let moved = body(text, icon).replacen(r#"X="4""#, r#"X="8""#, 1);
+    build(&moved).unwrap();
+    // A permanent battery subscriber prevents a fresh battery reading on
+    // the next minute transition, regardless of which layer is on top.
+    assert!(
+        build(&format!("{moved}{below}"))
+            .unwrap_err()
+            .to_string()
+            .contains("可能错误显示为零")
+    );
 }
 
 #[test]
@@ -565,4 +635,87 @@ fn movable_components_keep_position_order_separate_from_the_selected_item() {
             },
         );
     }
+}
+
+#[test]
+fn factory_ids_opaque_rgb565_and_inclusive_length_tables() {
+    let lab = Lab::new();
+    // A packed 3x1 RLE image with a literal packet in little-endian RGB565.
+    let preview = vec![
+        3, 4, 0, 0, 3, 0, 1, 0, 15, 0, 0, 0, 0xe0, 0x21, 0xa5, 0x5a, 0x62, 0, 0, 0, 0x83, 0, 0xf8,
+        0xe0, 0x07, 0x1f, 0,
+    ];
+    let mut list = mini_image(true);
+    let inclusive = list.len() as u32 - 12;
+    put(&mut list, 8, inclusive);
+    let (mut b, _) = extended(preview, list);
+    b[40..52].copy_from_slice(b"004000123\x0000");
+    lab.write("factory.face", &b);
+    let file = lab.path("factory.face");
+    assert_eq!(inspect(&file).unwrap().watchface_id, "004000123");
+    lab.cmd(&["unpack", "factory.face", "-o", "factory"]);
+    assert_eq!(
+        decoded(&lab.path("factory/preview.png")),
+        (3, 1, vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255])
+    );
+    let atlas = u32_field(&b, 344 + 16 * 2 + 8);
+    for (index, value) in [
+        (50, b'/'),
+        (52, b'5'),
+        (113, b'Z'),
+        (atlas + 8, 0),
+        (atlas + 12, 255),
+    ] {
+        let mut next = b.clone();
+        next[index] = value;
+        lab.write("factory.face", next);
+        assert!(inspect(&file).is_err(), "offset {index}");
+    }
+}
+
+#[test]
+fn v8_name_slot_and_word_aligned_editor_exports_remain_strict() {
+    let lab = Lab::new();
+    let path = lab.path("editor.face");
+    // One unmarked named directory, no swatches. A draw and the preview
+    // reference one unaligned-length image.
+    let mut b = vec![0; 376];
+    put(&mut b, 0, 0x1234a55a);
+    put(&mut b, 16, 0x800);
+    put(&mut b, 28, 0x10001);
+    put(&mut b, 32, 376);
+    b[40..43].copy_from_slice(b"019");
+    put(&mut b, 172, 376);
+    b[256..260].copy_from_slice(b"Card");
+    let mut pos = 328;
+    for table in 0..10 {
+        put(&mut b, 180 + 8 * table, pos);
+        if matches!(table, 0 | 2) {
+            put(&mut b, 176 + 8 * table, 1);
+            pos += 16;
+        }
+    }
+    put(&mut b, 336, 360);
+    put(&mut b, 340, 16);
+    put(&mut b, 344, 0x02000001);
+    put(&mut b, 352, 376);
+    let image = mini_image(false);
+    put(&mut b, 356, image.len() as u32);
+    put(&mut b, 360, 0x02000001);
+    b.extend(image);
+    lab.write("editor.face", &b);
+    assert_eq!(inspect(&path).unwrap().watchface_id, "019");
+    let tail = b.len();
+    assert_ne!(tail % 4, 0);
+    b.resize(tail.next_multiple_of(4), 0);
+    lab.write("editor.face", &b);
+    assert!(inspect(&path).is_err());
+    put(&mut b, 20, 0x10000);
+    put(&mut b, 28, 0x200001);
+    put(&mut b, 168, 0x80000000);
+    lab.write("editor.face", &b);
+    inspect(&path).unwrap();
+    b[tail] = 1;
+    lab.write("editor.face", &b);
+    assert!(inspect(&path).is_err());
 }

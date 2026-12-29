@@ -277,3 +277,121 @@ fn only_one_writer_per_project_and_no_lock_in_sources() {
     assert!(writer(first.path()).is_ok());
     assert_eq!(fs::read_dir(first.path()).unwrap().count(), 0);
 }
+
+#[tokio::test]
+async fn native_clock_template_builds_and_keeps_decimal_identity() {
+    use crate::build::BuildOptions;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("Mint & Slate");
+    fs::create_dir(&root).unwrap();
+    let created = init::init(
+        &root,
+        init::InitOptions::Watchface {
+            id: Some("000039".into()),
+            target: Some("xmb10".into()),
+        },
+    )
+    .unwrap();
+    assert_eq!(created.entry, root.join("watchface.xml"));
+    let targets = velalab_watchface::project_targets(&created.entry).unwrap();
+    assert!(targets.iter().any(|t| t.id == "xmb10"));
+    assert!(targets.iter().any(|t| t.id == "xmb11"));
+    assert!(targets.iter().all(|t| t.profile.canvas == (212, 520)));
+    assert_eq!(select_project(&root).unwrap().entry, created.entry);
+    let mut req = BuildOptions::default().resolve(root.clone()).await.unwrap();
+    let artifact = build(&req).await.unwrap().remove(0);
+    assert_eq!(artifact.path, root.join("dist/watchface.face"));
+    let info = velalab_watchface::inspect(&artifact.path).unwrap();
+    assert_eq!(info.title.as_deref(), Some("Mint & Slate"));
+    assert_eq!(info.watchface_id, "000039");
+    assert_eq!(artifact.target.as_deref(), Some("xmb10"));
+    // Adding a label to a flow panel must not inherit the clock's offset.
+    let starter = fs::read_to_string(&created.entry).unwrap();
+    let edited = starter.replace(
+        "</screen>",
+        r#"
+        <panel style="height:40px;flex-direction:row"><text>{battery}%</text></panel>
+      </screen>"#,
+    );
+    fs::write(&created.entry, edited).unwrap();
+    build(&req).await.unwrap();
+    req.toolchain.provider = "easyface".into();
+    assert!(format!("{:#}", build(&req).await.unwrap_err()).contains("只接受 .fprj"));
+    let options = BuildOptions {
+        watchface_id: Some("0007".into()),
+        target: Some("xmb11".into()),
+        ..Default::default()
+    };
+    let req = options.resolve(created.entry).await.unwrap();
+    let artifact = build(&req).await.unwrap().remove(0);
+    assert_eq!(
+        velalab_watchface::inspect(&artifact.path)
+            .unwrap()
+            .watchface_id,
+        "0007"
+    );
+    assert_eq!(artifact.target.as_deref(), Some("xmb11"));
+    fs::remove_file(root.join("velalab.json")).unwrap();
+    assert!(
+        BuildOptions::default()
+            .resolve(root.clone())
+            .await
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("--id")
+    );
+    file(
+        &root,
+        "watchface.xml",
+        "<watchface name=\"oops\"><screan/></watchface>",
+    );
+    assert!(format!("{:#}", select_project(&root).unwrap_err()).contains("screen"));
+}
+
+#[tokio::test]
+async fn vela_xml_owns_settings_above_resources_only_in_packaged_projects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let xml = "<Watchface><Resources/><Theme/></Watchface>";
+    let nested = file(root, "resources/manifest.xml", xml);
+    file(
+        root,
+        "velalab.json",
+        r#"{"type":"watchface","target":"xmb11","id":"000007"}"#,
+    );
+    for path in [root.to_owned(), nested] {
+        let req = build::BuildOptions::default().resolve(path).await.unwrap();
+        assert_eq!(req.toolchain.project.root, root);
+        assert_eq!(req.output_dir, None);
+        assert_eq!(req.target.as_deref(), Some("xmb11"));
+        assert_eq!(req.watchface_id.as_deref(), Some("000007"));
+    }
+    let flat = file(root, "other/manifest.xml", xml);
+    assert_eq!(select_project(&flat).unwrap().root, root.join("other"));
+}
+
+#[test]
+fn directory_selection_requires_one_complete_easyface_family() {
+    let t = tempfile::tempdir().unwrap();
+    let root = absolute(t.path()).unwrap();
+    let other = file(&root, "Blue.fprj", XML);
+    let main = file(&root, "amber.FPRJ", XML);
+    file(&root, "aod/Night.fprj", XML);
+    assert_eq!(detect_projects(&root).unwrap().len(), 2);
+    assert_eq!(select_project(&other).unwrap().entry, other);
+    assert_eq!(select_project(&root).unwrap().entry, main);
+    file(&root, "Blue.fprj", XML.replace("样本", "其他"));
+    assert!(select_project(&root).is_err());
+    file(
+        &root,
+        "Blue.fprj",
+        XML.replace(
+            "<FaceProject ",
+            r#"<FaceProject xmlns:v="urn:velalab:watchface" v:themes="amber.FPRJ" "#,
+        ),
+    );
+    assert_eq!(select_project(&root).unwrap().entry, other);
+    file(&root, "Other.fprj", XML.replace("466", "567"));
+    assert!(select_project(&root).is_err());
+}

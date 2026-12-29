@@ -1,0 +1,78 @@
+<watchface name="CycB" version="65538">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:76px">{second:D2}</text>
+    <choose style="top:136px;height:48px">
+      <when test="{second_ones} == 1 or {second_ones} == 3 or {second_ones} == 5 or {second_ones} == 7 or {second_ones} == 9" cycle="forward">
+        <panel>
+          <text>0 A</text>
+        </panel>
+        <panel>
+          <text>0 B</text>
+        </panel>
+        <panel>
+          <text>0 C</text>
+        </panel>
+      </when>
+      <otherwise cycle="forward">
+        <panel>
+          <text>0 X</text>
+        </panel>
+        <panel>
+          <text>0 Y</text>
+        </panel>
+        <panel>
+          <text>0 Z</text>
+        </panel>
+      </otherwise>
+    </choose>
+    <choose style="top:192px;height:48px">
+      <when test="{second_ones} == 1 or {second_ones} == 3 or {second_ones} == 5 or {second_ones} == 7 or {second_ones} == 9" cycle="reverse">
+        <panel>
+          <text>1 A</text>
+        </panel>
+        <panel>
+          <text>1 B</text>
+        </panel>
+        <panel>
+          <text>1 C</text>
+        </panel>
+      </when>
+      <otherwise cycle="reverse">
+        <panel>
+          <text>1 X</text>
+        </panel>
+        <panel>
+          <text>1 Y</text>
+        </panel>
+        <panel>
+          <text>1 Z</text>
+        </panel>
+      </otherwise>
+    </choose>
+    <choose style="top:248px;height:48px">
+      <when test="{second_ones} == 1 or {second_ones} == 3 or {second_ones} == 5 or {second_ones} == 7 or {second_ones} == 9" cycle="random">
+        <panel>
+          <text>2 A</text>
+        </panel>
+        <panel>
+          <text>2 B</text>
+        </panel>
+        <panel>
+          <text>2 C</text>
+        </panel>
+      </when>
+      <otherwise cycle="random">
+        <panel>
+          <text>2 X</text>
+        </panel>
+        <panel>
+          <text>2 Y</text>
+        </panel>
+        <panel>
+          <text>2 Z</text>
+        </panel>
+      </otherwise>
+    </choose>
+  </screen>
+  <style>text {text-align:center;font-size:22px;height:38px}</style>
+</watchface>

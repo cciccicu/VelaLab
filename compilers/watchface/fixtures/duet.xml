@@ -1,0 +1,29 @@
+<watchface name="Duet" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:84px">{minute:D2}:{second:D2}</text>
+    <choose style="left:90px;top:147px;width:86px;height:55px">
+      <when test="{second_ones} &lt; 3 or {second_ones} &gt;= 8" action="timer">
+        <rect style="background-color:#134F49"/>
+        <text>A {battery}%</text>
+      </when>
+      <otherwise action="alarm">
+        <rect style="background-color:#AB3322"/>
+        <text>B {step_target}</text>
+      </otherwise>
+    </choose>
+    <choose style="left:20px;top:236px;width:90px;height:65px">
+      <when test="{minute_ones} &lt; 5" action="stopwatch">
+        <rect style="background-color:#197A40"/>
+        <text>X {step_target}</text>
+      </when>
+      <otherwise action="calendar">
+        <rect style="background-color:#8A4C17"/>
+        <text>Y {battery}%</text>
+      </otherwise>
+    </choose>
+  </screen>
+  <style>
+    text {font-size:19px;height:40px;text-align:center}
+    rect {width:100%;height:100%}
+  </style>
+</watchface>

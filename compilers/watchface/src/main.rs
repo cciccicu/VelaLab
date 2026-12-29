@@ -16,7 +16,7 @@ use velalab_watchface::{
 #[derive(Parser)]
 #[command(
     version,
-    about = "离线编译 .fprj、表盘 manifest.xml 与 wfDef.json，检查和解包表盘"
+    about = "离线编译 watchface.xml、.fprj、表盘 manifest.xml 与 wfDef.json，检查和解包表盘"
 )]
 struct Cli {
     /// 缩进显示 JSON
@@ -29,15 +29,29 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// 列出资源 ID、工程 DeviceType、画布、预览尺寸与编译选项
-    Targets,
+    Targets {
+        /// 根据工程声明的机型和画布筛选目标，不读取任何图片
+        #[arg(short, long)]
+        project: Option<PathBuf>,
+    },
     /// 列出数据源别名、.fprj 编号、XML 名称与可选的 Lua dataman 键
-    Sources,
+    Sources {
+        /// 只列出指定资源目标允许的绑定，实际测量值取决于设备和输入
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// 列出 workout:名称 或 workout:编号 可直接跳转的运动项目
+    Workouts {
+        /// 按资源目标筛选项目，只能打开运动列表的设备返回空数组
+        #[arg(long)]
+        target: Option<String>,
+    },
     /// 编译指定工程，写入单个文件或在新目录中生成一对相同的文件
     Compile {
-        /// .fprj、表盘 manifest.xml 或 wfDef.json 文件
+        /// watchface.xml、.fprj、表盘 manifest.xml 或 wfDef.json 文件
         #[arg(short, long)]
         project: PathBuf,
-        /// AstroBox 资源 ID，例如 xmb10。manifest.xml 和 wfDef.json 必填，.fprj 可按工程 DeviceType 编译
+        /// AstroBox 资源 ID，例如 xmb10。仅 .fprj 可按工程 DeviceType 省略
         #[arg(long)]
         target: Option<String>,
         /// 保留前导零的十进制表盘 ID，最多 12 位
@@ -99,7 +113,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum Lvgl {
-    /// 转换单张 PNG 或递归转换目录下的 PNG（输出新目录）
+    /// 转换 PNG、JPEG、BMP 图片，输入目录时递归转换到新目录
     Encode {
         input: PathBuf,
         #[arg(short, long)]
@@ -200,8 +214,20 @@ fn main() -> ExitCode {
 
 fn run(cmd: Command) -> Result<Value> {
     match cmd {
-        Command::Targets => Ok(json!(targets()?)),
-        Command::Sources => Ok(json!(velalab_watchface::DATA_SOURCES)),
+        Command::Targets { project } => Ok(json!(match project {
+            Some(entry) => velalab_watchface::project_targets(&entry)?,
+            None => targets()?,
+        })),
+        Command::Sources { target } => match target {
+            Some(id) => Ok(json!(target_capabilities(resolve_target(&id)?)?.sources()?)),
+            None => Ok(json!(velalab_watchface::DATA_SOURCES)),
+        },
+        Command::Workouts { target } => match target {
+            Some(id) => Ok(json!(
+                target_capabilities(resolve_target(&id)?)?.workouts()?
+            )),
+            None => Ok(json!(velalab_watchface::WORKOUTS)),
+        },
         Command::Compile {
             project,
             target,

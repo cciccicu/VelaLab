@@ -1,0 +1,29 @@
+<watchface name="Solo" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:52px;font-size:28px">{second:D2}</text>
+    <choose style="left:50%;translate:-50% 0;top:148px;width:184px;height:188px">
+      <when test="{second_ones} &lt; 5">
+        <text style="top:4px;left:0px;width:164px;color:#49EFA9">A {battery} / {step_target}</text>
+        <digits value="{battery}" cells="3" leading-zero="true" src="images/n{digit}.png" style="left:16px;top:45px"/>
+        <digits value="{step_target}" cells="4" leading-zero="true" src="images/n{digit}.png" style="left:90px;top:45px"/>
+        <line value="{step_target}" max="10000" style="top:96px;left:10px;width:160px;height:14px;stroke-width:8px;color:#49EFA9;background-color:#333333"/>
+        <atlas value="{step_target}" style="left:67px;top:125px">
+          <frame at="0" src="images/timer0.png"/>
+          <frame at="1" src="images/timer3.png"/>
+        </atlas>
+      </when>
+      <otherwise>
+        <text style="top:4px;left:8px;width:164px;color:#FF6046">B {battery} / {step_target}</text>
+        <digits value="{battery}" cells="3" leading-zero="true" src="images/n{digit}.png" style="left:24px;top:45px"/>
+        <digits value="{step_target}" cells="4" leading-zero="true" src="images/n{digit}.png" style="left:98px;top:45px"/>
+        <line value="{step_target}" max="10000" style="top:96px;left:10px;width:160px;height:14px;stroke-width:8px;color:#FF6046;background-color:#333333"/>
+        <atlas value="{step_target}" style="left:75px;top:125px">
+          <frame at="0" src="images/timer0.png"/>
+          <frame at="1" src="images/timer3.png"/>
+        </atlas>
+      </otherwise>
+    </choose>
+    <text style="top:353px">S {steps} / {charging}</text>
+  </screen>
+  <style>text { font-size:20px; height:34px; text-align:center; }</style>
+</watchface>

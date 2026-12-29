@@ -3,12 +3,35 @@
 use super::{
     assets::{Images, resolve},
     files,
+    model::{DigitSet, FrameMap, ImageRef, Kind, Page, Pointer, Rule, Shade},
     picture::Picture,
-    project::{Kind, Page},
     raster_font,
 };
 use anyhow::{Context, Result, ensure};
-use std::rc::Rc;
+
+mod availability;
+mod missing_digits;
+pub(super) mod progress;
+mod sampling;
+pub(super) use sampling::{Sampling, Tiles};
+
+/// Straight RGBA, coverage in quarters. One rounding for both
+/// fractional strokes and full-coverage frames/markers.
+pub(super) fn composite(top: [u8; 4], bottom: [u8; 4], samples: u32) -> [u8; 4] {
+    let a = u32::from(top[3]) * samples;
+    if a == 0 {
+        return bottom;
+    }
+    let b = u32::from(bottom[3]) * (1020 - a);
+    let alpha = a * 255 + b;
+    let mut color = [0u8; 4];
+    for i in 0..3 {
+        color[i] =
+            ((u32::from(top[i]) * a * 255 + u32::from(bottom[i]) * b + alpha / 2) / alpha) as u8;
+    }
+    color[3] = ((alpha + 510) / 1020) as u8;
+    color
+}
 
 // Rasterize a color-bound sprite once as a coverage mask. Resolve RGB
 // in Images::picture after the same palette substitution as PNG file names.
@@ -17,29 +40,30 @@ pub fn ink(color: &str) -> &str {
 }
 
 impl Page {
-    pub fn add_colored(&mut self, picture: Picture, color: &str) -> Result<String> {
-        let mut name = self.add_picture(picture)?;
-        if color == "{color}" {
-            name.push_str("@{color}");
-        }
-        Ok(name)
+    pub fn add_colored(&mut self, picture: Picture, color: &str) -> Result<ImageRef> {
+        let shade = if color == "{color}" {
+            Shade::Palette
+        } else {
+            Shade::Original
+        };
+        self.intern(picture, shade)
     }
 
-    pub fn add_picture(&mut self, picture: Picture) -> Result<String> {
-        // Multiple templates often produce the same digit set. Intern by
-        // exact pixels (including baseline), before allocating atlas IDs.
-        if let Some(name) = self.rendered.get(&picture) {
-            return Ok(name.clone());
+    pub fn add_picture(&mut self, picture: Picture) -> Result<ImageRef> {
+        self.intern(picture, Shade::Original)
+    }
+    pub(super) fn intern(&mut self, picture: Picture, shade: Shade) -> Result<ImageRef> {
+        // Intern exact pixels (including baselines) separately from color.
+        let bytes = picture.rgba.len();
+        let (slot, inserted) = self.rendered.insert_full(picture);
+        if inserted {
+            self.rendered_bytes += bytes;
+            ensure!(
+                self.rendered_bytes <= files::MAX_FACE / 2 && self.rendered.len() <= 8192,
+                "单页生成的图像过多或超过 128 MiB"
+            );
         }
-        // ':' cannot occur in any accepted user resource name.
-        let name = format!(":rendered:{}", self.rendered.len());
-        self.rendered_bytes += picture.rgba.len();
-        ensure!(
-            self.rendered_bytes <= files::MAX_FACE / 2 && self.rendered.len() < 8192,
-            "单页生成的图像过多或超过 128 MiB"
-        );
-        self.rendered.insert(Rc::new(picture), name.clone());
-        Ok(name)
+        Ok(ImageRef::Generated(slot, shade))
     }
 
     pub fn font_digits(
@@ -47,19 +71,15 @@ impl Page {
         name: &str,
         size: u16,
         color: &str,
-        decimal: bool,
-    ) -> Result<Vec<String>> {
-        let key = (name.to_string(), size, color.to_string(), decimal);
+        set: DigitSet,
+    ) -> Result<Vec<ImageRef>> {
+        let key = (name.to_string(), size, color.to_string(), set);
         if let Some(names) = self.font_cache.get(&key) {
             return Ok(names.clone());
         }
         let path = resolve(&self.dir, name)?;
-        let chars = if decimal {
-            "0123456789-."
-        } else {
-            "0123456789-"
-        };
-        let (digits, _) = raster_font::sheet(&path, size, ink(color), chars)
+        let font = raster_font::open(&path, size)?;
+        let (digits, _) = raster_font::sheet(&font, size, ink(color), set.chars(&font))
             .with_context(|| format!("生成数字字形 {name:?}"))?;
         let names = digits
             .into_iter()
@@ -69,7 +89,13 @@ impl Page {
         Ok(names)
     }
 
-    pub fn solid_box(&mut self, width: u16, height: u16, color: &str, alpha: u8) -> Result<String> {
+    pub fn solid_box(
+        &mut self,
+        width: u16,
+        height: u16,
+        color: &str,
+        alpha: u8,
+    ) -> Result<ImageRef> {
         let pixels =
             files::pixels(width.into(), height.into()).context("Box 需要有效 Width 和 Height")?;
         let mut rgba = raster_font::rgba(ink(color)).context("Box 的 Color 无效")?;
@@ -84,87 +110,105 @@ impl Page {
         )
     }
 
-    pub fn conditional(&mut self, file: String, source: [u8; 2]) -> Result<Kind> {
-        // Derive the empty frame from the first color. The theme writer
-        // checks the dimensions of every variant against this frame.
-        let sample = self
-            .theme
-            .as_ref()
-            .and_then(|theme| theme.colors.first())
-            .map(|color| file.replace("{color}", &format!("{color:06x}")));
-        let image = Images::for_page(self, None)?.picture(sample.as_deref().unwrap_or(&file))?;
-        let empty = self.add_picture(Picture {
-            width: image.width,
-            height: image.height,
-            rgba: vec![0; image.rgba.len()],
-        })?;
-        Ok(Kind::Atlas {
-            files: vec![empty, file],
-            source: source.into(),
-            values: vec![0, 1],
-            explicit_keys: true,
-            rotation: None,
+    /// Some renderers follow the first member of a tap group even when
+    /// the hit rectangle is invisible. Its bounds are stored separately.
+    pub fn hit_area(&mut self, action: super::model::Action) -> Result<Kind> {
+        Ok(Kind::Static {
+            file: self.solid_box(4, 4, "000000", 0)?,
+            button: Some(action),
         })
     }
 }
 
-/// Arbitrary integer ranges and explicitly sampled rotation.
-pub(super) struct Gauge {
-    pub size: (u16, u16),
-    pub origin: (i16, i16),
-    pub pivot: (i16, i16),
-    pub degrees: (i16, i16),
-    pub range: crate::scale::Scale,
-    pub smooth: bool,
+impl Pointer {
+    /// Explicit integer samples of the same motion as the native hand.
+    pub fn sampled(
+        self,
+        page: &mut Page,
+        (w, h): (u16, u16),
+        origin: (i16, i16),
+        sampling: Sampling,
+        smooth: bool,
+    ) -> Result<Tiles> {
+        ensure!(self.source.rule == Rule::Always, "隐藏规则需要使用原生指针");
+        ensure!(!self.file.varies(), "配色指针需使用原生旋转");
+        let pixels = files::pixels(w.into(), h.into())?;
+        let img = Images::for_page(page, None)
+            .picture(&self.file)
+            .context("读取指针图片")?;
+        let start = f64::from(self.start_tenths) / 10.;
+        let sweep = f64::from(self.sweep_tenths) / 10.;
+        sampling.paint(
+            page,
+            (w, h),
+            self.scale,
+            self.source,
+            Shade::Original,
+            |fraction| {
+                let angle = start + sweep * fraction;
+                let mut frame = Picture {
+                    width: w,
+                    height: h,
+                    rgba: vec![0; pixels * 4],
+                };
+                rotate_onto(
+                    &mut frame,
+                    &img,
+                    (f64::from(origin.0), f64::from(origin.1)),
+                    (f64::from(self.pivot.0), f64::from(self.pivot.1)),
+                    angle,
+                    smooth,
+                );
+                frame
+            },
+        )
+    }
 }
 
-impl Gauge {
-    pub fn render(&self, page: &mut Page, file: &str, source: [u8; 2], step: u32) -> Result<Kind> {
-        let (w, h) = self.size;
-        let pixels = files::pixels(w.into(), h.into())?;
-        let (min, max) = self.range.fixed()?;
-        let span = f64::from(max) - f64::from(min);
-        let values = self.range.samples(step)?;
-        ensure!(
-            pixels * values.len() * 4 <= files::MAX_FACE / 2,
-            "仪表盘生成的图集超过 128 MiB"
-        );
-        let img = Images::new(&page.dir)?
-            .picture(file)
-            .context("读取 Pointer_Bitmap")?;
-        let (a, b) = (f64::from(self.degrees.0), f64::from(self.degrees.1));
-        let mut frames = vec![];
-        for &value in &values {
-            let angle = a + (b - a) * (f64::from(value) - f64::from(min)) / span;
-            let (sin, cos) = angle.to_radians().sin_cos();
-            let mut rgba = vec![0; pixels * 4];
-            // Inverse-mapping the pixel centers keeps the pointer anchor
-            // fixed. The y axis points down, positive angles turn clockwise.
-            for (index, px) in rgba.chunks_exact_mut(4).enumerate() {
-                let x = (index % usize::from(w)) as f64 - f64::from(self.origin.0);
-                let y = (index / usize::from(w)) as f64 - f64::from(self.origin.1);
-                let u = x * cos + y * sin + f64::from(self.pivot.0);
-                let v = y * cos - x * sin + f64::from(self.pivot.1);
-                let color = if self.smooth {
-                    bilinear(&img, u, v)
-                } else {
-                    sample(&img, u.round() as i32, v.round() as i32)
-                };
-                px.copy_from_slice(&color);
+/// Inverse-map pixel centers to keep the anchor fixed. Positive angles
+/// turn clockwise. Only sample pixels inside the transformed sprite bounds.
+pub(super) fn rotate_onto(
+    canvas: &mut Picture,
+    sprite: &Picture,
+    (cx, cy): (f64, f64),
+    (px, py): (f64, f64),
+    degrees: f64,
+    smooth: bool,
+) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (w, h) = (f64::from(sprite.width), f64::from(sprite.height));
+    let (tx, ty) = (w * 0.5 - px, h * 0.5 - py);
+    let bounds = |center: f64, extent: f64, limit: u16| {
+        (center - extent - 1.).floor().max(0.) as usize
+            ..(center + extent + 1.).ceil().min(f64::from(limit)) as usize
+    };
+    let columns = bounds(
+        cx + tx * cos - ty * sin,
+        (cos.abs() * w + sin.abs() * h) * 0.5,
+        canvas.width,
+    );
+    let rows = bounds(
+        cy + tx * sin + ty * cos,
+        (cos.abs() * h + sin.abs() * w) * 0.5,
+        canvas.height,
+    );
+    for row in rows {
+        for col in columns.clone() {
+            let (x, y) = (col as f64 - cx, row as f64 - cy);
+            let u = x * cos + y * sin + px;
+            let v = y * cos - x * sin + py;
+            let color = if smooth {
+                bilinear(sprite, u, v)
+            } else {
+                sample(sprite, u.round() as i32, v.round() as i32)
+            };
+            if color[3] != 0 {
+                let offset = (row * usize::from(canvas.width) + col) * 4;
+                let target = &mut canvas.rgba[offset..offset + 4];
+                let result = composite(color, (&*target).try_into().unwrap(), 4);
+                target.copy_from_slice(&result);
             }
-            frames.push(page.add_picture(Picture {
-                width: w,
-                height: h,
-                rgba,
-            })?);
         }
-        Ok(Kind::Atlas {
-            files: frames,
-            source: source.into(),
-            values,
-            explicit_keys: true,
-            rotation: None,
-        })
     }
 }
 

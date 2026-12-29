@@ -1,0 +1,18 @@
+<watchface name="ZPair" version="65538">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:60px;text-align:center;font-size:24px;height:34px">{minute:D2}:{second:D2}</text>
+    <options style="left:50%;translate:-50% 0;width:44px;height:36px">
+      <position style="top:115px"/>
+      <position style="top:296px"/>
+      <panel action="timer"><rect style="width:44px;height:36px;background-color:#5ADCC0"/></panel>
+    </options>
+    <choose style="top:196px;left:50%;translate:-50% 0;width:110px;height:60px">
+      <when test="{second_ones} &lt; 5">
+        <rect style="width:110px;height:60px;background-color:#327AAA"/>
+      </when>
+      <otherwise>
+        <rect style="width:110px;height:60px;background-color:#BD380D"/>
+      </otherwise>
+    </choose>
+  </screen>
+</watchface>

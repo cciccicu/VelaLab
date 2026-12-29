@@ -470,6 +470,8 @@ fn lua_assets_follow_native_depth_or_indexed_output_without_touching_sources() {
     for (target, device, w, h, depth, expected) in [
         ("xmb11", 466, 212, 520, 16, &[0x45, 0x80, 135][..]),
         ("xmb10p", 567, 336, 480, 32, &[42, 11, 128, 135][..]),
+        ("xmws5", 562, 480, 480, 32, &[42, 11, 128, 135][..]),
+        ("xmrw4", 365, 390, 450, 32, &[42, 11, 128, 135][..]),
     ] {
         lab.set_preview(w, h);
         lab.write(
@@ -502,6 +504,7 @@ fn lua_assets_follow_native_depth_or_indexed_output_without_touching_sources() {
         assert_eq!(lab.read("temp.bin"), generated);
         assert_eq!(lab.read("src/app/lua/icon.PNG"), icon);
     }
+    lab.set_preview(336, 480);
     lab.write("src/app/lua/main.lua", "return SCRIPT_PATH .. 'icon.rle'");
     lab.write(
         PROJECT,
@@ -635,4 +638,31 @@ fn v9_codecs_are_checked_for_generated_and_existing_lua_images() {
         extended_xml(366, r#"v:lua-images="v9-argb8888-rle""#, LUA),
     );
     lab.rejected(ID, "LVGL v9");
+}
+
+#[test]
+fn early_lua_export_allows_one_empty_slot_only_after_the_single_entry() {
+    let lab = Lab::new();
+    lab.set_preview(230, 328);
+    lab.project(
+        11,
+        "Analog",
+        r#"<Widget Name="app_lua%2fmain.lua" Shape="34"/>"#,
+    );
+    lab.write("src/app/lua/main.lua", "return 123");
+    let mut bytes = lab.build();
+    bytes[4..8].fill(0); // unversioned, origin-aligned script entry
+    let at = pos(&bytes, 5, 0);
+    let preview = u32_field(&bytes, 32);
+    let offset = row(&bytes, 5, 0) + 8;
+    assert_eq!(pos(&bytes, 0, 0) + 16, at);
+    for (pos, new) in [(offset, at + 16), (32, preview + 16), (172, preview + 16)] {
+        bytes[pos..pos + 4].copy_from_slice(&(new as u32).to_le_bytes());
+    }
+    bytes.splice(at..at, [0; 16]);
+    lab.write("early.face", &bytes);
+    inspect(&lab.path("early.face")).unwrap();
+    bytes[at + 15] = 1;
+    lab.write("early.face", &bytes);
+    assert!(inspect(&lab.path("early.face")).is_err());
 }

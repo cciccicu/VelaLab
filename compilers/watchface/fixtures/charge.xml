@@ -1,0 +1,29 @@
+<watchface name="Charge" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:23%">{battery}% · {second:D2}</text>
+    <choose style="top:36%">
+      <when test="{battery} &lt; 20">
+        <text class="level low" cells="3">{battery}%</text>
+      </when>
+      <otherwise>
+        <text class="level" cells="3">{battery}%</text>
+      </otherwise>
+    </choose>
+    <choose style="top:58%">
+      <when test="{second_ones} &lt; 5">
+        <text class="tick low" style="left:-22px">{second_ones:D1}</text>
+      </when>
+      <otherwise>
+        <text class="tick" style="left:22px">{second_ones:D1}</text>
+      </otherwise>
+    </choose>
+  </screen>
+  <style>
+    @font-face { font-family: Dial; src: url("fonts/Dial.ttf"); }
+    text { height:32px; font-size:20px; color:#bfc7d9; text-align:center; }
+    choose { height:64px; }
+    .level, .tick { font-family:Dial; font-size:42px; height:56px; color:#56eacb; }
+    .tick { font-size:32px; }
+    .low { color:#ff5943; }
+  </style>
+</watchface>

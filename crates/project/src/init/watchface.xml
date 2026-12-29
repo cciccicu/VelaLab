@@ -1,0 +1,24 @@
+<watchface name="{title}" version="65537">
+  <screen media="(width: {width}px) and (height: {height}px)" preview="images/cover.png">
+    <text class="clock">{hour:D2}:{minute:D2}</text>
+  </screen>
+  <aod>
+    <text class="clock" id="dim">{hour:D2}:{minute:D2}</text>
+  </aod>
+  <style>
+    .clock {
+      top: 50%;
+      translate: 0 -50%;
+      height: 64px;
+      text-align: center;
+      font-size: 48px;
+      color: #7EE6C5;
+    }
+
+    #dim { color: #61706B; }
+
+    @media (min-width: 300px) {
+      .clock { height: 104px; font-size: 80px; }
+    }
+  </style>
+</watchface>

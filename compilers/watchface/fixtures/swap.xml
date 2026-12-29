@@ -1,0 +1,13 @@
+<watchface name="Swap" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:30%; text-align:center">{second:D2}</text>
+    <choose style="top:45%; height:52px; text-align:center">
+      <when test="{second_ones} &lt; 5">
+        <text>BAT {battery}%</text>
+      </when>
+      <otherwise>
+        <text>STEP {steps}</text>
+      </otherwise>
+    </choose>
+  </screen>
+</watchface>

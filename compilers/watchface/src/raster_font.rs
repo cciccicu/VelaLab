@@ -1,6 +1,6 @@
 //! Shared offline rasterizer for the glyphs CLI and project digit lists.
 use super::{files, picture::Picture};
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
 
@@ -18,11 +18,13 @@ pub fn rgba(color: &str) -> Result<[u8; 4]> {
     })
 }
 
-pub fn sheet(font_path: &Path, size: u16, color: &str, chars: &str) -> Result<(Vec<Picture>, i32)> {
+pub fn open(font_path: &Path, size: u16) -> Result<FontVec> {
     ensure!((1..=1024).contains(&size), "字号应为 1..1024 像素");
     let bytes = files::read(font_path, 64 * 1024 * 1024)?;
-    let font = FontRef::try_from_slice(&bytes)
-        .with_context(|| format!("字体无效 {}", font_path.display()))?;
+    FontVec::try_from_vec(bytes).with_context(|| format!("字体无效 {}", font_path.display()))
+}
+
+pub fn sheet(font: &FontVec, size: u16, color: &str, chars: &str) -> Result<(Vec<Picture>, i32)> {
     let face = font.as_scaled(PxScale::from(f32::from(size)));
     let [r, g, b, a] = rgba(color)?;
     ensure!(

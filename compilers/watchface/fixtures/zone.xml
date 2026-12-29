@@ -1,0 +1,23 @@
+<watchface name="Zone" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:24%">{hour24:D2}:{minute:D2}:{second:D2}</text>
+    <panel media="(supports: timezone_picker)" action="timezone" class="clock">
+      <rect class="tile"/>
+      <text value="{world_city}" labels="abbr" class="city"/>
+      <text style="top:44px">{world_hour24:D2}:{world_minute:D2}:{world_second:D2}</text>
+    </panel>
+    <text media="(supports: timezone_picker)" class="index">ID {world_city}</text>
+    <panel media="(lacks: timezone_picker)" action="calendar" class="clock">
+      <rect class="tile"/>
+      <text style="top:24px">{month:D2}/{day:D2}</text>
+    </panel>
+  </screen>
+  <style>
+    @font-face { font-family: Dial; src: url("fonts/Dial.ttf"); }
+    text { height:32px; font-size:22px; text-align:center; }
+    .clock { left:50%; top:50%; translate:-50% -50%; width:176px; height:84px; }
+    .tile { width:100%; height:100%; background-color:#132A40; }
+    .city { top:5px; font-size:30px; font-family:Dial; height:40px; color:#5BF7C1; }
+    .index { top:67%; color:#A7BED1; }
+  </style>
+</watchface>

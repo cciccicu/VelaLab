@@ -2,8 +2,13 @@
 //! Does not look at a project, a filename, the writer's in-memory graph or .info.
 pub(crate) mod bitmap;
 mod condition;
+pub(crate) use condition::slot_storage_len;
 mod extended;
-mod label;
+pub(crate) mod groups;
+use groups::{Group, Options};
+pub(crate) mod label;
+pub(crate) mod property;
+use property::{Property, Storage};
 mod taps;
 
 use super::{files, profiles::PROFILES};
@@ -51,6 +56,13 @@ pub struct Record {
 }
 
 #[derive(Debug, Serialize)]
+struct AnimationClip {
+    atlas: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pause_frame: Option<u8>,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Detail {
     SharedImage {
@@ -71,63 +83,19 @@ enum Detail {
         image: Graphic,
     },
     Animation {
-        atlas: u32,
+        clips: Vec<AnimationClip>,
         interval_ms: u16,
         repeat: u32,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        parameter: Option<u32>,
     },
     AppFile {
         path: String,
         content_bytes: usize,
     },
-    SystemText {
-        color: String,
-        size: u8,
-        alpha: u8,
-        font_id: u8,
-        overflow: crate::typography::Overflow,
-        weight_code: u8,
-        spacing: i8,
-        alignment: &'static str,
-        #[serde(flatten)]
-        area: crate::typography::Area,
-        format: String,
-        sources: Vec<String>,
-    },
-    Digits {
-        source: String,
-        atlas: u32,
-        digits: u8,
-        decimals: u8,
-        trailing_zero: bool,
-        match_unit: bool,
-        alignment: &'static str,
-        point_spacing: i8,
-        spacing: i8,
-        interval_ms: u16,
-        blanking: bool,
-        angle: i16,
-        attachment: Option<u32>,
-    },
-    Selection {
-        source: String,
-        interval_ms: u16,
-        atlas: u32,
-        values: Vec<i32>,
-        angle_degrees: i16,
-        missing_frame: Option<u8>,
-    },
+    SystemText(label::Label),
     PageControl {
         code: u32,
     },
-    Options {
-        mode: u16,
-        targets: Vec<u32>,
-        metadata: Option<[u32; 2]>,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        positions: Vec<(u16, u16)>,
-    },
+    Options(Options),
     Switch {
         cases: Vec<condition::Case>,
     },
@@ -138,56 +106,7 @@ enum Detail {
     Translations {
         values: Vec<extended::Translation>,
     },
-    Group {
-        name: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        name_ref: Option<u32>,
-        image: Option<u32>,
-        flags: u16,
-        focus: Option<u32>,
-        width: Option<u16>,
-        height: Option<u16>,
-        children: Vec<extended::Child>,
-        category: u8,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        parameter: Option<u32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        extra: Option<u32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        text_ref: Option<u32>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        app_name: Option<String>,
-        layout: Option<u32>,
-    },
-    Pointer {
-        source: String,
-        image: u32,
-        interval_ms: u16,
-        range: crate::scale::Scale,
-        hide_outside: bool,
-        pivot: [i16; 2],
-        start_tenths: i16,
-        sweep_tenths: i16,
-    },
-    Progress {
-        source: String,
-        match_unit: bool,
-        interval_ms: u16,
-        image: u32,
-        line: bool,
-        round: bool,
-        range: crate::scale::Scale,
-        background: Option<u32>,
-        marker: Option<u32>,
-        marker_radius: Option<u16>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        marker_offset: Option<[i16; 2]>,
-        origin: [i16; 2],
-        start: i16,
-        extent: i16,
-        radius: u16,
-        thickness: u16,
-    },
+    Group(Group),
     Button {
         key: String,
         kind: u16,
@@ -196,6 +115,8 @@ enum Detail {
         width: u16,
         height: u16,
     },
+    #[serde(untagged)]
+    Widget(Property),
 }
 
 // All fixed-field reads are relative to a slice whose minimum length was
@@ -216,6 +137,20 @@ pub fn validate_id(s: &str) -> Result<()> {
         "表盘 ID 必须是 1 至 12 位十进制数字"
     );
     Ok(())
+}
+
+/// The stock Watch S5 stores decimal IDs as C strings. Its default
+/// AOD has ASCII zero padding after the terminator in the 12-byte slot.
+fn header_id(data: &[u8]) -> Result<&str> {
+    let slot = &data[40..104];
+    let end = slot.iter().position(|&b| b == 0).unwrap_or(slot.len());
+    let id = std::str::from_utf8(&slot[..end]).context("表盘 ID 不是有效的 UTF-8")?;
+    validate_id(id)?;
+    ensure!(
+        slot[end..12].iter().all(|&b| b == 0 || b == b'0') && slot[12..].iter().all(|&b| b == 0),
+        "表盘 ID 填充无效"
+    );
+    Ok(id)
 }
 
 fn text(field: &[u8]) -> Result<&str> {
@@ -254,16 +189,8 @@ pub fn parse(data: &[u8], mut emit: Option<&mut Extractor<'_>>) -> Result<Manife
         "不支持格式版本 0x{format_version:x}"
     );
     let count = u16_at(data, 28) as usize;
-    let choices = u32_at(data, 24);
     let layout = u32_at(data, 20);
-    // Full style pages use bit 31 and a longer directory. The compact
-    // single-page layout starts its first table at 0x100.
-    if format_version != 0x800
-        || choices != 0
-        || (layout == 0x20102 && count == 1)
-        || (data[29] != 0 && data[30] & 1 != 0)
-        || (u32_at(data, 168) & 0x80000000 != 0 && u32_at(data, 180) != 256)
-    {
+    if let Some(form) = extended::Tables::select(data) {
         ensure!(
             matches!(
                 layout,
@@ -271,7 +198,7 @@ pub fn parse(data: &[u8], mut emit: Option<&mut Extractor<'_>>) -> Result<Manife
             ),
             "未知样式布局 0x{layout:x}"
         );
-        return extended::parse(data, &mut emit).context("检查扩展样式页面");
+        return extended::parse(data, form, &mut emit).context("检查扩展样式页面");
     }
     ensure!((1..=255).contains(&count), "不支持的页面数 {count}");
     let preview_offset = u32_at(data, 32) as usize;
@@ -300,8 +227,7 @@ pub fn parse(data: &[u8], mut emit: Option<&mut Extractor<'_>>) -> Result<Manife
         ),
         "页面标志和屏幕数不匹配"
     );
-    let watchface_id = text(&data[40..104]).context("表盘 ID")?.to_owned();
-    validate_id(&watchface_id)?;
+    let watchface_id = header_id(data)?.to_owned();
     let name = text(&data[104..168]).context("标题")?;
     let title = (!name.is_empty()).then(|| name.to_owned());
     let lua_taps = taps::detect(data, count, preview_offset);
@@ -514,6 +440,23 @@ fn directories(
                 next_id[kind] = (next_id[kind] + n - if kind == 2 { holes } else { 0 }) & 0xff;
             }
         }
+        // The early single-script exporter reserved a second element
+        // after the Lua entry, without adding it to the element table.
+        if count == 1
+            && !compact
+            && u32_at(data, 4) == 0
+            && counts[0] == 1
+            && total == 1 + counts[5]
+            && let Some(element) = entries.get(&0)
+            && element.data.len() == 16
+            && element.data[3] == 5
+            && element.data[4..] == [0; 12]
+            && let Some(app) = entries.get(&0x0500_0000)
+            && app.at == element.at + 32
+            && data[element.at + 16..app.at] == [0; 16]
+        {
+            ranges.push((element.at + 16, app.at));
+        }
         result.push(Directory {
             primary_color: 0,
             format_version: 0x800,
@@ -588,6 +531,11 @@ impl Directory<'_> {
         let mut referenced = HashSet::new();
         if let Some(index) = indexed {
             referenced.extend(index.background);
+            if let Some(title) = index.title
+                && self.entries.get(&0x06000000).is_some_and(|e| e.at == title)
+            {
+                referenced.insert(0x06000000);
+            }
             if let Some(preview) = index.preview {
                 referenced.extend(
                     self.entries
@@ -722,17 +670,17 @@ impl Directory<'_> {
                     },
                     7 => {
                         let result = self.widget(data, indexed, compact)?;
-                        if let Detail::Digits {
+                        if let Detail::Widget(Property::Digits {
                             attachment: Some(image),
                             ..
-                        } = &result
+                        }) = &result
                         {
                             ensure!(
                                 attachments.insert(*image) || indexed.is_some(),
                                 "常规布局多个数字控件绑定同一图片记录"
                             );
                         }
-                        if matches!(result, Detail::Progress { .. }) {
+                        if matches!(result, Detail::Widget(Property::Progress { .. })) {
                             arcs += 1;
                         }
                         result
@@ -764,23 +712,24 @@ impl Directory<'_> {
             // Type and bounds checks alone do not catch a redirected element
             // pointing at another valid image and leaving its own one orphaned.
             match &detail {
-                Detail::Options { targets, .. } => referenced.extend(targets),
+                Detail::Options(slot) => referenced.extend(&slot.targets),
                 Detail::Switch { cases } => {
                     for item in cases {
                         referenced.extend(item.condition);
-                        referenced.insert(item.group);
+                        referenced.extend(&item.groups);
                     }
                 }
-                Detail::Group {
+                Detail::Group(Group {
                     text_ref,
                     name_ref,
                     image,
                     focus,
+                    alternate_image,
                     children,
                     flags,
                     parameter,
                     ..
-                } => {
+                }) => {
                     if flags & 0x0ff3 == 0x0383 {
                         let script = parameter.context("Lua 跳转缺少入口参数")?;
                         ensure!(
@@ -791,6 +740,7 @@ impl Directory<'_> {
                     }
                     referenced.extend(image);
                     referenced.extend(focus);
+                    referenced.extend(alternate_image);
                     referenced.extend(name_ref);
                     referenced.extend(text_ref);
                     referenced.extend(children.iter().map(|child| child.target));
@@ -798,26 +748,14 @@ impl Directory<'_> {
                 Detail::Element { target, .. } => {
                     referenced.insert(*target);
                 }
-                Detail::Digits {
-                    atlas, attachment, ..
-                } => {
-                    referenced.insert(*atlas);
-                    referenced.extend(attachment);
+                Detail::Widget(record) => {
+                    referenced.extend(record.atlas());
+                    referenced.extend(record.images());
                 }
-                Detail::Animation { atlas, .. } | Detail::Selection { atlas, .. } => {
-                    referenced.insert(*atlas);
+                Detail::Animation { clips, .. } => {
+                    referenced.extend(clips.iter().map(|clip| clip.atlas));
                 }
-                Detail::Progress {
-                    image,
-                    background,
-                    marker,
-                    ..
-                } => {
-                    referenced.insert(*image);
-                    referenced.extend(background);
-                    referenced.extend(marker);
-                }
-                Detail::Pointer { image, .. } | Detail::Button { image, .. } => {
+                Detail::Button { image, .. } => {
                     referenced.insert(*image);
                 }
                 _ => {}
@@ -860,45 +798,56 @@ impl Directory<'_> {
         })
     }
 
-    // Version 9.3 moves the atlas reference and widens the repeat count.
-    // The last word varies across official animations. Preserve it verbatim.
+    // In v9.3 the count is a number of clips, not frames. A tap
+    // advances to the next clip. The pause event uses its own frame.
     fn animation(&self, data: &[u8]) -> Result<Detail> {
-        let (atlas, count, interval_ms, repeat, parameter) = if self.format_version == 0x903 {
+        let (clips, interval_ms, repeat) = if self.format_version == 0x903 {
             ensure!(
-                data.len() == 16 && data[..2] == [1, 1],
+                data.len() >= 16 && data[1] == 1 && data.len() == 8 + 8 * usize::from(data[0]),
                 "0x903 动画记录的长度或类型无效"
             );
-            (
-                u32_at(data, 8),
-                0,
-                u16_at(data, 2),
-                u32_at(data, 4),
-                Some(u32_at(data, 12)),
-            )
+            let mut clips = Vec::with_capacity(usize::from(data[0]));
+            for (i, part) in data[8..].chunks_exact(8).enumerate() {
+                let atlas = u32_at(part, 0);
+                let list = self.target(atlas, &[3])?;
+                let frame = u32_at(part, 4);
+                ensure!(
+                    list.get(1).is_some_and(|&n| frame < u32::from(n)),
+                    "动画第 {} 段暂停帧 {frame} 超出图集范围",
+                    i + 1
+                );
+                clips.push(AnimationClip {
+                    atlas,
+                    pause_frame: Some(frame as u8),
+                });
+            }
+            (clips, u16_at(data, 2), u32_at(data, 4))
         } else {
             ensure!(
                 data.len() == 12 && u16_at(data, 10) == 0,
                 "动画记录应为 12 字节且保留字段为零"
             );
+            let atlas = u32_at(data, 0);
+            let count = u16_at(data, 4);
+            let list = self.target(atlas, &[3])?;
+            ensure!(
+                count == 0 || list.get(1).is_some_and(|&n| count == u16::from(n)),
+                "动画声明的帧数 {count} 与图集不符"
+            );
             (
-                u32_at(data, 0),
-                u16_at(data, 4),
+                vec![AnimationClip {
+                    atlas,
+                    pause_frame: None,
+                }],
                 u16_at(data, 6),
                 u32::from(u16_at(data, 8)),
-                None,
             )
         };
-        let list = self.target(atlas, &[3])?;
-        ensure!(
-            count == 0 || list.get(1).is_some_and(|&n| count == u16::from(n)),
-            "动画声明的帧数 {count} 与图集不符"
-        );
         ensure!(interval_ms > 0, "动画帧间隔为零");
         Ok(Detail::Animation {
-            atlas,
+            clips,
             interval_ms,
             repeat,
-            parameter,
         })
     }
 
@@ -951,182 +900,23 @@ impl Directory<'_> {
         indexed: Option<extended::Index<'_>>,
         compact: bool,
     ) -> Result<Detail> {
-        let extended = indexed.is_some();
-        ensure!(data.len() >= 16, "控件记录不完整");
-        let source = format!("{:02X}{:02X}", data[0], data[1]);
-        let image = u32_at(data, 8);
-        let kind = match data[3] {
-            k @ (0x22 | 0x32) if indexed.is_some_and(|i| i.s3_lua) => k & 0xf0,
-            k => k,
+        if data.get(3) == Some(&0) {
+            return Ok(Detail::SystemText(label::read(data)?));
+        }
+        let storage = match indexed {
+            Some(i) if i.padded_lua => Storage::PaddedLua,
+            Some(_) => Storage::Indexed,
+            None if compact => Storage::Compact,
+            None => Storage::Standard,
         };
-        if kind == 0 {
-            return label::read(data);
-        }
-        let rule = u16_at(data, 4);
-        let interval_ms = u16_at(data, 6);
-        ensure!(
-            match kind >> 4 {
-                1 | 4 | 5 => matches!(rule, 0 | 2),
-                3 => matches!(rule, 0 | 4),
-                _ => rule == 0,
-            } && (interval_ms == 0 || (16..=1000).contains(&interval_ms)
-                // GMF minute hands can tick just once per minute.
-                || (kind == 0x30 && interval_ms >= 16)),
-            "控件显示规则或刷新间隔异常"
-        );
-        if !extended {
-            ensure!(
-                (kind >= 0x30 || data[2] >> 4 != 0 || data[12] == 0)
-                    && (kind < 0x20 || data[2] == 0),
-                "控件保留位非零"
-            );
-        }
-        if kind >> 4 <= 2 {
-            self.target(image, &[3])?;
-        } else {
+        let record = property::decode(data, storage, |id| {
+            let atlas = self.target(id, &[3])?;
+            ensure!(atlas.len() >= 12, "图集记录不完整");
+            Ok(atlas[1])
+        })?;
+        for image in record.images() {
             self.target(image, &[2])?;
         }
-        Ok(match kind {
-            0x10..=0x1e => {
-                ensure!(
-                    data.len() == 20 && data[2] != 0,
-                    "数字控件记录长度或位数无效"
-                );
-                let alignment = match kind & 3 {
-                    0 => "right",
-                    1 => "left",
-                    2 => "center",
-                    _ => bail!("数字对齐位无效"),
-                };
-                // Precision lives in the high nibble even when the
-                // firmware trims trailing zeros. Bit 3 only controls padding.
-                let digits = data[2] & 15;
-                let decimals = data[2] >> 4;
-                let trailing_zero = kind & 8 != 0;
-                if decimals == 0 {
-                    ensure!(!trailing_zero, "整数控件不能补小数末尾零");
-                } else {
-                    let frames = self.target(image, &[3])?[1];
-                    // Some weather faces omit a separate decimal point
-                    // frame when using Fahrenheit without padding.
-                    ensure!(
-                        decimals <= 2
-                            && digits >= decimals + 2
-                            && (frames == 12 || (extended && frames == 11 && !trailing_zero)),
-                        "小数位数或图集不符"
-                    );
-                }
-                let suffix = u32_at(data, 16);
-                if suffix != 0 {
-                    self.target(suffix, &[2])?;
-                }
-                Detail::Digits {
-                    attachment: (suffix != 0).then_some(suffix),
-                    source,
-                    atlas: image,
-                    digits,
-                    decimals,
-                    trailing_zero,
-                    match_unit: rule == 2,
-                    alignment,
-                    point_spacing: data[12] as i8,
-                    spacing: data[13] as i8,
-                    interval_ms,
-                    blanking: kind & 4 == 0,
-                    angle: i16_at(data, 14),
-                }
-            }
-            0x20 => {
-                let atlas = self.target(image, &[3])?;
-                let angle_degrees = i16_at(data, 14);
-                ensure!(
-                    atlas.len() >= 12
-                        && atlas[1] > 0
-                        && ((data.len() == 16 + 4 * usize::from(atlas[1])
-                            && matches!(data[13], 2 | 6))
-                            || ((extended || compact)
-                                && data.len() == 16
-                                && matches!(data[13], 0 | 4))),
-                    "图集帧数与映射项不符"
-                );
-                let values = data[16..]
-                    .chunks_exact(4)
-                    .map(|chunk| u32_at(chunk, 0) as i32)
-                    .collect();
-                Detail::Selection {
-                    source,
-                    interval_ms,
-                    atlas: image,
-                    values,
-                    angle_degrees,
-                    missing_frame: (data[13] & 4 != 0).then_some(atlas[1] - 1),
-                }
-            }
-            0x30 => {
-                ensure!(
-                    data.len() == 32
-                        && (interval_ms != 0 || (extended && rule == 4))
-                        && u32_at(data, 28) & !12 == 0,
-                    "指针记录无效"
-                );
-                Detail::Pointer {
-                    source,
-                    image,
-                    interval_ms,
-                    range: crate::scale::Scale::read(&data[12..20], data[28])?,
-                    hide_outside: rule == 4,
-                    pivot: [i16_at(data, 20), i16_at(data, 22)],
-                    start_tenths: i16_at(data, 24),
-                    sweep_tenths: i16_at(data, 26),
-                }
-            }
-            0x40 | 0x50 => {
-                ensure!(matches!(data.len(), 40 | 52), "进度记录长度无效");
-                let line = kind == 0x50;
-                let marker = data[16] & 2 != 0;
-                ensure!(marker == (data.len() == 52), "进度标记字段不一致");
-                let range = crate::scale::Scale::read(&data[20..28], data[16])?;
-                let radius = u16_at(data, 36);
-                let thickness = u16_at(data, 38);
-                ensure!(
-                    data[16] <= 15 && data[17..20] == [0; 3] && (!line || radius == 0),
-                    "进度记录保留位、端点类型或半径无效"
-                );
-                ensure!(
-                    (thickness > 0 || marker) && (line || radius > 0),
-                    "进度线宽或半径无效"
-                );
-                let background = u32_at(data, 12);
-                if background != 0 {
-                    self.target(background, &[2])?;
-                }
-                if marker {
-                    self.target(u32_at(data, 40), &[2])?;
-                    ensure!(
-                        data[if line { 48 } else { 46 }..].iter().all(|&b| b == 0),
-                        "进度标记含有未知参数"
-                    );
-                }
-                Detail::Progress {
-                    source,
-                    match_unit: rule == 2,
-                    interval_ms,
-                    image,
-                    background: (background != 0).then_some(background),
-                    marker: marker.then(|| u32_at(data, 40)),
-                    marker_radius: (marker && !line).then(|| u16_at(data, 44)),
-                    marker_offset: (marker && line).then(|| [i16_at(data, 44), i16_at(data, 46)]),
-                    line,
-                    round: data[16] & 1 != 0,
-                    range,
-                    origin: [i16_at(data, 28), i16_at(data, 30)],
-                    start: i16_at(data, 32),
-                    extent: i16_at(data, 34),
-                    radius,
-                    thickness,
-                }
-            }
-            _ => bail!("未知控件编码 0x{kind:02x}"),
-        })
+        Ok(Detail::Widget(record))
     }
 }

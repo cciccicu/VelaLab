@@ -1,0 +1,30 @@
+<watchface name="Lanes" version="65538">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:74px">{hour24:D2}:{minute:D2}:{second:D2}</text>
+
+    <panel class="run" media="(workout: track_run)" action="workout:track_run">
+      <rect/><text>TRACK</text>
+    </panel>
+    <panel class="run" media="(lacks-workout: track_run) and (workout: run)" action="workout:run">
+      <rect/><text>RUN</text>
+    </panel>
+    <panel class="swim" media="(workout: open_water_swim)" action="workout:open_water_swim">
+      <rect/><text>OPEN WATER</text>
+    </panel>
+    <panel class="swim" media="(lacks-workout: open_water_swim) and (workout: pool_swim)" action="workout:pool_swim">
+      <rect/><text>POOL</text>
+    </panel>
+    <panel class="all" action="workout"><rect/><text>ALL SPORTS</text></panel>
+  </screen>
+  <style>
+    panel { left: 50%; translate: -50% 0; width: 158px; height: 56px; }
+    rect { width: 158px; height: 56px; background-color: #194D48; }
+    text { top: 12px; height: 32px; font-size: 20px; text-align: center; }
+    .run { top: 128px; }
+    .swim { top: 199px; }
+    .all { top: 270px; }
+    @media (lacks: workout_shortcuts) {
+      .all { top: 199px; }
+    }
+  </style>
+</watchface>

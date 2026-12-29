@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 pub(super) struct Texture {
     array: bool,
-    files: Vec<String>,
+    files: Vec<ImageRef>,
     tint: bool,
     groups: HashSet<u32>,
 }
@@ -93,10 +93,8 @@ impl<'a> Resources<'a> {
             stack: vec![],
             count: 0,
             selection,
-            declared: Declared {
-                editable: Some(flag(root, "editable")?),
-                ..Declared::default()
-            },
+            declared: Inputs::default(),
+            app_files: vec![],
         };
         let pool = children(root, "Resources")
             .next()
@@ -153,7 +151,8 @@ impl<'a> Resources<'a> {
                         installed.len() <= 255 && paths.insert(installed.to_lowercase()),
                         "File 路径 {installed:?} 过长、重复或转换后重名"
                     );
-                    res.declared.files.push((installed, path));
+                    res.declared.files.push(path.clone());
+                    res.app_files.push((installed, path));
                 }
                 "Translation" => {
                     validate(n, &["name"], &["Item"])?;
@@ -225,13 +224,20 @@ impl<'a> Resources<'a> {
             "recolorEnable 需要在 Watchface 中指定 recolorTable"
         );
         let vary = tint || group.is_some();
-        let start = self.declared.images.len();
         let texture = self.images.entry(name).or_insert_with(|| Texture {
             array,
             tint,
             groups: HashSet::new(),
-            files: (start..start + paths.len())
-                .map(|i| format!(":xml:{i}{}", if vary { "@{color}" } else { "" }))
+            files: (0..paths.len())
+                .map(|i| ImageRef::Named {
+                    name: name.to_owned(),
+                    frame: i as u8,
+                    shade: if vary {
+                        Shade::Palette
+                    } else {
+                        Shade::Original
+                    },
+                })
                 .collect(),
         });
         if let Some(c) = group {
@@ -256,11 +262,11 @@ impl<'a> Resources<'a> {
                 )
             };
             if let Some(c) = group {
-                add(variant(key, c), None);
+                add(key.color(c), None);
             } else if tint {
-                add(plain(key), None);
+                add(key.original(), None);
                 for &c in &self.colors {
-                    add(variant(key, c), Some(c));
+                    add(key.color(c), Some(c));
                 }
             } else {
                 add(key.clone(), None);
@@ -269,7 +275,7 @@ impl<'a> Resources<'a> {
         Ok(())
     }
 
-    fn texture(&self, value: &str, array: bool, support: Option<bool>) -> Result<Vec<String>> {
+    fn texture(&self, value: &str, array: bool, support: Option<bool>) -> Result<Vec<ImageRef>> {
         let expected = if array { "ImageArray" } else { "Image" };
         let tex = self
             .images
@@ -281,33 +287,26 @@ impl<'a> Resources<'a> {
             "{value:?} 跟随配色需要 recolorTable 和 recolorEnable"
         );
         if tex.tint && support == Some(false) {
-            return Ok(tex.files.iter().map(|k| plain(k)).collect());
+            return Ok(tex.files.iter().map(|k| k.original()).collect());
         }
         Ok(tex.files.clone())
     }
-    pub(super) fn list(&self, value: &str, support: Option<bool>) -> Result<Vec<String>> {
+    pub(super) fn list(&self, value: &str, support: Option<bool>) -> Result<Vec<ImageRef>> {
         self.texture(value, true, support)
     }
-    pub(super) fn single(&self, value: &str, support: Option<bool>) -> Result<String> {
+    pub(super) fn single(&self, value: &str, support: Option<bool>) -> Result<ImageRef> {
         self.texture(value, false, support)?
             .pop()
             .context("缺少 Image")
     }
-    pub(super) fn image(&self, value: &str) -> Result<String> {
+    pub(super) fn image(&self, value: &str) -> Result<ImageRef> {
         self.single(value, None)
     }
-    pub(super) fn fixed(&self, value: &str) -> Result<String> {
+    pub(super) fn fixed(&self, value: &str) -> Result<ImageRef> {
         let name = self.single(value, Some(false))?;
         Ok(match self.colors.first() {
-            Some(&color) => variant(&name, color),
+            Some(&color) => name.color(color),
             None => name,
         })
     }
-}
-
-fn variant(key: &str, color: u32) -> String {
-    key.replace("{color}", &format!("{color:06x}"))
-}
-fn plain(key: &str) -> String {
-    key.trim_end_matches("@{color}").to_owned()
 }

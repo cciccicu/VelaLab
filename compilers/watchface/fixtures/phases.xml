@@ -1,0 +1,44 @@
+<watchface name="Phases" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <group class="face">
+      <text class="clock">{hour24:D2}:{minute:D2}:{second:D2}</text>
+      <text class="line">SEC</text>
+      <atlas value="{second_ones}" period="5" class="counter">
+        <frame src="images/n0.png"/>
+        <frame src="images/n1.png"/>
+        <frame src="images/n2.png"/>
+      </atlas>
+      <text value="{second_ones}" period="5" class="letter">
+        <frame>A</frame>
+        <frame>B</frame>
+        <frame>C</frame>
+      </text>
+      <tap action="settings" class="button"/>
+    </group>
+  </screen>
+  <aod>
+    <group class="face">
+      <text class="clock">{hour24:D2}:{minute:D2}</text>
+      <text class="line">MIN</text>
+      <atlas value="{minute}" period="4" class="counter">
+        <frame at="0" src="images/n0.png"/>
+        <frame at="1" src="images/n1.png"/>
+        <frame at="3" src="images/n2.png"/>
+      </atlas>
+      <text value="{minute_ones}" period="2" class="letter">
+        <frame>A</frame><frame>B</frame>
+      </text>
+    </group>
+  </aod>
+  <style>
+    @font-face {font-family:Dial;src:url("fonts/Dial.ttf")}
+    .face {left:50%;top:50%;width:166px;height:132px;translate:-50% -50%}
+    text {text-align:center;color:#68D6F3}
+    .clock {height:58px;font-size:32px}
+    .line {top:72px;width:72px;height:44px;font-size:22px}
+    .counter {left:86px;top:78px}
+    .letter {left:114px;top:72px;width:46px;height:44px;font-family:Dial;font-size:32px}
+    .button {width:166px;height:132px}
+    @media (page: aod) {text {color:#9BADC3}}
+  </style>
+</watchface>

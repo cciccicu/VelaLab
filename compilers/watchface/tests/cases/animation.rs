@@ -66,6 +66,15 @@ fn gif_partial_frames_and_repeat_count_match_an_explicit_sequence() {
             r#"Name="anim_[0@80]_RGBA_logo" Index_Src="0" DefaultIndex="0" BitmapList="(0):f0.png|(1):f1.png|(2):f2.png|(3):f3.png|(4):f2.png|(5):f1.png""#
         )
     );
+    // The explicit budget can fold 100,200,100,100 ms into four
+    // equal slots without changing the cycle or losing any frame.
+    assert_eq!(
+        animation(&lab, r#"v:animation="strip.gif" v:tolerance-ms="50""#),
+        animation(
+            &lab,
+            r#"Name="anim_fit[2@125]" BitmapList="f0.png|f1.png|f2.png|f3.png""#
+        )
+    );
     let at = pos(&b, 4, 0);
     let mut explicit = b;
     explicit[at + 4] = 5;

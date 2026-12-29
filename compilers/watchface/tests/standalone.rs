@@ -30,6 +30,8 @@ mod manifest;
 mod modern;
 #[path = "cases/pages.rs"]
 mod pages;
+#[path = "cases/source.rs"]
+mod source;
 
 const PROJECT: &str = "src/辰.fprj";
 const ID: &str = "0000317902";

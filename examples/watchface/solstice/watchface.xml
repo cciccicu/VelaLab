@@ -1,0 +1,218 @@
+<watchface name="Solstice" version="65537">
+  <!-- One set of strokes is shared by the hour, minute, preview and AOD. -->
+  <bitmap id="n0" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M12 31 a20 20 0 0 1 40 0 V65 a20 20 0 0 1 -40 0 Z"/>
+  </bitmap>
+  <bitmap id="n1" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M15 28 L36 11 V85"/>
+  </bitmap>
+  <bitmap id="n2" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M12 30 C13 3 52 5 52 30 C52 46 27 58 12 85 H52"/>
+  </bitmap>
+  <bitmap id="n3" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M14 11 H50 L28 43 C62 41 60 85 32 85 Q17 85 11 73"/>
+  </bitmap>
+  <bitmap id="n4" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M44 85 V11 L10 61 H55"/>
+  </bitmap>
+  <bitmap id="n5" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M49 11 H17 L14 44 C64 22 61 85 32 85 Q17 85 11 73"/>
+  </bitmap>
+  <bitmap id="n6" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M40 11 Q12 39 12 65 a20 20 0 1 0 40 0 a20 20 0 1 0 -40 0"/>
+  </bitmap>
+  <bitmap id="n7" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M11 11 H53 Q34 46 22 85"/>
+  </bitmap>
+  <bitmap id="n8" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M15 28 a17 17 0 1 1 34 0 a17 17 0 1 1 -34 0 Z
+                        M12 65 a20 20 0 1 1 40 0 a20 20 0 1 1 -40 0 Z"/>
+  </bitmap>
+  <bitmap id="n9" class="cell">
+    <path class="ink" viewBox="0 0 64 96" d="M24 85 Q52 57 52 31 a20 20 0 1 0 -40 0 a20 20 0 1 0 40 0"/>
+  </bitmap>
+
+  <screen preview="#cover">
+    <!-- A 200 × 110 landscape. The sky changes at 06:00 and 18:00 local time. -->
+    <bitmap id="dawn" class="land">
+      <path class="sky" viewBox="0 0 200 110"
+            d="M40 72 A60 60 0 0 1 160 72"
+            style="stroke:linear-gradient(#492954,#FE7C54);stroke-width:1px"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M57 65 A43 43 0 1 1 143 65 Z"
+            style="fill:linear-gradient(#FFE89A,#FF9940 37%,#FD384C 70%,#901A68)"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M28 45 H69 L81 46 H29 Z M148 36 H172 L135 37 Z M82 60 H167 L148 62 H72 Z"
+            style="fill:#FFC690"/>
+    </bitmap>
+    <bitmap id="dusk" class="land">
+      <path class="sky" viewBox="0 0 200 110"
+            d="M40 72 A60 60 0 0 1 160 72"
+            style="stroke:linear-gradient(#202A5E,#686EFA);stroke-width:1px"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M57 65 A43 43 0 1 1 143 65 Z"
+            style="fill:linear-gradient(#080F30,#232767 50%,#885BFA)"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M107 28 A21 21 0 1 0 127 53 Q99 58 107 28 Z
+               M66 38 l1.5 4 4 1.5 -4 1.5 -1.5 4 -1.5 -4 -4 -1.5 4 -1.5 Z
+               M134 21 l1 3 3 1 -3 1 -1 3 -1 -3 -3 -1 3 -1 Z"
+            style="fill:#D7ECFF"/>
+    </bitmap>
+    <bitmap id="range" class="land">
+      <path class="sky" viewBox="0 0 200 110"
+            d="M8 77 L52 53 61 57 84 42 103 60 111 58 135 69 158 59 194 76 Z"
+            style="fill:linear-gradient(114deg,#5A356C,#B94F78 52%,#662D66)"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M84 42 L103 60 88 54 81 56 74 55 Z M53 53 L63 58 45 59 Z"
+            style="fill:#FF9B81"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M0 83 L36 63 46 65 62 55 91 74 99 68 109 71 141 43 152 52 156 51 200 81 Z"
+            style="fill:linear-gradient(#452D85,#1F1A51)"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M141 43 L128 65 120 62 114 68 Z M62 55 L56 68 40 71 Z"
+            style="fill:linear-gradient(#EC7692,#763980)"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M0 83 L32 70 50 78 58 74 95 82 135 66 153 67 166 61 200 81 V110 H0 Z"
+            style="fill:linear-gradient(#18163D,#000000 90%)"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M110 77 C49 87 151 82 93 104 H79 C141 82 40 87 110 77 Z"
+            style="fill:linear-gradient(#FFB387,#9153A2 52%,#000000)"/>
+      <path class="sky" viewBox="0 0 200 110"
+            d="M0 82 L48 110 H0 Z M200 80 L153 110 H200 Z"
+            style="fill:#000000"/>
+    </bitmap>
+
+    <bitmap id="flash" class="spark">
+      <path class="sky" d="M12 0 Q13 11 24 12 Q13 13 12 24 Q11 13 0 12 Q11 11 12 0 Z"
+            viewBox="0 0 24 24" style="fill:#FFDE89"/>
+    </bitmap>
+    <bitmap id="ember" class="spark">
+      <rect style="left:35%;top:35%;width:30%;height:30%;border-radius:50%;background-color:#FF8F66"/>
+    </bitmap>
+
+    <!-- Fixed sample values are confined to the gallery preview. -->
+    <bitmap id="cover" style="width:100%;height:100%">
+      <rect style="width:100%;height:100%;background-color:#000000"/>
+      <image src="#dawn" class="vista"/>
+      <image src="#range" class="vista"/>
+      <image src="#flash" class="star"/>
+      <row class="pair hours"><image src="#n1"/><image src="#n0"/></row>
+      <row class="pair minutes"><image src="#n0"/><image src="#n8"/></row>
+      <text media="(min-width:300px)" class="sep">:</text>
+      <group class="info">
+        <text class="stamp">06.21</text>
+        <text class="level">86%</text>
+      </group>
+      <group class="tray">
+        <rect class="frame"/>
+        <text class="city" media="(supports:timezone_picker)">NYC</text>
+        <text class="zone" media="(supports:timezone_picker)">22:08</text>
+        <text class="steps" media="(lacks:timezone_picker)">6182 STEPS</text>
+      </group>
+    </bitmap>
+
+    <atlas value="{hour24}" class="vista">
+      <frame at="0" src="#dusk"/><frame at="6" src="#dawn"/><frame at="18" src="#dusk"/>
+    </atlas>
+    <image src="#range" class="vista"/>
+    <atlas value="{second_ones}" class="star" period="5">
+      <frame src="#flash"/><frame src="#ember"/>
+    </atlas>
+
+    <digits value="{hour24}" cells="2" leading-zero="true" src="#n{digit}" class="pair hours"/>
+    <digits value="{minute}" cells="2" leading-zero="true" src="#n{digit}" class="pair minutes"/>
+    <text media="(min-width:300px)" class="sep">:</text>
+    <tap action="timer" class="clock-hit"/>
+
+    <group class="info">
+      <text class="stamp">{month:D2}.{day:D2}</text>
+      <choose>
+        <when test="{battery} &lt; 20">
+          <text class="level low" cells="3">{battery}%</text>
+        </when>
+        <otherwise>
+          <text class="level" cells="3">{battery}%</text>
+        </otherwise>
+      </choose>
+      <tap action="calendar" style="width:50%;height:100%"/>
+      <tap action="settings" style="left:50%;width:50%;height:100%"/>
+    </group>
+    <panel class="tray" media="(supports:timezone_picker)" action="timezone">
+      <rect class="frame"/>
+      <text class="city" value="{world_city}" labels="abbr"/>
+      <text class="zone">{world_hour24:D2}:{world_minute:D2}</text>
+    </panel>
+    <panel class="tray" media="(lacks:timezone_picker)" action="steps">
+      <rect class="frame"/>
+      <text class="steps" cells="5">{steps} STEPS</text>
+    </panel>
+  </screen>
+
+  <aod>
+    <digits value="{hour24}" cells="2" leading-zero="true" src="#n{digit}" class="pair hours"/>
+    <digits value="{minute}" cells="2" leading-zero="true" src="#n{digit}" class="pair minutes"/>
+    <text media="(min-width:300px)" class="sep">:</text>
+    <path class="outline" viewBox="0 0 200 50" style="stroke:#6C6594;stroke-width:2px"
+          d="M2 48 L52 23 61 27 84 12 103 30 111 28 122 33 141 13 151 22 156 21 198 48"/>
+    <text class="night-date">{month:D2}.{day:D2}</text>
+  </aod>
+
+  <style>
+    @font-face {font-family:Dial;src:url("fonts/Dial.ttf")}
+    text {font-family:Dial;text-align:center;color:#FFE5BF}
+    .land {width:min(92vw,65vh);height:min(50.6vw,35.75vh)}
+    .vista {left:50%;top:2.5vh;translate:-50% 0}
+    .sky,.ink {width:100%;height:100%}
+    .spark {width:clamp(16px,5vw,24px);height:clamp(16px,5vw,24px)}
+    .star {left:calc(50% - min(12vw,8.5vh));top:calc(2.5vh + min(10vw,7.1vh));translate:-50% -50%}
+
+    row {justify-content:center;align-items:center}
+    .cell {width:17.5vw;height:26.25vw}
+    .ink {stroke:linear-gradient(#FFFAE5,#FFCC96);stroke-width:3.8vw}
+    .pair {left:30%;top:49%;translate:-50% -50%}
+    .minutes {left:70%}
+    .sep {top:49%;translate:0 -50%;height:22vw;font-size:17vw;color:#FF8758}
+    .clock-hit {left:10%;top:49%;translate:0 -50%;width:80%;height:26.25vw}
+
+    .info {left:50%;top:68%;width:min(79vw,62vh);height:10vh;translate:-50% -50%}
+    .stamp,.level {width:50%;height:100%;font-size:clamp(24px,8vw,34px)}
+    .stamp {color:#E5CAD7}
+    .level {left:50%;color:#FF9566}
+    .low {color:#FF4058}
+
+    .tray {left:50%;top:81%;translate:-50% -50%;width:min(80vw,52vh);height:11vh}
+    .frame {width:100%;height:100%;border-radius:999px;border:1px solid #473D65;
+            background-color:#19152A}
+    .city,.zone,.steps {height:100%;font-size:clamp(22px,7.2vw,32px)}
+    .city {width:50%;color:#BDADFF}
+    .zone {left:46%;width:49%}
+    .steps {color:#D6CBFF}
+
+    @media (page:aod) {
+      .cell {width:15vw;height:22.5vw}
+      .ink {stroke:#BC9076;stroke-width:1.3vw}
+      .pair {left:32%;top:50%}
+      .minutes {left:68%}
+      .sep {top:50%;font-size:11vw;color:#BD6C49}
+    }
+    .outline {left:50%;top:28%;width:46vw;height:11.5vw;translate:-50% -50%}
+    .night-date {top:71%;height:10vh;translate:0 -50%;font-size:clamp(22px,8vw,34px);color:#927D93}
+    @media (shape:pill) {
+      .cell {width:31vw;height:46.5vw}
+      .ink {stroke-width:6.7vw}
+      .pair {left:50%;top:36.5%}
+      .minutes {top:56.5%}
+      .clock-hit {top:46.5%;height:39vh}
+      .info {top:71%;width:94vw}
+      .tray {top:82%;width:84vw;height:10vh}
+    }
+    @media (shape:pill) and (page:aod) {
+      .cell {width:25vw;height:37.5vw}
+      .ink {stroke-width:2vw}
+      .pair {top:40%}
+      .minutes {top:58%}
+      .outline {top:24%;width:65vw;height:16.25vw}
+      .night-date {top:74%}
+    }
+  </style>
+</watchface>

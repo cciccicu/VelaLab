@@ -1,4 +1,8 @@
 use super::*;
+use image::{
+    ExtendedColorType,
+    codecs::{bmp::BmpEncoder, jpeg::JpegEncoder},
+};
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const CLEAR: [u8; 4] = [9, 42, 57, 0];
@@ -405,4 +409,126 @@ fn v9_native_row_alignment_user_flags_and_extra_stock_rle_unit() {
                 .contains("LVGL v9")
         );
     }
+}
+
+// Uniform grey is exact in JPEG and lets us compare complete .face files.
+fn grey_jpeg(w: u32, h: u32) -> Vec<u8> {
+    let mut data = vec![];
+    JpegEncoder::new(&mut data)
+        .encode(&vec![128; (w * h) as usize], w, h, ExtendedColorType::L8)
+        .unwrap();
+    data
+}
+
+fn bitmap(w: u32, h: u32, pixels: &[u8]) -> Vec<u8> {
+    let mut data = vec![];
+    BmpEncoder::new(&mut data)
+        .encode(pixels, w, h, ExtendedColorType::Rgba8)
+        .unwrap();
+    data
+}
+
+#[test]
+fn mixed_bitmap_and_jpeg_sources_match_rgba_png_in_all_frontends() {
+    use velalab_watchface::{compile_for_target, resolve_target};
+    let lab = Lab::new();
+    let jpeg = grey_jpeg(212, 520);
+    let pixels = [RED, CLEAR, FG, BG, RED, FG].concat();
+    let bmp = bitmap(3, 2, &pixels);
+    lab.write("src/images/sky.JPEG", &jpeg);
+    lab.write("src/images/mark.BMP", &bmp);
+    lab.write("src/images/image_0001.BMP", &bmp);
+    lab.frame("sky.png", 212, 520, [128, 128, 128, 255]);
+    lab.write("src/images/mark.png", png(3, 2, &pixels));
+    let target = resolve_target("xmb10").unwrap();
+    for (entry, mixed) in [
+        (
+            "src/watchface.xml",
+            r#"<watchface name="Sky"><screen preview="images/sky.jpeg">
+          <image src="images/mark.bmp" style="left:50%; translate:-50% 0"/>
+          <atlas value="{second_ones}"><frame at="0" src="images/mark.bmp"/><frame at="5" src="images/mark.png"/></atlas>
+        </screen></watchface>"#,
+        ),
+        (
+            PROJECT,
+            r#"<FaceProject DeviceType="466"><Screen Title="Sky" Bitmap="sky.jpeg">
+          <Widget Shape="30" Bitmap="mark.bmp"/>
+        </Screen></FaceProject>"#,
+        ),
+        (
+            "src/manifest.xml",
+            r#"<Watchface name="Sky" id="87010041" width="212" height="520">
+          <Resources><Image name="cover" src="images/sky.jpeg"/><Image name="tile" src="images/mark.bmp"/></Resources>
+          <Theme type="normal" preview="@cover"><Layout ref="@tile"/></Theme></Watchface>"#,
+        ),
+        (
+            "src/wfDef.json",
+            r#"{"id":"123","name":"Sky","previewImg":"sky.jpeg","elementsNormal":[
+          {"type":"element","x":0,"y":0,"image":"mark.bmp"}]}"#,
+        ),
+    ] {
+        let req = CompileRequest {
+            project: lab.path(entry),
+            ..lab.request()
+        };
+        let build = |text: &str| {
+            lab.write(entry, text);
+            compile_for_target(&req, target).unwrap();
+            fs::read(&req.output).unwrap()
+        };
+        let normal = build(&mixed.replace(".jpeg", ".png").replace(".bmp", ".png"));
+        assert!(normal == build(mixed), "{entry} image decode mismatch");
+        if entry.ends_with(".json") {
+            let by_id = mixed.replace("mark.bmp", "image_0001");
+            assert!(normal == build(&by_id));
+            lab.write("src/images/image_0001.jpg", &jpeg);
+            assert!(
+                compile_for_target(&req, target)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("多个文件")
+            );
+            assert!(normal == fs::read(&req.output).unwrap());
+        }
+    }
+}
+
+#[test]
+fn jpeg_and_bmp_lua_conversion_keeps_names_pixels_and_collision_checks() {
+    let lab = Lab::new();
+    let jpeg = grey_jpeg(1, 1);
+    let bmp = bitmap(1, 1, &FG);
+    lab.write("src/app/lua/sky.JPEG", &jpeg);
+    lab.write("src/app/lua/dot.bmp", &bmp);
+    lab.write("src/app/lua/main.lua", "return 1");
+    lab.write(PROJECT, extended_xml(362, r#"v:lua-images="i8""#, LUA));
+    lab.build();
+    lab.cmd(&["unpack", "out/moon.face", "-o", "unpacked"]);
+    lab.cmd(&["lvgl", "encode", "src/app", "-o", "converted"]);
+    for (name, expected) in [("sky", [128, 128, 128, 255]), ("dot", FG)] {
+        let file = format!("lua/{name}.bin");
+        let bytes = lab.read(&format!("unpacked/app/{file}"));
+        assert_eq!(bytes, lab.read(&format!("converted/{file}")));
+        lab.cmd(&[
+            "lvgl",
+            "decode",
+            &format!("converted/{file}"),
+            "-o",
+            "check.png",
+        ]);
+        assert_eq!(decoded(&lab.path("check.png")).2, expected);
+    }
+    lab.write("src/app/lua/dot.jpg", &jpeg);
+    lab.rejected(ID, "重名");
+}
+
+#[test]
+fn oversized_bmp_rejected_before_pixel_allocation() {
+    let lab = Lab::new();
+    let mut bmp = bitmap(1, 1, &FG);
+    bmp[18..22].copy_from_slice(&4096i32.to_le_bytes());
+    bmp[22..26].copy_from_slice(&4096i32.to_le_bytes());
+    lab.write("src/images/big.bmp", bmp);
+    lab.project(362, "Bad", &STATIC.replace("图.png", "big.bmp"));
+    lab.rejected(ID, "4096×4096");
 }

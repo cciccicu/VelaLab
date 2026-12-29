@@ -2,110 +2,92 @@ use super::{
     assets::Images,
     images::Codec,
     layout::{self, ACTION, ANIM, APP, ELEMENT, IMAGE, LIST, Layout, WIDGET, put16, put32},
-    project::{Binding, Format, GroupStyle, Kind, Marker, Project, Widget},
+    model::{
+        AppEntry, Binding, Format, FrameMap, GroupStyle, ImageMode, ImageRef, Kind, MissingFrame,
+        Project, RenderSettings, Scripts, Version, Widget,
+    },
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{collections::HashMap, rc::Rc};
 
+mod digits;
 mod groups;
+mod progress;
+mod text;
 use groups::Placement;
 
-pub(super) fn build(
-    project: &Project,
-    id: &str,
-    wide_groups: bool,
-    weights: Option<crate::profiles::Weights>,
-) -> Result<Vec<u8>> {
+pub(super) fn build(project: &Project, id: &str, settings: RenderSettings) -> Result<Vec<u8>> {
+    let RenderSettings { version, weights } = settings;
     let mut pages: Vec<Layout> = vec![];
     let mut preview = vec![];
     let mut used = 0;
-    let mut main_app = None;
+    let mut apps = Vec::<Rc<HashMap<String, u32>>>::new();
+    let codec = match project.format.images() {
+        ImageMode::DeviceDefault => Codec::standard(project.profile.default_encoding),
+        ImageMode::Adaptive => Codec::adaptive(project.profile.default_encoding),
+        mode => Codec::new(project.profile.encoding(mode)),
+    };
     for (i, page) in project.pages.iter().enumerate() {
-        let colors = page
-            .theme
-            .as_ref()
-            .map_or(&[][..], |theme| theme.colors.as_slice());
+        let colors = &page.theme.colors;
+        let recolor = project.profile.global_recolor() && !colors.is_empty();
         let mut layout = if project.format.extended() {
-            Layout::indexed(pages.last(), !colors.is_empty())
+            Layout::indexed(pages.last(), !recolor && !colors.is_empty())
         } else if i == 0 {
             Layout::default()
         } else {
             pages[i - 1].next_page()
         };
-        let aod = page
-            .theme
-            .as_ref()
-            .map_or(i == 1 && project.has_aod, |t| t.aod);
-        let mut app = Rc::new(HashMap::new());
-        if page.uses_app() {
-            // AOD and ordinary styles may reference the same app/ tree.
-            // An explicit AOD/app is a separate, page-local resource set.
-            let local = page.dir != project.pages[0].dir
-                && aod
-                && super::project::subdirectory(&page.dir, "app")?.is_some();
-            if !local && let Some((owner, first)) = &main_app {
-                app = Rc::clone(first);
+        let aod = page.theme.aod;
+        let app = match &page.scripts {
+            Scripts::None => Rc::default(),
+            Scripts::Shared { owner } => {
                 layout.shared_app = Some(*owner);
-            } else {
-                let dir = if local {
-                    &page.dir
-                } else {
-                    &project.pages[0].dir
-                };
-                let table = Rc::make_mut(&mut app);
-                let inputs = if let Some(input) = &project.declared {
-                    input.files.clone()
-                } else {
-                    project.app.files(dir).with_context(|| {
-                        if aod {
-                            "读取 AOD app 资源"
-                        } else {
-                            "读取 app 资源"
-                        }
-                    })?
-                };
-                let prefix = project.app.prefix(&project.pages[0].dir, local)?;
-                for (name, path) in inputs {
-                    let installed = format!("{prefix}{name}");
-                    let block = project.app.block(&path, &installed).with_context(|| {
-                        format!("编译 app 资源 {} 为 app/{installed}", path.display())
-                    })?;
-                    table.insert(name, layout.push(APP, block)?);
-                }
-                if !local {
-                    main_app = Some((i, Rc::clone(&app)));
-                }
+                Rc::clone(&apps[*owner])
             }
-        }
-        let images = Images::for_page(page, project.declared.as_ref())?;
+            Scripts::Files { encoding, files } => {
+                let mut table = HashMap::new();
+                for entry in files {
+                    let block =
+                        encoding
+                            .block(&entry.path, &entry.installed)
+                            .with_context(|| {
+                                format!(
+                                    "编译 app 资源 {} 为 app/{}",
+                                    entry.path.display(),
+                                    entry.installed
+                                )
+                            })?;
+                    table.insert(entry.key.clone(), layout.push(APP, block)?);
+                }
+                Rc::new(table)
+            }
+        };
+        apps.push(Rc::clone(&app));
+        let images = Images::for_page(page, Some(&project.inputs));
         let mut builder = Builder {
-            wide_groups,
+            version,
+            fixed_slot_stride: project.profile.fixed_slot_stride(),
             weights,
-            codec: if project.format == Format::Adaptive {
-                Codec::adaptive(project.profile.default_encoding)
-            } else {
-                Codec::new(project.profile.encoding(project.format))
-            },
+            codec,
             format: project.format,
             colors,
+            recolor,
             layout,
             aod,
             images,
-            lists: HashMap::new(),
+            textures: HashMap::new(),
             app,
-            digits: HashMap::new(),
-            attachments: Vec::new(),
+            units: 0,
         };
-        if i == 0 || (project.format.extended() && !builder.aod) {
-            let cover = page.preview.as_deref().context("缺少预览图 Bitmap")?;
+        if let Some(cover) = &page.preview {
             let data = builder
                 .images
-                .image(
+                .cover(
                     cover,
                     builder.images.codec(cover, builder.codec),
-                    Some(project.profile.preview_sizes),
+                    project.profile.preview_sizes,
                 )
-                .context("编译 Screen.Bitmap 预览图")?;
+                .with_context(|| format!("{} 预览图", page.location))?;
             if project.format.extended() {
                 used += data.len();
                 builder.layout.preview = Some(data);
@@ -118,20 +100,24 @@ pub(super) fn build(
                 .emit(widget)
                 .with_context(|| widget.location.clone())?;
         }
-        for (target, image, location) in builder.attachments {
-            let widget = match target {
-                DigitKey::Direct(id) => id,
-                DigitKey::Named(name) => builder
-                    .digits
-                    .get(&name)
-                    .copied()
+        if recolor && !aod {
+            ensure!(
+                builder
+                    .textures
+                    .values()
+                    .flat_map(HashMap::keys)
                     .flatten()
-                    .with_context(|| format!("{location} _ref 需要唯一的同屏数字控件 {name:?}"))?,
-            };
-            builder
-                .layout
-                .attach(widget, image)
-                .with_context(|| location)?;
+                    .any(ImageRef::varies),
+                "{} 全局配色 colors 需要至少一个使用 palette 的主屏图形或本地字体",
+                page.location
+            );
+        }
+        // Only the standard format counts a unit as a separate element.
+        // Its empty slots follow all visible elements, even for nested runs.
+        if !project.format.extended() {
+            for _ in 0..builder.units {
+                builder.layout.push(ELEMENT, vec![0; 16])?;
+            }
         }
         used += builder.layout.bytes();
         ensure!(
@@ -141,14 +127,9 @@ pub(super) fn build(
         pages.push(builder.layout);
     }
     if project.format.extended() {
-        return super::themes::indexed(project, id, pages, wide_groups);
+        return super::themes::indexed(project, id, pages, version);
     }
     layout::assemble(project, id, &pages, &preview)
-}
-
-enum DigitKey {
-    Direct(u32),
-    Named(String),
 }
 
 #[derive(Clone, Copy)]
@@ -160,17 +141,26 @@ struct Texture {
 
 struct Builder<'a> {
     colors: &'a [u32],
+    recolor: bool,
     codec: Codec,
-    wide_groups: bool,
+    version: Version,
+    fixed_slot_stride: bool,
     weights: Option<crate::profiles::Weights>,
     format: Format,
     layout: Layout,
     aod: bool,
     images: Images<'a>,
-    lists: HashMap<Vec<String>, Texture>,
+    textures: HashMap<TextureRole, HashMap<Vec<ImageRef>, Texture>>,
     app: Rc<HashMap<String, u32>>,
-    digits: HashMap<String, Option<u32>>,
-    attachments: Vec<(DigitKey, u32, String)>,
+    units: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum TextureRole {
+    Image,
+    List,
+    Fixed,
+    Brush((u16, u16)),
 }
 
 impl Builder<'_> {
@@ -181,27 +171,53 @@ impl Builder<'_> {
             .with_context(|| format!("找不到入口 app/{file}，请核对路径和大小写"))
     }
 
-    fn texture(&mut self, files: &[String], list: bool, fixed: bool) -> Result<Texture> {
-        let kind = if list { LIST } else { IMAGE };
-        let variable = files.iter().any(|p| p.contains("{color}"));
+    fn texture(&mut self, files: &[ImageRef], role: TextureRole) -> Result<Texture> {
+        // Indexed directories can reference the same image repeatedly.
+        // Cache *within* a page: colors, editor thumbnails and brush
+        // canvases have different definitions even with the same input.
+        // Standard single-image rows keep their positional IDs.
+        let reusable = self.format.extended() || role == TextureRole::List;
+        if reusable
+            && let Some(&texture) = self
+                .textures
+                .get(&role)
+                .and_then(|by_file| by_file.get(files))
+        {
+            return Ok(texture);
+        }
+        let kind = if role == TextureRole::List {
+            LIST
+        } else {
+            IMAGE
+        };
+        let variable = files.iter().any(ImageRef::varies);
         ensure!(
             !variable || !self.colors.is_empty(),
-            "包含 {{color}} 的图片需要 v:colors"
+            "使用 {{color}} 或 palette 需要指定配色 colors"
         );
-        let encode = |pool: &mut Images, paths: &[String]| -> Result<Vec<u8>> {
-            let codec = pool.codec(&paths[0], self.codec);
-            if list {
-                pool.list(paths, codec)
+        let tint = variable && self.recolor;
+        if tint {
+            ensure!(!self.aod, "全局配色暂不支持息屏换色，请指定固定颜色");
+            ensure!(
+                role != TextureRole::Fixed && files.iter().all(|f| self.images.accepts_tint(f)),
+                "全局配色仅支持 palette 单色图形和本地字体，不能用 {{color}} 替换图片"
+            );
+        }
+        let encode = |pool: &mut Images, paths: &[ImageRef]| -> Result<Vec<u8>> {
+            let codec = if tint {
+                Codec::recolor()
             } else {
-                pool.image(&paths[0], codec, None)
+                pool.codec(&paths[0], self.codec)
+            };
+            match role {
+                TextureRole::List => pool.list(paths, codec),
+                TextureRole::Brush((w, h)) if w > 0 && h > 0 => {
+                    pool.image(&paths[0], codec, Some((w, h)))
+                }
+                _ => pool.image(&paths[0], codec, None),
             }
         };
-        let paths = |c: u32| {
-            files
-                .iter()
-                .map(|p| p.replace("{color}", &format!("{c:06x}")))
-                .collect::<Vec<_>>()
-        };
+        let paths = |c: u32| files.iter().map(|p| p.color(c)).collect::<Vec<_>>();
         let data = if variable {
             encode(&mut self.images, &paths(self.colors[0]))?
         } else {
@@ -209,7 +225,7 @@ impl Builder<'_> {
         };
         let size: [u8; 4] = data[4..8].try_into().unwrap();
         let id = self.layout.push(kind, data)?;
-        if !fixed {
+        if !self.recolor && role != TextureRole::Fixed {
             for (i, &color) in self.colors.iter().enumerate().skip(1) {
                 let alt = if variable {
                     let data = encode(&mut self.images, &paths(color))?;
@@ -224,33 +240,31 @@ impl Builder<'_> {
                 self.layout.variant(id, i, alt)?;
             }
         }
-        Ok(Texture {
+        let texture = Texture {
             id,
             width: u16::from_le_bytes([size[0], size[1]]),
             height: u16::from_le_bytes([size[2], size[3]]),
-        })
-    }
-
-    fn list(&mut self, files: &[String]) -> Result<Texture> {
-        if let Some(pair) = self.lists.get(files) {
-            return Ok(*pair);
+        };
+        if reusable {
+            self.textures
+                .entry(role)
+                .or_default()
+                .insert(files.to_vec(), texture);
         }
-        let pair = self.texture(files, true, false)?;
-        self.lists.insert(files.to_vec(), pair);
-        Ok(pair)
+        Ok(texture)
     }
 
-    fn image(&mut self, file: &String) -> Result<u32> {
-        Ok(self.texture(std::slice::from_ref(file), false, false)?.id)
+    fn list(&mut self, files: &[ImageRef]) -> Result<Texture> {
+        self.texture(files, TextureRole::List)
+    }
+
+    fn image(&mut self, file: &ImageRef) -> Result<u32> {
+        Ok(self
+            .texture(std::slice::from_ref(file), TextureRole::Image)?
+            .id)
     }
 
     fn emit(&mut self, w: &Widget) -> Result<()> {
-        if let Kind::Attachment { file, target } = &w.kind {
-            let image = self.image(file)?;
-            self.attachments
-                .push((DigitKey::Named(target.clone()), image, w.location.clone()));
-            return Ok(());
-        }
         let placement = self.place(w, true)?;
         let mut element = vec![0; 16];
         placement.write(&mut element);
@@ -271,10 +285,10 @@ impl Builder<'_> {
                 .filter(|(_, child)| child.name == *name);
             let (index, _) = matches
                 .next()
-                .with_context(|| format!("v:default={name:?} 未匹配任何候选项的 Name"))?;
+                .with_context(|| format!("default={name:?} 未匹配任何候选项名称"))?;
             ensure!(
                 matches.next().is_none(),
-                "v:default={name:?} 匹配了多个候选项"
+                "default={name:?} 匹配了多个候选项"
             );
             put32(&mut element, 8, index as u32);
         }
@@ -288,84 +302,31 @@ impl Builder<'_> {
             Kind::SystemText(text) => self.layout.push(WIDGET, text.encode(self.weights)?)?,
             Kind::Group { style, children } => self.group(w, top, style, children)?,
             Kind::Entry(_) if !top => bail!("app 入口应放在页面顶层"),
-            Kind::Entry(entry) if self.aod && entry.ends_with(".riv") => {
+            Kind::Entry(AppEntry::Rive(entry)) if self.aod => {
                 bail!("尚未确认息屏能播放 Rive 动画，请将 app/{entry} 放在正常页")
             }
-            Kind::Entry(entry) => self.entry(entry)?,
-            Kind::Attachment { .. } => bail!("_ref 应放在页面顶层"),
+            Kind::Entry(entry) => self.entry(entry.key())?,
             Kind::Static { file, button } => {
-                let image = self.image(file)?;
+                let image = self.texture(std::slice::from_ref(file), TextureRole::Image)?;
                 if let Some(app) = button {
                     // Group dispatch honors the requested hit area even when
                     // an icon is smaller. It also works above a Lua layer.
-                    let block = self.tap_group(w, app, image)?;
+                    let (x, y) = file.button_origin(w.size, (image.width, image.height))?;
+                    let block = self.tap_group(w, app, Placement { id: image.id, x, y })?;
                     self.layout.push(ACTION, block)?
                 } else {
-                    image
+                    image.id
                 }
             }
-            Kind::Digits {
-                files,
-                source,
-                digits,
-                decimals,
-                suffix,
-                align,
-                spacing,
-                blanking,
-                trailing_zero,
-                angle,
-                origin,
-            } => {
-                let atlas = self.list(files)?;
-                // The anchor uses the glyph cells, independent of editor Width
-                // and Spacing, including for odd-width centered text.
-                let unit = suffix
-                    .as_ref()
-                    .map(|f| self.texture(std::slice::from_ref(f), false, false))
-                    .transpose()?;
-                use super::project::NumberOrigin;
-                let point_spacing = match origin {
-                    NumberOrigin::LeftEdge => {
-                        let cells = i32::from(atlas.width) * i32::from(*digits);
-                        let span = cells + unit.map_or(0, |im| i32::from(im.width));
-                        let advance = span * i32::from(*align) / 2;
-                        x = i16::try_from(i32::from(x) + advance).context("对齐后的 X 坐标溢出")?;
-                        None
-                    }
-                    NumberOrigin::Anchor { point_spacing } => Some(*point_spacing),
-                };
-                let mut data = property(20, source, 0x10, atlas.id);
-                if self.format.extended() && source.interval == 0 {
-                    put16(&mut data, 6, 1000);
-                }
-                data[2] = *digits | (*decimals << 4);
-                data[3] |= [1, 2, 0][*align as usize]
-                    | if *blanking { 0 } else { 4 }
-                    | if *trailing_zero { 8 } else { 0 };
-                if *decimals != 0 {
-                    data[12] = point_spacing
-                        .unwrap_or_else(|| self.images.point_spacing(&files[11]))
-                        as u8;
-                }
-                data[13] = *spacing as u8;
-                put16(&mut data, 14, *angle as u16);
-                let widget = self.layout.push(WIDGET, data)?;
-                if let Some(image) = unit {
-                    self.attachments
-                        .push((DigitKey::Direct(widget), image.id, w.location.clone()));
-                }
-                self.digits
-                    .entry(w.name.to_lowercase())
-                    .and_modify(|id| *id = None)
-                    .or_insert(Some(widget));
-                widget
+            Kind::Digits(run) => {
+                let (at, record) = self.digit_run(w, run)?;
+                x = at;
+                record
             }
             Kind::Atlas {
                 files,
                 source,
-                values,
-                explicit_keys,
+                mapping,
                 rotation,
             } => {
                 let atlas = self.list(files)?;
@@ -374,100 +335,85 @@ impl Builder<'_> {
                     (x, y) = turn.placement((x, y), (atlas.width, atlas.height))?;
                     put16(&mut data, 14, turn.degrees as u16);
                 }
-                if !self.format.extended() || *explicit_keys {
-                    data[13] = if values.last() == Some(&i32::MAX) {
-                        6
-                    } else {
-                        2
-                    };
-                    for v in values {
-                        data.extend_from_slice(&v.to_le_bytes());
+                match mapping {
+                    FrameMap::Ordinal if self.format.extended() => (),
+                    FrameMap::Ordinal => {
+                        data[13] = 2;
+                        for index in 0..files.len() as i32 {
+                            data.extend_from_slice(&index.to_le_bytes());
+                        }
+                    }
+                    FrameMap::Thresholds { starts, missing } => {
+                        let has_missing = *missing != MissingFrame::None;
+                        // An ordinal list clamps high readings to its last
+                        // physical frame, even when that frame means missing.
+                        let covered = !has_missing
+                            || crate::sources::last_index(source.code)
+                                .is_some_and(|last| usize::from(last) < starts.len());
+                        let ordinal = self.format.extended()
+                            && covered
+                            && starts.iter().map(|s| s.key()).eq(0..starts.len() as i32);
+                        data[13] = if has_missing { 4 } else { 0 };
+                        if !ordinal {
+                            data[13] |= 2;
+                            for start in starts {
+                                data.extend_from_slice(&start.key().to_le_bytes());
+                            }
+                            if has_missing {
+                                data.extend_from_slice(&i32::MAX.to_le_bytes());
+                            }
+                        }
                     }
                 }
                 self.layout.push(WIDGET, data)?
             }
-            Kind::Animation {
-                files,
-                repeat,
-                delay,
-            } => {
+            Kind::Animation(animation) => {
                 ensure!(
                     !self.aod,
-                    "参考工具为息屏动画生成空目标，拒绝输出无效的 AOD 动画"
+                    "息屏不能保证帧动画按间隔播放，请使用静态图片或由 minute 驱动的图集"
                 );
-                let atlas = self.list(files)?;
-                let mut data = vec![0; 12];
-                put32(&mut data, 0, atlas.id);
-                put16(&mut data, 6, *delay);
-                put16(&mut data, 8, *repeat);
+                let data = if self.version == Version::V903 {
+                    let mut record = vec![0; 8 + 8 * animation.clips.len()];
+                    record[0] = animation.clips.len().try_into()?;
+                    record[1] = 1;
+                    put16(&mut record, 2, animation.delay);
+                    put32(&mut record, 4, u32::from(animation.repeat));
+                    let mut size = None;
+                    for (i, clip) in animation.clips.iter().enumerate() {
+                        let atlas = self
+                            .list(&clip.files)
+                            .with_context(|| format!("动画第 {} 段", i + 1))?;
+                        let dims = (atlas.width, atlas.height);
+                        ensure!(
+                            size.get_or_insert(dims) == &dims,
+                            "动画第 {} 段尺寸应与第一段相同",
+                            i + 1
+                        );
+                        put32(&mut record, 8 + 8 * i, atlas.id);
+                        record[12 + 8 * i] = clip.pause_frame.unwrap_or(0);
+                    }
+                    record
+                } else {
+                    let atlas = self.list(&animation.clips[0].files)?;
+                    let mut record = vec![0; 12];
+                    put32(&mut record, 0, atlas.id);
+                    put16(&mut record, 6, animation.delay);
+                    put16(&mut record, 8, animation.repeat);
+                    record
+                };
                 self.layout.push(ANIM, data)?
             }
-            Kind::Pointer {
-                file,
-                source,
-                pivot,
-                scale,
-                start,
-                sweep,
-            } => {
-                let image = self.image(file)?;
-                let mut data = property(32, source, 0x30, image);
-                data[28] = scale.write(&mut data[12..20])?;
-                put16(&mut data, 20, pivot.0 as u16);
-                put16(&mut data, 22, pivot.1 as u16);
-                put16(&mut data, 24, *start as u16);
-                put16(&mut data, 26, *sweep as u16);
+            Kind::Pointer(hand) => {
+                let image = self.image(&hand.file)?;
+                let mut data = property(32, &hand.source, 0x30, image);
+                data[28] = hand.scale.write(&mut data[12..20])?;
+                put16(&mut data, 20, hand.pivot.0 as u16);
+                put16(&mut data, 22, hand.pivot.1 as u16);
+                put16(&mut data, 24, hand.start_tenths as u16);
+                put16(&mut data, 26, hand.sweep_tenths as u16);
                 self.layout.push(WIDGET, data)?
             }
-            Kind::Progress {
-                source,
-                foreground,
-                background,
-                scale,
-                marker,
-                origin,
-                from,
-                extent,
-                radius,
-                thickness,
-                round,
-                line,
-            } => {
-                let image = self.image(foreground).context("Foreground_ImageName")?;
-                let mut data = property(40, source, if *line { 0x50 } else { 0x40 }, image);
-                if let Some(name) = background {
-                    put32(
-                        &mut data,
-                        12,
-                        self.image(name).context("Background_ImageName")?,
-                    );
-                }
-                data[16] = u8::from(*round);
-                if let Some(marker) = marker {
-                    data[16] |= 2;
-                    data.resize(52, 0);
-                    let file = match marker {
-                        Marker::Arc { image, radius } => {
-                            put16(&mut data, 44, *radius);
-                            image
-                        }
-                        Marker::Line { image, offset } => {
-                            put16(&mut data, 44, offset.0 as u16);
-                            put16(&mut data, 46, offset.1 as u16);
-                            image
-                        }
-                    };
-                    put32(&mut data, 40, self.image(file).context("进度标记")?);
-                }
-                data[16] |= scale.write(&mut data[20..28])?;
-                put16(&mut data, 28, origin.0 as u16);
-                put16(&mut data, 30, origin.1 as u16);
-                put16(&mut data, 32, *from as u16);
-                put16(&mut data, 34, *extent as u16);
-                put16(&mut data, 36, *radius);
-                put16(&mut data, 38, *thickness);
-                self.layout.push(WIDGET, data)?
-            }
+            Kind::Progress(progress) => self.progress(progress, w.size)?,
         };
         Ok(Placement { id: target, x, y })
     }

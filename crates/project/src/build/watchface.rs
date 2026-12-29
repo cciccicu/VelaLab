@@ -41,12 +41,6 @@ pub(super) async fn build(
         .context("Rust 表盘编译任务异常")??
         .path
     } else {
-        ensure!(
-            source
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("fprj")),
-            "EasyFace 只接受 .fprj，表盘 manifest.xml 和 wfDef.json 请使用 rust"
-        );
         if let Some(t) = target {
             velalab_watchface::validate_target(project::device_type(source)?, t)?;
         }

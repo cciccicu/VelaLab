@@ -1,0 +1,69 @@
+<watchface name="Orbit" version="65538">
+  <screen media="(width: 336px) and (height: 480px)" preview="images/cover.png">
+    <image src="images/base.png" />
+    <group class="dial">
+      <arc value="{second}" max="60" marker="images/bead.png" />
+      <animation id="pulse" interval-ms="280" play="ping-pong">
+        <frame src="images/pulse0.png" />
+        <frame src="images/pulse1.png" />
+        <frame src="images/pulse2.png" duration-ms="560" />
+      </animation>
+      <hand value="{hour}" src="images/hour.png" class="hour" />
+      <hand value="{minute}" src="images/minute.png" class="minute" />
+      <hand value="{second}" src="images/second.png" class="second" />
+      <image class="center" src="images/hub.png" />
+    </group>
+
+    <group id="charge">
+      <gauge value="{battery}" src="images/needle.png" />
+      <text id="percent">{battery}%</text>
+    </group>
+
+    <group id="timer">
+      <digits id="seconds" value="{second}" cells="2" leading-zero="true"
+              src="images/n{digit}.png" />
+      <atlas value="{second_ones}">
+        <frame at="0" src="images/timer0.png" />
+        <frame at="3" src="images/timer1.png" />
+        <frame at="6" src="images/timer2.png" />
+        <frame at="9" src="images/timer3.png" />
+      </atlas>
+      <line value="{second_ones}" max="9" marker="images/dot.png" />
+      <tap action="timer" />
+    </group>
+  </screen>
+  <aod media="(width: 336px) and (height: 480px)">
+    <group class="dial">
+      <image class="center" src="images/night.png" />
+      <hand value="{hour}" src="images/hour.png" class="hour" />
+      <hand value="{minute}" src="images/minute.png" class="minute" />
+      <image class="center" src="images/hub.png" />
+    </group>
+    <text id="date">{month:D2} / {day:D2}</text>
+  </aod>
+
+  <style>
+    .dial { left: 18px; top: 14px; width: 300px; height: 300px; }
+    .center { left: 50%; top: 50%; translate: -50% -50%; }
+    arc { width: 100%; height: 100%; radius: 140px; stroke-width: 4px;
+          color: #FF7655; background-color: #2D3038; }
+    #pulse { left: 50%; top: 57px; translate: -50% 0; }
+    #seconds { left: 77px; top: 23px; }
+    .hour { transform-origin: 7px 74px; }
+    .minute { transform-origin: 5px 105px; }
+    .second { transform-origin: 3px 118px; }
+    #charge, #timer { top: 328px; width: 144px; height: 124px; }
+    #charge { left: 18px; }
+    gauge { center: 72px 69px; transform-origin: 4px 42px;
+            start-angle: -108deg; sweep-angle: 216deg; }
+    text { text-align: center; }
+    #percent { top: 79px; height: 36px; font-size: 26px; color: #B2F3D2; }
+    #timer { left: 174px; }
+    atlas { left: 17px; top: 13px; }
+    line { left: 18px; top: 91px; width: 108px; height: 16px;
+           from: 4px 50%; to: 104px 50%; stroke-width: 4px;
+           color: #FF7655; background-color: #41434C; }
+    tap { width: 100%; height: 100%; }
+    #date { top: 360px; height: 46px; font-size: 32px; color: #798686; }
+  </style>
+</watchface>

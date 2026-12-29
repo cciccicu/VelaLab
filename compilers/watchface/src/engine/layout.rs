@@ -1,6 +1,6 @@
 //! Two-pass layout. Page directories precede all payloads; payload order is
 //! deliberately different from the directory order. Offsets are file-relative.
-use super::{files, project::Project};
+use super::{files, model::Project};
 use anyhow::{Result, ensure};
 
 pub const ELEMENT: usize = 0;
@@ -94,7 +94,8 @@ impl Layout {
         };
         ensure!(
             index < limit,
-            "单屏第 {kind} 表超过 {limit} 条，资源编号将重复"
+            "单屏第 {kind} 表第 {} 条超过 {limit} 条上限，资源编号将重复",
+            index + 1
         );
         ensure!(
             !self.indexed || self.bases[kind] + index as u32 <= 0xffff,
@@ -103,21 +104,6 @@ impl Layout {
         let id = Self::id(&self.bases, self.indexed, kind, index);
         self.sections[kind].push(data);
         Ok(id)
-    }
-    /// A unit image is part of the number. Only the standard layout
-    /// retains the reference compiler's empty element at the end.
-    pub fn attach(&mut self, widget: u32, image: u32) -> Result<()> {
-        let index = widget.wrapping_sub(self.bases[WIDGET]) & Self::mask(self.indexed, WIDGET);
-        let target = &mut self.sections[WIDGET][index as usize];
-        ensure!(
-            target.len() == 20 && target[16..20] == [0; 4],
-            "同一数字控件重复绑定 _ref 或 v:suffix 图片"
-        );
-        put32(target, 16, image);
-        if !self.indexed {
-            self.push(ELEMENT, vec![0; 16])?;
-        }
-        Ok(())
     }
     pub fn records(self) -> impl Iterator<Item = (u32, Option<Vec<u8>>)> {
         self.sections
@@ -158,12 +144,10 @@ pub fn header(out: &mut [u8], project: &Project, id: &str) {
     put32(out, 4, project.version);
     put32(out, 16, 0x800);
     put16(out, 28, project.pages.len() as u16);
-    let styles =
-        project.pages.len() > 1 + usize::from(project.has_aod) || !project.colors.is_empty();
     put16(
         out,
         30,
-        (u16::from(project.has_aod) << 2) | (u16::from(styles) << 1),
+        (u16::from(project.has_aod()) << 2) | (u16::from(project.editable()) << 1),
     );
     out[40..40 + id.len()].copy_from_slice(id.as_bytes());
     out[104..104 + project.title.len()].copy_from_slice(project.title.as_bytes());

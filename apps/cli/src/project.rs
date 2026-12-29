@@ -144,6 +144,10 @@ pub struct Targets {
     sdk: Sdk,
 }
 
+fn supported(value: bool) -> String {
+    if value { "支持" } else { "—" }.into()
+}
+
 impl Targets {
     pub async fn run(self) -> Result<()> {
         let kind = match self.kind.as_deref() {
@@ -156,7 +160,18 @@ impl Targets {
             .or_else(|| kind.is_none().then(|| PathBuf::from(".")));
         match build::targets(path, kind, self.sdk.version, self.sdk.path).await? {
             build::Targets::Watchface(items) => crate::table(
-                &["目标", "设备", "分辨率"],
+                &[
+                    "目标",
+                    "设备",
+                    "分辨率",
+                    "屏幕",
+                    "原生分支上限",
+                    "候选项上限",
+                    "条件与当前天气同页",
+                    "文字旋转",
+                    "Lua 入口",
+                    "Lua 独立页",
+                ],
                 items
                     .into_iter()
                     .map(|t| {
@@ -164,6 +179,18 @@ impl Targets {
                             t.id.into(),
                             t.name.into(),
                             format!("{}×{}", t.profile.canvas.0, t.profile.canvas.1),
+                            match t.profile.shape {
+                                velalab_watchface::ScreenShape::Pill => "pill",
+                                velalab_watchface::ScreenShape::Round => "round",
+                                velalab_watchface::ScreenShape::RoundedRect => "rounded-rect",
+                            }
+                            .into(),
+                            t.max_branches.to_string(),
+                            t.max_choices.to_string(),
+                            supported(t.conditional_weather),
+                            supported(t.rotated_system_text),
+                            supported(t.lua_entry),
+                            supported(t.lua_shortcuts),
                         ]
                     })
                     .collect(),

@@ -2,7 +2,7 @@
 
 VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus 模块和表盘。CLI 负责工程管理、工具链和构建，也能操作原厂固件模拟器。VelaLab 模拟器 MCP 与 CLI 共用实例，支持实例管理、设备操作和调试。
 
-模拟器提供 [27 个设备预设、33 种机型与固件组合](docs/DEVICES.md)。每款设备以小米代号 `board` 标识。模拟器和自研表盘编译器按 16 个 AstroBox 资源 ID 匹配表盘。`emulator presets` 会标出实验性预设，Windows 和 Linux 的[实际运行记录](docs/RESULTS.md)按机型和功能分别列出。
+模拟器提供 [27 个设备预设、33 种机型与固件组合](docs/DEVICES.md)。每款设备以小米代号 `board` 标识。自研表盘编译器提供 [18 个 AstroBox 资源目标](compilers/watchface/PROFILES.md)，其中 16 个有对应的模拟器预设。`emulator presets` 会标出实验性预设，Windows 和 Linux 的[实际运行记录](docs/RESULTS.md)按机型和功能分别列出。
 
 | 小米手环 9 | 小米手环 10 Pro | 小米 Watch S5 41mm |
 |---|---|---|
@@ -51,31 +51,34 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 ### 从表盘源码到设备画面
 
-[Pulse](examples/watchface/pulse/Pulse.fprj) 是一个小米手环 10 的 Lua 表盘工程。每秒，计时器会更新屏幕上的时间、色条和 `TICK` 数字。可直接修改 [main.lua](examples/watchface/pulse/app/lua/main.lua) 观察效果。
+[Layers](examples/watchface/layers/watchface.xml) 用 [VelaLab 表盘源码](docs/WATCHFACE-SOURCE.md) 布置时钟、秒值和日期，手环 10 再加载 [Lua 脚本](examples/watchface/layers/app/lua/main.lua) 绘制独立计数器。两部分都在原厂固件上刷新。
 
 ```powershell
-.\bin\velalab.exe inspect .\examples\watchface\pulse
-.\bin\velalab.exe build .\examples\watchface\pulse\Pulse.fprj --target xmb10 --id 921736407 --output .local\pulse
+.\bin\velalab.exe inspect .\examples\watchface\layers
+.\bin\velalab.exe targets --project .\examples\watchface\layers
+.\bin\velalab.exe build .\examples\watchface\layers --output .local\layers
 ```
 
-这两步无需启动设备。工程中的 `466` 是表盘格式编号，命令中的 `921736407` 是自定义表盘 ID。为新表盘选择未占用的 ID。启动实例后会自动连接并按宿主机本地时间校时一次。首次启动时，先在屏幕上[确认配对](docs/BUILD.md#首次连接)，再安装 `build` 输出的文件。
+这三步无需启动设备。工程的 `velalab.json` 已指定目标 `xmb10` 和表盘 ID `921736408`。自己的作品应选择未占用的 ID。启动实例后会自动连接并按宿主机本地时间校时一次。首次启动时，先在屏幕上[确认配对](docs/BUILD.md#首次连接)，再安装 `build` 输出的文件。
 
 ```powershell
 .\bin\velalab.exe device band10 start
-.\bin\velalab.exe device band10 watchface install .local\pulse\Pulse.face
+.\bin\velalab.exe device band10 watchface install .local\layers\watchface.face
 .\bin\velalab.exe device band10 watchface list
 ```
 
-安装后核对表盘 ID 和版本。固件未返回版本时，无法确认同 ID 的旧版已被替换。若固件没有自动选中它，执行 `.\bin\velalab.exe device band10 watchface set 921736407`。
+安装后核对表盘 ID 和版本。固件未返回版本时，无法确认同 ID 的旧版已被替换。若固件没有自动选中它，执行 `.\bin\velalab.exe device band10 watchface set 921736408`。
 
 ```powershell
 .\bin\velalab.exe device band10 wake
 .\bin\velalab.exe device band10 widget-tree
-.\bin\velalab.exe device band10 screenshot .local\pulse\screen.png
+.\bin\velalab.exe device band10 screenshot .local\layers\a.png
+Start-Sleep -Seconds 2
+.\bin\velalab.exe device band10 screenshot .local\layers\b.png
 .\bin\velalab.exe device band10 stop
 ```
 
-控件树中可以找到 `TICK` 和时间。`widget-tree` 只读当前亮屏页面。熄屏时需先唤醒，再次读取。位图中的文字可用截图确认。普通表盘示例见 [Meridian](compilers/watchface/examples/meridian.rs)，更多格式和解包用法见[独立表盘编译器](compilers/watchface/README.md)。
+对照两帧中的原生秒值和脚本计数。`widget-tree` 只读当前亮屏页面。位图中的文字可用截图确认。传统 FPRJ 示例见 [Pulse](examples/watchface/pulse/Pulse.fprj)，其他工程格式见[独立表盘编译器](compilers/watchface/README.md)，各目标已运行的工程和限制见[表盘验证记录](docs/WATCHFACE-VALIDATION.md)。
 
 ### 其他工程
 

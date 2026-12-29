@@ -455,3 +455,12 @@ fn redirecting_an_element_to_a_different_valid_image_leaves_an_orphan() {
     let msg = inspect(&lab.path("swapped.face")).unwrap_err().to_string();
     assert!(msg.contains("0x02000000") && msg.contains("引用"), "{msg}");
 }
+
+#[test]
+fn unconfirmed_editor_shapes_never_become_empty_widgets() {
+    let lab = Lab::new();
+    for shape in [35, 36, 37, 38, 40] {
+        lab.project(362,"Unknown",&format!(r#"{STATIC}<Widget Shape="{shape}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="Unconfirmed"/>"#));
+        lab.rejected(ID, &format!("不支持该 Shape={shape}"));
+    }
+}

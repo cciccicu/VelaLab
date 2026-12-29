@@ -4,7 +4,7 @@
 use super::{
     files,
     layout::{self, APP, CONDITION, ELEMENT, IMAGE, LIST, Layout, MAX_TABLES, TEXT, put32},
-    project::Project,
+    model::{Project, Version},
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -96,13 +96,13 @@ pub(super) fn indexed(
     project: &Project,
     id: &str,
     pages: Vec<Layout>,
-    wide_groups: bool,
+    version: Version,
 ) -> Result<Vec<u8>> {
     let mut catalog = Catalog::default();
     let title = project
         .localized_title
         .as_ref()
-        .map(|data| catalog.block(TEXT, data.clone()))
+        .map(|data| catalog.block(TEXT, data.encode()))
         .transpose()?;
     let mut dirs: Vec<Directory> = Vec::with_capacity(pages.len());
     for (mut page, source) in pages.into_iter().zip(&project.pages) {
@@ -129,11 +129,12 @@ pub(super) fn indexed(
             );
         }
         ensure!(catalog.entries <= 65535, "索引目录超过 65535 项");
-        let theme = source.theme.as_ref().context("未指定配色名称")?;
-        dir.select_colors(&theme.colors, &project.colors)?;
+        if project.profile.indexed_layout == crate::profiles::IndexedLayout::Named {
+            dir.select_colors(&source.theme.colors, &project.colors)?;
+        }
         dirs.push(dir);
     }
-    assemble(project, id, catalog, &dirs, title, wide_groups)
+    assemble(project, id, catalog, &dirs, title, version)
 }
 
 fn assemble(
@@ -142,13 +143,18 @@ fn assemble(
     catalog: Catalog,
     dirs: &[Directory],
     title: Option<usize>,
-    wide_groups: bool,
+    version: Version,
 ) -> Result<Vec<u8>> {
     let colors = project.colors.len();
     let start = 168 + 4 * colors;
-    let tables = if wide_groups { MAX_TABLES } else { 10 };
+    let tables = if version.wide_groups() {
+        MAX_TABLES
+    } else {
+        10
+    };
     let name = 8 + tables * 8;
-    let indices = name + 72;
+    let named = project.profile.indexed_layout == crate::profiles::IndexedLayout::Named;
+    let indices = if named { name + 72 } else { name };
     let mut cursor = start
         + dirs
             .iter()
@@ -161,23 +167,13 @@ fn assemble(
     );
     let mut out = vec![0; base];
     layout::header(&mut out, project, id);
-    if wide_groups {
-        put32(&mut out, 16, 0x900);
+    put32(&mut out, 16, version as u32);
+    put32(&mut out, 20, if named { 0x10000 } else { 1 });
+    if named {
+        put32(&mut out, 24, colors as u32);
+    } else {
+        out[29] = colors.try_into()?;
     }
-    // A condition switch shares table 8 with choices. The editor is
-    // only meaningful for an actual user-selectable component.
-    if dirs.iter().any(|dir| {
-        dir.entries[layout::OPTIONS]
-            .values()
-            .any(|&block| matches!(catalog.data[block][2], 0 | 1))
-    }) {
-        out[30] |= 2; // Enable the firmware editor for a single style, too.
-    }
-    if let Some(editable) = project.declared.as_ref().and_then(|d| d.editable) {
-        out[30] = (out[30] & !2) | u8::from(editable) << 1;
-    }
-    put32(&mut out, 20, 0x10000);
-    put32(&mut out, 24, colors as u32);
     for (i, color) in project.colors.iter().enumerate() {
         put32(&mut out, 168 + i * 4, *color);
     }
@@ -196,22 +192,24 @@ fn assemble(
     }
     let mut pos = start;
     for (i, (dir, page)) in dirs.iter().zip(&project.pages).enumerate() {
-        let theme = page.theme.as_ref().context("未指定配色名称")?;
-        put32(&mut out, pos, 0x80000000);
+        let theme = &page.theme;
         if let Some(at) = dir.preview {
             put32(&mut out, pos + 4, offsets[at]);
             if i == 0 {
                 put32(&mut out, 32, offsets[at]);
             }
         }
-        out[pos + name..pos + name + theme.name.len()].copy_from_slice(theme.name.as_bytes());
-        put32(
-            &mut out,
-            pos + indices - 4,
-            (dir.colors.len() as u32 * 4) | u32::from(theme.aod),
-        );
-        for (c, index) in dir.colors.iter().enumerate() {
-            put32(&mut out, pos + indices + 4 * c, *index);
+        if named {
+            put32(&mut out, pos, 0x80000000);
+            out[pos + name..pos + name + theme.name.len()].copy_from_slice(theme.name.as_bytes());
+            put32(
+                &mut out,
+                pos + indices - 4,
+                (dir.colors.len() as u32 * 4) | u32::from(theme.aod),
+            );
+            for (c, index) in dir.colors.iter().enumerate() {
+                put32(&mut out, pos + indices + 4 * c, *index);
+            }
         }
         for (kind, rows) in dir.entries[..tables].iter().enumerate() {
             let table = pos + 8 + kind * 8;

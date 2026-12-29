@@ -6,6 +6,41 @@ const GAUGE: &str = r#"<Widget Shape="43" Name="needle" X="8" Y="-3" Width="9" H
   Render_Height_Quality_En="1"/>"#;
 
 #[test]
+fn row_uses_gauge_bounds_for_both_native_and_sampled_rotation() {
+    let lab = Lab::new();
+    lab.frame("hand.png", 1, 3, FG);
+    for quality in [0, 1] {
+        let gauge = GAUGE
+            .replace(r#"X="8""#, r#"X="0""#)
+            .replace(r#"En="1""#, &format!(r#"En="{quality}""#));
+        let row = format!(
+            r#"<Widget Shape="39" X="17" Y="20" Spacing="2">{gauge}<Widget Shape="30" Bitmap="图.png"/></Widget>"#
+        );
+        lab.project(362, "横排", &row);
+        lab.build();
+        let info = lab.details();
+        let r = &info["pages"][0]["records"];
+        assert_eq!(r[1]["x"], 28);
+        assert_eq!(r[1]["y"], 20);
+        if quality == 0 {
+            assert_eq!(r[0]["x"], 21);
+            assert_eq!(r[0]["y"], 19);
+            assert_eq!(
+                r.as_array().unwrap().last().unwrap()["pivot"],
+                json!([0, 2])
+            );
+        } else {
+            assert_eq!(r[0]["x"], 17);
+            assert_eq!(r[0]["y"], 17);
+            assert_eq!(
+                r.as_array().unwrap().last().unwrap()["values"],
+                json!([-2, -1, 0, 1, 2])
+            );
+        }
+    }
+}
+
+#[test]
 fn gauge_samples_every_integer_about_its_pivot_without_writing_files() {
     let lab = Lab::new();
     lab.frame("hand.png", 1, 3, FG);
@@ -166,6 +201,10 @@ fn weather_week_and_boolean_visibility_match_explicit_atlases() {
 // Minimal test outlines from rectangles of increasing width. This keeps the
 // rasterization test independent of system fonts and redistributed artwork.
 fn synthetic_font() -> Vec<u8> {
+    test_glyphs(true)
+}
+
+pub(super) fn test_glyphs(minus: bool) -> Vec<u8> {
     let words = |v: &[i16]| {
         v.iter()
             .copied()
@@ -192,8 +231,9 @@ fn synthetic_font() -> Vec<u8> {
     }
     loca.push((glyf.len() / 2) as i16);
     // Segments for U+002D..002E, U+0030..0039 and the sentinel.
+    let start = if minus { 45 } else { 46 };
     let cmap = words(&[
-        0, 1, 3, 1, 0, 12, 4, 40, 0, 6, 4, 1, 2, 46, 57, -1, 0, 45, 48, -1, -44, -46, 1, 0, 0, 0,
+        0, 1, 3, 1, 0, 12, 4, 40, 0, 6, 4, 1, 2, 46, 57, -1, 0, start, 48, -1, -44, -46, 1, 0, 0, 0,
     ]);
     let tables = [
         (b"cmap", cmap),
@@ -372,6 +412,37 @@ fn concatenated_cells_and_cached_lists_match_explicit_operations() {
 
 const PROGRESS: &str = r#"<Widget Shape="42" Name="lineprogress_batt" Width="12" Height="8" Rotate_xc="2" Rotate_yc="4" Line_Width="2" StartAngle="10" EndAngle="4" Range_Min="0" Range_Max="2" Range_Val_Src="0841" Foreground_ImageName="ink.png" Butt_cap_ending_style_En="1"/>"#;
 #[test]
+fn native_progress_expands_pixel_brush_per_box_without_scaling_icons_or_markers() {
+    let lab = Lab::new();
+    lab.frame("ink.png", 1, 1, FG);
+    let first = PROGRESS.replace(
+        "/>",
+        r#" Background_ImageName="ink.png" v:marker="ink.png"/>"#,
+    );
+    let second = PROGRESS.replace(r#"Width="12""#, r#"Width="21""#);
+    lab.write(
+        PROJECT,
+        extended_xml(
+            362,
+            "",
+            &format!(r#"{first}{second}<Widget Shape="30" Bitmap="ink.png"/>"#),
+        ),
+    );
+    lab.build();
+    let sizes: Vec<_> = lab.details()["pages"][0]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["type"] == "image")
+        .map(|r| json!([r["image"]["width"], r["image"]["height"]]))
+        .collect();
+    assert_eq!(
+        json!(sizes),
+        json!([[12, 8], [12, 8], [1, 1], [21, 8], [1, 1]])
+    );
+}
+
+#[test]
 fn prepainted_progress_respects_endpoints_and_arc_direction() {
     let lab = Lab::new();
     lab.frame("ink.png", 1, 1, FG);
@@ -432,6 +503,47 @@ fn prepainted_progress_respects_endpoints_and_arc_direction() {
         ),
     );
     lab.rejected("30781", "1×1");
+}
+
+#[test]
+fn sampled_progress_markers_travel_with_the_value_and_clip_to_the_cell() {
+    let lab = Lab::new();
+    lab.frame("ink.png", 1, 1, FG);
+    let color = [17, 230, 255, 255];
+    lab.frame("head.png", 3, 1, color);
+    let line = PROGRESS.replace(
+        " Name=",
+        r#" v:render="frames" v:marker="head.png" v:marker-offset="1,-2" Name="#,
+    );
+    let arc = line
+        .replace("lineprogress_batt", "arc")
+        .replace(
+            r#"v:marker-offset="1,-2""#,
+            r#"Radius="3" v:marker-radius="2""#,
+        )
+        .replace(r#"Rotate_xc="2""#, r#"Rotate_xc="6""#)
+        .replace(
+            r#"StartAngle="10" EndAngle="4""#,
+            r#"StartAngle="0" EndAngle="-180""#,
+        );
+    lab.write(PROJECT, extended_xml(362, "", &format!("{line}{arc}")));
+    lab.build();
+    lab.cmd(&["unpack", "out/moon.face", "-o", "heads"]);
+    for (group, positions) in [[(2, 2), (6, 2), (10, 2)], [(5, 2), (4, 3), (5, 6)]]
+        .iter()
+        .enumerate()
+    {
+        for (i, &(x, y)) in positions.iter().enumerate() {
+            let image =
+                decoded(&lab.path(&format!("heads/normal/atlases/{group:04}/{i:03}.png"))).2;
+            for (j, pixel) in image.chunks_exact(4).enumerate() {
+                let (width, height) = if group == 1 && i == 1 { (1, 3) } else { (3, 1) };
+                let expected =
+                    (x..x + width).contains(&(j % 12)) && (y..y + height).contains(&(j / 12));
+                assert_eq!(pixel == color, expected, "{group}:{i} pixel {j}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -905,4 +1017,66 @@ fn atlas_rotation_pins_actual_frame_centers_and_custom_pivots() {
             lab.rejected(ID, msg);
         }
     }
+}
+
+#[test]
+fn row_uses_a_full_arc_box_even_when_the_clock_is_several_tiny_atlases() {
+    let lab = Lab::new();
+    lab.write("src/dial.ttf", synthetic_font());
+    for (font, margin) in [("system", 27), ("dial.ttf", 20)] {
+        let row = format!(
+            r#"<Widget Shape="39" X="11" Y="12" Spacing="3">
+            <Widget Shape="33" Format="{{0:D2}}" Data_Src_List="@second" Radius="50"
+             v:font="{font}" v:size="20" StartAngle="-70" EndAngle="70" Alignment="1"/>
+            <Widget Shape="30" Bitmap="图.png"/></Widget>"#
+        );
+        lab.write(PROJECT, extended_xml(362, r#"v:format="auto""#, &row));
+        lab.build();
+        let details = lab.details();
+        let marker = details["pages"][0]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|r| r["type"] == "element")
+            .unwrap();
+        assert_eq!(marker["x"], 11 + 2 * (50 + margin) + 3);
+        assert_eq!(marker["y"], 12);
+    }
+}
+
+#[test]
+fn weight_and_scrolling_are_common_to_the_462_renderers_but_rotation_is_not() {
+    let lab = Lab::new();
+    let label = r#"<Widget Shape="33" Width="152" Height="36" v:font="system" v:size="22" v:weight="bold" v:overflow="scroll" Format="NEXT {0:D2} SECONDS" Data_Src_List="@second"/>"#;
+    let xml = |device, label| extended_xml(device, r#"v:format="auto""#, label);
+    lab.write(PROJECT, xml(462, label));
+    let common = lab.build();
+    let build = |id| {
+        velalab_watchface::compile_for_target(
+            &lab.request(),
+            velalab_watchface::resolve_target(id).unwrap(),
+        )
+    };
+    for id in ["xmws4", "xmws4xring", "xmws441", "xmws541"] {
+        let file = build(id).unwrap().path;
+        assert!(fs::read(file).unwrap() == common, "{id}");
+    }
+    let tilted = label.replace("Shape=", r#"Name="caption_angle[-120]" Shape="#);
+    lab.write(PROJECT, xml(462, &tilted));
+    lab.rejected(ID, "--target");
+    assert!(build("xmws441").unwrap_err().to_string().contains("旋转"));
+    build("xmws541").unwrap();
+    lab.set_preview(480, 480);
+    lab.write(PROJECT, xml(562, &tilted));
+    build("xmws5").unwrap();
+    let info = lab.details();
+    let caption = info["pages"][0]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["type"] == "system_text")
+        .unwrap();
+    assert_eq!(caption["bounds"]["angle_tenths"], -120);
+    assert_eq!(caption["weight_code"], 8);
+    assert_eq!(caption["overflow"], "scroll");
 }

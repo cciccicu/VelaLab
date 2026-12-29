@@ -132,7 +132,7 @@ fn common_digits_atlas_and_animation_share_frames_but_not_properties() {
     let anim = prop(0x04000000);
     assert_eq!(anim["repeat"], 7);
     assert_eq!(anim["interval_ms"], 93);
-    assert_eq!(anim["atlas"], n["atlas"]);
+    assert_eq!(anim["clips"], json!([{"atlas":n["atlas"]}]));
     let list = pos(&b, 3, 0);
     assert_eq!(&b[list..list + 8], &[0, 3, 4, 0, 5, 0, 7, 0]);
     assert_eq!(u32_field(&b, list + 8), 39);
@@ -153,7 +153,7 @@ fn common_digits_atlas_and_animation_share_frames_but_not_properties() {
 }
 
 const ARC: &str = r#"<Widget Shape="42" X="-3" Y="8" Range_Val_Src="0841" Range_Min="-321" Range_Max="98563" Radius="45" Line_Width="3" Rotate_xc="13" Rotate_yc="17" StartAngle="-120" EndAngle="125" Foreground_ImageName="图.png" Background_ImageName="alt.png"/>"#;
-const HANDS: &str = r#"<Widget Shape="27" Name="sky_smooth[45]" Width="81" Height="63" X="5" Y="-6" HourHand_ImageName="图.png" MinuteHand_Image="alt.png" SecondHand_Image="图.png" HourImage_rotate_xc="2" HourImage_rotate_yc="6" MinuteImage_rotate_yc="5" SecondImage_rotate_yc="4"/>"#;
+const HANDS: &str = r#"<Widget Shape="27" Name="sky_smooth[16]" Width="81" Height="63" X="5" Y="-6" HourHand_ImageName="图.png" MinuteHand_Image="alt.png" SecondHand_Image="图.png" HourImage_rotate_xc="2" HourImage_rotate_yc="6" MinuteImage_rotate_yc="5" SecondImage_rotate_yc="4"/>"#;
 const BUTTON: &str = r#"<Widget Shape="30" Name="btn_w[weather]" X="10" Y="50" Width="56" Height="70" Bitmap="alt.png"/>"#;
 
 #[test]
@@ -183,13 +183,13 @@ fn clock_arc_action_and_aod_have_valid_targets() {
     assert_eq!(hands.len(), 3);
     assert_eq!(hands[0]["sweep_tenths"], 7200);
     assert_eq!(hands[1]["source"], "1011");
-    assert_eq!(hands[2]["interval_ms"], 45);
+    assert_eq!(hands[2]["interval_ms"], 16);
     let arc = records.iter().find(|r| r["type"] == "progress").unwrap();
     assert_eq!(arc["range"], json!([-321, 98563]));
-    assert_eq!(arc["origin"], json!([13, 17]));
+    assert_eq!(arc["geometry"]["center"], json!([13, 17]));
     assert_eq!(arc["background"], 0x02000004);
-    assert_eq!(arc["start"], -1200);
-    assert_eq!(arc["extent"], 2450);
+    assert_eq!(arc["geometry"]["start_tenths"], -1200);
+    assert_eq!(arc["geometry"]["sweep_tenths"], 2450);
     let button = records.last().unwrap();
     assert_eq!(button["key"], "w");
     assert_eq!(button["route"], 0x1213);
@@ -209,12 +209,14 @@ fn preview_dimensions_compression_and_device_are_not_interchangeable() {
     let lab = Lab::new();
     let mut results = std::collections::HashMap::new();
     for (dev, w, h, format, compression) in [
+        (11, 230, 328, 0, 4),
         (362, 326, 326, 0, 4),
+        (365, 234, 270, 0, 4),
         (366, 122, 310, 6, 4),
         (367, 230, 328, 0, 4),
         (462, 326, 326, 0, 4),
         (465, 432, 514, 0, 4),
-        (466, 212, 520, 0, 0),
+        (466, 212, 520, 0, 4),
     ] {
         lab.project(dev, "周日", STATIC);
         lab.set_preview(w, h);
@@ -225,8 +227,8 @@ fn preview_dimensions_compression_and_device_are_not_interchangeable() {
         assert_eq!(&b[preview..preview + 2], &[format, compression]);
         let img = pos(&b, 2, 0);
         if dev == 466 {
-            assert_eq!(&b[img + 12..img + 16], &[42, 11, 128, 135]);
-            assert_eq!(u32_field(&b, img + 8), 5 * 7 * 4);
+            assert_eq!(b[img + 1], 4);
+            assert!(u32_field(&b, img + 8) < 5 * 7 * 4);
         }
         if dev == 366 {
             assert_eq!(b[img + 23], 135)
@@ -253,8 +255,12 @@ fn explicit_attachment_is_bound_by_name_even_before_the_digits() {
     let normal = r#"<Widget Shape="30" Name="other" Bitmap="alt.png"/>"#;
     lab.project(362, "date", &[label, normal, digit].concat());
     let b = lab.build();
-    assert_eq!(u32_field(&b, pos(&b, 0, 0)), 0x02000001);
-    assert_eq!(u32_field(&b, pos(&b, 7, 0) + 16), 0x02000000);
+    // Resources follow the drawing that owns them. Moving a non-drawing
+    // unit declaration across either of these layers must not change the file.
+    assert_eq!(u32_field(&b, pos(&b, 0, 0)), 0x02000000);
+    assert_eq!(u32_field(&b, pos(&b, 7, 0) + 16), 0x02000001);
+    lab.project(362, "date", &[normal, digit, label].concat());
+    assert_eq!(b, lab.build());
     assert_eq!(&b[pos(&b, 0, 2)..pos(&b, 0, 2) + 16], &[0; 16]);
     let m = lab.details();
     assert_eq!(m["pages"][0]["records"][2]["type"], "reserved_element");
@@ -279,11 +285,57 @@ fn explicit_attachment_is_bound_by_name_even_before_the_digits() {
 }
 
 #[test]
+fn named_unit_measures_like_an_inline_suffix_even_inside_rows_and_groups() {
+    let lab = Lab::new();
+    lab.frame("unit.png", 9, 6, FG);
+    let label = r#"<Widget Shape="30" Name="unit_ref[Batt]" Bitmap="unit.png"/>"#;
+    let run = r#"<Widget Shape="32" Name="batt" Value_Src="@battery" BitmapList="图.png|alt.png" Digits="3"/>"#;
+    let inline = run.replace("/>", r#" v:suffix="unit.png"/>"#);
+    for format in ["standard", "auto"] {
+        let row = |contents: &str| {
+            format!(
+                r#"<Widget Shape="39" X="6" Spacing="2">{contents}<Widget Shape="30" Bitmap="alt.png"/></Widget>"#
+            )
+        };
+        let build = |body: String| {
+            lab.write(
+                PROJECT,
+                extended_xml(362, &format!(r#"v:format="{format}""#), &body),
+            );
+            lab.build()
+        };
+        let a = build(row(&inline));
+        let next = lab.details()["pages"][0]["records"][1]["x"]
+            .as_i64()
+            .unwrap();
+        assert_eq!(next, 6 + 3 * 5 + 9 + 2);
+        assert_eq!(build(format!("{}{label}", row(run))), a);
+        assert_eq!(build(row(&format!("{label}{run}"))), a);
+        if format == "auto" {
+            let panel = |body: &str| {
+                format!(
+                    r#"<Widget Shape="34" v:layout="row" Width="176" Height="32">{body}</Widget>"#
+                )
+            };
+            assert_eq!(
+                build(panel(&inline)),
+                build(panel(&format!("{run}{label}")))
+            );
+        }
+    }
+}
+
+#[test]
 fn wide_previews_and_sparse_index_defaults_follow_actual_device_profiles() {
     let lab = Lab::new();
     let body = r#"<Widget Shape="31" Name="level" BitmapList="(0):图.png|(50):alt.png|(100):图.png"
                      Index_Src="0841" DefaultIndex="50" Alignment="1"/>"#;
-    for (dev, w, h) in [(366, 192, 490), (367, 336, 480)] {
+    for (dev, w, h) in [
+        (11, 336, 480),
+        (365, 390, 450),
+        (366, 192, 490),
+        (367, 336, 480),
+    ] {
         lab.set_preview(w, h);
         lab.project(dev, "batt", body);
         let b = lab.build();
@@ -328,7 +380,7 @@ fn aod_continues_image_atlas_and_widget_ids() {
 }
 
 #[test]
-fn only_explicit_themes_follow_main_and_aod_with_page_local_references() {
+fn explicit_themes_follow_main_and_aod_with_page_local_references() {
     let lab = Lab::new();
     let app = r#"<Widget Shape="34" Name="APP_Lua%2FMain.lua"/>"#;
     lab.write("src/app/Lua/Main.lua", b"return 4");
@@ -392,6 +444,46 @@ fn only_explicit_themes_follow_main_and_aod_with_page_local_references() {
 }
 
 #[test]
+fn row_limits_apply_to_encoded_tables_independent_of_group_order() {
+    let lab = Lab::new();
+    let group = |count| {
+        format!(
+            r#"<Widget Shape="34" Width="64" Height="24" v:action="timer">{}</Widget>"#,
+            r#"<Widget Shape="30" Bitmap="图.png"/>"#.repeat(count)
+        )
+    };
+    let prefix = STATIC.repeat(255);
+    let pair = group(2);
+    for format in ["auto", "standard"] {
+        let source = |body: &str| extended_xml(362, &format!(r#"v:format="{format}""#), body);
+        for body in [format!("{pair}{prefix}"), format!("{prefix}{pair}")] {
+            lab.write(PROJECT, source(&body));
+            if format == "standard" {
+                lab.rejected(ID, "布局分组需要");
+            } else {
+                lab.build();
+            }
+            let flat = body.replace(r#" v:action="timer""#, "");
+            lab.write(PROJECT, source(&flat.replacen(STATIC, "", 1)));
+            lab.build();
+        }
+        if format == "auto" {
+            lab.write(PROJECT, source(&group(256)));
+            lab.build();
+            // 256 members use 25 leaf groups, three parents and a root.
+            let report = lab.details();
+            assert_eq!(report["pages"][0]["counts"][9], 29);
+        }
+        lab.write(PROJECT, source(&STATIC.repeat(257)));
+        if format == "standard" {
+            lab.rejected(ID, "256");
+        } else {
+            lab.build();
+        }
+    }
+}
+
+#[test]
 fn resource_indices_can_wrap_between_pages_but_never_repeat_on_one_page() {
     let lab = Lab::new();
     let root = xml(362, "primary", &STATIC.repeat(150)).replace(
@@ -446,4 +538,69 @@ fn standard_theme_count_uses_the_whole_byte_and_stops_before_wrap() {
             }
         }
     }
+}
+
+#[test]
+fn flattened_containers_and_three_clock_hands_advance_one_row_cell_each() {
+    let lab = Lab::new();
+    let clock = HANDS.replace(r#"X="5""#, r#"X="0""#);
+    let group = r#"<Widget Shape="34" Width="29" Y="3"><Widget Shape="30" X="1" Bitmap="图.png"/><Widget Shape="30" X="12" Bitmap="alt.png"/></Widget>"#;
+    let row = format!(
+        r#"<Widget Shape="39" X="7" Y="6" Spacing="4">{clock}{group}<Widget Shape="30" Bitmap="图.png"/></Widget>"#
+    );
+    lab.project(362, "Mixed", &row);
+    let layered = lab.build();
+    let explicit = format!(
+        r#"{}{}<Widget Shape="30" Bitmap="图.png" X="125" Y="6"/>"#,
+        clock.replace(r#"X="0" Y="-6""#, r#"X="7" Y="0""#),
+        group.replace(r#"Y="3""#, r#"X="92" Y="9""#)
+    );
+    lab.project(362, "Mixed", &explicit);
+    assert_eq!(layered, lab.build());
+    lab.project(362, "Mixed", &row.replace(r#"Width="29""#, ""));
+    lab.rejected(ID, "Width");
+}
+
+#[test]
+fn easyface_styles_are_discovered_by_title_id_and_device_but_never_by_canvas_alone() {
+    let lab = Lab::new();
+    let project = |x: &str| xml(362, "Moon", &STATIC.replace("-14", x));
+    lab.write(PROJECT, project("0"));
+    lab.write("src/B.FPRJ", project("2"));
+    lab.write("src/a.fprj", project("1"));
+    lab.write("src/other-id.fprj", project("3").replace("0317", "0318"));
+    lab.write("src/other-device.fprj", xml(462, "Moon", STATIC));
+    lab.write("src/unrelated.fprj", xml(362, "Sun", STATIC));
+    lab.write("src/draft.fprj", b"unfinished");
+    lab.write("src/AOD/images/图.png", png(2, 2, &BG.repeat(4)));
+    lab.write("src/AOD/night.fprj", project("9"));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(lab.path(PROJECT), lab.path("src/link.fprj")).unwrap();
+    let automatic = lab.build();
+    let positions = |m: &Value| {
+        m["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["records"][0]["x"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(positions(&lab.details()), [0, 9, 1, 2]);
+    let with_list = |list: &str| {
+        project("0").replace(
+            "<FaceProject ",
+            &format!(r#"<FaceProject xmlns:v="urn:velalab:watchface" v:themes="{list}" "#),
+        )
+    };
+    lab.write(PROJECT, with_list("a.fprj|B.FPRJ"));
+    assert_eq!(lab.build(), automatic);
+    lab.write(PROJECT, with_list("B.FPRJ|a.fprj"));
+    lab.build();
+    assert_eq!(positions(&lab.details()), [0, 9, 2, 1]);
+    lab.write(PROJECT, with_list("none"));
+    lab.build();
+    assert_eq!(positions(&lab.details()), [0, 9]);
+    lab.write(PROJECT, project("0"));
+    lab.write("src/B.FPRJ", project("2").replace("图.png", "missing.png"));
+    lab.rejected(ID, "missing.png");
 }

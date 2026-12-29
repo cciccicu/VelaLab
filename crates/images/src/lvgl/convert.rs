@@ -53,8 +53,12 @@ pub fn encode_directory(
 ) -> Result<Vec<EncodedImage>> {
     let suffix = options.suffix();
     let mut paths = vec![];
-    png_files(input, Path::new(""), &mut paths, 0)?;
-    ensure!(!paths.is_empty(), "{} 下没有 PNG", input.display());
+    image_files(input, Path::new(""), &mut paths, 0)?;
+    ensure!(
+        !paths.is_empty(),
+        "{} 下没有 PNG、JPEG 或 BMP",
+        input.display()
+    );
     paths.sort();
     files::new_directory(output, |stage| {
         let mut images = Vec::with_capacity(paths.len());
@@ -84,8 +88,8 @@ fn extension(path: &Path, ext: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case(ext))
 }
 
-fn png_files(dir: &Path, rel: &Path, result: &mut Vec<PathBuf>, depth: u8) -> Result<()> {
-    ensure!(depth <= 32, "PNG 目录层级过深");
+fn image_files(dir: &Path, rel: &Path, result: &mut Vec<PathBuf>, depth: u8) -> Result<()> {
+    ensure!(depth <= 32, "图片目录层级过深");
     for entry in fs::read_dir(dir.join(rel))? {
         let entry = entry?;
         let path = rel.join(entry.file_name());
@@ -96,8 +100,8 @@ fn png_files(dir: &Path, rel: &Path, result: &mut Vec<PathBuf>, depth: u8) -> Re
             entry.path().display()
         );
         if ty.is_dir() {
-            png_files(dir, &path, result, depth + 1)?;
-        } else if ty.is_file() && extension(&path, "png") {
+            image_files(dir, &path, result, depth + 1)?;
+        } else if ty.is_file() && crate::picture::is_image_path(&path) {
             result.push(path);
         }
     }

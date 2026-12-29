@@ -4,11 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "Shared PNG, LVGL and Vela bitmap codecs"
+description = "Shared picture, LVGL and Vela bitmap codecs"
 
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+image.workspace = true
 lz4_flex = { version = "1", default-features = false, features = ["std"] }
 png.workspace = true
 serde.workspace = true

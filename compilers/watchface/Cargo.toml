@@ -12,10 +12,17 @@ serde.workspace = true
 ab_glyph = "0.2"
 clap.workspace = true
 encoding_rs = "0.8"
+indexmap = "2"
+kurbo = "0.13"
 gif = { version = "0.14", default-features = false, features = ["std", "raii_no_panic"] }
 velalab-images.workspace = true
 png.workspace = true
 roxmltree = "0.21"
 serde_json.workspace = true
+svgtypes = "0.16"
 tempfile.workspace = true
+zeno = "0.3.3"
 zip.workspace = true
+
+[dev-dependencies]
+image.workspace = true

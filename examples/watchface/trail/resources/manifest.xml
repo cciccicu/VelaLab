@@ -1,0 +1,67 @@
+<Watchface id="921736411" name="Trail" width="212" height="520">
+  <Resources>
+    <Image name="preview" src="preview.png"/>
+    <Image name="fern" src="fern.png"/>
+    <Image name="sky" src="sky.png"/>
+    <Image name="amber" src="amber.png"/>
+
+    <DataItemText name="clock" string="%02d:%02d:%02d" align="center" fontSize="30"
+                  fontWeight="bold" color="#FAF3E2" w="212" h="38">
+      <Content source="timeHour"/>
+      <Content source="timeMinute"/>
+      <Content source="timeSecond"/>
+    </DataItemText>
+    <DataItemText name="dim" string="%02d:%02d" fontSize="42" color="#526661" w="212" h="55" align="center">
+      <Content source="timeHour"/>
+      <Content source="timeMinute"/>
+    </DataItemText>
+    <DataItemText name="walkText" string="WALK" fontSize="19" fontWeight="medium" color="#9effcf" w="126" h="32" align="center"/>
+    <DataItemText name="rideText" string="BIKE" fontSize="19" fontWeight="medium" color="#76e2ff" w="126" h="32" align="center"/>
+    <DataItemText name="padText" string="PULSE PAD" fontSize="19" fontWeight="medium" color="#ffba68" w="126" h="32" align="center"/>
+    <DataItemText name="historyText" string="HISTORY" fontSize="19" fontWeight="medium" color="#9effcf" w="126" h="32" align="center"/>
+    <DataItemText name="loadText" string="TRAINING" fontSize="19" fontWeight="medium" color="#76e2ff" w="126" h="32" align="center"/>
+    <DataItemText name="timerText" string="TIMER" fontSize="19" fontWeight="medium" color="#ffba68" w="126" h="32" align="center"/>
+
+    <!-- 前三个按钮使用 VelaLab 的带参跳转。第三个需要先安装 examples/quickapp/pulsepad。 -->
+    <Widget name="walk" jumpApp="sport" args="walk" w="166" h="54"
+            flex_direction="row" justify_content="center" align_items="center" align_content="center">
+      <Item ref="@walkText"/>
+    </Widget>
+    <Widget name="ride" jumpApp="sport" args="6" w="166" h="54"
+            flex_direction="row" justify_content="center" align_items="center" align_content="center">
+      <Item ref="@rideText"/>
+    </Widget>
+    <Widget name="pad" jumpApp="quickApplication" args="org.velalab.pulsepad" w="166" h="54"
+            flex_direction="row" justify_content="center" align_items="center" align_content="center">
+      <Item ref="@padText"/>
+    </Widget>
+    <Widget name="history" jumpApp="sportsRecord" w="166" h="54">
+      <Item ref="@fern"/>
+      <Item ref="@historyText" x="20" y="11"/>
+    </Widget>
+    <Widget name="load" jumpApp="trainingStatus" w="166" h="54">
+      <Item ref="@sky"/>
+      <Item ref="@loadText" x="20" y="11"/>
+    </Widget>
+    <!-- 只声明热区。按键底和文字由 Theme 单独放置。 -->
+    <Widget name="timer" jumpApp="timer" w="166" h="54"/>
+  </Resources>
+
+  <Theme type="normal" preview="@preview" bgColor="#0b1422">
+    <Layout ref="@clock" x="0" y="43"/>
+    <Layout ref="@fern" x="23" y="90"/>
+    <Layout ref="@walk" x="23" y="90"/>
+    <Layout ref="@sky" x="23" y="153"/>
+    <Layout ref="@ride" x="23" y="153"/>
+    <Layout ref="@amber" x="23" y="216"/>
+    <Layout ref="@pad" x="23" y="216"/>
+    <Layout ref="@history" x="23" y="279"/>
+    <Layout ref="@load" x="23" y="342"/>
+    <Layout ref="@amber" x="23" y="405"/>
+    <Layout ref="@timerText" x="43" y="416"/>
+    <Layout ref="@timer" x="23" y="405"/>
+  </Theme>
+  <Theme type="AOD">
+    <Layout ref="@dim" x="0" y="220"/>
+  </Theme>
+</Watchface>

@@ -84,15 +84,54 @@ fn named_resources_compile_to_native_pages_and_typed_labels() {
     }
     let rows = pages[0]["records"].as_array().unwrap();
     let line = rows.iter().find(|r| r["type"] == "progress").unwrap();
-    assert_eq!(line["marker_offset"], json!([-7, 1]));
+    assert_eq!(line["geometry"]["marker"]["offset"], json!([-7, 1]));
     assert_eq!(line["source"], "1811");
-    let texture = |field: &str| &rows.iter().find(|r| r["id"] == line[field]).unwrap()["image"];
-    assert_eq!(texture("image")["format"], 16);
-    assert_eq!(texture("marker")["format"], 0);
+    let texture = |id: &Value| &rows.iter().find(|r| r["id"] == *id).unwrap()["image"];
+    assert_eq!(texture(&line["image"])["format"], 16);
+    assert_eq!(texture(&line["geometry"]["marker"]["image"])["format"], 0);
     let group = rows.iter().find(|r| r["type"] == "group").unwrap();
     assert_eq!(group["children"][0]["target"], line["id"]);
     assert_eq!(group["children"][1]["target"], labels[0]);
     assert_eq!(pages[1]["records"][0]["target"], labels[1]);
+}
+
+#[test]
+fn editor_families_and_requested_text_period_survive_the_native_record() {
+    let (lab, req) = manifest();
+    let target = resolve_target("xmb11").unwrap();
+    let source = |font: &str, period| {
+        SOURCE.replace(
+            r#"fontSize="21""#,
+            &format!(r#"fontId="{font}" parameter="{period}" fontSize="21""#),
+        )
+    };
+    for (name, id) in [
+        ("misanslatin", 0),
+        ("misansw", 1),
+        ("misanstc", 2),
+        ("misans", 3),
+        ("notosans", 5),
+    ] {
+        lab.write(ENTRY, source(name, 250));
+        compile_for_target(&req, target).unwrap();
+        let details = lab.details();
+        for page in details["pages"].as_array().unwrap() {
+            let row = page["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["type"] == "system_text")
+                .unwrap();
+            assert_eq!(row["font_id"], id);
+            assert_eq!(row["interval_ms"], 250);
+            assert_eq!(row["weight_code"], 8);
+        }
+    }
+    for (font, period, field) in [("serif", 250, "fontId"), ("misans", 1, "parameter")] {
+        lab.write(ENTRY, source(font, period));
+        let err = compile_for_target(&req, target).unwrap_err().to_string();
+        assert!(err.contains(field) && err.contains("DataItemText"), "{err}");
+    }
 }
 
 #[test]
@@ -296,4 +335,185 @@ fn each_preset_keeps_fixed_slots_in_place_on_the_same_page() {
       <Position x="7" y="15"/><Position x="17" y="15"/><Position x="27" y="15"/>"#,
     );
     assert!(build(&mismatch).unwrap_err().to_string().contains("位置数"));
+}
+
+#[test]
+fn workout_app_and_hit_regions_are_distinct_routes() {
+    let (lab, req) = manifest();
+    let t = resolve_target("xmb11").unwrap();
+    let attrs = r#"jumpApp="timer""#;
+    for (route, flags, value) in [
+        (r#"jumpApp="sport" args="walk""#, 0x30f3, json!(2)),
+        (r#"jumpApp="sport" args="climbing""#, 0x30f3, json!(4)),
+        (r#"jumpApp="sport" args="6""#, 0x30f3, json!(6)),
+        (r#"jumpApp="sport""#, 0x10f3, Value::Null),
+        (r#"jumpApp="sportsRecord""#, 0x11d3, Value::Null),
+        (r#"jumpApp="trainingStatus""#, 0x1393, Value::Null),
+        (r#"jumpApp="wxpay""#, 0x1253, Value::Null),
+        (r#"jumpApp="wechat""#, 0x1ff3, json!("wechat")),
+        (
+            r#"jumpApp="quickApplication" args="com.tencent.wechatrtos""#,
+            0x1ff3,
+            json!("wechat"),
+        ),
+        (
+            r#"jumpApp="quickApplication" args="org.velalab.pulsepad""#,
+            0x1ff3,
+            json!("org.velalab.pulsepad"),
+        ),
+    ] {
+        lab.write(ENTRY, SOURCE.replace(attrs, route));
+        compile_for_target(&req, t).unwrap();
+        let doc = lab.details();
+        let group = doc["pages"][0]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["type"] == "group")
+            .unwrap();
+        assert_eq!(group["flags"], flags);
+        assert_eq!(
+            group[if value.is_string() {
+                "app_name"
+            } else {
+                "parameter"
+            }],
+            value
+        );
+    }
+    let overlay = SOURCE
+        .replace(r##"<Item ref="@line" y="37"/>"##, "")
+        .replace(r##"<Item ref="@label"/>"##, "");
+    lab.write(ENTRY, &overlay);
+    compile_for_target(&req, t).unwrap();
+    let doc = lab.details();
+    let group = doc["pages"][0]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["type"] == "group")
+        .unwrap();
+    assert_eq!(
+        (group["width"].as_u64(), group["height"].as_u64()),
+        (Some(142), Some(60))
+    );
+    assert_eq!(group["flags"], 0x1263);
+    assert_eq!(group["children"].as_array().unwrap().len(), 1);
+    for (route, reason) in [
+        (r#"jumpApp="sport" args="0""#, "正整数"),
+        (r#"jumpApp="sport" args="10""#, "open_water_swim"),
+        (r#"jumpApp="timer" args="1""#, "args"),
+        (r##"jumpApp="jsApplication" args="@script""##, "JS"),
+        (r#"jumpApp="quickApplication" args="broken""#, "包名"),
+        ("", "jumpApp"),
+    ] {
+        lab.write(ENTRY, overlay.replace(attrs, route));
+        let err = compile_for_target(&req, t).unwrap_err().to_string();
+        assert!(err.contains(reason), "{err}");
+    }
+    lab.write(ENTRY, overlay.replacen("w=\"142\"", "", 1));
+    assert!(
+        compile_for_target(&req, t)
+            .unwrap_err()
+            .to_string()
+            .contains("w 和 h")
+    );
+}
+
+#[test]
+fn linked_manifest_slots_and_fprj_choices_share_the_native_key() {
+    let (lab, req) = manifest();
+    let watch = r##"<Watchface xmlns:v="urn:velalab:watchface" name="Link" id="1200088" width="212" height="520" editable="true">
+        <Resources>
+            <Image name="cover" src="cover.png"/>
+            <Image name="icon" src="label.png"/>
+            <Widget name="a" preview="@icon"><Item ref="@icon"/></Widget>
+            <Widget name="b" preview="@icon"><Item ref="@icon" y="4"/></Widget>
+            <Slot name="day" type="widget" v:link="3"><Item ref="@a" x="16"/><Item ref="@b"/></Slot>
+            <Slot name="night" type="widget" v:link="3"><Item ref="@b"/><Item ref="@a" x="16"/></Slot>
+        </Resources>
+        <Theme type="normal" preview="@cover"><Layout ref="@day" x="10" y="80"/></Theme>
+        <Theme type="AOD"><Layout ref="@night" x="10" y="88"/></Theme>
+    </Watchface>"##;
+    lab.write(ENTRY, watch);
+    let target = resolve_target("xmb11").unwrap();
+    compile_for_target(&req, target).unwrap();
+    let first = lab.details();
+    let items = r#"<Widget Shape="34" v:options="1" v:link="3">
+        <Widget Shape="34" Name="a" X="16" v:thumbnail="图.png"><Widget Shape="30" Bitmap="图.png"/></Widget>
+        <Widget Shape="34" Name="b" v:thumbnail="图.png"><Widget Shape="30" Bitmap="图.png" Y="4"/></Widget>
+    </Widget>"#;
+    lab.set_preview(212, 520);
+    lab.write(
+        PROJECT,
+        format!(
+            r#"<FaceProject DeviceType="466" xmlns:v="urn:velalab:watchface" v:format="auto">
+        <Screen Title="Link" Bitmap="p.png" v:theme="Link">{items}</Screen>
+        <Screen v:theme="Link" v:aod="1">{items}</Screen>
+    </FaceProject>"#
+        ),
+    );
+    let missing = compile(&lab.request()).unwrap_err().to_string();
+    assert!(missing.contains("--target"), "{missing}");
+    compile_for_target(&lab.request(), target).unwrap();
+    for doc in [first, lab.details()] {
+        for page in doc["pages"].as_array().unwrap() {
+            let items = page["records"].as_array().unwrap();
+            let slot = items.iter().find(|v| v["type"] == "options").unwrap();
+            assert_eq!(slot["link"], 3);
+            let a = items
+                .iter()
+                .find(|v| v["id"] == slot["targets"][0])
+                .unwrap();
+            assert_eq!(a["name"], "a");
+            assert_eq!(a["children"][0]["x"], 16);
+        }
+    }
+}
+
+#[test]
+fn infer_widget_bounds_from_members_preserving_explicit_axes() {
+    let (lab, req) = manifest();
+    for (attrs, size) in [
+        ("", (142, 49)),
+        (r#"flex_direction="row" gap="4""#, (288, 38)),
+        (r#"flex_direction="column" gap="2" w="160""#, (160, 52)),
+        (r#"h="60""#, (142, 60)),
+    ] {
+        let mut xml = SOURCE.replace(r#"w="142" h="60""#, attrs);
+        if attrs.starts_with('h') {
+            xml = xml.replace(r#" h="38""#, "");
+        }
+        lab.write(ENTRY, xml);
+        compile_for_target(&req, resolve_target("xmb11").unwrap()).unwrap();
+        let doc = lab.details();
+        let group = doc["pages"][0]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["type"] == "group")
+            .unwrap();
+        assert_eq!(group["width"], size.0);
+        assert_eq!(group["height"], size.1);
+    }
+}
+
+#[test]
+fn timezone_preserves_manifest_dualtime_names_and_numeric_links() {
+    let (lab, req) = manifest();
+    let xml = SOURCE
+        .replace("jumpApp=\"timer\"", "jumpApp=\"timezone\"")
+        .replace("source=\"1108\"", "source=\"dualtimeCity\"");
+    lab.write(ENTRY, xml);
+    compile_for_target(&req, resolve_target("xmb11").unwrap()).unwrap();
+    let info = lab.details();
+    let rows = info["pages"][0]["records"].as_array().unwrap();
+    assert_eq!(
+        rows.iter().find(|r| r["type"] == "options").unwrap()["mode"],
+        0x60
+    );
+    assert_eq!(
+        rows.iter().find(|r| r["type"] == "system_text").unwrap()["sources"][1],
+        "4014"
+    );
 }

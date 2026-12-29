@@ -6,8 +6,9 @@ mod groups;
 mod media;
 mod text;
 use super::{
-    super::assets::Declared, Format, Kind, Page, Project, THEME_NAMESPACE, Theme, Widget, files,
-    localized, num, parse, profiles::Selection, project_text, required, resource, validate_id, xml,
+    super::assets::Inputs, Format, ImageMode, ImageRef, Kind, Location, Page, Project, Shade,
+    THEME_NAMESPACE, Theme, Translations, Widget, files, num, parse, profiles::Selection,
+    project_text, required, resource, validate_id, xml,
 };
 use anyhow::{Context, Result, bail, ensure};
 use roxmltree::Node;
@@ -32,25 +33,26 @@ fn children<'a>(n: Element<'a>, tag: &'static str) -> impl Iterator<Item = Eleme
     n.children().filter(move |c| c.has_tag_name(tag))
 }
 
-fn location(n: Element<'_>) -> String {
+fn location(n: Element<'_>) -> Location {
     let pos = n.document().text_pos_at(n.range().start);
     let name = n
         .attribute("name")
         .or_else(|| n.attribute("ref"))
         .unwrap_or("");
-    format!(
-        "<{}> {name:?}（行 {} 列 {}）",
-        n.tag_name().name(),
+    Location::at(
+        format!("<{}> {name:?}", n.tag_name().name()),
         pos.row,
-        pos.col
+        pos.col,
     )
 }
 
 fn validate(n: Element<'_>, fields: &[&str], allowed: &[&str]) -> Result<()> {
     for a in n.attributes() {
-        if n.has_tag_name("Watchface")
-            && a.namespace() == Some(THEME_NAMESPACE)
-            && matches!(a.name(), "version" | "app-paths" | "lua-images")
+        if a.namespace() == Some(THEME_NAMESPACE)
+            && matches!(
+                (n.tag_name().name(), a.name()),
+                ("Watchface", "version" | "app-paths" | "lua-images") | ("Slot", "link")
+            )
         {
             continue;
         }
@@ -103,7 +105,8 @@ fn rgb(value: &str) -> Result<u32> {
 struct Resources<'a> {
     nodes: HashMap<&'a str, Element<'a>>,
     images: HashMap<&'a str, media::Texture>,
-    declared: Declared,
+    declared: Inputs,
+    app_files: Vec<(String, std::path::PathBuf)>,
     colors: Vec<u32>,
     stack: Vec<&'a str>,
     count: usize,
@@ -118,7 +121,7 @@ impl<'a> Resources<'a> {
             .with_context(|| format!("缺少资源 {value:?}"))
     }
 
-    fn title(&self, value: &str, limit: usize) -> Result<(String, Option<Vec<u8>>)> {
+    fn title(&self, value: &str, limit: usize) -> Result<(String, Option<Translations>)> {
         ensure!(!value.trim().is_empty(), "名称为空");
         if !value.starts_with('@') {
             ensure!(
@@ -176,7 +179,7 @@ impl<'a> Resources<'a> {
             .or(base)
             .context("Translation 需要 Item")?;
         map.insert("en".into(), title);
-        let data = localized::block(|language| map.get(language).copied(), limit)?;
+        let data = Translations::collect(|language| map.get(language).copied(), limit)?;
         Ok((title.to_owned(), Some(data)))
     }
 
@@ -214,12 +217,15 @@ impl<'a> Resources<'a> {
             .transpose()?;
         ensure!(aod || preview.is_some(), "正常页缺少 preview");
         let profile = self.selection.profile;
-        let mut page = Page::new(path, profile.device_type, if aod { None } else { preview });
-        page.theme = Some(Theme {
-            name: name.to_owned(),
-            aod,
-            colors: self.colors.clone(),
-        });
+        let mut page = Page::new(
+            path,
+            Theme {
+                name: name.to_owned(),
+                aod,
+                colors: self.colors.clone(),
+            },
+            if aod { None } else { preview },
+        );
         let background = rgb(theme.attribute("bgColor").unwrap_or("#000000"))?;
         let layer = |file| Widget {
             name: String::new(),
@@ -239,8 +245,10 @@ impl<'a> Resources<'a> {
         }
         for item in children(theme, "Layout") {
             validate(item, &["ref", "x", "y"], &[])?;
-            page.widgets
-                .push(self.place(item, false).with_context(|| location(item))?);
+            let widget = self
+                .place(item, false, &mut page)
+                .with_context(|| location(item))?;
+            page.widgets.push(widget);
         }
         if let Some(fg) = theme.attribute("fg") {
             page.widgets.push(layer(self.image(fg)?));
@@ -257,6 +265,15 @@ pub(in crate::engine) struct Info {
     version: Option<u32>,
 }
 
+/// In a packaged Vela project the entry lives one level below the
+/// project metadata. Asset references still resolve from resources/.
+pub(in crate::engine) fn owner(path: &Path) -> Option<&Path> {
+    let dir = files::parent(path);
+    dir.file_name()?
+        .eq_ignore_ascii_case("resources")
+        .then(|| files::parent(dir))
+}
+
 pub(in crate::engine) fn info(path: &Path, root: Element<'_>) -> Result<Info> {
     let mut info = Info::default();
     if root.has_attribute("width") || root.has_attribute("height") {
@@ -265,14 +282,10 @@ pub(in crate::engine) fn info(path: &Path, root: Element<'_>) -> Result<Info> {
             parse(required(root, "height")?, "manifest.xml height")?,
         ));
     }
-    let resources = files::parent(path);
-    if !resources
-        .file_name()
-        .is_some_and(|s| s.eq_ignore_ascii_case("resources"))
-    {
+    let Some(owner) = owner(path) else {
         return Ok(info);
-    }
-    let file = files::parent(resources).join("description.xml");
+    };
+    let file = owner.join("description.xml");
     if !file.try_exists()? {
         return Ok(info);
     }
@@ -401,13 +414,14 @@ pub(in crate::engine) fn load(
             name.len() <= 64 && names.insert(name.clone()),
             "主题名 {name:?} 重复或超过 64 个 UTF-8 字节"
         );
-        for page in [
-            Some(theme),
-            night.get(if night.len() == 1 { 0 } else { i }).copied(),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        let aod = match night.as_slice() {
+            [shared] => profile
+                .indexed_layout
+                .attach_shared_aod(i)
+                .then_some(*shared),
+            _ => night.get(i).copied(),
+        };
+        for page in [Some(theme), aod].into_iter().flatten() {
             let page = res
                 .page(path, page, page != theme, &name)
                 .with_context(|| location(page))?;
@@ -420,16 +434,16 @@ pub(in crate::engine) fn load(
         res.declared.files.is_empty() || pages.iter().any(Page::uses_app),
         "声明的 File 需要 Layout 或 luaApplication 引用入口"
     );
+    app.bind(&mut pages, Some(res.app_files))?;
     Ok(Project {
         profile,
         version,
-        app,
-        declared: Some(res.declared),
+        inputs: res.declared,
+        editable: Some(flag(root, "editable")?),
         title,
         localized_title,
-        format: Format::Adaptive,
+        format: Format::Indexed(ImageMode::Adaptive),
         colors: res.colors,
         pages,
-        has_aod: !night.is_empty(),
     })
 }

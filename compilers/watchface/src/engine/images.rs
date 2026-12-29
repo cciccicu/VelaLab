@@ -6,10 +6,17 @@ use anyhow::{Result, ensure};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Choice {
+    Fixed,
+    Native,
+    WithPalette,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Codec {
     format: u8,
     compression: u8,
-    adaptive: bool,
+    choice: Choice,
 }
 
 impl Codec {
@@ -25,7 +32,15 @@ impl Codec {
         Self {
             format,
             compression,
-            adaptive: false,
+            choice: Choice::Fixed,
+        }
+    }
+
+    /// Global tint changes the I8 RLE flag, not the pixel stream.
+    pub fn recolor() -> Self {
+        Self {
+            compression: 5,
+            ..Self::new(Encoding::I8Rle)
         }
     }
 
@@ -33,13 +48,28 @@ impl Codec {
     // candidates until all frames have been read, including repeated ones.
     pub fn adaptive(device_encoding: Encoding) -> Self {
         Self {
-            adaptive: true,
+            choice: Choice::WithPalette,
             ..Self::new(device_encoding.native(true))
         }
     }
 
-    pub fn exact_palette(self, img: &Picture) -> Option<Vec<u8>> {
-        if !self.adaptive {
+    // FPRJ standard layout keeps the native pixel type. Only change
+    // compression on models whose default would store uncompressed BGRA.
+    pub fn standard(encoding: Encoding) -> Self {
+        if encoding == Encoding::Bgra {
+            Self {
+                choice: Choice::Native,
+                ..Self::new(Encoding::BgraRle)
+            }
+        } else {
+            Self::new(encoding)
+        }
+    }
+
+    pub fn exact_palette(self, img: &Picture, truecolor_tile: bool) -> Option<Vec<u8>> {
+        // RGB565 rounds before mixing, while I8 can blend from the
+        // original 8-bit channels. Switching midway leaves a visible seam.
+        if self.choice != Choice::WithPalette || (truecolor_tile && self.format == 6) {
             return None;
         }
         let mut colors = HashMap::new();
@@ -67,36 +97,58 @@ impl Codec {
         list: bool,
     ) -> Result<Vec<u8>> {
         let (native, palette): (Vec<_>, Vec<_>) = frames.unzip();
-        if self.adaptive
+        if self.choice == Choice::Fixed {
+            return self.block(size, &native, list);
+        }
+        let packed_len = |data: &[&[u8]]| {
+            data.iter().map(|f| f.len()).sum::<usize>() + if list { 4 * data.len() } else { 0 }
+        };
+        let pixels = usize::from(size.0) * usize::from(size.1);
+        let raw_len = pixels * 4 * native.len();
+        let compressed = packed_len(&native);
+        if self.choice == Choice::WithPalette
             && let Some(indexed) = palette.into_iter().collect::<Option<Vec<_>>>()
         {
-            let len = |data: &[&[u8]]| data.iter().map(|f| f.len()).sum::<usize>();
-            // I8 preserves eight-bit channels on devices where the only
-            // available true-color storage is RGB565 + alpha.
-            if self.format == 6 || len(&indexed) < len(&native) {
+            // On RGB565 targets the lossless palette takes precedence over size.
+            if self.format == 6 || packed_len(&indexed) < compressed.min(raw_len) {
                 return Self::new(Encoding::I8Rle).block(size, &indexed, list);
             }
+        }
+        // Keep only compressed candidates in the frame cache. If compression
+        // increases the size, materialize the final raw block in one pass.
+        if self.format == 0 && compressed > raw_len {
+            ensure!(raw_len <= files::MAX_FACE, "图集尺寸过大");
+            let mut out = Self::new(Encoding::Bgra).header(size, native.len(), list, raw_len)?;
+            for frame in native {
+                crate::rle::expand_frame(frame, 4, pixels, Some(&mut out))?;
+            }
+            return Ok(out);
         }
         self.block(size, &native, list)
     }
 
-    fn block(self, size: (u16, u16), frames: &[&[u8]], list: bool) -> Result<Vec<u8>> {
+    fn header(self, size: (u16, u16), count: usize, list: bool, total: usize) -> Result<Vec<u8>> {
         let mut bytes = vec![0; 12];
         bytes[0] = self.format;
         if list {
-            bytes[1] = frames.len().try_into()?;
+            bytes[1] = count.try_into()?;
             bytes[2] = self.compression;
         } else {
             bytes[1] = self.compression;
         }
         bytes[4..6].copy_from_slice(&size.0.to_le_bytes());
         bytes[6..8].copy_from_slice(&size.1.to_le_bytes());
+        bytes[8..12].copy_from_slice(&(total as u32).to_le_bytes());
+        Ok(bytes)
+    }
+
+    fn block(self, size: (u16, u16), frames: &[&[u8]], list: bool) -> Result<Vec<u8>> {
         let total = frames
             .iter()
             .try_fold(0usize, |len, f| len.checked_add(f.len()))
             .ok_or_else(|| anyhow::anyhow!("图集长度溢出"))?;
         ensure!(total <= files::MAX_FACE, "图集尺寸过大");
-        bytes[8..12].copy_from_slice(&(total as u32).to_le_bytes());
+        let mut bytes = self.header(size, frames.len(), list, total)?;
         if list && self.compression != 0 {
             for frame in frames {
                 bytes.extend_from_slice(&(frame.len() as u32).to_le_bytes());
@@ -124,10 +176,10 @@ impl Codec {
             if self.format == 0 {
                 raw.extend_from_slice(&[b, g, r, a]);
             } else {
-                // The EasyFace ramp changes at 9,17,25 etc. (scale, not truncation).
-                let c = (u16::from(r) * 31 / 255) << 11
-                    | (u16::from(g) * 63 / 255) << 5
-                    | (u16::from(b) * 31 / 255);
+                // Match the firmware's conversion of I8 palette entries.
+                // Flooring the ramp darkens truecolor layers on n66.
+                let channel = |v: u8, max: u16| (u16::from(v) * max + 127) / 255;
+                let c = channel(r, 31) << 11 | channel(g, 63) << 5 | channel(b, 31);
                 raw.extend_from_slice(&c.to_le_bytes());
                 raw.push(a);
             }
@@ -135,7 +187,7 @@ impl Codec {
         if self.compression == 0 {
             return Ok(raw);
         }
-        Ok(rle(&raw, stride, self.adaptive))
+        Ok(rle(&raw, stride, self.choice != Choice::Fixed))
     }
 }
 

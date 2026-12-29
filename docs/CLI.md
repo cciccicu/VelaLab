@@ -33,7 +33,7 @@ velalab device lab9 stop
 | 命令 | 用途 |
 |---|---|
 | `init quickapp` | 创建快应用。可用 `--id` 指定包名，用 `--tool-version` 或 `--tool-path` 指定 Toolkit |
-| `init watchface` | 创建动态时钟，默认目标 `xmb10`。将表盘 ID 和目标记入 `velalab.json` |
+| `init watchface` | 生成 [watchface.xml](WATCHFACE-SOURCE.md)、动态时钟、息屏和封面，默认目标 `xmb10`。将表盘 ID 和目标记入 `velalab.json` |
 | `init canopus` | 从已安装的 SDK 初始化模块。`--template` 可选 `c`、`rust`、`c-ui`、`rust-ui`，默认 `c` |
 | `inspect [路径]` | 列出目录或工作区中的工程，也可直接检查 RPK、表盘或 Canopus 包。用 `--target` 核对 Canopus 固件目标 |
 | `targets [watchface或canopus]` | 省略类型时从当前工程推断。指定类型时列出全部目标，加 `--project 路径` 可按工程筛选 |
@@ -42,9 +42,10 @@ velalab device lab9 stop
 
 初始化只在当前目录写入模板，不创建外层目录，不覆盖同名文件。新工程在根目录的 `velalab.json` 声明 `type`，可选 `quickapp`、`watchface` 或 `canopus`。可直接用工程目录、`velalab.json` 或具体入口构建。已有官方工程无需补配置，打开时不会改写文件。构建、安装、启动彼此独立。
 
-- 工程路径 优先使用检测返回的具体文件。目录或本地 `.code-workspace` 只在唯一候选时可直接使用。支持 JSONC 注释、多根、嵌套工程和同目录多个入口。跳过依赖、常见生成目录及目录符号链接。主表盘下的 `AOD` 息屏工程不单列为候选。检测不会执行 JS。构建时独占该工程，多个进程争用时会报错，检查仍可单独执行。
+- 优先使用检测返回的具体文件。目录或本地 `.code-workspace` 通常需要唯一候选。目录中多份 FPRJ 若组成[同一表盘的多个样式](../compilers/watchface/AUTHORING.md#样式配色和息屏)，可用目录构建，用文件指定首样式。支持 JSONC 注释、多根、嵌套工程和同目录多个入口。跳过依赖、常见生成目录及目录符号链接。属于主表盘的 `AOD` 息屏页不单列为候选。带独立 `velalab.json` 的子工程仍单独列出。检测不会执行 JS。构建时独占该工程，多个进程争用时会报错，检查仍可单独执行。
 - 快应用默认构建调试版，加 `--release` 使用发布配置。表盘和 Canopus 直接构建发布版。
-- 表盘默认使用内置 Rust 编译器。可用 `--id` 和 `--target` 覆盖项目设置。ID 为十进制字符串，保留前导零。传统 `.fprj` 可按 DeviceType 和画布筛选目标，`manifest.xml` 与 `wfDef.json` 需明确指定资源目标。资源目标与模拟器预设的对应关系见[设备清单](DEVICES.md)。
+- 表盘默认使用内置 Rust 编译器。四种入口为 [`watchface.xml`](WATCHFACE-SOURCE.md)、`.fprj`、Vela `manifest.xml` 和 GMF `wfDef.json`。`velalab.json` 的 `id`、`target` 可用 `--id` 和 `--target` 覆盖。ID 为 1 至 12 位十进制字符串，保留前导零。只有 `.fprj` 能按 DeviceType 省略目标，涉及同类型设备的能力差异时仍需指定。
+- `targets watchface` 列出画布、屏幕形状、原生分支与候选项上限、条件与天气同页、文字旋转、Lua 入口和 Lua 独立页。Lua 入口允许表盘运行脚本，Lua 独立页表示固件能从原生热区打开另一个脚本页。`targets --project 路径` 按主屏 `media`、工程设备或画布声明筛选。构建时再核对控件和素材。资源目标与模拟器预设的对应关系见[设备清单](DEVICES.md)，实测范围见[表盘验证记录](WATCHFACE-VALIDATION.md)。
 - 在 Windows 使用 EasyFace 时添加 `--compiler easyface --tool-path C:\EasyFace\Compiler.exe`，仅适用于 `.fprj`。工具由用户合法取得。若同目录存在 `adb.exe` 会拒绝运行。将所选工程及其 AOD 子工程复制到临时目录，排除旧产物、其他表盘工程和 adb，清除子进程 PATH 后按 `Compiler.exe -b 工程文件 输出目录 输出文件名 ID` 调用。对已知头部布局使用用户给出的 1 到 10 位十进制 ID 并读回验证。工程引用的素材应位于入口目录内。
 
 ### 快应用工程

@@ -1,26 +1,32 @@
 use super::super::{
-    Action, GroupStyle, Panel,
-    groups::{Choice, flex, positions},
+    Action, Align, AppEntry, Choice, Direction, Flow, GroupStyle, Panel, PanelRole, positions,
 };
 use super::*;
+use crate::engine::{animation::Animation, model::SlotMode};
 
 fn jump(resources: &Resources<'_>, n: Element<'_>) -> Result<Option<Action>> {
     let Some(target) = n.attribute("jumpApp") else {
         ensure!(!n.has_attribute("args"), "args 缺少 jumpApp");
         return Ok(None);
     };
-    if target == "luaApplication" {
-        let file = resources.get(required(n, "args")?)?;
-        ensure!(
-            file.has_tag_name("File"),
-            "luaApplication 的 args 应引用 File"
-        );
-        return Action::lua(required(file, "filename")?).map(Some);
+    match (target, n.attribute("args")) {
+        ("luaApplication", _) => {
+            let file = resources.get(required(n, "args")?)?;
+            ensure!(
+                file.has_tag_name("File"),
+                "luaApplication 的 args 应引用 File"
+            );
+            return Action::lua(required(file, "filename")?).map(Some);
+        }
+        ("jsApplication", _) => {
+            bail!("尚未验证表盘内的 JS 脚本入口，请将已安装的快应用指定为 quickApplication")
+        }
+        ("quickApplication", _) => return Action::app(required(n, "args")?).map(Some),
+        ("sport", Some(activity)) => return Action::workout(activity).map(Some),
+        (_, Some(_)) => bail!("尚未确认 jumpApp={target:?} 的 args 调用方式"),
+        ("wechat", None) => return Action::app("wechat").map(Some),
+        _ => {}
     }
-    ensure!(
-        !n.has_attribute("args"),
-        "尚未确认 jumpApp={target:?} 的 args 调用方式"
-    );
     let action = match target {
         "activities" => "steps",
         "heartrate" => "hrm",
@@ -36,13 +42,12 @@ fn jump(resources: &Resources<'_>, n: Element<'_>) -> Result<Option<Action>> {
         "miJia" => "mihome",
         "calendar" => "scheduler",
         "perpetualcalendar" => "calendar",
-        "wechat" => bail!("微信应用与 wxpay 付款码不同，请明确跳转目标"),
         other => other,
     };
     Action::parse(action).map(Some)
 }
 
-fn layout(n: Element<'_>) -> Result<Option<u32>> {
+fn layout(n: Element<'_>) -> Result<Option<Flow>> {
     let Some(dir) = n.attribute("flex_direction") else {
         ensure!(
             ["justify_content", "align_content", "align_items", "gap"]
@@ -52,29 +57,35 @@ fn layout(n: Element<'_>) -> Result<Option<u32>> {
         );
         return Ok(None);
     };
-    let column = match dir {
-        "row" => false,
-        "column" => true,
+    let direction = match dir {
+        "row" => Direction::Row,
+        "column" => Direction::Column,
         _ => bail!("flex_direction={dir:?} 应为 row 或 column"),
     };
     let align = |key| match n.attribute(key).unwrap_or("flex-start") {
-        "flex-start" => Ok(0),
-        "center" => Ok(1),
-        "flex-end" => Ok(2),
+        "flex-start" => Ok(Align::Start),
+        "center" => Ok(Align::Center),
+        "flex-end" => Ok(Align::End),
         other => bail!("{key}={other:?} 不是有效对齐值"),
     };
-    flex(
-        column,
-        align("justify_content")?,
-        align("align_content")?,
-        align("align_items")?,
-        num(n, "gap", 0)?,
-    )
+    Flow {
+        direction,
+        main: align("justify_content")?,
+        cross: align("align_content")?,
+        items: align("align_items")?,
+        gap: num(n, "gap", 0)?,
+    }
+    .checked()
     .map(Some)
 }
 
 impl<'a> Resources<'a> {
-    pub(super) fn place(&mut self, item: Element<'a>, choice: bool) -> Result<Widget> {
+    pub(super) fn place(
+        &mut self,
+        item: Element<'a>,
+        choice: bool,
+        page: &mut Page,
+    ) -> Result<Widget> {
         let value = required(item, "ref")?;
         let n = self.get(value)?;
         ensure!(
@@ -89,23 +100,35 @@ impl<'a> Resources<'a> {
         ensure!(self.count <= 65535, "展开后控件与资源引用总数超过 65535");
         self.stack.push(value);
         let mut widget = Widget {
-            location: format!("{} → {}", location(item), location(n)),
+            location: Location {
+                path: format!("{} → {}", location(item), location(n).path),
+                ..location(n)
+            },
             name: String::new(),
             x: num(item, "x", 0)?,
             y: num(item, "y", 0)?,
             size: (0, 0),
-            kind: self.kind(n, choice).with_context(|| location(n))?,
+            kind: self.kind(n, choice, page).with_context(|| location(n))?,
         };
         if n.has_tag_name("Widget") {
             let name = n.attribute("widgetName").unwrap_or(required(n, "name")?);
             let (title, localized_name) = self.title(name, 36)?;
             widget.name = title;
             widget.size = (num(n, "w", 0)?, num(n, "h", 0)?);
+            if matches!(widget.kind, Kind::Static { .. }) {
+                ensure!(
+                    widget.size.0 > 0 && widget.size.1 > 0,
+                    "空点击区域需要 w 和 h"
+                );
+            } else {
+                page.infer_area(&mut widget, Some(&self.declared))
+                    .with_context(|| location(n))?;
+            }
             if let Kind::Group {
                 style: GroupStyle::Panel(panel),
                 ..
             } = &mut widget.kind
-                && let Some(choice) = &mut panel.choice
+                && let PanelRole::Choice(choice) = &mut panel.role
             {
                 choice.localized_name = localized_name;
             }
@@ -114,7 +137,7 @@ impl<'a> Resources<'a> {
         Ok(widget)
     }
 
-    fn kind(&mut self, n: Element<'a>, choice: bool) -> Result<Kind> {
+    fn kind(&mut self, n: Element<'a>, choice: bool, page: &mut Page) -> Result<Kind> {
         match n.tag_name().name() {
             "Image" => Ok(Kind::Static {
                 file: self.image(self.stack.last().context("缺少图片引用")?)?,
@@ -122,11 +145,7 @@ impl<'a> Resources<'a> {
             }),
             "File" => {
                 let file = resource(required(n, "filename")?)?;
-                ensure!(
-                    file.ends_with(".lua") || file.ends_with(".riv"),
-                    "只能以 .lua 或 .riv 作为入口，收到 {file:?}"
-                );
-                Ok(Kind::Entry(file))
+                Ok(Kind::Entry(AppEntry::from_file(file)?))
             }
             "Sprite" => {
                 validate(n, &["name", "ref", "repeatCount", "interval"], &[])?;
@@ -138,11 +157,7 @@ impl<'a> Resources<'a> {
                     "Sprite 需要至少两帧，interval 为 1..65535 毫秒"
                 );
                 self.count += files.len();
-                Ok(Kind::Animation {
-                    files,
-                    repeat,
-                    delay,
-                })
+                Ok(Kind::Animation(Animation::single(files, repeat, delay)))
             }
             "Slot" => {
                 validate(n, &["name", "type", "movable"], &["Item", "Position"])?;
@@ -169,9 +184,14 @@ impl<'a> Resources<'a> {
                     style: GroupStyle::Options {
                         focus: None,
                         default: None,
-                        positions,
+                        mode: SlotMode::new(
+                            positions,
+                            n.attribute((THEME_NAMESPACE, "link"))
+                                .map(|key| parse(key, "v:link"))
+                                .transpose()?,
+                        )?,
                     },
-                    children: self.members(n, true)?,
+                    children: self.members(n, true, page)?,
                 })
             }
             "Widget" => {
@@ -199,22 +219,26 @@ impl<'a> Resources<'a> {
                     n.attribute("groupType").unwrap_or("general") == "general",
                     "仅支持 general 分组"
                 );
-                let choice = if choice {
-                    Some(Choice {
+                let role = if choice {
+                    PanelRole::Choice(Choice {
                         thumbnail: self.fixed(required(n, "preview")?)?,
                         focus: n.attribute("editBox").map(|v| self.fixed(v)).transpose()?,
                         localized_name: None,
                     })
                 } else {
-                    None
+                    PanelRole::Plain
                 };
                 let panel = Panel {
-                    choice,
-                    branch: None,
+                    role,
                     action: jump(self, n)?,
                     layout: layout(n)?,
                 };
-                let children = self.members(n, false)?;
+                // An empty Widget with a named destination is a
+                // transparent hit region over already painted layers.
+                if !choice && panel.layout.is_none() && children(n, "Item").next().is_none() {
+                    return page.hit_area(panel.action.context("空 Widget 需要 jumpApp")?);
+                }
+                let children = self.members(n, false, page)?;
                 Ok(Kind::Group {
                     style: GroupStyle::Panel(panel),
                     children,
@@ -225,14 +249,15 @@ impl<'a> Resources<'a> {
         }
     }
 
-    fn members(&mut self, n: Element<'a>, slot: bool) -> Result<Vec<Widget>> {
+    fn members(&mut self, n: Element<'a>, slot: bool, page: &mut Page) -> Result<Vec<Widget>> {
         let mut items = vec![];
-        let keys: &[&str] = if slot { &["ref"] } else { &["ref", "x", "y"] };
         for item in children(n, "Item") {
-            validate(item, keys, &[])?;
-            let member = self.place(item, slot).with_context(|| location(item))?;
+            validate(item, &["ref", "x", "y"], &[])?;
+            let member = self
+                .place(item, slot, page)
+                .with_context(|| location(item))?;
             items.push(member);
-            ensure!(items.len() <= 255 + usize::from(slot), "分组中 Item 过多");
+            ensure!(!slot || items.len() <= 255, "Slot 最多 255 个候选项");
         }
         ensure!(!items.is_empty(), "分组需要 Item");
         Ok(items)

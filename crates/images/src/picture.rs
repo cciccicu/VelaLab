@@ -1,9 +1,39 @@
-//! PNG is decoded in unassociated RGBA. The runtime encodings keep RGB even
+//! Source images are decoded in unassociated RGBA. The runtime encodings keep RGB even
 //! when alpha is zero, so compositing or premultiplication here would lose data.
 use super::files;
 use anyhow::{Context, Result, ensure};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use png::{ColorType, Decoder, Transformations};
-use std::{io::Cursor, path::Path};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Cursor},
+    path::Path,
+};
+
+pub const EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp"];
+
+pub fn is_image_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| EXTENSIONS.iter().any(|s| ext.eq_ignore_ascii_case(s)))
+}
+
+pub(crate) fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+// Keep PNG on its existing path for exact 16-bit scaling and palette handling.
+// JPEG decoders buffer the encoded file, so even a size query needs bounded input.
+fn jpeg_or_bmp(bytes: &[u8]) -> Result<impl ImageDecoder + '_> {
+    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    ensure!(
+        matches!(reader.format(), Some(ImageFormat::Jpeg | ImageFormat::Bmp)),
+        "需要 PNG、JPEG 或 BMP 图片"
+    );
+    let decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    files::pixels(width, height)?;
+    Ok(decoder)
+}
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Picture {
@@ -15,10 +45,33 @@ pub struct Picture {
 impl Picture {
     pub fn load(path: &Path) -> Result<Self> {
         let bytes = files::read(path, files::MAX_PNG)?;
-        Self::decode(&bytes).with_context(|| format!("解析 PNG {} 失败", path.display()))
+        Self::decode(&bytes).with_context(|| format!("解析图片 {} 失败", path.display()))
+    }
+
+    /// Read the frame size without allocating a pixel buffer.
+    pub fn dimensions(path: &Path) -> Result<(u16, u16)> {
+        let mut input = BufReader::new(File::open(path)?);
+        let (w, h) = if is_png(input.fill_buf()?) {
+            let mut decoder = Decoder::new(input);
+            let info = decoder.read_header_info()?;
+            files::pixels(info.width, info.height)?;
+            (info.width, info.height)
+        } else {
+            let bytes = files::read(path, files::MAX_PNG)?;
+            jpeg_or_bmp(&bytes)?.dimensions()
+        };
+        Ok((w as u16, h as u16))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        if !is_png(bytes) {
+            let pixels = DynamicImage::from_decoder(jpeg_or_bmp(bytes)?)?.into_rgba8();
+            return Ok(Self {
+                width: pixels.width() as u16,
+                height: pixels.height() as u16,
+                rgba: pixels.into_raw(),
+            });
+        }
         let mut reader = Self::png_reader(bytes)?;
         ensure!(
             reader.info().animation_control.is_none(),

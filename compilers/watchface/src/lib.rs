@@ -1,4 +1,4 @@
-//! EasyFace, Vela XML and GMF JSON project metadata, compilation and artifact inspection.
+//! VelaLab, EasyFace, Vela XML and GMF JSON project metadata, compilation and artifact inspection.
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -6,6 +6,7 @@ mod artifacts;
 pub mod catalog;
 mod engine;
 mod files;
+mod geometry;
 mod glyphs;
 mod locales;
 use velalab_images::{lvgl, picture, rle};
@@ -16,24 +17,26 @@ mod runtime;
 mod scale;
 mod sources;
 mod typography;
+mod workouts;
 mod xml;
 
 pub use artifacts::{compile_pair, inspect_details, unpack};
 pub use engine::{
-    compile, compile_for_target, inspect, is_aod_page, project_device_type, project_targets,
-    validate_project,
+    EntryFormat, compile, compile_for_target, fprj_directory_entry, inspect, is_aod_page,
+    project_device_type, project_targets, validate_project,
 };
 pub use files::check_destination;
 pub use glyphs::{GlyphSheet, render_glyphs};
 pub use profiles::{
-    Encoding, Profile, TargetCapabilities, profile, resolve_target, target_capabilities, targets,
-    validate_target,
+    AppRoute, Encoding, IndexedLayout, Profile, ScreenShape, TargetCapabilities, profile,
+    resolve_target, target_capabilities, targets, validate_target,
 };
 pub use sources::{DATA_SOURCES, DataSource, ValueType};
+pub use workouts::{WORKOUTS, Workout};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompileRequest {
-    /// Absolute path to a .fprj, manifest.xml or wfDef.json. Do not modify its directory.
+    /// Absolute path to watchface.xml, .fprj, manifest.xml or wfDef.json. Do not modify its directory.
     pub project: PathBuf,
     /// Exact destination file name (including .face or resource.bin).
     pub output: PathBuf,

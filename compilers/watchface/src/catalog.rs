@@ -1,4 +1,4 @@
-//! Watchface resource targets from AstroBox-Repo devices_v2.json.
+//! Watchface resource targets, including two compile-only layouts (M67/N65).
 //! One resource can cover multiple firmware variants and emulator presets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,6 +45,12 @@ pub static TARGETS: &[Target] = &[
         model_numbers: &["M2617B1"],
     },
     Target {
+        id: "xmb8p",
+        name: "Xiaomi Smart Band 8 Pro",
+        platform: Platform::Bes,
+        model_numbers: &["M2303B1", "M2333B1"],
+    },
+    Target {
         id: "xmb9",
         name: "Xiaomi Smart Band 9",
         platform: Platform::Bes,
@@ -55,6 +61,12 @@ pub static TARGETS: &[Target] = &[
         name: "Xiaomi Smart Band 9 Pro",
         platform: Platform::Bes,
         model_numbers: &["M2401B1", "M2402B1"],
+    },
+    Target {
+        id: "xmrw4",
+        name: "REDMI Watch 4",
+        platform: Platform::Bes,
+        model_numbers: &["M2314W1", "M2315W1"],
     },
     Target {
         id: "xmrw5",

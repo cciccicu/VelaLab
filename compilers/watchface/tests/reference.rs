@@ -1,8 +1,14 @@
 //! Opt-in conformance test. The external corpus is never read by production code.
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use std::{env, fs, path::PathBuf};
-use velalab_watchface::{CompileRequest, compile, inspect};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+};
+use velalab_images::picture::Picture;
+use velalab_watchface::{CompileRequest, compile, inspect, unpack};
 
 #[derive(Deserialize)]
 struct Case {
@@ -12,6 +18,101 @@ struct Case {
     target: String,
     title: String,
     raw_header_id: String,
+}
+
+// Enumerate both the source tree to stage and the files unpacked by the reader.
+fn read_tree(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = PathBuf::from(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            for (path, data) in read_tree(&entry.path())? {
+                files.insert(name.join(path), data);
+            }
+        } else {
+            files.insert(name, fs::read(entry.path())?);
+        }
+    }
+    Ok(files)
+}
+
+// Strip only physical layout metadata. Keep all page, control, frame and
+// script references, including order, dimensions and native pixel format.
+fn logical_manifest(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(logical_manifest),
+        Value::Object(fields) => {
+            for key in ["bytes", "offset", "preview_offset", "compression"] {
+                fields.remove(key);
+            }
+            fields.values_mut().for_each(logical_manifest);
+        }
+        _ => {}
+    }
+}
+
+fn decoded_output(face: &Path, dir: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    unpack(face, dir, false)?;
+    let mut contents = read_tree(dir)?;
+    for (path, data) in &mut contents {
+        if path == Path::new("manifest.json") {
+            let mut manifest = serde_json::from_slice(data)?;
+            logical_manifest(&mut manifest);
+            *data = serde_json::to_vec(&manifest)?;
+        } else if !path.starts_with("app") {
+            *data = Picture::decode(data)?.rgba;
+        }
+    }
+    Ok(contents)
+}
+
+// The original Band 10 exports use raw BGRA. Build that format explicitly
+// for the byte oracle, and exercise automatic compression on the untouched input.
+fn raw_reference(default: &CompileRequest) -> Result<Vec<u8>> {
+    let temp = tempfile::tempdir()?;
+    let source = temp.path().join("source");
+    for (path, data) in read_tree(default.project.parent().context("缺少工程目录")?)? {
+        let copy = source.join(path);
+        fs::create_dir_all(copy.parent().unwrap())?;
+        fs::write(copy, data)?;
+    }
+    let project = source.join(default.project.file_name().context("缺少工程文件名")?);
+    let bytes = fs::read(&project)?;
+    let xml = encoding_rs::UTF_16LE
+        .decode_without_bom_handling_and_without_replacement(&bytes)
+        .context("预期 UTF-16LE 工程")?;
+    let patched = xml.replacen(
+        "<FaceProject ",
+        r#"<FaceProject xmlns:v="urn:velalab:watchface" v:format="truecolor-raw" "#,
+        1,
+    );
+    ensure!(patched != xml, "未找到 FaceProject 根节点");
+    let patched: Vec<_> = patched.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    fs::write(&project, patched)?;
+    let raw = compile(&CompileRequest {
+        project,
+        output: temp.path().join("raw.face"),
+        watchface_id: default.watchface_id.clone(),
+    })?;
+    let expected = decoded_output(&raw.path, &temp.path().join("raw"))?;
+    let actual = decoded_output(&default.output, &temp.path().join("default"))?;
+    ensure!(
+        expected.keys().eq(actual.keys()),
+        "默认输出解包文件列表不同"
+    );
+    for (path, bytes) in &expected {
+        ensure!(
+            actual[path] == *bytes,
+            "默认输出解码后 {} 不一致",
+            path.display()
+        );
+    }
+    ensure!(
+        default.output.metadata()?.len() < raw.bytes,
+        "默认压缩未减小文件"
+    );
+    Ok(fs::read(raw.path)?)
 }
 
 // The arc fixture reserves a zero row for f0.png and loses its pixels.
@@ -70,7 +171,7 @@ fn compare_native_and_release() -> Result<()> {
                 watchface_id: case.id.clone(),
             };
             let result = compile(&req)?;
-            let actual = fs::read(&req.output)?;
+            let mut actual = fs::read(&req.output)?;
             let info = inspect(&req.output)?;
             ensure!(
                 result.path == req.output
@@ -82,6 +183,10 @@ fn compare_native_and_release() -> Result<()> {
             );
             ensure!(info.bytes == result.bytes && result.bytes == actual.len() as u64);
             ensure!(info.watchface_id == case.id && info.title.as_ref() == Some(&case.title));
+            if case.target == "466" {
+                actual = raw_reference(&req)?;
+                println!("{} default={} bytes decoded=equal", case.case, result.bytes);
+            }
             let raw_diffs: Vec<_> = actual
                 .iter()
                 .zip(&expected)

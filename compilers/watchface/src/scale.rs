@@ -48,7 +48,7 @@ impl Serialize for Limit {
     }
 }
 
-#[derive(Debug, Copy, Clone, Serialize)]
+#[derive(Debug, Copy, Clone, Serialize, PartialEq)]
 pub(crate) struct Scale(pub Limit, pub Limit);
 
 impl Scale {
@@ -64,12 +64,16 @@ impl Scale {
         Ok((i32::try_from(min / UNIT)?, i32::try_from(max / UNIT)?))
     }
 
-    pub fn samples(self, step: u32) -> Result<Vec<i32>> {
+    pub fn samples(self, step: u32, slices: u16) -> Result<Vec<i32>> {
         let (min, max) = self.fixed()?;
         let span = max.abs_diff(min);
+        // Each tile needs an initial frame and can encode 254 further
+        // changes. Some samples may change more than one tile.
+        let transitions = 254 * u32::from(slices);
         ensure!(
-            step != 0 && span.div_ceil(step) <= 254,
-            "预绘图集需要 2..255 个采样值，请增大 Range_Step"
+            step != 0 && span.div_ceil(step) <= transitions,
+            "预绘图集需要 2..{} 个采样值，请增大采样步长",
+            transitions + 1
         );
         Ok((min..max).step_by(step as usize).chain([max]).collect())
     }

@@ -1,9 +1,6 @@
 use super::super::{
-    Marker, NumberOrigin,
-    binding::{Binding, Rule},
-    finish_mapping,
-    motion::Rotation,
-    source_code,
+    super::model::{ArcMarker, Binding, Geometry, LineMarker, Pointer, Progress, Rule},
+    Align, DigitRun, FrameMap, NumberOrigin, Rotation, source_code,
 };
 use super::*;
 use crate::{
@@ -37,19 +34,17 @@ fn numeric(n: Element<'_>, key: &str) -> Result<[u8; 2]> {
     Ok(id)
 }
 
-pub(super) fn alignment(n: Element<'_>) -> Result<u8> {
+pub(super) fn alignment(n: Element<'_>) -> Result<Align> {
     match n.attribute("align").unwrap_or("left") {
-        "left" => Ok(0),
-        "center" => Ok(1),
-        "right" => Ok(2),
+        "left" => Ok(Align::Start),
+        "center" => Ok(Align::Center),
+        "right" => Ok(Align::End),
         other => bail!("align={other:?} 应为 left、center 或 right"),
     }
 }
 
 pub(super) fn parameter(n: Element<'_>) -> Result<u16> {
-    let ms = num(n, "parameter", 1000u16)?;
-    ensure!((30..=1000).contains(&ms), "parameter 应为 30..1000 毫秒");
-    Ok(ms)
+    num(n, "parameter", 1000u16)
 }
 
 pub(super) fn degrees(n: Element<'_>, key: &str) -> Result<i16> {
@@ -198,7 +193,8 @@ impl Resources<'_> {
                 !trailing_zero || decimals != 0,
                 "trailingZero 需要 decimalDigits"
             );
-            return Ok(Kind::Digits {
+            return Ok(Kind::Digits(DigitRun {
+                hide_missing: false,
                 files,
                 source: binding,
                 trailing_zero,
@@ -209,12 +205,11 @@ impl Resources<'_> {
                 suffix: n.attribute("unitIcon").map(|s| self.image(s)).transpose()?,
                 spacing: num(n, "space", 0)?,
                 blanking: !flag(n, "leadingZero")?,
-                origin: NumberOrigin::Anchor {
-                    point_spacing: num(n, "decimalOffsetX", 0)?,
-                },
-            });
+                origin: NumberOrigin::Anchor,
+                point_spacing: num(n, "decimalOffsetX", 0)?,
+            }));
         }
-        ensure!(align == 0, "此控件仅确认 align=left");
+        ensure!(align == Align::Start, "此控件仅确认 align=left");
         if n.has_tag_name("DataItemImageValues") {
             let mut files = self.list(image, support)?;
             self.count += files.len();
@@ -223,15 +218,14 @@ impl Resources<'_> {
                 validate(p, &["value"], &[])?;
                 values.push(parse::<i32>(required(p, "value")?, "Param.value")?);
             }
-            let explicit_keys = !values.is_empty();
-            if explicit_keys {
+            if !values.is_empty() {
                 ensure!(
                     values.len() == files.len(),
                     "Param 数量应与图集的 {} 帧一致",
                     files.len()
                 );
-                finish_mapping(&mut files, &mut values, None)?;
             }
+            let mapping = FrameMap::build(&mut files, values, None)?;
             ensure!(
                 angle == 0 || (angle % 10 == 0 && source != [0, 0]),
                 "图集旋转需要非零数据源和整数度"
@@ -243,91 +237,84 @@ impl Resources<'_> {
             return Ok(Kind::Atlas {
                 files,
                 source: binding,
-                values,
-                explicit_keys,
+                mapping,
                 rotation,
             });
         }
         ensure!(angle == 0, "请使用 angleStart 而非 rotation 设置起始角度");
         let scale = scale(n)?;
-        let line = n.has_tag_name("DataItemLineProgressBar");
-        let origin = if line {
-            (num(n, "startX", 0)?, num(n, "startY", 0)?)
-        } else {
-            (num(n, "pivotX", 0)?, num(n, "pivotY", 0)?)
-        };
-        let (from, extent) = if line {
-            let end = (num(n, "endX", 0)?, num(n, "endY", 0)?);
-            ensure!(end != origin, "进度线起点和终点重合");
-            end
-        } else {
-            let span = degrees(n, "angleRange")?;
-            ensure!(span != 0, "angleRange 不能为零");
-            (degrees(n, "angleStart")?, span)
-        };
         let foreground = self.single(image, support)?;
+        let pivot = || Ok::<_, anyhow::Error>((num(n, "pivotX", 0)?, num(n, "pivotY", 0)?));
+        let sweep = || {
+            let angle = degrees(n, "angleRange")?;
+            ensure!(angle != 0, "angleRange 不能为零");
+            Ok::<_, anyhow::Error>(angle)
+        };
         if n.has_tag_name("DataItemPointer") {
-            ensure!(
-                !matches!(rule, Rule::InRange)
-                    || ![scale.0, scale.1].iter().any(|v| v.fractional()),
-                "超出范围隐藏指针需要整数端点"
-            );
-            return Ok(Kind::Pointer {
-                file: foreground,
-                source: binding,
-                scale,
-                start: from,
-                sweep: extent,
-                pivot: origin,
-            });
+            return Ok(Kind::Pointer(
+                Pointer {
+                    file: foreground,
+                    source: binding,
+                    scale,
+                    start_tenths: degrees(n, "angleStart")?,
+                    sweep_tenths: sweep()?,
+                    pivot: pivot()?,
+                }
+                .checked()?,
+            ));
         }
-        let radius = num(n, "barRadius", 0)?;
         let thickness = num(n, "barWidth", 0)?;
         let round = match n.attribute("endingStyle").unwrap_or("normal") {
             "round" => true,
             "normal" => false,
             other => bail!("未知 endingStyle={other:?}"),
         };
-        let marker = if let Some(name) = n.attribute("indicatorImage") {
-            let image = self.image(name)?;
-            Some(if line {
-                Marker::Line {
-                    image,
-                    offset: (num(n, "offsetX", 0)?, num(n, "offsetY", 0)?),
-                }
-            } else {
-                Marker::Arc {
-                    image,
-                    radius: num(n, "indicatorRadius", radius)?,
-                }
-            })
-        } else {
-            ensure!(
-                ["indicatorRadius", "offsetX", "offsetY"]
-                    .iter()
-                    .all(|&k| !n.has_attribute(k)),
-                "缺少 indicatorImage"
-            );
-            None
-        };
+        let marker = n
+            .attribute("indicatorImage")
+            .map(|name| self.image(name))
+            .transpose()?;
         ensure!(
-            (thickness > 0 || marker.is_some()) && (line || radius > 0),
-            "进度条宽度、圆弧半径无效"
+            marker.is_some()
+                || ["indicatorRadius", "offsetX", "offsetY"]
+                    .iter()
+                    .all(|k| !n.has_attribute(*k)),
+            "缺少 indicatorImage"
         );
+        ensure!(thickness > 0 || marker.is_some(), "进度条宽度无效");
+        let geometry = if n.has_tag_name("DataItemLineProgressBar") {
+            let start = (num(n, "startX", 0)?, num(n, "startY", 0)?);
+            let end = (num(n, "endX", 0)?, num(n, "endY", 0)?);
+            ensure!(end != start, "进度线起点和终点重合");
+            let offset = (num(n, "offsetX", 0)?, num(n, "offsetY", 0)?);
+            Geometry::Line {
+                start,
+                end,
+                marker: marker.map(|image| LineMarker { image, offset }),
+            }
+        } else {
+            let radius = num(n, "barRadius", 0)?;
+            ensure!(radius > 0, "圆弧半径无效");
+            let indicator = num(n, "indicatorRadius", radius)?;
+            Geometry::Arc {
+                center: pivot()?,
+                radius,
+                start_tenths: degrees(n, "angleStart")?,
+                sweep_tenths: sweep()?,
+                marker: marker.map(|image| ArcMarker {
+                    image,
+                    radius: indicator,
+                }),
+            }
+        };
         let background = n.attribute("bg").map(|s| self.image(s)).transpose()?;
-        Ok(Kind::Progress {
+        Ok(Kind::Progress(Progress {
             source: binding,
             foreground,
             background,
             scale,
-            marker,
-            origin,
-            from,
-            extent,
-            radius,
+            geometry,
             thickness,
             round,
-            line,
-        })
+        }))
     }
 }

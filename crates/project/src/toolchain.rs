@@ -101,6 +101,13 @@ pub(super) async fn validate(mut request: ToolchainRequest) -> Result<ToolchainR
             actual.kind,
             request.provider
         );
+        if request.provider == "easyface" {
+            ensure!(
+                velalab_watchface::EntryFormat::detect(&actual.entry)
+                    == Some(velalab_watchface::EntryFormat::Fprj),
+                "EasyFace 只接受 .fprj，其他表盘入口请使用 rust"
+            );
+        }
         request.project = actual;
         Ok(request)
     })

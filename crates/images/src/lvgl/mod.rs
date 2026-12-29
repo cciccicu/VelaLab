@@ -358,7 +358,9 @@ fn pixels(
         ensure!(!helper_palette, "--helper-palette 只用于索引色格式");
         return convert(pic, want);
     }
-    if let Some(result) = original(data, pic, want, helper_palette)? {
+    if crate::picture::is_png(data)
+        && let Some(result) = original(data, pic, want, helper_palette)?
+    {
         return Ok(result);
     }
     if helper_palette && pic.rgba.chunks_exact(4).any(|p| p[3] != 255) {

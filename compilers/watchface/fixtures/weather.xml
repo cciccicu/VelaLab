@@ -1,0 +1,11 @@
+<watchface name="Weather" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:30%; text-align:center">{second:D2}</text>
+    <group available="{weather_icon}" style="left:50%; top:50%; width:62px; height:62px; translate:-50% -50%">
+      <atlas value="{weather_icon}">
+        <frame value="37" src="images/moon.png"/>
+        <default src="images/sun.png"/>
+      </atlas>
+    </group>
+  </screen>
+</watchface>

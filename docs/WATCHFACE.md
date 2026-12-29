@@ -2,6 +2,8 @@
 
 Windows x64 下用 VelaLab 的 [Rust 编译器](../compilers/watchface/README.md)构建，再通过模拟器的虚拟蓝牙安装到原厂固件。以下记录对应 2026 年 12 月 28 日。输入格式见 [GMF 工程说明](../compilers/watchface/AUTHORING.md#gmf-wfdefjson)。
 
+以下大小和截图对应当时的编译器。新版会重新编号和复用共享资源。分组、参数跳转和 [Relay](../examples/watchface/relay/wfDef.json) 的实测见[表盘验证记录](WATCHFACE-VALIDATION.md)。
+
 ## 复现 RouletteS3
 
 下载 [xiaomi-watch-s3-diy 的对应版本](https://github.com/thecoolboyhan/xiaomi-watch-s3-diy/tree/15084b0ccfb6e657768835c3d28cd01c553bbbb8)，保留 `project/ws3` 内的工程与图片目录。以下命令在上游仓库根目录运行，假定 `velalab` 已加入 PATH，`s3` 是一台已开机且配对完成的 Watch S3，测试 ID 尚未占用。

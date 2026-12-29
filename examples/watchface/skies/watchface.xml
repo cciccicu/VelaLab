@@ -1,0 +1,96 @@
+<watchface name="Skies" lang-zh-cn="晴时" version="65541">
+  <screen media="(width: 212px) and (height: 520px), (target: xmws5), (target: xmws541)"
+          preview="images/{target}.png">
+    <group class="card">
+      <group id="world">
+        <image src="images/ring.png"/>
+        <hand value="{world_hour24}" src="images/hours.png" style="transform-origin: 5px 34px"/>
+        <hand value="{world_minute}" src="images/minutes.png" style="transform-origin: 4px 47px"/>
+        <hand value="{world_second}" src="images/seconds.png" style="transform-origin: 2px 54px"/>
+        <image src="images/pin.png" style="left:61px; top:61px"/>
+      </group>
+      <text id="offset">WORLD  {world_hour24:D2}:{world_minute:D2}</text>
+      <text class="clock">{hour:D2}:{minute:D2}</text>
+      <text id="date">{weekday_en_short_upper}   {month:D2} / {day:D2}</text>
+
+      <group id="weather">
+        <atlas media="(supports: weather_icon)" value="{weather_icon}" hide-missing="true">
+          <frame at="0" src="images/other.png"/>
+          <frame at="1" src="images/light.png"/>
+          <frame at="2" src="images/other.png"/>
+          <frame at="3" src="images/dark.png"/>
+          <frame at="4" src="images/other.png"/>
+          <frame at="5" src="images/sun.png"/>
+          <frame at="6" src="images/other.png"/>
+          <frame at="7" src="images/moon.png"/>
+          <frame at="8" src="images/fog.png"/>
+          <frame at="10" src="images/cloud.png"/>
+          <frame at="12" src="images/other.png"/>
+          <frame at="14" src="images/rain.png"/>
+          <frame at="15" src="images/rain-night.png"/>
+          <frame at="16" src="images/rain.png"/>
+          <frame at="17" src="images/rain-night.png"/>
+          <frame at="18" src="images/rain.png"/>
+          <frame at="19" src="images/rain-night.png"/>
+          <frame at="20" src="images/sleet.png"/>
+          <frame at="22" src="images/storm.png"/>
+          <frame at="24" src="images/sleet.png"/>
+          <frame at="26" src="images/hail.png"/>
+          <frame at="28" src="images/dust.png"/>
+          <frame at="32" src="images/snow.png"/>
+        </atlas>
+        <image media="(supports: weather_icon)" unavailable="{weather_icon}" src="images/offline.png"/>
+        <atlas media="(lacks: weather_icon)" value="{weather}">
+          <frame at="0" src="images/sun.png"/>
+          <frame at="1" src="images/light.png"/>
+          <frame at="2" src="images/cloud.png"/>
+          <frame at="3" src="images/rain.png"/>
+          <frame at="4" src="images/storm.png"/>
+          <frame at="5" src="images/hail.png"/>
+          <frame at="6" src="images/sleet.png"/>
+          <frame at="7" src="images/rain.png"/>
+          <frame at="13" src="images/snow.png"/>
+          <frame at="18" src="images/fog.png"/>
+          <frame at="19" src="images/sleet.png"/>
+          <frame at="20" src="images/dust.png"/>
+          <frame at="21" src="images/rain.png"/>
+          <frame at="26" src="images/snow.png"/>
+          <frame at="29" src="images/dust.png"/>
+          <frame at="32" src="images/fog.png"/>
+          <frame at="33" src="images/snow.png"/>
+          <frame at="34" src="images/other.png"/>
+          <frame at="99" src="images/offline.png"/>
+          <frame at="100" src="images/other.png"/>
+          <missing src="images/offline.png"/>
+        </atlas>
+        <text id="temp" cells="3">{temperature}°</text>
+        <text id="aqi">AQI {aqi}</text>
+        <tap action="weather" style="width:100%; height:100%"/>
+      </group>
+    </group>
+  </screen>
+  <aod media="(width: 212px) and (height: 520px), (target: xmws5), (target: xmws541)">
+    <group class="card">
+      <text class="clock dim">{hour:D2}:{minute:D2}</text>
+    </group>
+  </aod>
+
+  <style>
+    @font-face {font-family:Dial; src:url("fonts/Dial.ttf");}
+    .card {left:50%; top:50%; width:212px; height:398px; translate:-50% -50%;}
+    #world {left:50%; translate:-50% 0; width:132px; height:132px;}
+    text {font-family:Dial; text-align:center; font-size:22px; color:#86DECF;}
+    #offset {top:139px; height:26px;}
+    .clock {top:167px; height:106px; font-size:71px; rotate:-12deg; color:#FFF3D8;}
+    .dim {color:#617774;}
+    #date {font-family:system; top:274px; height:35px; color:#FFB85A;}
+    #weather {top:329px; left:50%; translate:-50% 0; width:160px; height:68px;}
+    #temp {left:62px; width:98px; height:38px; font-size:37px; color:#FFF3D8;}
+    #aqi {font-family:system; left:62px; top:37px; width:98px; height:28px; font-size:18px;}
+    @media (min-width: 400px) {
+      .card {width:320px;}
+      .clock {font-size:106px; height:136px; top:152px;}
+      #date {top:288px;}
+    }
+  </style>
+</watchface>

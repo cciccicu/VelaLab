@@ -1,0 +1,21 @@
+<watchface name="Sky" version="65539">
+  <screen themes="Dawn|Dusk" preview="images/{theme}/{canvas}.jpg">
+    <image src="images/{theme}/{canvas}-bg.jpg"/>
+    <text class="clock">{hour:D2}:{minute:D2}</text>
+    <text class="sec">{second:D2}</text>
+    <image src="images/{theme}/timer.bmp" action="timer"
+           style="left: 50%; top: 65%; translate: -50% 0"/>
+  </screen>
+  <aod>
+    <text class="clock dim">{hour:D2}:{minute:D2}</text>
+  </aod>
+  <style>
+    text { text-align: center; }
+    .clock { top: 40%; font-size: 60px; height: 72px; }
+    .sec { top: 55%; font-size: 22px; height: 34px; }
+    .dim { color: #75828F; }
+    @media (min-width: 300px) {
+      .clock { top: 37%; font-size: 72px; height: 84px; }
+    }
+  </style>
+</watchface>

@@ -1,0 +1,93 @@
+<watchface name="Shift" lang-zh-cn="换挡" version="65539">
+  <screen media="(target: xmb10p)" theme="Mint" preview="images/Mint.png" colors="#7ee6c5 #ffb96c">
+    <panel>
+      <rect class="lit"/>
+      <text class="title">SHIFT</text>
+      <rect class="lit"/>
+    </panel>
+    <text class="clock">{hour:D2}:{minute:D2}</text>
+    <choose>
+      <when test="{second_ones} &lt; 5">
+        <text class="power">{battery}%</text>
+        <text class="date">{month:D2} / {day:D2}</text>
+      </when>
+      <otherwise>
+        <text class="power">{battery}%</text>
+        <text class="date">{second:D2} SEC</text>
+      </otherwise>
+    </choose>
+    <options default="Timer" focus="images/focus.png">
+      <position style="top: 328px"/>
+      <position style="top: 86px"/>
+      <choice name="Steps" lang-zh-cn="步数" thumbnail="images/steps.png" action="steps">
+        <image src="images/card.png"/>
+        <text class="tile">STEPS  {steps}</text>
+      </choice>
+      <choice name="Timer" lang-zh-cn="倒计时" thumbnail="images/timer.png" action="timer">
+        <image src="images/card.png"/>
+        <text class="tile">TIMER  {second:D2}</text>
+      </choice>
+      <choice name="Pulse" lang-zh-cn="心率" thumbnail="images/heart.png" action="hrm">
+        <image src="images/card.png"/>
+        <text class="tile">PULSE  {heart_rate}</text>
+      </choice>
+    </options>
+  </screen>
+
+  <screen media="(target: xmb10p)" theme="Gold" preview="images/Gold.png" colors="#ffb96c #7ee6c5">
+    <panel>
+      <rect class="lit"/>
+      <text class="title">SHIFT</text>
+      <rect class="lit"/>
+    </panel>
+    <text class="clock">{hour:D2} {minute:D2}</text>
+    <choose>
+      <when test="{second_ones} &lt; 5">
+        <text class="power">{battery}%</text>
+        <text class="date">{month:D2} / {day:D2}</text>
+      </when>
+      <otherwise>
+        <text class="power">{battery}%</text>
+        <text class="date">{second:D2} SEC</text>
+      </otherwise>
+    </choose>
+    <options default="Timer" focus="images/focus.png">
+      <position style="top: 328px"/>
+      <position style="top: 86px"/>
+      <choice name="Steps" lang-zh-cn="步数" thumbnail="images/steps.png" action="steps">
+        <image src="images/card.png"/>
+        <text class="tile">STEPS  {steps}</text>
+      </choice>
+      <choice name="Timer" lang-zh-cn="倒计时" thumbnail="images/timer.png" action="timer">
+        <image src="images/card.png"/>
+        <text class="tile">TIMER  {second:D2}</text>
+      </choice>
+      <choice name="Pulse" lang-zh-cn="心率" thumbnail="images/heart.png" action="hrm">
+        <image src="images/card.png"/>
+        <text class="tile">PULSE  {heart_rate}</text>
+      </choice>
+    </options>
+  </screen>
+
+  <aod media="(target: xmb10p)" theme="Gold"><text class="clock dim">{hour:D2} {minute:D2}</text></aod>
+  <aod media="(target: xmb10p)" theme="Mint"><text class="clock dim">{hour:D2}:{minute:D2}</text></aod>
+
+  <style>
+    @font-face { font-family: Dial; src: url("fonts/Dial.ttf"); }
+    text { text-align: center; }
+
+    panel { top: 32px; height: 32px; flex-direction: row; gap: 8px; }
+    .lit { background-color: palette; width: 8px; height: 8px; }
+    .title { width: 96px; height: 28px; font-size: 20px; }
+    .clock { top: 181px; height: 86px; font-family: Dial; font-size: 82px; color: palette; }
+    .dim { top: 205px; font-size: 56px; color: #80a1a2; }
+
+    choose { top: 268px; height: 40px; }
+    .date, .power { height: 32px; }
+    .date { left: 42px; width: 143px; }
+    .power { left: 185px; width: 105px; color: #9eb2b0; }
+
+    options { left: 73px; width: 190px; height: 76px; }
+    .tile { top: 20px; height: 36px; }
+  </style>
+</watchface>

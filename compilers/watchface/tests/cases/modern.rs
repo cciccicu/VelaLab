@@ -5,31 +5,29 @@ fn new_profiles_keep_action_and_image_encodings_separate() {
     let lab = Lab::new();
     let body = r#"<Widget Shape="30" Name="btn_[launcher]_RGBA" Width="30" Height="29" Bitmap="图.png"/>
                   <Widget Shape="30" Name="btn_[weather]_RGBA" Width="30" Height="29" Bitmap="图.png"/>"#;
-    for (dev, w, h, compression) in [
-        (562, 480, 480, 4),
-        (565, 432, 514, 4),
-        (567, 230, 328, 0),
-        (567, 336, 480, 0),
-        (362, 464, 464, 4),
-        (462, 464, 464, 4),
-        (466, 212, 520, 0),
+    for (dev, w, h) in [
+        (562, 480, 480),
+        (565, 432, 514),
+        (567, 230, 328),
+        (567, 336, 480),
+        (362, 464, 464),
+        (462, 464, 464),
+        (466, 212, 520),
     ] {
         lab.set_preview(w, h);
         lab.project(dev, "按钮", body);
         let b = lab.build();
         let image = pos(&b, 2, 0);
         let button = pos(&b, 9, 0);
-        assert_eq!(&b[image..image + 4], &[0, compression, 0, 0]);
+        assert_eq!(&b[image..image + 4], &[0, 4, 0, 0]);
         assert_eq!(&b[button..button + 4], b"tap\0");
         assert_eq!(&b[button + 40..button + 44], &[1, 0, 0x13, 0x10]);
         assert_eq!(u32_field(&b, button + 48), 0x0200_0000);
         assert_eq!(&b[button + 52..button + 56], &[29, 0, 30, 0]);
         assert_eq!(u32_field(&b, pos(&b, 9, 1) + 40), 0x1213_0001);
         let thumb = u32_field(&b, 32);
-        assert_eq!(&b[thumb..thumb + 2], &[0, compression]);
-        if compression == 0 {
-            assert_eq!(&b[image + 12..image + 16], &[42, 11, 128, 135]);
-        }
+        assert_eq!(&b[thumb..thumb + 2], &[0, 4]);
+        assert!(u32_field(&b, image + 8) < 5 * 7 * 4);
     }
     // A 16-bit native image disappears entirely on Band 10 and 11,
     // while Band 9 decodes 32-bit truecolor as noise.
@@ -57,7 +55,10 @@ fn s5_layout_and_editor_cover_are_distinct_and_must_be_explicit() {
         let caps = target_capabilities(t).unwrap();
         assert_eq!(caps.id, t.id);
         assert_eq!(caps.model_numbers, t.model_numbers);
-        assert_eq!(caps.declared_layouts.len(), usize::from(t.id == "xmws541"));
+        assert_eq!(
+            caps.declared_layouts.len(),
+            usize::from(matches!(t.id, "xmws541" | "xmrw6"))
+        );
     }
     let lab = Lab::new();
     lab.set_preview(480, 480);
@@ -154,12 +155,18 @@ fn indexed_pages_reserve_overlay_and_name_before_the_first_record() {
         extended_xml(567, r#"v:format="i8-raw" v:themes="second.fprj""#, body),
     );
     let b = lab.build();
-    assert_eq!(u32_field(&b, 180), 168 + 3 * 160);
+    assert_eq!(u32_field(&b, 180), 168 + 4 * 160);
     let m = lab.details();
     assert_eq!(m["page_flags"], 6);
     assert_eq!(m["pages"][1]["mode"], "aod");
     assert_eq!(m["pages"][2]["theme"]["name"], "第二种");
     assert_eq!(m["pages"][2]["theme"]["preview"]["compression"], 0);
+    assert_eq!(m["pages"][3]["theme"]["name"], "第二种");
+    assert_eq!(m["pages"][3]["theme"]["flags"], 1);
+    assert_eq!(
+        m["pages"][3]["records"][1]["offset"],
+        m["pages"][1]["records"][1]["offset"]
+    );
 }
 
 #[test]
@@ -248,9 +255,15 @@ fn automatic_textures_keep_gradients_and_pick_one_format_for_an_entire_atlas() {
         let gradient = pos(&face, 2, 0);
         let limited_image = pos(&face, 2, 1);
         let animation = pos(&face, 3, 0);
-        assert_eq!(&face[gradient..gradient + 2], &[native, 4]);
+        // A high-frequency BGRA gradient expands with RLE. The atlas
+        // follows the combined cost, even if individual frames differ.
+        let compression = if native == 0 { 0 } else { 4 };
+        assert_eq!(&face[gradient..gradient + 2], &[native, compression]);
         assert_eq!(&face[limited_image..limited_image + 2], &[16, 4]);
-        assert_eq!(&face[animation..animation + 4], &[native, 2, 4, 0]);
+        assert_eq!(
+            &face[animation..animation + 4],
+            &[native, 2, compression, 0]
+        );
         let export = format!("auto-{dev}");
         lab.cmd(&["unpack", "out/moon.face", "-o", &export]);
         let img = |at: usize, suffix: &str| {
@@ -382,6 +395,8 @@ fn a_lua_button_can_own_the_only_entry_and_must_reference_a_script() {
         assert!(reason.contains("Lua"), "{reason}");
         run("xmb10").unwrap();
         let mut bytes = lab.read("out/moon.face");
+        run("xmb10nfc").unwrap();
+        assert!(lab.read("out/moon.face") == bytes);
         let group = pos(&bytes, 9, 0);
         assert_eq!(u32_field(&bytes, group + 40), 0x3383_0001);
         assert_eq!(u32_field(&bytes, group + 56), 0x0500_0001);
@@ -400,4 +415,145 @@ fn a_lua_button_can_own_the_only_entry_and_must_reference_a_script() {
         extended_xml(466, "", &hit.replace("Stop.lua", "../bad.lua")),
     );
     lab.rejected(ID, "路径");
+}
+
+#[test]
+fn charging_visibility_and_shape_follow_the_declared_profile() {
+    use velalab_watchface::{ScreenShape, compile_for_target, resolve_target, target_capabilities};
+    for (id, shape) in [
+        ("xmb9", ScreenShape::Pill),
+        ("xmb10", ScreenShape::Pill),
+        ("xmb10nfc", ScreenShape::Pill),
+        ("xmb11", ScreenShape::Pill),
+        ("xmb11nfc", ScreenShape::Pill),
+        ("xmb9p", ScreenShape::RoundedRect),
+        ("xmb10p", ScreenShape::RoundedRect),
+        ("xmws4", ScreenShape::Round),
+    ] {
+        let t = resolve_target(id).unwrap();
+        let profile = target_capabilities(t).unwrap().profile;
+        assert_eq!(profile.shape, shape);
+        assert!(profile.charging_visibility);
+        let lab = Lab::new();
+        let (w, h) = profile.preview_sizes[0];
+        lab.set_preview(w.into(), h.into());
+        lab.project(
+            profile.device_type,
+            "Charge",
+            r#"<Widget Shape="30" Bitmap="图.png" Visible_Src="@charging"/>"#,
+        );
+        for built in [
+            compile(&lab.request()),
+            compile_for_target(&lab.request(), t),
+        ] {
+            built.unwrap();
+            assert!(
+                lab.details()["pages"][0]["records"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["source"] == "1041")
+            );
+        }
+    }
+}
+
+#[test]
+fn explicit_watch6_reuses_the_watch5_editor_but_uses_watch6_lua_capabilities() {
+    use velalab_watchface::{compile_for_target, project_targets, resolve_target};
+    let lab = Lab::new();
+    lab.set_preview(432, 514);
+    lab.write("src/app/lua/main.lua", "return 1");
+    lab.project(465, "Calendar", LUA);
+    let req = lab.request();
+    let targets = project_targets(&req.project)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect::<Vec<_>>();
+    assert_eq!(targets, ["xmrw5", "xmrw5xring", "xmrw6"]);
+    lab.rejected(ID, "--target xmrw6");
+    assert!(compile_for_target(&req, resolve_target("xmrw5").unwrap()).is_err());
+    let selected = compile_for_target(&req, resolve_target("xmrw6").unwrap()).unwrap();
+    assert_eq!(selected.device_type, Some(465));
+    let bytes = lab.read("out/moon.face");
+    lab.project(565, "Calendar", LUA);
+    assert_eq!(lab.build(), bytes);
+}
+
+#[test]
+fn pro_band_aod_can_share_native_artwork_without_switching_the_output_profile() {
+    use velalab_watchface::{compile_for_target, resolve_target};
+    let lab = Lab::new();
+    lab.set_preview(230, 328);
+    let path = "src/AOD/night.fprj";
+    lab.write("src/AOD/images/图.png", png(5, 7, &FG.repeat(35)));
+    for (device, id) in [(11, "xmb8p"), (567, "xmb10p")] {
+        lab.project(device, "Orbit", STATIC);
+        lab.write(path, xml(367, "Night", STATIC));
+        compile_for_target(&lab.request(), resolve_target(id).unwrap()).unwrap();
+        let shared = lab.read("out/moon.face");
+        lab.write(path, xml(device, "Night", STATIC));
+        assert_eq!(lab.build(), shared);
+        lab.write(path, xml(367, "Night", LUA));
+        lab.rejected(ID, "跨机型");
+    }
+}
+
+#[test]
+fn bitmap_buttons_use_the_picture_for_missing_dimensions() {
+    let lab = Lab::new();
+    lab.project(
+        362,
+        "按钮",
+        r#"<Widget Shape="30" Name="btn_t[timer]" Width="56" Bitmap="图.png"/>"#,
+    );
+    let b = lab.build();
+    let button = pos(&b, 9, 0);
+    assert_eq!(&b[button + 52..button + 56], &[7, 0, 56, 0]);
+}
+
+#[test]
+fn band9_rgb565_rounds_like_firmware_palette_conversion_at_every_level() {
+    let lab = Lab::new();
+    lab.set_preview(192, 490);
+    let ramp: Vec<_> = (0..=u8::MAX)
+        .flat_map(|x| [x, 255 - x, x.wrapping_mul(19), x])
+        .collect();
+    lab.write("src/images/图.png", png(128, 2, &ramp));
+    for mode in ["truecolor-raw", "truecolor-rle"] {
+        lab.write(
+            PROJECT,
+            extended_xml(366, &format!(r#"v:format="{mode}""#), STATIC),
+        );
+        let bytes = lab.build();
+        let offset = pos(&bytes, 2, 0);
+        assert_eq!(bytes[offset], 6);
+        lab.cmd(&["unpack", "out/moon.face", "-o", mode]);
+        let (_, _, rgba) = decoded(&lab.path(&format!("{mode}/normal/images/0000.png")));
+        for (i, (input, displayed)) in ramp
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(rgba.as_chunks::<4>().0)
+            .enumerate()
+        {
+            let level = |v: u8, max: f64| (f64::from(v) * max / 255.).round() as u16;
+            let r = level(input[0], 31.);
+            let g = level(input[1], 63.);
+            let b = level(input[2], 31.);
+            if mode == "truecolor-raw" {
+                let p = offset + 12 + i * 3;
+                assert_eq!(
+                    u16::from_le_bytes([bytes[p], bytes[p + 1]]),
+                    r << 11 | g << 5 | b
+                );
+            }
+            assert_eq!(level(displayed[0], 31.), r);
+            assert_eq!(level(displayed[1], 63.), g);
+            assert_eq!(level(displayed[2], 31.), b);
+            assert_eq!(displayed[3], input[3]);
+        }
+        assert_eq!(ramp.len(), rgba.len());
+    }
 }

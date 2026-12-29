@@ -1,0 +1,31 @@
+<watchface name="Trail" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <bitmap id="jet" style="width:20px;height:20px">
+      <path d="M2 2 L19 10 L2 18 L6 10 Z" style="width:100%;height:100%;fill:#FFFFFF"/>
+    </bitmap>
+    <text style="top:18%;font-size:28px">{minute:D2}:{second:D2}</text>
+    <path value="{second}" max="59" marker="#jet" marker-orient="auto"
+          action="timer" class="center flight"
+          d="M14 84 C39 84 44 13 79 13 A30 30 0 0 1 109 43 Q109 82 162 82"/>
+    <path class="center rail" d="M12 22 Q44 2 88 22 T164 22"
+          style="stroke:#364486;stroke-width:3px"/>
+    <path value="{second_ones}" max="9" marker="#jet" class="center rail"
+          d="M12 22 Q44 2 88 22 T164 22"/>
+    <text style="top:65%">{battery}%</text>
+    <path value="{battery}" step="5" class="center power" action="settings"
+          d="M6 12h28 M40 12h28 M74 12h28 M108 12h28 M142 12h28"/>
+  </screen>
+  <style>
+    text { font-size:20px; height:38px; text-align:center; color:#E2EBFF; }
+    .center { left:50%; translate:-50% 0; width:176px; }
+    .flight {
+      top:29%; height:98px; stroke-width:7px; background-color:#273149;
+      stroke:linear-gradient(90deg,#68FAC8,#52A1FF 55%,#DA93FF);
+    }
+    .rail { top:52%; height:44px; }
+    .power {
+      top:74%; height:24px; stroke:#68FAC8; stroke-width:8px;
+      background-color:#273149; stroke-linecap:butt;
+    }
+  </style>
+</watchface>

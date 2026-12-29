@@ -1,0 +1,33 @@
+<watchface name="Seconds" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:22%">{minute:D2}:{second:D2}</text>
+    <choose style="top:36%">
+      <when test="{second_tens} == 3 and {second_ones} &lt; 5">
+        <text class="clock flash">{second:D2}</text>
+      </when>
+      <when test="{second_ones} &lt; 5">
+        <text class="clock early">{second:D2}</text>
+      </when>
+      <otherwise>
+        <text class="clock">{second:D2}</text>
+      </otherwise>
+    </choose>
+    <choose style="top:61%">
+      <when test="{second} &lt; 30">
+        <text class="part early" style="left:-28px">{second_ones:D1}</text>
+      </when>
+      <otherwise>
+        <text class="part" style="left:28px">{second_tens:D1}</text>
+      </otherwise>
+    </choose>
+  </screen>
+  <style>
+    @font-face { font-family: Dial; src: url("fonts/Dial.ttf"); }
+    text { height:34px; font-size:22px; color:#bfc7d9; text-align:center; }
+    choose { height:84px; }
+    .clock, .part { font-family:Dial; font-size:66px; height:84px; color:#56eacb; }
+    .part { font-size:36px; height:54px; }
+    .early { color:#ff5943; }
+    .flash { color:#ffce59; }
+  </style>
+</watchface>

@@ -22,6 +22,10 @@ pub struct DataSource {
     /// no safe, directly usable subscription to recommend.
     pub dataman: Option<&'static str>,
     pub value_type: ValueType,
+    /// Fixed labels indexed by the raw reading. Duplicate labels may
+    /// correspond to different clock rules and retain separate indices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub abbreviations: Option<&'static [&'static str]>,
 }
 
 const fn native(
@@ -35,6 +39,7 @@ const fn native(
         manifest,
         dataman: None,
         value_type: ValueType::Integer,
+        abbreviations: None,
     }
 }
 
@@ -61,12 +66,89 @@ const fn text(name: &'static str, code: &'static str, key: &'static str) -> Data
     }
 }
 
-pub(crate) fn value_type([a, b]: [u8; 2]) -> Option<ValueType> {
+pub(crate) const WORLD_CITY: [u8; 2] = [0x40, 0x14];
+
+// The menu and clock can disagree about offsets, including RIO and
+// summer NYC. Only the index and abbreviation agree across both paths.
+const ZONES: &[&str] = &[
+    "GMT", "WLG", "SYD", "TYO", "SEL", "BJS", "HKG", "SIN", "BKK", "DEL", "ISB", "DXB", "MOW",
+    "CAI", "CPT", "PAR", "LON", "NYC", "CHI", "LAX", "HNL", "ATH", "THR", "RGN", "RIO", "NZDT",
+    "IDLE", "NZT", "AESST", "EAST", "GST", "EEST", "CEST", "EET", "PAR", "LON", "CET", "FWT",
+    "WEST", "WET", "NYC", "CHI", "LAX",
+];
+
+/// A separate icon index on recent renderers. Even when the current
+/// conditions are unknown it selects a different frame for day and night.
+pub(crate) const WEATHER_ICON: [u8; 2] = [0x78, 0x32];
+
+pub(crate) fn unknown_weather(code: [u8; 2]) -> Option<std::ops::Range<i32>> {
+    match code {
+        [0x30, 0x31] => Some(99..100),
+        WEATHER_ICON => Some(38..40),
+        _ => None,
+    }
+}
+
+pub(crate) fn by_code([a, b]: [u8; 2]) -> Option<&'static DataSource> {
     let code = format!("{a:02X}{b:02X}");
-    DATA_SOURCES
-        .iter()
-        .find(|s| s.code == code)
-        .map(|s| s.value_type)
+    DATA_SOURCES.iter().find(|s| s.code == code)
+}
+
+pub(crate) fn value_type(code: [u8; 2]) -> Option<ValueType> {
+    by_code(code).map(|s| s.value_type)
+}
+
+/// Local time, calendar, adjacent dates and world time are sampled from
+/// the clock. They are available when the firmware creates a new branch.
+pub(crate) fn clock(code: [u8; 2]) -> bool {
+    matches!(code[1], 0x11..=0x14)
+}
+
+/// Number of independently addressable decimal columns. The consecutive
+/// source IDs after the value are ordered from units to the highest place.
+pub(crate) fn digits(code: [u8; 2]) -> Option<u8> {
+    match code {
+        [0x08 | 0x10 | 0x18 | 0x28 | 0x30, 0x11 | 0x14]
+        | [0x20, 0x11]
+        | [0x10 | 0x18 | 0x30, 0x12]
+        | [0x28 | 0x30 | 0x38 | 0x40 | 0x58 | 0x60, 0x13]
+        | [0x08, 0x24] => Some(2),
+        [0x08, 0x12] => Some(4),
+        [0x08, 0x21 | 0x23] => Some(5),
+        [0x08, 0x29] => Some(3),
+        _ => None,
+    }
+}
+
+/// Small domains can be displayed as a single field when no independent
+/// place values exist. Never index a sheet with an unrestricted sensor value.
+pub(crate) fn last_index(code: [u8; 2]) -> Option<u8> {
+    // A tens column has a smaller domain than an arbitrary decimal place.
+    match code {
+        [0x0a | 0x32, 0x11 | 0x14] => return Some(2),
+        [0x2a, 0x11 | 0x14] | [0x12 | 0x32, 0x12] => return Some(1),
+        [0x12 | 0x1a, 0x11 | 0x14] => return Some(5),
+        [0x1a, 0x12] | [0x2a | 0x32 | 0x3a | 0x42 | 0x5a | 0x62, 0x13] => return Some(3),
+        _ => {}
+    }
+    let [a, b] = code;
+    let place = a & 7;
+    if place > 0 && digits([a - place, b]).is_some_and(|n| place <= n) {
+        return Some(9);
+    }
+    match code {
+        WORLD_CITY => Some((ZONES.len() - 1) as u8),
+        [0x08, 0x41] | [0x28 | 0x60, 0x31] => Some(100),
+        [0x08 | 0x30, 0x11 | 0x14] | [0x08, 0x51] | [0xb0 | 0xc0, 0x31] => Some(23),
+        [0x10 | 0x18, 0x11 | 0x14] | [0x10, 0x51] | [0xb8 | 0xc8, 0x31] => Some(59),
+        [0x20, 0x11] => Some(99),
+        [0x10 | 0x20, 0x34] | [0x28, 0x11 | 0x14] | [0x10 | 0x30, 0x12] => Some(12),
+        [0x20, 0x12] | [0x48 | 0x50, 0x13] => Some(7),
+        [0x18 | 0x38, 0x12] | [0x28 | 0x30 | 0x38 | 0x40 | 0x58 | 0x60, 0x13] => Some(31),
+        [0x20, 0x13] => Some(8),
+        [0x08 | 0x10 | 0x18, 0x13] | [0x20, 0x14] => Some(1),
+        _ => None,
+    }
 }
 
 pub const DATA_SOURCES: &[DataSource] = &[
@@ -83,7 +165,11 @@ pub const DATA_SOURCES: &[DataSource] = &[
     source("@centisecond_ones", "2111", "timeCentiSecondLow"),
     source("@centisecond_tens", "2211", "timeCentiSecondHigh"),
     source("@hour12", "2811", "timeHour12H"),
+    native("@hour12_ones", "2911", None),
+    native("@hour12_tens", "2A11", None),
     native("@hour24", "3011", Some("timeHour24H")),
+    native("@hour24_ones", "3111", None),
+    native("@hour24_tens", "3211", None),
     source("@year", "0812", "dateYear"),
     source("@year_ones", "0912", "dateYearDigit1"),
     source("@year_tens", "0A12", "dateYearDigit2"),
@@ -148,10 +234,49 @@ pub const DATA_SOURCES: &[DataSource] = &[
     native("@is_am", "0813", Some("miscIsAM")),
     source("@is_pm", "1013", "miscIsPM"),
     source("@is_24h", "1813", "miscIs24H"),
+    // Hourly samples on q66 first show states 0..8 at 00, 05, 07,
+    // 09, 11, 13, 15, 17 and 19 local time.
+    native("@day_period", "2013", None),
     native("@tomorrow_day", "2813", None),
+    native("@tomorrow_day_ones", "2913", None),
+    native("@tomorrow_day_tens", "2A13", None),
     native("@yesterday_day", "3013", None),
-    native("@world_hour", "0814", None),
-    native("@world_minute", "1014", None),
+    native("@yesterday_day_ones", "3113", None),
+    native("@yesterday_day_tens", "3213", None),
+    native("@day_in_2d", "3813", None),
+    native("@day_in_2d_ones", "3913", None),
+    native("@day_in_2d_tens", "3A13", None),
+    native("@day_2d_ago", "4013", None),
+    native("@day_2d_ago_ones", "4113", None),
+    native("@day_2d_ago_tens", "4213", None),
+    native("@tomorrow_weekday", "4813", None),
+    native("@yesterday_weekday", "5013", None),
+    native("@day_3d_ago", "5813", None),
+    native("@day_3d_ago_ones", "5913", None),
+    native("@day_3d_ago_tens", "5A13", None),
+    native("@day_in_3d", "6013", None),
+    native("@day_in_3d_ones", "6113", None),
+    native("@day_in_3d_tens", "6213", None),
+    native("@world_hour", "0814", Some("dualtimeHour")),
+    native("@world_hour_ones", "0914", None),
+    native("@world_hour_tens", "0A14", None),
+    native("@world_minute", "1014", Some("dualtimeMinute")),
+    native("@world_minute_ones", "1114", None),
+    native("@world_minute_tens", "1214", None),
+    native("@world_second", "1814", Some("dualtimeSecond")),
+    native("@world_second_ones", "1914", None),
+    native("@world_second_tens", "1A14", None),
+    native("@world_is_pm", "2014", None),
+    native("@world_hour12", "2814", Some("dualtimeHour12H")),
+    native("@world_hour12_ones", "2914", None),
+    native("@world_hour12_tens", "2A14", None),
+    native("@world_hour24", "3014", Some("dualtimeHour24H")),
+    native("@world_hour24_ones", "3114", None),
+    native("@world_hour24_tens", "3214", None),
+    DataSource {
+        abbreviations: Some(ZONES),
+        ..native("@world_city", "4014", Some("dualtimeCity"))
+    },
     source("@steps", "0821", "healthStepCount"),
     source("@steps_ones", "0921", "healthStepCountDigit1"),
     source("@steps_tens", "0A21", "healthStepCountDigit2"),
@@ -229,6 +354,8 @@ pub const DATA_SOURCES: &[DataSource] = &[
         "082D",
         Some("healthMenstrualCountdown"),
     ),
+    native("@uva_today", "082E", Some("healthUvabUvaToday")),
+    native("@uvb_today", "102E", Some("healthUvabUvbToday")),
     source("@temperature_unit", "0831", "weatherTemperatureUnit"),
     source("@feels_like", "1831", "weatherCurrentTemperatureFeel"),
     source("@temperature", "2031", "weatherCurrentTemperature"),
@@ -256,6 +383,9 @@ pub const DATA_SOURCES: &[DataSource] = &[
     ),
     source("@today_high", "1832", "weatherTodayTemperatureMax"),
     source("@today_low", "2032", "weatherTodayTemperatureMin"),
+    native("@today_weather_from", "2832", None),
+    native("@today_weather_to", "3032", None),
+    native("@today_aqi", "5832", None),
     source(
         "@today_high_f",
         "6832",
@@ -266,6 +396,7 @@ pub const DATA_SOURCES: &[DataSource] = &[
         "7032",
         "weatherTodayTemperatureMinFahrenheit",
     ),
+    native("@weather_icon", "7832", None),
     source("@tomorrow_high", "1833", "weatherTomorrowTemperatureMax"),
     source("@tomorrow_low", "2033", "weatherTomorrowTemperatureMin"),
     source(
@@ -278,6 +409,8 @@ pub const DATA_SOURCES: &[DataSource] = &[
         "7033",
         "weatherTomorrowTemperatureMinFahrenheit",
     ),
+    native("@sunrise_hour12", "1034", Some("weatherSunRiseHour12H")),
+    native("@sunset_hour12", "2034", Some("weatherSunSetHour12H")),
     source("@battery", "0841", "systemStatusBattery"),
     source("@charging", "1041", "systemStatusCharge"),
     source("@dnd", "1841", "systemStatusDisturb"),
@@ -291,6 +424,64 @@ pub const DATA_SOURCES: &[DataSource] = &[
         "5842",
         Some("systemSensorAtmosphericPressure"),
     ),
+    native("@wrist_roll", "6042", Some("systemSensorWristRoll")),
+    native("@wrist_pitch", "6842", Some("systemSensorWristPitch")),
     source("@alarm_hour", "0851", "appAlarmHour"),
     source("@alarm_minute", "1051", "appAlarmMinute"),
+    // The sport event carries a state and a level, not a raw training
+    // load. Its recovery time is measured in hours, unlike the older
+    // unqualified healthMiscRecoveryTime field on a different topic.
+    native("@training_state", "2852", None),
+    native("@training_load_level", "3052", None),
+    DataSource {
+        value_type: ValueType::Decimal,
+        ..native("@recovery_hours", "3852", None)
+    },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn named_sources_and_digit_columns_agree() {
+        let mut codes = HashMap::new();
+        let mut names = HashSet::new();
+        for source in DATA_SOURCES {
+            let code = u16::from_str_radix(source.code, 16).unwrap().to_be_bytes();
+            assert_eq!(codes.insert(code, source.name), None, "{}", source.code);
+            assert!(names.insert(source.name), "{}", source.name);
+        }
+        for (&[base, group], name) in &codes {
+            let Some(n) = digits([base, group]) else {
+                continue;
+            };
+            for i in 1..=n {
+                let column = [base + i, group];
+                let field = codes
+                    .get(&column)
+                    .unwrap_or_else(|| panic!("{name} digit {i}"));
+                assert!(
+                    field.starts_with(name),
+                    "{name} digit {i} resolves to {field}"
+                );
+                // Check against the meaning of the field, independently
+                // of the numeric source IDs used to look up its image set.
+                let expected = match (name.trim_start_matches('@').trim_start_matches("world_"), i)
+                {
+                    ("hour" | "hour24", 2) => 2,
+                    ("month" | "lunar_month" | "hour12", 2) => 1,
+                    ("minute" | "second", 2) => 5,
+                    (
+                        "day" | "tomorrow_day" | "yesterday_day" | "day_in_2d" | "day_2d_ago"
+                        | "day_in_3d" | "day_3d_ago",
+                        2,
+                    ) => 3,
+                    _ => 9,
+                };
+                assert_eq!(last_index(column), Some(expected), "{field}");
+            }
+        }
+    }
+}

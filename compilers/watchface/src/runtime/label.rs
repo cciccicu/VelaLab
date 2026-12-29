@@ -1,18 +1,49 @@
 //! Text widgets use RGB in the field occupied by a picture ID elsewhere.
 //! Read the byte lengths before splitting UTF-8 from the source array.
-use super::{Detail, i16_at, u16_at, u32_at};
+use super::{i16_at, u16_at, u32_at};
 use crate::typography::{Area, Overflow, Radial};
 use anyhow::{Context, Result, ensure};
 
-pub(super) fn read(data: &[u8]) -> Result<Detail> {
+use crate::geometry::Align;
+use serde::{Serialize, Serializer};
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Label {
+    #[serde(serialize_with = "rgb")]
+    pub color: [u8; 3],
+    pub size: u8,
+    pub alpha: u8,
+    pub font_id: u8,
+    pub interval_ms: u16,
+    pub overflow: Overflow,
+    pub weight_code: u8,
+    pub spacing: i8,
+    pub alignment: Align,
+    #[serde(flatten)]
+    pub area: Area,
+    pub format: String,
+    #[serde(serialize_with = "codes")]
+    pub sources: Vec<[u8; 2]>,
+}
+
+fn rgb<S: Serializer>([r, g, b]: &[u8; 3], s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&format!("{r:02x}{g:02x}{b:02x}"))
+}
+fn codes<S: Serializer>(sources: &[[u8; 2]], s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(sources.iter().map(|[a, b]| format!("{a:02X}{b:02X}")))
+}
+
+pub(crate) fn read(data: &[u8]) -> Result<Label> {
     ensure!(data.len() >= 48, "系统文字头被截断");
     let end = 48 + usize::from(data[44]);
     ensure!(
         data[44] != 0 && data.len() == end + 2 * usize::from(data[45]),
         "系统文字长度与数据源数量不符"
     );
+    let interval_ms = u16_at(data, 6);
+    crate::typography::check_label_interval(interval_ms)?;
     ensure!(
-        data[..8] == [0; 8]
+        data[..6] == [0; 6]
             && data[12] > 0
             && data[15] < 4
             && data[16] < 128
@@ -57,20 +88,18 @@ pub(super) fn read(data: &[u8]) -> Result<Detail> {
     };
     let format = std::str::from_utf8(&data[48..end]).context("系统文字不是有效 UTF-8")?;
     ensure!(!format.contains('\0'), "系统文字中有 NUL");
-    Ok(Detail::SystemText {
-        color: format!("{:06x}", u32_at(data, 8) & 0x00ff_ffff),
+    Ok(Label {
+        color: [data[10], data[9], data[8]],
         alpha: 255 - data[11],
         size: data[12],
+        interval_ms,
         font_id: data[13] & 63,
         weight_code: ((u16_at(data, 13) >> 6) & 15) as u8,
         overflow: Overflow::read((data[16] >> 3) & 7)?,
         spacing: (u16_at(data, 14) >> 2) as i8,
-        alignment: ["left", "center", "right"][(data[16] & 3) as usize],
+        alignment: [Align::Start, Align::Center, Align::End][(data[16] & 3) as usize],
         area,
         format: format.into(),
-        sources: data[end..]
-            .chunks_exact(2)
-            .map(|v| format!("{:02X}{:02X}", v[0], v[1]))
-            .collect(),
+        sources: data[end..].chunks_exact(2).map(|v| [v[0], v[1]]).collect(),
     })
 }

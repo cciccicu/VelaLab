@@ -1,0 +1,73 @@
+<watchface name="Duo" lang-zh-cn="双格" version="65537">
+  <screen media="(supports: linked_options)" preview="images/{target}.png">
+    <text class="time amber hours">{hour:D2}</text>
+    <text class="time sky minutes">{minute:D2}</text>
+
+    <options class="top" link="1" focus="images/focus.png">
+      <choice name="Steps" lang-zh-cn="步数" thumbnail="images/steps-item.png" action="steps">
+        <image src="images/steps.png"/>
+        <text class="caption amber">STEPS</text>
+        <text class="value">{steps}</text>
+      </choice>
+      <choice name="Power" lang-zh-cn="电量" thumbnail="images/power-item.png" action="settings">
+        <image src="images/power.png"/>
+        <text class="caption amber">POWER</text>
+        <text class="value">{battery}%</text>
+      </choice>
+    </options>
+
+    <options class="bottom" link="2" focus="images/focus.png">
+      <choice name="Date" lang-zh-cn="日期" thumbnail="images/date-item.png" action="calendar">
+        <image src="images/date.png"/>
+        <text class="caption sky">DATE</text>
+        <text class="value">{month:D2} / {day:D2}</text>
+      </choice>
+      <choice name="Timer" lang-zh-cn="倒计时" thumbnail="images/timer-item.png" action="timer">
+        <image src="images/timer.png"/>
+        <text class="caption sky">TIMER</text>
+        <text class="value">{second:D2} s</text>
+      </choice>
+    </options>
+  </screen>
+
+  <aod media="(supports: linked_options)">
+    <text class="clock">{hour:D2}:{minute:D2}</text>
+    <!-- The keys identify the two slots. Choice names pair the day and dim artwork. -->
+    <options class="bottom" link="2">
+      <choice name="Timer" thumbnail="images/timer-item.png">
+        <text class="dim">TIMER</text>
+      </choice>
+      <choice name="Date" thumbnail="images/date-item.png">
+        <text class="dim">{month:D2} / {day:D2}</text>
+      </choice>
+    </options>
+    <options class="top" link="1">
+      <choice name="Power" thumbnail="images/power-item.png">
+        <text class="dim">PWR  {battery}%</text>
+      </choice>
+      <choice name="Steps" thumbnail="images/steps-item.png">
+        <text class="dim">STEP  {steps}</text>
+      </choice>
+    </options>
+  </aod>
+
+  <style>
+    .time, .clock { top: 50%; text-align: center; }
+    @media (supports: system_text_weights) { .time, .clock, .caption, .value { font-weight: bold; } }
+    .time { font-size: 84px; height: 98px; }
+    .amber { color: #ffaf61; }
+    .sky { color: #88cafd; }
+    .hours { translate: 0 -91px; }
+    .minutes { translate: 0 -12px; }
+
+    options { top: 50%; left: 50%; width: 176px; height: 76px; }
+    .top { translate: -50% -164px; }
+    .bottom { translate: -50% 88px; }
+    .caption, .value { left: 66px; width: 108px; }
+    .caption { top: 12px; height: 22px; font-size: 15px; letter-spacing: 2px; }
+    .value { top: 30px; height: 39px; font-size: 28px; color: #fffaf2; }
+
+    .clock { translate: 0 -50%; height: 68px; font-size: 53px; color: #8598ac; }
+    .dim { top: 20px; height: 38px; color: #797e84; text-align: center; }
+  </style>
+</watchface>

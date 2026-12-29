@@ -1,0 +1,24 @@
+<watchface name="Layers" version="65538">
+  <screen preview="images/{target}.png">
+    <image media="(shape: round)" src="images/ring.png" style="left: 50%; top: 50%; translate: -50% -50%" />
+    <group>
+      <text id="clock">{hour:D2}:{minute:D2}</text>
+      <text id="seconds">{second:D2}</text>
+      <text id="native">NATIVE</text>
+      <rect style="top: 52%; left: 50%; translate: -50% 0; width: 74px; height: 2px; background-color: #244345" />
+    </group>
+    <lua media="(target: xmb10)" src="app/lua/main.lua" />
+    <text id="date">{month:D2} / {day:D2}</text>
+  </screen>
+
+  <style>
+    text { text-align: center; }
+    #clock { top: 17%; font-size: 34px; height: 44px; }
+    #seconds { top: 26%; height: 84px; font-size: 68px; color: #66E8B8; }
+    #native { top: 43%; font-size: 16px; height: 24px; color: #66E8B8; letter-spacing: 3px; }
+    #date { top: 62%; height: 44px; font-size: 32px; color: #FABB72; }
+    @media (target: xmb10) {
+      #date { top: 82%; font-size: 20px; height: 30px; color: #8D9C9D; }
+    }
+  </style>
+</watchface>

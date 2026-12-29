@@ -1,0 +1,10 @@
+<FaceProject DeviceType="466">
+  <Screen Title="Row" Bitmap="212x520.jpg">
+    <Widget Shape="39" Y="220" Spacing="4">
+      <Widget Shape="34" Name="group_rot_90" Width="20" Height="60">
+        <Widget Shape="44" Width="20" Height="60" Color="FFCC00"/>
+      </Widget>
+      <Widget Shape="44" Width="8" Height="8" Color="CC44FF"/>
+    </Widget>
+  </Screen>
+</FaceProject>

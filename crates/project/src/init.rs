@@ -67,7 +67,7 @@ pub fn init(root: &Path, options: InitOptions) -> Result<Project> {
                 target.as_deref().unwrap_or("xmb10"),
             )?;
             (
-                "watchface.fprj",
+                "watchface.xml",
                 json!({"type": ProjectKind::Watchface, "id": id, "target": target}),
             )
         }
@@ -223,22 +223,12 @@ fn watchface(
         .replace('<', "&lt;")
         .replace('"', "&quot;");
     let (width, height) = profile.canvas;
-    let device = profile.device_type;
-    let size = (width / 4).min(96);
-    let line = size + 18;
-    let y = (height - line) / 2;
-    let project = format!(
-        r#"<FaceProject DeviceType="{device}" xmlns:v="urn:velalab:watchface" v:format="auto" v:version="65537">
-  <Screen Title="{title}" Bitmap="cover.png">
-    <Widget Shape="33" Y="{y}" Width="{width}" Height="{line}"
-            Data_Src_List="@hour|@minute" Format="{{0:D2}}:{{1:D2}}"
-            v:font="system" v:size="{size}" Alignment="1" Color="7EE6C5"/>
-  </Screen>
-</FaceProject>
-"#
-    );
+    let project = include_str!("init/watchface.xml")
+        .replace("{width}", &width.to_string())
+        .replace("{height}", &height.to_string())
+        .replace("{title}", &title);
     fs::write(root.join("images/cover.png"), cover(width, height)?)?;
-    fs::write(root.join("watchface.fprj"), project)?;
+    fs::write(root.join("watchface.xml"), project)?;
     Ok((id, target.id))
 }
 

@@ -10,9 +10,10 @@
 | [serde 1.0.230](https://crates.io/crates/serde/1.0.230) | 原接口及检查清单 | MIT OR Apache-2.0 |
 | [ab_glyph 0.2.33](https://crates.io/crates/ab_glyph/0.2.33) | 本地字体轮廓和栅格化 | Apache-2.0 |
 | [clap 4.6.10](https://crates.io/crates/clap/4.6.10) | 命令和参数 | MIT OR Apache-2.0 |
-| velalab-images | 与 Canopus 共用的 PNG、LVGL 和 RLE 编解码 | 随本工程 |
+| velalab-images | 与 Canopus 共用的 PNG、JPEG、BMP、LVGL 和 RLE 编解码 | 随本工程 |
 | [encoding_rs 0.8.44](https://crates.io/crates/encoding_rs/0.8.44) | XML 严格解码 | (Apache-2.0 OR MIT) AND BSD-3-Clause |
 | [gif 0.14.2](https://crates.io/crates/gif/0.14.2) | GIF 解码和帧控制信息 | MIT OR Apache-2.0 |
+| [image 0.25.10](https://crates.io/crates/image/0.25.10) | JPEG、BMP 解码及测试图片写入 | MIT OR Apache-2.0 |
 | [lz4_flex 1.0.0](https://crates.io/crates/lz4_flex/1.0.0) | LVGL 9 图片的 LZ4 块编解码 | MIT |
 | [png 0.18.1](https://crates.io/crates/png/0.18.1) | PNG 读写、索引和透明度 | MIT OR Apache-2.0 |
 | [roxmltree 0.21.3](https://crates.io/crates/roxmltree/0.21.3) | XML 元素、命名空间和位置 | MIT OR Apache-2.0 |

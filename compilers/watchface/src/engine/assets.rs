@@ -1,8 +1,8 @@
 use super::{
     files,
     images::Codec,
-    picture::Picture,
-    project::{Page, subdirectory},
+    model::{ImageRef, Page, Shade},
+    picture::{self, Picture},
 };
 use crate::{lvgl, profiles::Selection};
 use anyhow::{Context, Result, bail, ensure};
@@ -25,16 +25,15 @@ impl Frame {
     }
 }
 
-/// Explicit, project-relative resources in a Vela manifest. A file can
-/// be declared more than once with different pixel encodings.
+/// Paths and image encodings resolved by the frontend. Pixel decoding
+/// and script payload reads stay lazy until their page is encoded.
 #[derive(Default)]
-pub(super) struct Declared {
-    pub images: HashMap<String, InputImage>,
-    pub files: Vec<(String, PathBuf)>,
-    pub editable: Option<bool>,
+pub(super) struct Inputs {
+    pub images: HashMap<ImageRef, InputImage>,
+    pub files: Vec<PathBuf>,
 }
 
-impl Declared {
+impl Inputs {
     /// Manifest resources may include a file called resource.bin, which
     /// is also a valid artifact name. Check before replacing any such file.
     pub fn check_output(&self, dest: &Path) -> Result<()> {
@@ -43,7 +42,7 @@ impl Declared {
         }
         let existing = dest.canonicalize()?;
         let filename = existing.file_name().context("输出路径缺少文件名")?;
-        let files = self.files.iter().map(|(_, path)| path);
+        let files = self.files.iter();
         for path in files.chain(self.images.values().map(|img| &img.path)) {
             if path
                 .file_name()
@@ -66,61 +65,109 @@ pub(super) struct InputImage {
     pub tint: Option<u32>,
 }
 
-/// Keep one encoded copy per codec per page. Single-image definitions may still
-/// be repeated. Only entire ordered lists share a runtime definition.
+/// A one-pixel brush is expanded before encoding. Its use as a regular
+/// icon (or on a second track of another size) must not reuse that frame.
+#[derive(PartialEq, Eq, Hash)]
+struct FrameKey {
+    file: ImageRef,
+    codec: Codec,
+    canvas: Option<(u16, u16)>,
+}
+
+impl Page {
+    /// Even a percentage-centered image needs only its size at layout time.
+    /// Decode its pixels later, when the image is actually encoded.
+    pub fn dimensions(&self, file: &ImageRef, declared: Option<&Inputs>) -> Result<(u16, u16)> {
+        // Every palette entry uses the same geometry. A generated sprite
+        // can be measured without cloning or indexing the rest of the page.
+        let sample = self.theme.colors.first().map(|c| file.color(*c));
+        let name = sample.as_ref().unwrap_or(file);
+        let path = if let Some(input) = declared.and_then(|d| d.images.get(name)) {
+            input.path.clone()
+        } else {
+            match name {
+                ImageRef::Turned(image, turn) => {
+                    return Ok(turn.size(self.dimensions(image, declared)?));
+                }
+                ImageRef::File(path) => resolve(&self.image_root, path)?,
+                ImageRef::Generated(id, _) => {
+                    let pic = self.rendered.get_index(*id).context("缺少生成的图片")?;
+                    return Ok((pic.width, pic.height));
+                }
+                ImageRef::Named { .. } => bail!("未声明的图片 {name:?}"),
+            }
+        };
+        Picture::dimensions(&path).with_context(|| format!("读取图片尺寸 {}", path.display()))
+    }
+}
+
+/// Cache encoded frames per page. The writer decides which complete
+/// image and atlas definitions can be referenced more than once.
 pub(super) struct Images<'a> {
-    declared: Option<&'a Declared>,
-    root: PathBuf,
-    rendered: HashMap<String, Rc<Picture>>,
-    cache: HashMap<(String, Codec), Rc<Frame>>,
+    declared: Option<&'a Inputs>,
+    page: &'a Page,
+    cache: HashMap<FrameKey, Rc<Frame>>,
     used: usize,
 }
 
 impl<'a> Images<'a> {
-    pub fn new(dir: &Path) -> Result<Self> {
-        let root = subdirectory(dir, "images")?.unwrap_or_else(|| dir.join("images"));
-        Ok(Self::pool(root, None))
-    }
-
-    fn pool(root: PathBuf, declared: Option<&'a Declared>) -> Self {
+    pub fn for_page(page: &'a Page, declared: Option<&'a Inputs>) -> Self {
         Self {
-            root,
-            rendered: HashMap::new(),
+            page,
             declared,
             cache: HashMap::new(),
             used: 0,
         }
     }
 
-    pub fn for_page(page: &Page, declared: Option<&'a Declared>) -> Result<Self> {
-        let mut pool = if declared.is_some() {
-            Self::pool(page.dir.clone(), declared)
-        } else {
-            Self::new(&page.dir)?
-        };
-        pool.rendered.extend(
-            page.rendered
-                .iter()
-                .map(|(pic, name)| (name.clone(), Rc::clone(pic))),
-        );
-        Ok(pool)
+    /// Firmware applies one tint to the entire atlas. Hidden states and
+    /// missing readings can share that flag only if they have no visible ink.
+    pub fn accepts_tint(&self, file: &ImageRef) -> bool {
+        match file {
+            ImageRef::Turned(inner, _) => self.accepts_tint(inner),
+            ImageRef::Generated(_, Shade::Palette) => true,
+            ImageRef::Generated(id, Shade::Original | Shade::TrueColor) => self
+                .page
+                .rendered
+                .get_index(*id)
+                .is_some_and(|pic| pic.rgba.chunks_exact(4).all(|px| px[3] == 0)),
+            _ => false,
+        }
     }
 
-    pub fn codec(&self, name: &str, default: Codec) -> Codec {
+    pub fn codec(&self, name: &ImageRef, default: Codec) -> Codec {
         self.declared
             .and_then(|d| d.images.get(name))
             .map_or(default, |im| im.codec)
     }
 
-    fn load(&mut self, file: &str, codec: Codec) -> Result<Rc<Frame>> {
-        let key = (file.to_owned(), codec);
+    fn load(
+        &mut self,
+        file: &ImageRef,
+        codec: Codec,
+        canvas: Option<(u16, u16)>,
+    ) -> Result<Rc<Frame>> {
+        let key = FrameKey {
+            file: file.to_owned(),
+            codec,
+            canvas,
+        };
         if let Some(frame) = self.cache.get(&key) {
             return Ok(Rc::clone(frame));
         }
-        let img = self.picture(file)?;
+        let mut img = self.picture(file)?;
+        if let Some((w, h)) = canvas
+            && (img.width, img.height) == (1, 1)
+        {
+            // LVGL clips against the bitmap extent. It does not tile
+            // a single pixel across a line or around an arc.
+            img.rgba = img.rgba.repeat(files::pixels(w.into(), h.into())?);
+            img.width = w;
+            img.height = h;
+        }
         let frame = Rc::new(Frame {
             size: (img.width, img.height),
-            palette: codec.exact_palette(&img),
+            palette: codec.exact_palette(&img, file.truecolor_tile()),
             data: codec
                 .encode(&img)
                 .with_context(|| format!("编码图片 {file:?}"))?,
@@ -131,27 +178,7 @@ impl<'a> Images<'a> {
         Ok(frame)
     }
 
-    // A generated dot sits inside a full digit cell. Pull its neighbours
-    // into the empty columns, retaining a pixel of air on each side.
-    // A hand-drawn atlas already includes its author's spacing.
-    pub fn point_spacing(&self, file: &str) -> i8 {
-        let base = file.split('@').next().unwrap_or(file);
-        let Some(pic) = self.rendered.get(base) else {
-            return 0;
-        };
-        let width = usize::from(pic.width);
-        let margin = pic
-            .rgba
-            .chunks_exact(4)
-            .enumerate()
-            .filter(|(_, p)| p[3] != 0)
-            .map(|(i, _)| (i % width).min(width - 1 - i % width))
-            .min()
-            .unwrap_or(0);
-        -(margin.saturating_sub(1).min(i8::MAX as usize) as i8)
-    }
-
-    pub fn picture(&self, name: &str) -> Result<Picture> {
+    pub fn picture(&self, name: &ImageRef) -> Result<Picture> {
         if let Some(input) = self.declared.and_then(|d| d.images.get(name)) {
             let mut image = Picture::load(&input.path)?;
             if let Some(color) = input.tint {
@@ -164,57 +191,68 @@ impl<'a> Images<'a> {
             }
             return Ok(image);
         }
-        if name.starts_with(':') {
-            let (base, tint) = name
-                .split_once('@')
-                .map_or((name, None), |(id, rgb)| (id, Some(rgb)));
-            let mut pic = self
-                .rendered
-                .get(base)
-                .context("缺少生成的图片")?
-                .as_ref()
-                .clone();
-            if let Some(color) = tint {
-                let rgba = super::raster_font::rgba(color).context("着色需要定义 v:colors")?;
-                for p in pic.rgba.chunks_exact_mut(4).filter(|p| p[3] != 0) {
-                    p[..3].copy_from_slice(&rgba[..3]);
+        match name {
+            ImageRef::Turned(image, turn) => Ok(turn.pixels(self.picture(image)?)),
+            ImageRef::Generated(id, shade) => {
+                let mut pic = self
+                    .page
+                    .rendered
+                    .get_index(*id)
+                    .context("缺少生成的图片")?
+                    .clone();
+                match shade {
+                    Shade::Original | Shade::TrueColor => {}
+                    Shade::Palette => bail!("着色需要定义配色"),
+                    Shade::Rgb(color) => {
+                        let rgb = color.to_be_bytes();
+                        for px in pic.rgba.chunks_exact_mut(4).filter(|p| p[3] != 0) {
+                            px[..3].copy_from_slice(&rgb[1..]);
+                        }
+                    }
                 }
+                Ok(pic)
             }
-            return Ok(pic);
+            ImageRef::File(path) => Picture::load(&resolve(&self.page.image_root, path)?),
+            ImageRef::Named { .. } => bail!("未声明的图片 {name:?}"),
         }
-        ensure!(self.declared.is_none(), "未声明的图片 {name:?}");
-        Picture::load(&resolve(&self.root, name)?)
     }
 
     pub fn image(
         &mut self,
-        file: &str,
+        file: &ImageRef,
         codec: Codec,
-        expected: Option<&[(u16, u16)]>,
+        canvas: Option<(u16, u16)>,
     ) -> Result<Vec<u8>> {
-        let frame = self.load(file, codec)?;
-        if let Some(sizes) = expected {
-            ensure!(
-                sizes.contains(&frame.size),
-                "预览图 {file:?} 为 {}×{}，设备要求 {}",
-                frame.size.0,
-                frame.size.1,
-                sizes
-                    .iter()
-                    .map(|(w, h)| format!("{w}×{h}"))
-                    .collect::<Vec<_>>()
-                    .join(" 或 ")
-            );
-        }
+        let frame = self.load(file, codec, canvas)?;
+        codec.choose(std::iter::once(frame.candidates()), frame.size, false)
+    }
+    pub fn cover(
+        &mut self,
+        file: &ImageRef,
+        codec: Codec,
+        sizes: &[(u16, u16)],
+    ) -> Result<Vec<u8>> {
+        let frame = self.load(file, codec, None)?;
+        ensure!(
+            sizes.contains(&frame.size),
+            "预览图 {file:?} 为 {}×{}，设备要求 {}",
+            frame.size.0,
+            frame.size.1,
+            sizes
+                .iter()
+                .map(|(w, h)| format!("{w}×{h}"))
+                .collect::<Vec<_>>()
+                .join(" 或 ")
+        );
         codec.choose(std::iter::once(frame.candidates()), frame.size, false)
     }
 
-    pub fn list(&mut self, names: &[String], codec: Codec) -> Result<Vec<u8>> {
+    pub fn list(&mut self, names: &[ImageRef], codec: Codec) -> Result<Vec<u8>> {
         let mut frames = Vec::with_capacity(names.len());
         let mut size = None;
         for (index, name) in names.iter().enumerate() {
             let frame = self
-                .load(name, codec)
+                .load(name, codec, None)
                 .with_context(|| format!("BitmapList 第 {} 帧 {name:?}", index + 1))?;
             let (w, h) = *size.get_or_insert(frame.size);
             ensure!(
@@ -274,7 +312,7 @@ pub(super) fn resolve_optional(root: &Path, name: &str) -> Result<Option<PathBuf
 #[derive(Clone, Copy)]
 pub(super) struct AppAssets {
     selection: Selection,
-    version: Option<u32>,
+    pub(super) version: Option<u32>,
     convert: Option<lvgl::Options>,
 }
 
@@ -326,44 +364,16 @@ impl AppAssets {
         })
     }
 
-    pub fn name(self, mut file: String) -> String {
+    pub fn name(self, file: String) -> String {
         if let Some(options) = self.convert
-            && Path::new(&file)
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+            && picture::is_image_path(Path::new(&file))
         {
-            file.truncate(file.len() - "png".len());
-            file.push_str(options.suffix());
+            return Path::new(&file)
+                .with_extension(options.suffix())
+                .to_string_lossy()
+                .into_owned();
         }
         file
-    }
-
-    pub fn files(self, dir: &Path) -> Result<Vec<(String, PathBuf)>> {
-        let root = subdirectory(dir, "app")?
-            .with_context(|| format!("缺少 Lua 目录 {}", dir.join("app").display()))?;
-        let mut result = vec![];
-        visit(&root, "", &mut result, 0, self)?;
-        Ok(result)
-    }
-
-    /// The installer extracts all pages under one directory. A local
-    /// AOD/app must never shadow a day file. Some installers also overwrite
-    /// only the beginning of a file when updating an existing installation.
-    pub fn prefix(self, root: &Path, local_aod: bool) -> Result<String> {
-        match (self.version, local_aod) {
-            (Some(v), false) => Ok(format!("v{v}/")),
-            (Some(v), true) => Ok(format!("a{v}/")),
-            (None, false) => Ok(String::new()),
-            (None, true) => {
-                if let Some(main) = subdirectory(root, "app")? {
-                    ensure!(
-                        subdirectory(&main, "_aod")?.is_none(),
-                        "使用独立 AOD/app 时，请保留 app/_aod 目录名或指定 v:version"
-                    );
-                }
-                Ok("_aod/".into())
-            }
-        }
     }
 
     pub fn block(self, path: &Path, name: &str) -> Result<Vec<u8>> {
@@ -376,7 +386,7 @@ impl AppAssets {
                 .is_some_and(|s| s.eq_ignore_ascii_case(ext))
         };
         let data = if let Some(options) = self.convert
-            && is("png")
+            && picture::is_image_path(path)
         {
             options.encode(path)?
         } else {
@@ -416,62 +426,4 @@ impl AppAssets {
         block.extend_from_slice(&data);
         Ok(block)
     }
-}
-
-fn visit(
-    dir: &Path,
-    prefix: &str,
-    output: &mut Vec<(String, PathBuf)>,
-    depth: u8,
-    images: AppAssets,
-) -> Result<()> {
-    ensure!(depth <= 32, "app 子目录层级超过 32");
-    // Windows releases put a directory's own files before its child folders.
-    // Recurse in a stable order, including when creation order differs on Unix.
-    let mut items = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for entry in fs::read_dir(dir).with_context(|| format!("枚举 {} 失败", dir.display()))? {
-        let entry = entry?;
-        let filename = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| anyhow::anyhow!("app 内文件名不是 UTF-8"))?;
-        let name = format!("{prefix}{filename}");
-        files::relative_name(&name)?;
-        ensure!(
-            name.len() <= 255,
-            "app 路径 {name:?} 超过 255 个 UTF-8 字节"
-        );
-        let kind = entry.file_type()?;
-        ensure!(
-            kind.is_file() || kind.is_dir(),
-            "app 资源 {name:?} 不能是链接或特殊文件"
-        );
-        let name = if kind.is_file() {
-            format!("{prefix}{}", images.name(filename))
-        } else {
-            name
-        };
-        files::relative_name(&name)?;
-        items.push((kind.is_dir(), name, entry.path()));
-        ensure!(items.len() <= 16384, "app 目录条目过多");
-    }
-    items.sort_by_cached_key(|(dir, name, _)| (*dir, name.to_lowercase()));
-    for (folder, name, path) in items {
-        ensure!(
-            seen.insert(name.to_lowercase()),
-            "app 路径存在大小写冲突或转换后重名：{name}"
-        );
-        if folder {
-            visit(&path, &format!("{name}/"), output, depth + 1, images)?;
-        } else {
-            let limit = usize::from(u16::MAX);
-            ensure!(
-                output.len() < limit,
-                "app 文件数超过 {limit}，资源编号将重复"
-            );
-            output.push((name, path));
-        }
-    }
-    Ok(())
 }

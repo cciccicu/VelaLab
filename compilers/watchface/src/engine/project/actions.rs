@@ -2,13 +2,7 @@
 //! an app-table reference or the name of an installed quick app.
 use anyhow::{Result, bail, ensure};
 
-#[derive(Clone)]
-pub(in crate::engine) enum Action {
-    Shortcut(u16),
-    Workout(u32),
-    QuickApp(String),
-    Lua(String),
-}
+use super::Action;
 
 impl Action {
     pub(super) fn lua(path: &str) -> Result<Self> {
@@ -20,6 +14,16 @@ impl Action {
         Ok(Self::Lua(file))
     }
 
+    pub(super) fn app(package: &str) -> Result<Self> {
+        Ok(Self::QuickApp(
+            crate::profiles::app_name(package)?.to_owned(),
+        ))
+    }
+
+    pub(super) fn workout(activity: &str) -> Result<Self> {
+        Ok(Self::Workout(crate::workouts::parse(activity)?))
+    }
+
     pub(super) fn parse(name: &str) -> Result<Self> {
         if let Some(path) = name.strip_prefix("lua:") {
             return Self::lua(path);
@@ -27,66 +31,64 @@ impl Action {
         if let Some((key, package)) = name.split_once(':')
             && key.eq_ignore_ascii_case("app")
         {
-            ensure!(
-                package.len() <= 255
-                    && package.contains('.')
-                    && package.split('.').all(|part| !part.is_empty()
-                        && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')),
-                "快应用目标应为安装包名，例如 app:org.vela.keytrial"
-            );
-            return Ok(Self::QuickApp(package.to_owned()));
+            return Self::app(package);
         }
         let lowercase = name.to_ascii_lowercase();
         let name = lowercase.as_str();
         if let Some(activity) = name.strip_prefix("workout:") {
-            return Ok(Self::Workout(match activity {
-                "run" => 1,
-                "walk" => 2,
-                "treadmill" => 3,
-                "trekking" => 4,
-                "trail_run" => 5,
-                "cycling" => 6,
-                "pool_swim" => 9,
-                "hiking" => 15,
-                "snowboarding" => 708,
-                "skiing" => 709,
-                _ => bail!("未知的运动项目 {activity:?}，例如 workout:run 或 workout:walk"),
-            }));
+            return Self::workout(activity);
         }
         Ok(Self::Shortcut(match name {
-            "launcher" => 0x13,
-            "steps" | "calories" | "standing" | "moving" => 0x133,
-            "hrm" => 0x53,
-            "spo2" => 0xe3,
-            "stress" | "pressure" => 0x33,
-            "sleep" => 0xc3,
-            "weather" => 0x213,
-            "alarm" => 0x283,
-            "timer" => 0x263,
-            "stopwatch" => 0x203,
-            "cards" => 0x2b3,
-            "music" => 0x153,
-            "compass" => 0x183,
-            "calendar" => 0x453,
-            "flashlight" => 0x1a3,
-            "photo" => 0x1c3,
-            "findphone" => 0x273,
-            "voice" => 0x2d3,
-            "wechat" => 0x253,
-            "alipay" => 0x1e3,
-            "scheduler" => 0x1b3,
-            "breath" => 0x43,
-            "contact" => 0x2e3,
-            "todo" => 0x3c3,
-            "tomato" => 0x3a3,
-            "worldclock" => 0x3b3,
-            "phone" => 0x233,
-            "mihome" => 0x3f3,
-            "women" => 0x1f3,
-            "vitality" => 0x363,
-            "settings" => 0x163,
-            "checktool" => 0x413,
-            "workout" => 0x00f3,
+            "launcher" => 0x01,
+            "steps" | "calories" | "standing" | "moving" => 0x13,
+            "hrm" => 0x05,
+            "spo2" => 0x0e,
+            "stress" | "pressure" => 0x03,
+            "sleep" => 0x0c,
+            "weather" => 0x21,
+            "alarm" => 0x28,
+            "timer" => 0x26,
+            "stopwatch" => 0x20,
+            "cards" => 0x2b,
+            "music" => 0x15,
+            "compass" => 0x18,
+            "calendar" => 0x45,
+            "flashlight" => 0x1a,
+            "photo" => 0x1c,
+            "findphone" => 0x27,
+            "voice" => 0x2d,
+            "wechat" => 0x25,
+            "alipay" => 0x1e,
+            "scheduler" => 0x1b,
+            "breath" => 0x04,
+            "contact" => 0x2e,
+            "todo" => 0x3c,
+            "tomato" => 0x3a,
+            "worldclock" => 0x3b,
+            "timezone" => return Ok(Self::TimeZone),
+            "phone" => 0x23,
+            "mihome" => 0x3f,
+            "women" => 0x1f,
+            "vitality" => 0x36,
+            "settings" => 0x16,
+            "checktool" => 0x41,
+            "sportsrecord" => 0x1d,
+            "recorder" => 0x29,
+            "barometer" => 0x2a,
+            "sportscourse" => 0x2f,
+            "temperature" => 0x30,
+            "share" => 0x31,
+            "bloodpressure" => 0x34,
+            "ecg" => 0x35,
+            "trainingstatus" => 0x39,
+            "glucose" => 0x42,
+            "sms" => 0x46,
+            "amap" => 0x47,
+            "navigation" => 0x48,
+            "intercom" => 0x4e,
+            "research" => 0x51,
+            "uv" => 0x5e,
+            "workout" => 0x0f,
             _ => bail!("不支持的点击跳转目标 {name:?}"),
         }))
     }

@@ -24,7 +24,8 @@ pub fn render_glyphs(
     chars: &str,
     color: &str,
 ) -> Result<GlyphSheet> {
-    let (glyphs, baseline) = raster_font::sheet(font, size, color, chars)?;
+    let face = raster_font::open(font, size)?;
+    let (glyphs, baseline) = raster_font::sheet(&face, size, color, chars)?;
     let width = glyphs[0].width;
     let height = glyphs[0].height;
     // Emit a BitmapList that can be pasted directly into an EasyFace

@@ -1,0 +1,16 @@
+<watchface name="Tread" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:80px">{minute:D2}:{second:D2}</text>
+    <text style="top:130px">S {steps}</text>
+    <path value="{steps}" slices="4" max="1600" step="4" d="M8 12H168"
+          action="steps" class="rail" style="top:198px"/>
+    <text style="top:243px">GOAL {step_target}</text>
+    <path value="{steps}" slices="4" max="6000" step="15" d="M8 12H168"
+          action="steps" class="rail" style="top:306px"/>
+  </screen>
+  <style>
+    text {font-size:24px;text-align:center;height:40px}
+    .rail { width:176px; height:24px; left:50%;translate:-50% 0;
+            stroke:#54FAC1;background-color:#243048;stroke-linecap:butt;stroke-width:8px }
+  </style>
+</watchface>

@@ -1,0 +1,42 @@
+<watchface name="Clips" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <group style="top:50%; left:50%; width:170px; height:210px; translate:-50% -50%">
+      <text>{hour24:D2}:{minute:D2}:{second:D2}</text>
+      <animation interval-ms="320" style="left:50%; top:56px; translate:-50% 0">
+        <frame src="images/timer0.png"/>
+        <frame src="images/timer1.png"/>
+        <frame src="images/timer2.png"/>
+        <frame src="images/timer3.png"/>
+      </animation>
+      <rect style="top:120px; left:40px; width:90px; height:72px; border:1px solid #F46F47; border-radius:20px"/>
+      <animation class="digit" media="(supports: animation_clips)" interval-ms="340" repeat="1">
+        <clip pause-frame="1">
+          <frame src="images/n0.png"/>
+          <frame src="images/n1.png"/>
+          <frame src="images/n2.png"/>
+          <frame src="images/n3.png"/>
+        </clip>
+        <clip play="reverse" pause-frame="2">
+          <frame src="images/n8.png"/>
+          <frame src="images/n7.png"/>
+          <frame src="images/n6.png"/>
+          <frame src="images/n5.png"/>
+        </clip>
+        <clip>
+          <frame src="images/n4.png"/>
+          <frame src="images/n9.png"/>
+        </clip>
+      </animation>
+      <animation class="digit" media="(lacks: animation_clips)" interval-ms="340" play="ping-pong">
+        <frame src="images/n0.png"/>
+        <frame src="images/n1.png"/>
+        <frame src="images/n2.png"/>
+        <frame src="images/n3.png"/>
+      </animation>
+    </group>
+  </screen>
+  <style>
+    text { height:40px; font-size:24px; text-align:center }
+    .digit { top:140px; left:50%; translate:-50% 0 }
+  </style>
+</watchface>

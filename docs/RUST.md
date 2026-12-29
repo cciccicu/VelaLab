@@ -9,7 +9,7 @@
 | [velalab-project](../crates/project/) | 用 `init::init` 在已有目录中创建工程，`detect_projects_in` 扫描工作区，`select_project` 选定入口。通过 `toolchain` 检查或显式安装工具，`build::build` 只构建产物 |
 | [velalab-toolchain](../crates/toolchain/) | 宿主工具检查、AIoT Toolkit 环境、Cargo 工作区定位与进程执行。`aiot::managed` 管理跨工程共享的 Toolkit 版本 |
 | [velalab-canopus](../compilers/canopus/) | `sdk::Request` 指定清单和 SDK，`sdk::targets` 查询固件目标，`sdk::check` 检查环境，`compile` 编译并打包 |
-| [velalab-watchface](../compilers/watchface/README.md#在-rust-中调用) | `catalog::TARGETS` 列出表盘资源目标。使用 `compile_for_target` 构建，`inspect` 检查 |
+| [velalab-watchface](../compilers/watchface/README.md#在-rust-中调用) | `EntryFormat::detect` 按文件名识别四种入口，`validate_project` 返回工程根目录。`targets` 列出资源目标及能力，`project_targets` 按工程筛选。使用 `compile_for_target` 构建，`inspect` 检查 |
 | [velalab-artifacts](../crates/artifacts/) | `inspect_artifact` 离线读取 RPK、表盘或 Canopus 包 |
 | [velalab-emulator](../emulator/src/lib.rs) | `Host` 管理实例目录，`Device` 管理一台实例，`Session` 操作一次运行中的设备。用 `install::deploy_resource` 把已有产物部署到指定实例 |
 

@@ -1,0 +1,13 @@
+<watchface name="Stride" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <text style="top:80px">{hour24:D2}:{minute:D2}:{second:D2}</text>
+    <text style="top:132px">S {steps} / {step_target}</text>
+    <text style="top:174px">P {step_progress}</text>
+    <text style="top:216px">D {distance_km}</text>
+    <text style="top:258px">K {calories}</text>
+    <text style="top:300px">R {stands}</text>
+    <text style="top:342px">M {exercise_minutes}</text>
+    <tap action="steps" style="left:20%;top:135px;width:60%;height:86px"/>
+  </screen>
+  <style>text {font-size:24px;text-align:center;height:40px}</style>
+</watchface>

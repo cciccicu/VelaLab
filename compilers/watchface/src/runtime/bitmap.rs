@@ -41,37 +41,32 @@ pub(super) fn read(
     let width = u16_at(data, 4);
     let height = u16_at(data, 6);
     let pixels = files::pixels(width.into(), height.into())?;
-    let stride = match format {
-        0 => 4,
-        0x10 => 1,
-        6 => 3,
-        other => bail!("暂不支持图像像素格式 0x{other:02x}"),
+    let stride = match (format, mode) {
+        (0, 0 | 4) => 4,
+        (3, 0 | 4) => 2, // opaque little-endian RGB565
+        (6, 0 | 4) => 3, // RGB565 with interleaved alpha
+        (0x10, 0 | 4 | 5) => 1,
+        _ => bail!("未知像素格式和压缩方式组合 {format}/{mode}"),
     };
-    ensure!(
-        matches!((format, mode), (0 | 6 | 0x10, 0 | 4) | (0x10, 5)),
-        "未知像素格式和压缩方式组合 {format}/{mode}"
-    );
     let size = u32_at(data, 8) as usize;
     let start = if list && mode != 0 {
         12 + count * 4
     } else {
         12
     };
-    // S3 Lua atlases include the length vector in 'size' and round the
-    // record up to four bytes. Their individual frame lengths stay exact.
-    let size = if matches!(block, Block::AlignedAtlas) {
-        let end = 12 + size;
+    // Some packers count the frame length vector in the payload. Only
+    // the S3 Lua layout also rounds the record to four bytes. The sum
+    // of all individual frame lengths must still end exactly at the tail.
+    let end = 12 + size;
+    if matches!(block, Block::AlignedAtlas) {
         ensure!(
             end.next_multiple_of(4) == data.len() && data[end..].iter().all(|&b| b == 0),
             "图集尾部对齐或填充无效"
         );
         data = &data[..end];
-        end.checked_sub(start).context("图集长度表被截断")?
-    } else {
-        size
-    };
+    }
     ensure!(
-        data.len() == start + size,
+        data.len() >= start && (data.len() == start + size || data.len() == end),
         "图像块长度 {} 与头部声明 {} 不符",
         data.len(),
         start + size
@@ -131,7 +126,7 @@ pub(super) fn read(
     })
 }
 
-pub(super) fn to_rgba(raw: &[u8], format: u8, pixels: usize) -> Vec<u8> {
+fn to_rgba(raw: &[u8], format: u8, pixels: usize) -> Vec<u8> {
     if format == 0x10 {
         let (bgra, indices) = raw.split_at(1024);
         return indices
@@ -149,12 +144,12 @@ pub(super) fn to_rgba(raw: &[u8], format: u8, pixels: usize) -> Vec<u8> {
             .collect();
     }
     let mut rgba = Vec::with_capacity(4 * pixels);
-    for px in raw.chunks_exact(3) {
+    for px in raw.chunks_exact(if format == 3 { 2 } else { 3 }) {
         let c = u16_at(px, 0);
         let r = (((c >> 11) * 255 + 15) / 31) as u8;
         let g = ((((c >> 5) & 63) * 255 + 31) / 63) as u8;
         let b = (((c & 31) * 255 + 15) / 31) as u8;
-        let a = px[2];
+        let a = px.get(2).copied().unwrap_or(255);
         rgba.extend_from_slice(&[r, g, b, a]);
     }
     rgba

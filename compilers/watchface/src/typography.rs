@@ -3,6 +3,16 @@
 use anyhow::{Result, bail};
 use serde::Serialize;
 
+/// Vela editors store the requested period even for labels. Firmware may
+/// update them on data notifications regardless of this value.
+pub(crate) fn check_label_interval(ms: u16) -> Result<()> {
+    anyhow::ensure!(
+        ms == 0 || (16..=1000).contains(&ms),
+        "系统文字 parameter 应为 0 或 16..1000 毫秒"
+    );
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 #[repr(u8)]
@@ -69,7 +79,7 @@ impl Radial {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Area {
     Bounds {
