@@ -226,8 +226,18 @@ impl Plan {
             let path = self.source(dir);
             ensure!(path.is_dir(), "找不到头文件目录 {}", path.display());
         }
-        let images = if self.manifest.resources.is_some() {
-            Images::read(&self.project.root)?
+        let images = if let Some(resources) = &self.manifest.resources {
+            let images = Images::read(&self.project.root)?;
+            let specific = self
+                .targets
+                .iter()
+                .filter_map(|target| resources.targets.as_ref()?.get(&target.target_id))
+                .flatten();
+            for file in resources.files.iter().flatten().chain(specific) {
+                let path = self.source(images.input(file).unwrap_or(file));
+                ensure!(path.is_file(), "找不到模块资源 {}", path.display());
+            }
+            images
         } else {
             Images::default()
         };
@@ -320,7 +330,7 @@ impl Plan {
                         self.commit
                             .as_ref()
                             .is_some_and(|c| rev.eq_ignore_ascii_case(c)),
-                        "Rust 依赖 {name} 指定 {rev}，SDK 提交为 {}。请选择同提交的 SDK（内置快照可用 --version {}+{}）",
+                        "Rust 依赖 {name} 指定 {rev}，SDK 提交为 {}。请选择同提交的 SDK（内置快照版本 {}+{}）",
                         self.commit.as_deref().unwrap_or("未知"),
                         super::API_VERSION,
                         &rev[..7]
@@ -400,12 +410,6 @@ impl Plan {
                 .join("targets")
                 .join(&target.target_id)
                 .join("generated");
-            ensure!(
-                generated.join("canopus_target_config.h").is_file(),
-                "SDK 目标 {} 缺少生成头文件 {}",
-                target.target_id,
-                generated.display()
-            );
             cmd.args(["-DCANOPUS_TARGET=1", "-I"]).arg(generated);
         }
         Ok(cmd)

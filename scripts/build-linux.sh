@@ -64,11 +64,12 @@ publish_file() (
 )
 
 # Never reset a checkout or apply the Windows bootstrap to a prepared source tree.
-checkout() {
+checkout() (
     local url=$1 rev=$2 dir=$3 tmp
     if [[ ! -d $dir ]]; then
         mkdir -p "$(dirname "$dir")"
         tmp=$(mktemp -d "$dir.checkout-XXXXXX")
+        trap 'rm -rf -- "$tmp"' EXIT
         git init -q "$tmp"
         git -C "$tmp" config core.autocrlf false
         git -C "$tmp" fetch --depth=1 "$url" "$rev"
@@ -77,7 +78,7 @@ checkout() {
     fi
     [[ -e $dir/.git ]] || fail "已有目录不是 Git 工作树 $dir"
     [[ $(git -C "$dir" rev-parse HEAD) == "$rev" ]] || fail "$dir 不是指定版本 $rev"
-}
+)
 
 astrobox=$root/third_party/astrobox
 fetch_modules=false
@@ -139,7 +140,7 @@ populate_qemu() {
 }
 
 prepare_pinned_qemu() {
-    local parent stage
+    local parent
     source "$root/scripts/qemu-source.sh"
     if [[ $mode == --qemu-archives ]]; then verify_archives; fi
     # Upstream configure disallows both whitespace and ':' anywhere in
@@ -156,9 +157,12 @@ prepare_pinned_qemu() {
     mkdir -p "$cache"
     src=$cache/linux-qemu-${qemu_rev:0:12}-${mode#--}
     if [[ ! -d $src ]]; then
-        stage=$(mktemp -d "$cache/.qemu-XXXXXX")
-        populate_qemu "$stage"
-        mv -T "$stage" "$src"
+        (
+            stage=$(mktemp -d "$cache/.qemu-XXXXXX")
+            trap 'rm -rf -- "$stage"' EXIT
+            populate_qemu "$stage"
+            mv -T "$stage" "$src"
+        )
     fi
     if [[ $mode == --fetch ]]; then src=$src/src; fi
 }

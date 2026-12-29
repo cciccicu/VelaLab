@@ -11,7 +11,7 @@ pub struct Artifact {
 
 /// Compile a chosen SDK target into a validated, published module package.
 pub async fn compile(request: sdk::Request<'_>, selection: &str, out: &Path) -> Result<Artifact> {
-    let (plan, sources, tools) = sdk::prepare(request).await?;
+    let (plan, sources, tools) = sdk::prepare(request, selection).await?;
     let packs = plan.selection(selection)?;
     let target = (packs.len() == 1).then(|| packs[0].target_id.clone());
     let stage = tempfile::Builder::new().prefix("velalab-").tempdir()?;

@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::BTreeMap,
     fs,
+    hash::{DefaultHasher, Hasher},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -21,17 +22,13 @@ pub(super) async fn build(request: &BuildRequest) -> Result<Artifact> {
         Some(spec) => {
             ensure!(
                 request.toolchain.path.is_none() && request.toolchain.version.is_none(),
-                "build.{} 已指定自定义命令，不能同时指定 --tool-path 或 --tool-version",
+                "build.{} 已指定自定义命令，不能同时指定工具路径或版本",
                 request.profile
             );
             run_custom(project, spec).await?
         }
         None => {
-            let (version, path) = crate::config::tools(
-                Some(project),
-                request.toolchain.version.clone(),
-                request.toolchain.path.clone(),
-            );
+            let (version, path) = request.toolchain.tools();
             aiot::build(
                 &project.root,
                 &project.entry,
@@ -46,9 +43,7 @@ pub(super) async fn build(request: &BuildRequest) -> Result<Artifact> {
     let expected = aiot::json(&project.entry)?;
     let actual = artifacts::rpk_manifest(&file)?;
     ensure!(
-        actual["package"] == expected["package"]
-            && actual["versionCode"].as_i64().is_some()
-            && actual["versionCode"] == expected["versionCode"],
+        artifacts::rpk_identity(&actual)? == artifacts::rpk_identity(&expected)?,
         "{} 的包名或 versionCode 与 {} 不符",
         file.display(),
         project.entry.display()
@@ -108,8 +103,12 @@ async fn run_custom(project: &Project, spec: &CustomBuild) -> Result<PathBuf> {
 fn packages(root: &Path, artifact: Option<&Path>) -> Result<BTreeMap<PathBuf, (SystemTime, u64)>> {
     let mut result = BTreeMap::new();
     let mut record = |path: &Path| -> Result<()> {
-        let meta = path.metadata()?;
-        result.insert(path.to_owned(), (meta.modified()?, meta.len()));
+        // A cache restore can preserve mtime. A normal rebuild can write
+        // identical bytes. Accept evidence of either kind of update.
+        let modified = path.metadata()?.modified()?;
+        let mut hash = DefaultHasher::new();
+        hash.write(&fs::read(path).with_context(|| format!("无法读取 {}", path.display()))?);
+        result.insert(path.to_owned(), (modified, hash.finish()));
         Ok(())
     };
     if let Some(file) = artifact {
@@ -121,14 +120,12 @@ fn packages(root: &Path, artifact: Option<&Path>) -> Result<BTreeMap<PathBuf, (S
         if dist.try_exists()? {
             for item in fs::read_dir(dist)? {
                 let item = item?;
-                let path = item.path();
-                if item.file_type()?.is_file()
-                    && path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("rpk"))
-                    && !path.ends_with(".diff.rpk")
+                let name = item.file_name().to_string_lossy().to_ascii_lowercase();
+                if name.ends_with(".rpk")
+                    && !name.ends_with(".diff.rpk")
+                    && item.file_type()?.is_file()
                 {
-                    record(&path)?;
+                    record(&item.path())?;
                 }
             }
         }

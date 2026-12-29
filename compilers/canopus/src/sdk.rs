@@ -98,6 +98,35 @@ pub fn managed_versions() -> Result<Vec<&'static str>> {
     Ok(versions)
 }
 
+// Keep the lock alongside the SDK so it survives removal on both Windows and Unix.
+fn version_lock(dir: &Path) -> Result<fs::File> {
+    let path = dir.with_added_extension("lock");
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("打开 SDK 锁 {}", path.display()))
+}
+
+fn pin_build(dir: &Path) -> Result<Option<fs::File>> {
+    let Some(id) = dir.file_name().and_then(|s| s.to_str()) else {
+        return Ok(None);
+    };
+    if !SNAPSHOTS.iter().any(|s| s.id == id) {
+        return Ok(None);
+    }
+    let managed = managed(Some(id))?;
+    if !managed.try_exists()? || dir != paths::absolute(&managed)? {
+        return Ok(None);
+    }
+    let lock = version_lock(dir)?;
+    lock.try_lock_shared()
+        .with_context(|| format!("SDK {id} 正在移除"))?;
+    Ok(Some(lock))
+}
+
 pub fn remove_managed(version: &str) -> Result<()> {
     let _lock = paths::writer(&paths::absolute(&home()?)?)?;
     let id = snapshot(Some(version))?.id;
@@ -106,6 +135,9 @@ pub fn remove_managed(version: &str) -> Result<()> {
         "未安装受管 Canopus SDK {id}"
     );
     let dir = managed(Some(id))?;
+    let lock = version_lock(&dir)?;
+    lock.try_lock()
+        .with_context(|| format!("SDK {id} 正在构建中，无法移除"))?;
     ensure!(dir.symlink_metadata()?.is_dir(), "SDK 目录无效");
     fs::remove_dir_all(&dir).with_context(|| format!("移除 {}", dir.display()))
 }
@@ -150,30 +182,40 @@ fn sdk(version: Option<&str>, path: Option<&Path>) -> Result<Option<PathBuf>> {
     paths::absolute(&managed).map(Some)
 }
 
-fn sdk_commit(dir: &Path) -> Option<String> {
-    let stamp = fs::read_to_string(dir.join(".canopus-commit")).ok();
-    let hash = stamp
-        .as_deref()
-        .and_then(|s| s.lines().next())
-        .map(str::to_owned)
-        .or_else(|| {
-            let git = dir.join(".git");
-            let head = fs::read_to_string(git.join("HEAD")).ok()?;
-            if let Some(branch) = head.trim().strip_prefix("ref: refs/heads/") {
-                if !branch
-                    .split('/')
-                    .all(|s| !matches!(s, "" | "." | "..") && !s.contains(['\\', ':']))
-                {
-                    return None;
-                }
-                fs::read_to_string(git.join("refs/heads").join(branch)).ok()
-            } else {
-                Some(head)
-            }
-        })?;
+fn sdk_commit(dir: &Path) -> Result<Option<String>> {
+    let stamp = dir.join(".canopus-commit");
+    let hash = if stamp.try_exists()? {
+        fs::read_to_string(&stamp).with_context(|| format!("读取 {}", stamp.display()))?
+    } else if dir.join(".git").try_exists()? {
+        // Git resolves linked worktrees and packed refs. Do not walk into a
+        // parent repository when the SDK is just an unpacked source archive.
+        let git = process::find(executable("git")).context("读取 SDK 提交需要 Git")?;
+        let mut command = std::process::Command::new(git);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let output = command
+            .current_dir(dir)
+            .args(["--git-dir=.git", "rev-parse", "--verify", "HEAD"])
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "读取 SDK 的 Git 提交失败，{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        String::from_utf8(output.stdout)?
+    } else {
+        return Ok(None);
+    };
     let hash = hash.trim();
-    (hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| hash.to_ascii_lowercase())
+    ensure!(
+        hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+        "SDK 提交标记无效 {}",
+        dir.display()
+    );
+    Ok(Some(hash.to_ascii_lowercase()))
 }
 
 fn validate_sdk(version: Option<&str>, dir: &Path, commit: Option<&str>) -> Result<()> {
@@ -399,7 +441,7 @@ pub(crate) fn selected_sdk(
 ) -> Result<(PathBuf, Option<String>)> {
     let dir =
         sdk(version, path)?.context("缺少 Canopus SDK，请安装 Canopus 工具链或指定 SDK 根目录")?;
-    let commit = sdk_commit(&dir);
+    let commit = sdk_commit(&dir)?;
     validate_sdk(version, &dir, commit.as_deref())?;
     Ok((dir, commit))
 }
@@ -427,7 +469,7 @@ pub async fn targets(req: Request<'_>) -> Result<Vec<Target>> {
 // SDKs, tools and versions for both entry points, without a fictitious module.
 #[derive(Clone, Copy)]
 enum Input<'a> {
-    Module(&'a Module),
+    Module(&'a Module, Option<&'a str>),
     Language(bool),
 }
 
@@ -437,6 +479,16 @@ struct Parsed {
 }
 
 impl Parsed {
+    // Only an explicit target build narrows the SDK. Portable ELF verification
+    // needs the firmware address ranges from every SDK pack.
+    fn build_targets(&self) -> Option<&[String]> {
+        let (_, manifest) = self.module.as_ref()?;
+        if manifest.is_portable() {
+            return None;
+        }
+        manifest.targets.as_ref()?.include.as_deref()
+    }
+
     fn prepare(
         self,
         dir: PathBuf,
@@ -463,8 +515,24 @@ impl Input<'_> {
 
     fn parse(self) -> Result<Parsed> {
         match self {
-            Self::Module(project) => {
-                let manifest = manifest(&project.entry)?;
+            Self::Module(project, selection) => {
+                let mut manifest = manifest(&project.entry)?;
+                if let Some(ids) = selection {
+                    let selected = |id: &str| ids.split(',').any(|s| s.trim() == id);
+                    if !manifest.is_portable() {
+                        let include = manifest
+                            .targets
+                            .as_mut()
+                            .and_then(|t| t.include.as_mut())
+                            .context("目标模块需要在 targets.include 中声明固件 ID")?;
+                        include.retain(|id| selected(id));
+                        ensure!(!include.is_empty(), "目标 {ids:?} 不在工程声明的固件目标中");
+                    }
+                    if let Some(map) = manifest.resources.as_mut().and_then(|r| r.targets.as_mut())
+                    {
+                        map.retain(|id, _| selected(id));
+                    }
+                }
                 Ok(Parsed {
                     rust: manifest.module.language == "rust",
                     module: Some((project.clone(), manifest)),
@@ -493,10 +561,7 @@ async fn inspect(
         ..Default::default()
     };
     let dir = match sdk(version, path) {
-        Ok(Some(dir)) => {
-            details.sdk_commit = sdk_commit(&dir);
-            Some(dir)
-        }
+        Ok(Some(dir)) => Some(dir),
         Ok(None) => {
             missing.push("缺少 Canopus SDK，请安装 Canopus 工具链或指定 SDK 根目录".into());
             None
@@ -506,6 +571,7 @@ async fn inspect(
             None
         }
     };
+    let building = matches!(input, Input::Module(_, Some(_)));
     let parsed = input.parse();
     let rust = parsed.as_ref().is_ok_and(|p| p.rust);
     let version = version.map(str::to_owned);
@@ -514,15 +580,30 @@ async fn inspect(
             let Some(dir) = dir.as_ref() else {
                 return Ok(None);
             };
-            let commit = details.sdk_commit.clone();
-            validate_sdk(version.as_deref(), dir, commit.as_deref())?;
-            let packs = packs(dir)?;
+            let lock = if building { pin_build(dir)? } else { None };
+            details.sdk_commit = sdk_commit(dir)?;
+            validate_sdk(version.as_deref(), dir, details.sdk_commit.as_deref())?;
+            let selected = if building {
+                parsed.build_targets()
+            } else {
+                None
+            };
+            let packs = packs(dir, selected)?;
             details.sdk_target_ids = packs
                 .iter()
                 .filter(|pack| pack.status.as_deref() != Some("frozen"))
-                .map(|pack| pack.target_id.clone())
-                .collect();
-            parsed.prepare(dir.clone(), commit, packs)
+                .map(|pack| {
+                    if parsed.module.is_none() {
+                        crate::check_header(dir, &pack.target_id)?;
+                    }
+                    Ok(pack.target_id.clone())
+                })
+                .collect::<Result<_>>()?;
+            let mut build = parsed.prepare(dir.clone(), details.sdk_commit.clone(), packs)?;
+            if let Some((plan, _)) = &mut build {
+                plan._sdk_lock = lock;
+            }
+            Ok(build)
         });
         (dir, details, build)
     })
@@ -560,22 +641,28 @@ async fn provision(
     }
     let (dir, commit) = selected_sdk(version, path)?;
     let rust = parsed.rust;
-    let packs = packs(&dir)?;
+    let packs = packs(&dir, None)?;
     parsed.prepare(dir, commit, packs)?;
     install::host(root, rust).await
 }
 
-async fn inspect_module(req: Request<'_>) -> Result<Inspection> {
+async fn inspect_module(req: Request<'_>, selection: Option<&str>) -> Result<Inspection> {
     let module = Module::from_entry(req.entry)?;
-    inspect(&module.root, Input::Module(&module), req.version, req.path).await
+    inspect(
+        &module.root,
+        Input::Module(&module, selection),
+        req.version,
+        req.path,
+    )
+    .await
 }
 
 pub async fn check(req: Request<'_>) -> Result<ToolchainStatus> {
-    Ok(inspect_module(req).await?.status)
+    Ok(inspect_module(req, None).await?.status)
 }
 
-pub(crate) async fn prepare(req: Request<'_>) -> Result<(Plan, Sources, Details)> {
-    let Inspection { status, build } = inspect_module(req).await?;
+pub(crate) async fn prepare(req: Request<'_>, selection: &str) -> Result<(Plan, Sources, Details)> {
+    let Inspection { status, build } = inspect_module(req, Some(selection)).await?;
     ensure!(
         status.ready,
         "工具链未就绪，请先检查或显式安装。{}",
@@ -591,7 +678,13 @@ pub(crate) async fn prepare(req: Request<'_>) -> Result<(Plan, Sources, Details)
 
 pub async fn install(req: Request<'_>) -> Result<()> {
     let module = Module::from_entry(req.entry)?;
-    provision(&module.root, Input::Module(&module), req.version, req.path).await
+    provision(
+        &module.root,
+        Input::Module(&module, None),
+        req.version,
+        req.path,
+    )
+    .await
 }
 
 /// Probe a complete SDK before creating a project. No project files are read

@@ -23,9 +23,16 @@ pub struct ToolchainRequest {
 
 impl ToolchainRequest {
     pub(crate) fn with_defaults(mut self) -> Self {
-        (self.version, self.path) =
-            crate::config::tools(Some(&self.project), self.version, self.path);
+        (self.version, self.path) = self.tools();
         self
+    }
+
+    pub(crate) fn tools(&self) -> (Option<String>, Option<PathBuf>) {
+        crate::config::tools(Some(&self.project), self.version.clone(), self.path.clone())
+    }
+
+    pub(crate) async fn canopus_targets(self) -> Result<Vec<CanopusTarget>> {
+        sdk::targets(self.with_defaults().canopus()).await
     }
 
     pub(crate) fn canopus(&self) -> sdk::Request<'_> {
@@ -38,12 +45,12 @@ impl ToolchainRequest {
 }
 
 pub async fn canopus_targets(request: &ToolchainRequest) -> Result<Vec<CanopusTarget>> {
-    let request = validate(request.clone()).await?.with_defaults();
+    let request = validate(request.clone()).await?;
     anyhow::ensure!(
         request.provider == "canopus",
         "仅 Canopus 工程有固件构建计划"
     );
-    sdk::targets(request.canopus()).await
+    request.canopus_targets().await
 }
 
 pub async fn check(request: &ToolchainRequest) -> Result<ToolchainStatus> {

@@ -64,7 +64,7 @@ async fn build_resolved(request: &BuildRequest, lock: File) -> Result<Artifact> 
     if kind == ProjectKind::QuickApp {
         ensure!(
             request.target.is_none(),
-            "快应用由 manifest.json 声明设备类型，不接受 --target"
+            "快应用由 manifest.json 声明设备类型，不单独指定构建目标"
         );
         return quick_app::build(request).await;
     }

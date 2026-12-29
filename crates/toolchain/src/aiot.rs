@@ -16,6 +16,15 @@ pub fn json(path: &Path) -> Result<Value> {
         .with_context(|| format!("JSON 无效 {}", path.display()))
 }
 
+fn jsc_binary(package: &Path) -> PathBuf {
+    let name = match std::env::consts::OS {
+        "windows" => "win32_aiotjsc.exe",
+        "macos" => "darwin_aiotjsc",
+        os => return package.join("lib/jsc").join(format!("{os}_aiotjsc")),
+    };
+    package.join("lib/jsc").join(name)
+}
+
 /// Accept the package directory, its CLI or npm's Windows shim. The bridge
 /// imports the package itself and never executes the CLI.
 fn read_toolkit(selected: &Path) -> Result<(PathBuf, String)> {
@@ -111,16 +120,12 @@ pub async fn build(
         temp.path().join("adapter.cjs"),
         include_str!("aiot/adapter.cjs"),
     )?;
+    let toolkit = toolkit.path.context("缺少 AIoT Toolkit")?;
     let mut cmd = process::command(&node, root);
-    cmd.arg(script)
-        .arg(toolkit.path.context("缺少 AIoT Toolkit")?)
-        .arg(entry)
-        .arg(profile)
-        .arg(if path.is_some() {
-            "external"
-        } else {
-            "managed"
-        });
+    cmd.arg(script).arg(&toolkit).arg(entry).arg(profile);
+    if path.is_none() {
+        cmd.arg(jsc_binary(&toolkit.with_file_name(JSC)));
+    }
     let output = process::run_build(cmd, "VelaUxBuilder 构建", 900).await?;
     let result = std::fs::read_to_string(temp.path().join("rpk"))
         .with_context(|| format!("未收到构建成功事件\n{}", output.diagnostic()))?;
@@ -155,23 +160,45 @@ async fn probe_toolkit(root: &Path, toolkit: &Path, project: &Value) -> Result<(
     Ok(())
 }
 
-fn check_deps(root: &Path, pkg: &Value, missing: &mut Vec<String>) {
+fn check_deps(root: &Path, pkg: &Value, managed: bool, missing: &mut Vec<String>) -> Result<()> {
     for key in ["dependencies", "devDependencies"] {
         let Some(deps) = pkg[key].as_object() else {
             continue;
         };
-        for name in deps.keys() {
-            if matches!(name.as_str(), TOOL | JSC) || !pkg["optionalDependencies"][name].is_null() {
+        for (name, spec) in deps {
+            if name == TOOL
+                || (managed && name == JSC)
+                || !pkg["optionalDependencies"][name].is_null()
+            {
                 continue;
             }
-            let module = Path::new("node_modules").join(name).join("package.json");
-            if !root.ancestors().any(|p| p.join(&module).is_file()) {
-                missing.push(format!(
-                    "缺少工程依赖 {name}，请在工程目录执行 npm install --include=dev"
-                ));
+            // External Toolkit loads JSC directly from the project's node_modules.
+            let module = Path::new("node_modules").join(name);
+            let Some(dir) = root
+                .ancestors()
+                .take_while(|p| name != JSC || *p == root)
+                .map(|p| p.join(&module))
+                .find(|dir| dir.join("package.json").is_file())
+            else {
+                missing.push(format!("缺少工程依赖 {name}，请在工程目录安装依赖"));
+                continue;
+            };
+            if name == JSC && !process::executable(&jsc_binary(&dir)) {
+                missing.push(format!("工程依赖 {JSC} 缺少当前系统的编译程序"));
+            }
+            // Leave npm tags, URLs and workspace references to the package manager.
+            if let Some(spec) = spec.as_str()
+                && let Ok(range) = Range::parse(spec)
+            {
+                let metadata = json(&dir.join("package.json"))?;
+                let actual = metadata["version"].as_str().unwrap_or("");
+                if !Version::parse(actual).is_ok_and(|v| range.satisfies(&v)) {
+                    missing.push(format!("工程依赖 {name} 版本 {actual:?} 不符合 {spec}"));
+                }
             }
         }
     }
+    Ok(())
 }
 
 /// Only explicit diagnostics check project dependencies and load the builder.
@@ -186,7 +213,15 @@ pub async fn check_toolkit(
         && root.join("package.json").try_exists()?
     {
         pkg = json(&root.join("package.json"))?;
-        check_deps(root, &pkg, &mut result.missing);
+        check_deps(root, &pkg, path.is_none(), &mut result.missing)?;
+    }
+    if path.is_none()
+        && let Some(toolkit) = &result.path
+        && !process::executable(&jsc_binary(&toolkit.with_file_name(JSC)))
+    {
+        result.missing.push(format!(
+            "共享 {JSC} 缺少当前系统的编译程序，请重新安装共享工具链"
+        ));
     }
     if let Some(toolkit) = &result.path
         && let Err(e) = probe_toolkit(project.unwrap_or(toolkit), toolkit, &pkg).await

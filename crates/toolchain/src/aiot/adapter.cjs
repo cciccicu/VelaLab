@@ -10,6 +10,10 @@ function inside(parent, file) {
   return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
 }
 
+function hasApp(dir) {
+  return fs.existsSync(path.join(dir, 'app.ux')) || fs.existsSync(path.join(dir, 'src', 'app.ux'))
+}
+
 // FileLane clears UxConfig.output before and after building. Both it and
 // the compiler must use our private directory, never ../.temp_<project>.
 function useWorkspace(load) {
@@ -19,12 +23,10 @@ function useWorkspace(load) {
   })
 }
 
-function useManagedJsc(CommonUtil, toolkit) {
+function useManagedJsc(CommonUtil, executable) {
   // The Windows JSC cannot open a non-ASCII absolute argument. Use cwd.
   function compileJsc(cwd) {
-    const exe = process.platform === 'win32' ? 'win32_aiotjsc.exe' : process.platform + '_aiotjsc'
-    const file = path.join(toolkit, '..', '@aiot-toolkit/jsc/lib/jsc', exe)
-    execFileSync(file, ['-ms', '.'], { cwd, stdio: 'inherit', windowsHide: true })
+    execFileSync(executable, ['-ms', '.'], { cwd, stdio: 'inherit', windowsHide: true })
   }
   const original = CommonUtil.requireNodeModule
   CommonUtil.requireNodeModule = async function (root, name) {
@@ -64,10 +66,9 @@ function scopeFiles(FileUtil, root, src, config) {
   // A directory on the way to the selected source must remain traversable.
   const read = FileUtil.readAlldirSync
   FileUtil.readAlldirSync = function (dir, include, exclude) {
-    if (inside(root, dir) && !inside(dir, src) &&
-        fs.existsSync(path.join(dir, 'app.ux')) && fs.existsSync(path.join(dir, 'manifest.json'))) {
-      return []
-    }
+    // Prior exports may live anywhere inside a flat or nested source tree.
+    if (dir === root || dir === src) exclude = [exclude, /\.rpk$/i]
+    if (inside(root, dir) && !inside(dir, src) && hasApp(dir)) return []
     return read.call(this, dir, include, exclude)
   }
 
@@ -85,7 +86,7 @@ function scopeFiles(FileUtil, root, src, config) {
   }
 }
 
-function configure(load, root, src, config, managedToolkit) {
+function configure(load, root, src, config, managedJsc) {
   const fromPack = createRequire(load.resolve('@aiot-toolkit/aiotpack'))
   const { CommonUtil, FileUtil, ProjectType } = fromPack('@aiot-toolkit/shared-utils')
   // Rust selected a wearable entry. The default detector rereads src/ and
@@ -93,7 +94,7 @@ function configure(load, root, src, config, managedToolkit) {
   ProjectType.getProjectType = () => ProjectType.VELA_UX
   scopeFiles(FileUtil, root, src, config)
   if (config.sourceRoot !== 'src') selectSources(load, src, config.sourceRoot)
-  if (managedToolkit && config.enableJsc === true) useManagedJsc(CommonUtil, managedToolkit)
+  if (managedJsc && config.enableJsc === true) useManagedJsc(CommonUtil, managedJsc)
 }
 
-module.exports = { configure, inside, useWorkspace }
+module.exports = { configure, hasApp, inside, useWorkspace }

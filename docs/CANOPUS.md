@@ -48,6 +48,7 @@ Pop-Location
 ## 工具来源与离线构建
 
 - 内置构建库为 0.2.1。可选快照为 `0.2.1+cc4eb43`（默认）、`0.2.1+e311190` 和 `0.2.1+b12b70d`。`toolchain list` 列出已安装的受管版本。工具找不到时，可在 `CC`、`LD`、`AR`、`CARGO`、`RUSTC` 中分别指定程序路径。
+- 显式构建指定固件的目标模块时，只读取所选目标包。portable 模块需要完整的 SDK 地址范围来检查 ELF。受管 SDK 正在构建时无法移除。
 - 受管工具默认安装到 Windows 的 `%LOCALAPPDATA%\velalab\canopus` 或 Linux 的 `$XDG_DATA_HOME/velalab/canopus`（通常为 `~/.local/share/velalab/canopus`）。用绝对路径 `VELALAB_CANOPUS_HOME` 可隔离安装位置。Windows 缺少 Rust 嵌入式标准库时可单独安装受管工具链。
 - `VELALAB_CANOPUS_ARCHIVES` 指向离线归档目录，文件名、版本和校验值见[安装实现](../compilers/canopus/src/sdk/install.rs)和[快照清单](../compilers/canopus/src/sdk.rs)。缺少所需归档会直接报错。Cargo 依赖的离线解析另用 `CARGO_NET_OFFLINE=true` 控制。
 

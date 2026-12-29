@@ -68,6 +68,23 @@ pub fn rpk_manifest(path: &Path) -> Result<Value> {
     read_rpk_manifest(entry)
 }
 
+/// The build event and the installer identify a package by the same wire fields.
+#[doc(hidden)]
+pub fn rpk_identity(manifest: &Value) -> Result<(&str, i64)> {
+    let package = manifest["package"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .context("RPK 缺少包名")?;
+    let version_code = manifest["versionCode"]
+        .as_i64()
+        .context("RPK 缺少整数 versionCode")?;
+    ensure!(
+        u32::try_from(version_code).is_ok(),
+        "RPK versionCode 超出设备协议范围"
+    );
+    Ok((package, version_code))
+}
+
 pub fn rpk(data: &[u8]) -> Result<RpkInfo> {
     let mut archive = zip::ZipArchive::new(Cursor::new(data)).context("RPK ZIP 无效")?;
     let mut names = HashSet::new();
@@ -104,17 +121,7 @@ pub fn rpk(data: &[u8]) -> Result<RpkInfo> {
         }
     }
     let manifest = manifest.context("RPK 根目录缺少 manifest.json")?;
-    let package = manifest["package"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .context("RPK 缺少包名")?;
-    let version_code = manifest["versionCode"]
-        .as_i64()
-        .context("RPK 缺少整数 versionCode")?;
-    ensure!(
-        u32::try_from(version_code).is_ok(),
-        "RPK versionCode 超出设备协议范围"
-    );
+    let (package, version_code) = rpk_identity(&manifest)?;
     ensure!(app, "RPK 缺少非空应用入口 app.jsc 或 app.js");
     Ok(RpkInfo {
         package: package.to_owned(),

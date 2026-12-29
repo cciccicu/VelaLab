@@ -15,16 +15,30 @@ function Apply-CompanionPatch($path, $patch) {
     }
 }
 
+function Get-ModuleRevision($path) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    git -C $path rev-parse --verify --quiet HEAD
+    if ($LASTEXITCODE -gt 1) { throw "Cannot read HEAD in $path" }
+}
+
 foreach ($line in Get-Content -LiteralPath "$astrobox/revisions.txt" -Encoding UTF8) {
     $repo, $rev, $patches = $line -split '\s+'
     $path = Join-Path $modules ($repo.ToLowerInvariant().Replace('-', '_'))
     if (!(Test-Path -LiteralPath $path)) {
         git init -q $path
+    }
+    if (!(Test-Path -LiteralPath "$path/.git")) {
+        throw "Expected a Git checkout in $path"
+    }
+    # A first download can be interrupted after git init and before checkout.
+    $head = Get-ModuleRevision $path
+    if (!$head) {
         git -C $path config core.autocrlf false
         git -C $path fetch --depth=1 "https://github.com/AstralSightStudios/AstroBox-NG-Module-$repo.git" $rev
         git -C $path checkout --detach FETCH_HEAD
+        $head = Get-ModuleRevision $path
     }
-    if (!(Test-Path -LiteralPath "$path/.git") -or (git -C $path rev-parse HEAD) -ne $rev) {
+    if ($head -ne $rev) {
         throw "Expected $repo at $rev in $path"
     }
     foreach ($file in $patches) {

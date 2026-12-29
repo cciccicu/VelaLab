@@ -6,7 +6,8 @@ const PRO: &str = "xiaomi-band-10-pro-3.101.043";
 
 fn target(sdk: &Path, id: &str, loader: &str, status: &str) -> PathBuf {
     let folder = sdk.join("targets").join(id);
-    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir_all(folder.join("generated")).unwrap();
+    fs::write(folder.join("generated/canopus_target_config.h"), []).unwrap();
     let file = folder.join("target.json");
     fs::write(
         &file,

@@ -45,8 +45,15 @@ impl Images {
         Ok(images)
     }
 
+    pub fn input(&self, file: &str) -> Option<&str> {
+        self.lvgl8
+            .get(file)
+            .or_else(|| self.lvgl9.get(file))
+            .map(String::as_str)
+    }
+
     pub fn resolve(&self, plan: &Plan, file: &str, stage: &Path, index: usize) -> Result<PathBuf> {
-        let Some(input) = self.lvgl8.get(file).or_else(|| self.lvgl9.get(file)) else {
+        let Some(input) = self.input(file) else {
             return Ok(plan.source(file));
         };
         let name = Path::new(file)

@@ -1,6 +1,6 @@
 //! Each managed version owns its Toolkit and JSC. npm only runs here, never
 //! in a user project or an explicitly selected external toolchain.
-use super::{JSC, TOOL, json, read_toolkit};
+use super::{JSC, TOOL, jsc_binary, json, read_toolkit};
 use crate::{paths, process};
 use anyhow::{Context, Result, ensure};
 use node_semver::Version;
@@ -64,7 +64,19 @@ pub(super) fn resolve(version: Option<&str>) -> Result<Option<PathBuf>> {
 }
 
 async fn install_packages(root: &Path, version: &str) -> Result<()> {
+    let modules = root.join("node_modules");
+    let jsc = modules.join(JSC);
+    let manifest = jsc.join("package.json");
+    let executable = process::executable(&jsc_binary(&jsc));
+    if executable && manifest.is_file() && json(&manifest)?["version"] == JSC_VERSION {
+        return Ok(());
+    }
     let npm = process::find("npm").context("请先安装 Node.js 与 npm")?;
+    // npm considers a package at the requested version up-to-date even
+    // when its binary is missing. Only discard the incomplete managed JSC.
+    if !executable && jsc.is_dir() {
+        fs::remove_dir_all(&jsc).with_context(|| format!("移除损坏的 {}", jsc.display()))?;
+    }
     let mut cmd = process::command(&npm, root);
     cmd.args([
         "install",
@@ -76,7 +88,11 @@ async fn install_packages(root: &Path, version: &str) -> Result<()> {
     .arg(format!("{TOOL}@{version}"))
     .arg(format!("{JSC}@{JSC_VERSION}"));
     process::run(cmd, "安装共享 AIoT Toolkit", 1200).await?;
-    let (_, actual) = read_toolkit(&root.join("node_modules").join(TOOL))?;
+    ensure!(
+        process::executable(&jsc_binary(&jsc)),
+        "安装的 {JSC} 缺少当前系统的编译程序"
+    );
+    let (_, actual) = read_toolkit(&modules.join(TOOL))?;
     ensure!(
         actual == version,
         "npm 返回的 {TOOL} {actual} 不符合 {version}"
@@ -111,11 +127,7 @@ pub async fn install(version: Option<&str>, update: bool) -> Result<()> {
     exact(id)?;
     let dest = base.join(id);
     if installed.iter().any(|v| v == id) {
-        let jsc = dest.join("node_modules").join(JSC).join("package.json");
-        if !jsc.is_file() || json(&jsc)?["version"] != JSC_VERSION {
-            install_packages(&dest, id).await?;
-        }
-        return Ok(());
+        return install_packages(&dest, id).await;
     }
     ensure!(
         !dest.try_exists()?,

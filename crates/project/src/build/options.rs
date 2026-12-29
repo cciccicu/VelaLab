@@ -51,7 +51,7 @@ impl BuildOptions {
             path: self.tool_path,
         };
         if kind == ProjectKind::Canopus && target.is_none() {
-            let available = toolchain::canopus_targets(&toolchain).await?;
+            let available = toolchain.clone().canopus_targets().await?;
             match available.as_slice() {
                 [only] => target = Some(only.target_id.clone()),
                 [] => bail!("当前 SDK 没有适用于此工程的固件目标"),
@@ -124,9 +124,7 @@ pub async fn targets(
                     version,
                     path: tool_path,
                 };
-                Ok(Targets::Canopus(
-                    toolchain::canopus_targets(&request).await?,
-                ))
+                Ok(Targets::Canopus(request.canopus_targets().await?))
             } else {
                 let status =
                     toolchain::check_canopus_sdk("c", version.as_deref(), tool_path.as_deref())

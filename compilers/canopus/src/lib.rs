@@ -95,6 +95,7 @@ pub(crate) struct Plan {
     pub manifest: ModuleManifest,
     pub packs: Vec<TargetPack>,
     pub targets: Vec<Target>,
+    _sdk_lock: Option<fs::File>,
 }
 
 pub(crate) fn manifest(entry: &Path) -> Result<ModuleManifest> {
@@ -112,15 +113,18 @@ pub(crate) fn manifest(entry: &Path) -> Result<ModuleManifest> {
     Ok(manifest)
 }
 
-pub(crate) fn packs(root: &Path) -> Result<Vec<TargetPack>> {
+pub(crate) fn packs(root: &Path, selected: Option<&[String]>) -> Result<Vec<TargetPack>> {
     let dir = root.join("targets");
     let mut packs = Vec::new();
     for item in
         fs::read_dir(&dir).with_context(|| format!("读取 SDK 目标目录 {}", dir.display()))?
     {
         let item = item?;
-        if !item.file_type()?.is_dir() || item.file_name().to_string_lossy().starts_with(['_', '.'])
-        {
+        let name = item.file_name();
+        if selected.is_some_and(|ids| !ids.iter().any(|id| name == id.as_str())) {
+            continue;
+        }
+        if !item.file_type()?.is_dir() || name.to_string_lossy().starts_with(['_', '.']) {
             continue;
         }
         // The upstream list function warns and skips malformed packs. Surface
@@ -130,7 +134,7 @@ pub(crate) fn packs(root: &Path) -> Result<Vec<TargetPack>> {
             load_target_pack(&path).with_context(|| format!("无效 SDK 目标 {}", path.display()))?;
         let id = &pack.target_id;
         ensure!(
-            item.file_name().to_str() == Some(id)
+            name.to_str() == Some(id)
                 && !id.is_empty()
                 && id.len() < 32
                 && id
@@ -156,10 +160,23 @@ pub(crate) fn packs(root: &Path) -> Result<Vec<TargetPack>> {
     Ok(packs)
 }
 
+fn check_header(sdk: &Path, id: &str) -> Result<()> {
+    let header = sdk
+        .join("targets")
+        .join(id)
+        .join("generated/canopus_target_config.h");
+    ensure!(
+        header.is_file(),
+        "SDK 目标 {id} 缺少生成头文件 {}",
+        header.display()
+    );
+    Ok(())
+}
+
 impl Plan {
     pub fn load(project: Module, sdk: PathBuf, commit: Option<String>) -> Result<Self> {
         let manifest = manifest(&project.entry)?;
-        let packs = packs(&sdk)?;
+        let packs = packs(&sdk, None)?;
         Self::from_manifest(project, manifest, sdk, commit, packs)
     }
 
@@ -182,6 +199,9 @@ impl Plan {
                 .context("SDK 目标缺失")?;
             if pack.status.as_deref() == Some("frozen") {
                 continue;
+            }
+            if !manifest.is_portable() {
+                check_header(&sdk, &pack.target_id)?;
             }
             ensure!(
                 seen.insert(&pack.target_id),
@@ -252,6 +272,7 @@ impl Plan {
             manifest,
             packs,
             targets,
+            _sdk_lock: None,
         })
     }
 
