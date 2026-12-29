@@ -75,10 +75,12 @@ impl Action {
     }
 }
 
-fn table(headers: &[&str], rows: Vec<Vec<String>>) {
+fn table(headers: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
     if rows.is_empty() {
-        println!("暂无记录");
-        return;
+        writeln!(out, "暂无记录")?;
+        return Ok(());
     }
     let mut widths = headers.iter().map(|s| s.width()).collect::<Vec<_>>();
     for row in &rows {
@@ -89,13 +91,14 @@ fn table(headers: &[&str], rows: Vec<Vec<String>>) {
     let heading = headers.iter().map(|s| s.to_string()).collect();
     for row in std::iter::once(heading).chain(rows) {
         for (i, value) in row.iter().enumerate() {
-            print!("{value}");
+            write!(out, "{value}")?;
             if i + 1 < row.len() {
-                print!("{}", " ".repeat(widths[i] - value.width() + 2));
+                write!(out, "{}", " ".repeat(widths[i] - value.width() + 2))?;
             }
         }
-        println!();
+        writeln!(out)?;
     }
+    Ok(())
 }
 
 #[tokio::main(worker_threads = 2)]

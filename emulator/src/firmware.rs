@@ -7,7 +7,9 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub(crate) fn fetch(cache: &Path, url: &str) -> Result<PathBuf> {
+// An existing cache entry is read in place. New downloads stay private
+// until the OTA importer has successfully consumed them.
+pub(super) fn fetch(cache: &Path, url: &str) -> Result<(PathBuf, Option<NamedTempFile>)> {
     let name = url
         .rsplit_once('/')
         .map(|(_, name)| name)
@@ -16,7 +18,7 @@ pub(crate) fn fetch(cache: &Path, url: &str) -> Result<PathBuf> {
     let path = cache.join(name);
     if path.try_exists()? {
         ensure!(path.is_file(), "固件缓存不是文件 {}", path.display());
-        return Ok(path);
+        return Ok((path, None));
     }
 
     fs::create_dir_all(cache).with_context(|| format!("创建固件缓存 {}", cache.display()))?;
@@ -52,8 +54,5 @@ pub(crate) fn fetch(cache: &Path, url: &str) -> Result<PathBuf> {
         output.status,
         String::from_utf8_lossy(&output.stderr).trim()
     );
-    ensure!(tmp.as_file().metadata()?.len() > 0, "固件 {name} 为空");
-    tmp.persist(&path)
-        .with_context(|| format!("保存固件 {}", path.display()))?;
-    Ok(path)
+    Ok((path, Some(tmp)))
 }

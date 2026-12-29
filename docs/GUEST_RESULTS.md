@@ -382,7 +382,7 @@ cargo run --release --locked -p velalab-emulator --example guest_matrix -- \
   --all --rpk .local/apps/org.velalab.pulsepad.release.1.0.rpk > .local/guest-results.jsonl
 ```
 
-全量运行的固件缓存和构建缓存会占用大量本地空间。每个组合的实例逐个创建。基础检查失败时保留实例，成功时删除。`errors` 是启动与服务检查，`optional` 内会单独记录应用、日志和表盘能力。应用测试需另查 `optional.app.errors`、截图、任务号和 `uninstalled`，不能只看程序退出码。
+全量运行的固件缓存和构建缓存会占用大量本地空间。每个组合的实例逐个创建。基础检查失败时保留实例。指定 `--rpk` 后，应用检查失败或跳过也会保留实例并计入失败。其余成功实例会删除。`errors` 是启动与服务检查，`optional` 内会单独记录应用、日志和表盘能力。应用测试需另查 `optional.app.errors`、截图、任务号和 `uninstalled`，不能只看程序退出码。
 
 采用未改源码的 PulsePad 在临时目录构建。工程内使用已有的 AIoT Toolkit 和 JSC，`sign/release` 中放入本地一次性测试证书和密钥。部署用原厂安装器。不同签名、构建路径和工具版本可使文件长度变化。
 

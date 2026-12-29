@@ -572,7 +572,7 @@ pub(super) async fn install(
     let (data, id, version, target) = tokio::task::spawn_blocking(move || {
         let data = artifacts::read_file(&path)?;
         let (id, version) = artifacts::prepare_native(&data, &target)
-            .with_context(|| format!("无法安装 {}", path.display()))?;
+            .with_context(|| format!("无法为目标 {target} 准备模块"))?;
         Ok::<_, anyhow::Error>((data, id, version, target))
     })
     .await??;

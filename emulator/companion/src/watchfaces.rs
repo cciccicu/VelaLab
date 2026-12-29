@@ -83,8 +83,7 @@ pub(super) async fn install(
 ) -> Result<Watchface> {
     let (data, inspected) = tokio::task::spawn_blocking(move || {
         let data = artifacts::read_file(&path)?;
-        let face = artifacts::watchface(&data)
-            .with_context(|| format!("无效的表盘 {}", path.display()))?;
+        let face = artifacts::watchface(&data).context("暂存表盘内容无效")?;
         Ok::<_, anyhow::Error>((data, face))
     })
     .await??;

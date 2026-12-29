@@ -34,23 +34,30 @@ impl Host {
             .parent()
             .and_then(Path::parent)
             .map(|root| root.join(".local").join("firmware"));
-        tokio::task::spawn_blocking(move || {
-            provision::create(&dest, |dir| {
-                let source = match local {
-                    Some(path) => path,
+        let target = dest.clone();
+        let (staging, identity) = tokio::task::spawn_blocking(move || {
+            provision::prepare(&target, |dir| {
+                let (path, download) = match local {
+                    Some(path) => (path, None),
                     None => firmware::fetch(
                         &cache.context("无法确定固件缓存目录")?,
                         selected.firmware.url,
                     )?,
                 };
+                let source = download.as_ref().map_or(path.as_path(), |tmp| tmp.path());
                 ensure!(
                     source.is_file(),
                     "请提供原厂全量 OTA 文件 {}",
                     source.display()
                 );
-                let config = provision::from_ota(dir, &source, selected).with_context(|| {
-                    format!("从 {} 创建开发实例 {}", source.display(), dest.display())
+                let mut config = provision::from_ota(dir, source, selected).with_context(|| {
+                    format!("从 {} 创建开发实例 {}", path.display(), target.display())
                 })?;
+                if let Some(tmp) = download {
+                    tmp.persist(&path)
+                        .with_context(|| format!("保存固件 {}", path.display()))?;
+                    config.firmware = path.to_string_lossy().into_owned();
+                }
                 if let Some(settings) = guest {
                     let d = crate::Device {
                         host,
@@ -65,7 +72,10 @@ impl Host {
                 Ok(config)
             })
         })
-        .await?
+        .await??;
+        // Only a caller still waiting for this creation can publish the instance.
+        provision::publish(staging, &dest)?;
+        Ok(identity)
     }
 }
 

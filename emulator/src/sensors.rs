@@ -1,5 +1,5 @@
 //! Physical inputs reach emulated peripherals. Firmware owns sampling, calibration and policy.
-use crate::{HardwareInput, Model, Session, model::SensorSet, protocol, qmp};
+use crate::{HardwareInput, Model, Session, protocol, qmp};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -63,6 +63,9 @@ pub(crate) enum Physical {
     Crown(i16),
 }
 
+const BATTERY_LEVEL: &str = "battery-level";
+const CHARGING: &str = "battery-charging";
+
 impl HardwareInput {
     fn property(self, model: &Model) -> Result<(&'static str, Value)> {
         self.validate(model)?;
@@ -88,13 +91,9 @@ impl HardwareInput {
             Self::Barometer { pa, centi_c } => ("barometer", json!([pa, centi_c])),
             Self::Light(channels) => ("light-adc", json!(channels)),
             Self::Temperature(code) => ("pvt-input", json!(code)),
-            Self::BatteryLevel(percent) => ("battery-level", json!(percent)),
+            Self::BatteryLevel(percent) => (BATTERY_LEVEL, json!(percent)),
             Self::Power(online) => (
-                if model.is_xring() {
-                    "vbus"
-                } else {
-                    "battery-charging"
-                },
+                if model.is_xring() { "vbus" } else { CHARGING },
                 json!(online),
             ),
             Self::Battery { mv, load_ma } => ("battery", json!([mv, load_ma])),
@@ -137,8 +136,8 @@ impl RawHardware {
                 readings: s.readings,
             })
         } else {
-            let power = [get("battery-level"), get("battery-charging")];
-            let (percent, connected, readings) = if model.sensors != SensorSet::PowerOnly {
+            let power = [get(BATTERY_LEVEL), get(CHARGING)];
+            let (percent, connected, readings) = if !model.sensors.inputs().is_empty() {
                 let [level, charging] = power;
                 let [p, c, s] = q.commands([level, charging, get("sensor-status")]).await?;
                 (
@@ -192,12 +191,9 @@ impl Physical {
 impl Session {
     async fn physical(&self, event: Physical) -> Result<Option<RawHardware>> {
         let run = self.active()?;
-        timeout(
-            protocol::REQUEST_TIMEOUT,
-            protocol::request(&run, protocol::Request::Physical(event)),
-        )
-        .await
-        .with_context(|| format!("{} 等待设备传感器响应超时", self.device().instance()))?
+        timeout(protocol::REQUEST_TIMEOUT, protocol::physical(&run, event))
+            .await
+            .with_context(|| format!("{} 等待设备传感器响应超时", self.device().instance()))?
     }
 
     /// Read the current physical inputs and conversion counters from the hardware model.

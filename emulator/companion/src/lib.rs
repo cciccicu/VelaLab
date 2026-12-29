@@ -3,7 +3,12 @@
 // One virtual HCI host per running emulator. No desktop or physical adapters.
 include!(concat!(env!("OUT_DIR"), "/bluetooth.rs"));
 
+mod apps;
 mod astrobox;
+mod clock;
+mod operation;
+pub use clock::host_zone;
+pub use operation::{App, Operation, Outcome};
 pub mod interconnect;
 mod modules;
 mod receipt;
@@ -14,22 +19,17 @@ pub use receipt::ReadbackFailure;
 pub use watchfaces::Watchface;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use chrono::{DateTime, Datelike, FixedOffset, Local, SecondsFormat, Timelike};
 use corelib::{
     device::{
         self, DeviceKind,
         xiaomi::{
             SendError,
-            components::{
-                install::InstallSystem,
-                resource::{ResourceComponent, ResourceSystem},
-            },
+            components::{install::InstallSystem, resource::ResourceSystem},
             packet::{dispatcher, mass::MassDataType},
             r#type::ConnectType,
         },
     },
     ecs,
-    models::sync::{Date, Time, TimeSyncProps, TimeZone},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -44,128 +44,6 @@ use tokio::{
     sync::{Mutex, watch},
     time::timeout,
 };
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Operation {
-    Connect,
-    Disconnect,
-    OpenAstroBox,
-    SetPeer {
-        package: String,
-        state: interconnect::PeerState,
-    },
-    SendMessage {
-        package: String,
-        data: Vec<u8>,
-    },
-    Apps,
-    Uninstall {
-        package: String,
-    },
-    DeployApp {
-        rpk: PathBuf,
-        package: String,
-        version_code: i64,
-    },
-    Launch {
-        package: String,
-        page: String,
-    },
-    /// Open the link, then sample the host clock and apply the first-pair locale.
-    BootSync(Option<String>),
-    SetTime(DateTime<FixedOffset>),
-    Watchfaces,
-    InstallWatchface {
-        path: PathBuf,
-    },
-    SetWatchface {
-        id: String,
-    },
-    UninstallWatchface {
-        id: String,
-    },
-    CanopusInfo,
-    CanopusModules,
-    InstallModule {
-        package: PathBuf,
-    },
-    SetModuleEnabled {
-        id: String,
-        enabled: bool,
-    },
-    ActivateModule {
-        id: String,
-    },
-    RollbackModule {
-        id: String,
-        cancel_pending: bool,
-    },
-    RemoveModule {
-        id: String,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct App {
-    pub package: String,
-    pub name: String,
-    pub version: i64,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Outcome {
-    AstroBoxOpened,
-    PeerStateQueued,
-    MessageQueued {
-        id: u64,
-    },
-    Connection {
-        connected: bool,
-    },
-    Apps {
-        apps: Vec<App>,
-    },
-    Uninstall {
-        removed_package: String,
-    },
-    AppReadback {
-        installed_package: String,
-        observed_app: Option<App>,
-    },
-    LaunchQueued,
-    Time {
-        time_sent: String,
-    },
-    Watchfaces {
-        watchfaces: Vec<Watchface>,
-    },
-    WatchfaceInstalled {
-        installed_watchface: Watchface,
-    },
-    WatchfaceSelected {
-        selected_watchface: String,
-    },
-    WatchfaceRemoved {
-        removed_watchface: String,
-    },
-    CanopusInfo {
-        canopus_info: CanopusInfo,
-    },
-    CanopusModules {
-        modules: Vec<Module>,
-    },
-    ModuleDeployment {
-        deployment: Deployment,
-    },
-    ModuleFailed {
-        module_failed: ModuleFailure,
-    },
-    ReadbackFailed {
-        readback_failed: ReadbackFailure,
-    },
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -191,39 +69,6 @@ impl std::fmt::Display for CompanionDisconnected {
 impl std::error::Error for CompanionDisconnected {}
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
-
-impl Operation {
-    pub fn is_query(&self) -> bool {
-        matches!(
-            self,
-            Self::Apps | Self::Watchfaces | Self::CanopusInfo | Self::CanopusModules
-        )
-    }
-
-    pub fn timeout(&self) -> Duration {
-        match self {
-            Self::Uninstall { .. } => Duration::from_secs(45),
-            Self::DeployApp { .. } => Duration::from_secs(220),
-            Self::InstallWatchface { .. } => Duration::from_secs(240),
-            Self::SetWatchface { .. } | Self::UninstallWatchface { .. } => Duration::from_secs(60),
-            // Up to 16 separate five-second slot RPCs follow a mutation.
-            Self::CanopusModules
-            | Self::SetModuleEnabled { .. }
-            | Self::ActivateModule { .. }
-            | Self::RollbackModule { .. }
-            | Self::RemoveModule { .. } => Duration::from_secs(135),
-            // A resource-heavy UI can exceed 10,000 sequential StageWrite
-            // ACKs. Budget 2 KiB/s plus commit and readback. Individual CPC2
-            // commands keep their original 5/10/30 s failure deadlines.
-            Self::InstallModule { package } => {
-                let bytes = package.metadata().map_or(0, |m| m.len());
-                Duration::from_secs((180 + bytes.div_ceil(2048)).clamp(900, 10_800))
-            }
-            Self::Disconnect => Duration::from_secs(6),
-            _ => Duration::from_secs(20),
-        }
-    }
-}
 
 struct BridgeLog;
 
@@ -304,315 +149,6 @@ async fn connect(
     )
     .await?;
     Ok(())
-}
-
-async fn apps(addr: String) -> Result<Vec<App>> {
-    let rx = ecs::with_rt_mut(move |rt| {
-        rt.with_device_mut(&addr, |world, entity| {
-            // Explicit refreshes and installation readbacks replace the SDK's
-            // fingerprint list. A failed readback must not leave a stale entry.
-            world
-                .get_mut::<ResourceComponent>(entity)?
-                .quick_apps
-                .clear();
-            world
-                .get_mut::<ResourceSystem>(entity)
-                .map(|mut sys| sys.request_quick_app_list())
-        })
-        .flatten()
-    })
-    .await
-    .context("No app list service")?;
-    let apps = timeout(Duration::from_secs(12), rx)
-        .await
-        .context("App list timeout")???;
-    Ok(apps
-        .iter()
-        .map(|a| App {
-            package: a.package_name.clone(),
-            name: a.app_name.clone(),
-            version: a.version_code.into(),
-        })
-        .collect())
-}
-
-// The upstream component is scoped to this connection and is also the
-// source of the fingerprint used by launch, status and message packets.
-async fn require_app(addr: &str, package: &str) -> Result<()> {
-    let owner = addr.to_owned();
-    let target = package.to_owned();
-    let cached = ecs::with_rt_mut(move |rt| {
-        rt.with_device_mut(&owner, |world, entity| {
-            world
-                .get::<ResourceComponent>(entity)
-                .map(|c| c.quick_apps.iter().any(|a| a.package_name == target))
-        })
-        .flatten()
-    })
-    .await
-    .context("没有快应用列表服务")?;
-    if !cached {
-        ensure!(
-            observed_app(apps(addr.to_owned()).await?, package)?.is_some(),
-            "未安装快应用 {package}"
-        );
-    }
-    Ok(())
-}
-
-async fn install_app(addr: String, data: Vec<u8>, package: String) -> Result<()> {
-    let request = ecs::with_rt_mut(move |rt| {
-        rt.with_device_mut(&addr, |world, entity| {
-            world
-                .get_mut::<InstallSystem>(entity)
-                .context("没有快应用安装服务")?
-                .send_install_request(MassDataType::ThirdPartyApp, data, Some(&package))
-        })
-    })
-    .await
-    .context("虚拟蓝牙设备不存在")??;
-    request.await.context("快应用安装未获成功回执")
-}
-
-fn observed_app(rows: Vec<App>, package: &str) -> Result<Option<App>> {
-    let mut matches = rows.into_iter().filter(|app| app.package == package);
-    let first = matches.next();
-    ensure!(
-        matches.next().is_none(),
-        "设备列表中有多个同名应用 {package}"
-    );
-    Ok(first)
-}
-
-#[cfg(test)]
-#[test]
-fn app_readback_must_be_unique() {
-    let app = App {
-        package: "test.one".into(),
-        name: String::new(),
-        version: 1,
-    };
-    assert!(
-        observed_app(vec![app.clone()], "test.other")
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(
-        observed_app(vec![app.clone()], "test.one")
-            .unwrap()
-            .unwrap()
-            .version,
-        1
-    );
-    assert!(observed_app(vec![app.clone(), app], "test.one").is_err());
-}
-
-fn zone_name(name: &str) -> bool {
-    !name.split('/').any(|p| matches!(p, "" | "." | ".."))
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/+_-".contains(&b))
-}
-
-// On Linux chrono::Local honors TZ, while iana_time_zone reads the system
-// default. Firmware can prefer the persisted name over the numeric offset.
-#[cfg(target_os = "linux")]
-fn named_zone(tz: &str) -> Option<&str> {
-    let tz = tz.strip_prefix(':').unwrap_or(tz);
-    let name = tz.strip_prefix("/usr/share/zoneinfo/").unwrap_or(tz);
-    if !zone_name(name) {
-        return None;
-    }
-    std::path::Path::new("/usr/share/zoneinfo")
-        .join(name)
-        .is_file()
-        .then_some(name)
-}
-
-/// Use the same installed zone for initial preferences and the paired clock.
-pub fn host_zone() -> Result<String> {
-    #[cfg(target_os = "linux")]
-    if let Ok(tz) = std::env::var("TZ")
-        && let Some(name) = named_zone(&tz)
-    {
-        return Ok(name.to_owned());
-    }
-    let name = iana_time_zone::get_timezone()?;
-    ensure!(zone_name(&name), "宿主机时区名称无效");
-    Ok(name)
-}
-
-#[cfg(all(test, target_os = "linux"))]
-#[test]
-fn tz_must_name_an_installed_zone() {
-    for tz in ["../etc/hosts", "/etc/passwd", "GMT-8:00", "", "foo//bar"] {
-        assert_eq!(named_zone(tz), None);
-    }
-    if std::path::Path::new("/usr/share/zoneinfo/Asia/Shanghai").is_file() {
-        for tz in ["Asia/Shanghai", ":/usr/share/zoneinfo/Asia/Shanghai"] {
-            assert_eq!(named_zone(tz), Some("Asia/Shanghai"));
-        }
-    }
-}
-
-async fn execute(
-    addr: String,
-    op: Operation,
-    progress: &mut Progress,
-    messages: &watch::Sender<interconnect::History>,
-) -> Result<Outcome> {
-    match op {
-        Operation::Connect => Ok(Outcome::Connection { connected: true }),
-        Operation::Disconnect | Operation::OpenAstroBox => {
-            unreachable!("handled by the session owner")
-        }
-        Operation::SetPeer { package, state } => {
-            interconnect::set_peer(addr, package, state).await?;
-            Ok(Outcome::PeerStateQueued)
-        }
-        Operation::SendMessage { package, data } => Ok(Outcome::MessageQueued {
-            id: interconnect::send(addr, package, data, messages).await?,
-        }),
-        Operation::Apps => Ok(Outcome::Apps {
-            apps: apps(addr).await?,
-        }),
-        Operation::Uninstall { package } => {
-            ensure!(
-                observed_app(apps(addr.clone()).await?, &package)?.is_some(),
-                "未安装快应用 {package}"
-            );
-            device::thirdparty_app::uninstall(addr.clone(), package.clone()).await?;
-            // Xiaomi queues the request. Confirm removal from the package list.
-            for _ in 0..15 {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                if observed_app(apps(addr.clone()).await?, &package)?.is_none() {
-                    return Ok(Outcome::Uninstall {
-                        removed_package: package,
-                    });
-                }
-            }
-            bail!("已请求卸载，设备列表中仍有快应用 {package}")
-        }
-        Operation::Watchfaces => Ok(Outcome::Watchfaces {
-            watchfaces: watchfaces::list(&addr).await?,
-        }),
-        Operation::InstallWatchface { path } => Ok(Outcome::WatchfaceInstalled {
-            installed_watchface: watchfaces::install(&addr, path, progress).await?,
-        }),
-        Operation::SetWatchface { id } => {
-            watchfaces::change(&addr, &id, true, progress).await?;
-            Ok(Outcome::WatchfaceSelected {
-                selected_watchface: id,
-            })
-        }
-        Operation::UninstallWatchface { id } => {
-            watchfaces::change(&addr, &id, false, progress).await?;
-            Ok(Outcome::WatchfaceRemoved {
-                removed_watchface: id,
-            })
-        }
-        Operation::CanopusInfo => Ok(Outcome::CanopusInfo {
-            canopus_info: modules::info(&addr).await?,
-        }),
-        Operation::CanopusModules => Ok(Outcome::CanopusModules {
-            modules: modules::list(&addr).await?,
-        }),
-        Operation::InstallModule { package } => Ok(Outcome::ModuleDeployment {
-            deployment: modules::install(&addr, package, progress).await?,
-        }),
-        Operation::SetModuleEnabled { id, enabled } => Ok(Outcome::ModuleDeployment {
-            deployment: modules::change(&addr, id, modules::Change::Enable(enabled), progress)
-                .await?,
-        }),
-        Operation::ActivateModule { id } => Ok(Outcome::ModuleDeployment {
-            deployment: modules::change(&addr, id, modules::Change::Activate, progress).await?,
-        }),
-        Operation::RollbackModule { id, cancel_pending } => Ok(Outcome::ModuleDeployment {
-            deployment: modules::change(
-                &addr,
-                id,
-                modules::Change::Rollback { cancel_pending },
-                progress,
-            )
-            .await?,
-        }),
-        Operation::RemoveModule { id } => Ok(Outcome::ModuleDeployment {
-            deployment: modules::change(&addr, id, modules::Change::Remove, progress).await?,
-        }),
-        Operation::DeployApp {
-            rpk,
-            package,
-            version_code,
-        } => {
-            let (data, info) = tokio::task::spawn_blocking(move || {
-                let data = artifacts::read_file(&rpk)?;
-                let info = artifacts::rpk(&data)?;
-                Ok::<_, anyhow::Error>((data, info))
-            })
-            .await??;
-            ensure!(
-                info.package == package && info.version_code == version_code,
-                "RPK 的包名或版本与部署前的检查结果不符"
-            );
-            install_app(addr.clone(), data, package.clone()).await?;
-            progress.accepted(&package, None);
-            let rows = apps(addr).await.context("读回应用列表失败")?;
-            Ok(Outcome::AppReadback {
-                observed_app: observed_app(rows, &package)?,
-                installed_package: package,
-            })
-        }
-        Operation::Launch { package, page } => {
-            require_app(&addr, &package).await?;
-            device::thirdparty_app::launch(addr, package, page).await?;
-            // The launch command is queued and has no guest acknowledgement.
-            Ok(Outcome::LaunchQueued)
-        }
-        Operation::BootSync(locale) => sync_time(addr, Local::now(), locale).await,
-        Operation::SetTime(time) => sync_time(addr, time.with_timezone(&Local), None).await,
-    }
-}
-
-async fn sync_time(addr: String, now: DateTime<Local>, locale: Option<String>) -> Result<Outcome> {
-    // Firmware persists this ID and loads its zone database at boot.
-    // A synthetic "GMT+08:00" makes n67 display UTC after restarting.
-    let id = host_zone()?;
-    let offset = now.offset().local_minus_utc();
-    ensure!(offset % 900 == 0, "设备时区偏移必须是 15 分钟的整数倍");
-    ensure!((1..=9999).contains(&now.year()), "年份超出范围");
-    ensure!(now.timestamp_subsec_millis() < 1000, "设备不支持闰秒");
-    let props = TimeSyncProps {
-        date: Date {
-            year: now.year() as u32,
-            month: now.month(),
-            day: now.day(),
-        },
-        time: Time {
-            hour: now.hour(),
-            minute: now.minute(),
-            second: now.second(),
-            millisecond: now.timestamp_subsec_millis(),
-        },
-        // The Xiaomi clock message uses 15-minute units. Send a fixed
-        // offset for this instant, which already includes any DST.
-        timezone: TimeZone {
-            offset: offset / 900,
-            dst_offset: 0,
-            id,
-        },
-        is_12_hour_format: None,
-    };
-    device::sync::sync_time(addr.clone(), props)
-        .await
-        .context("校时请求入队失败")?;
-    let time_sent = now.to_rfc3339_opts(SecondsFormat::Millis, false);
-    if let Some(locale) = locale {
-        device::sync::set_language(addr, locale.clone())
-            .await
-            .with_context(|| format!("校时 {time_sent} 已入队，语言设置 {locale} 入队失败"))?;
-        log::info!(target:"emubt","语言设置已入队 {locale}");
-    }
-    Ok(Outcome::Time { time_sent })
 }
 
 /// One per emulator process. The SDK runtime is process-global, the SPP
@@ -784,7 +320,7 @@ impl Radio {
             biased;
             error = &mut interrupted => Err(error),
             _ = state.changed() => Err(CompanionDisconnected("执行期间蓝牙已断开").into()),
-            result = timeout(limit, execute(self.addr.clone(), op, &mut progress, &self.messages)) => match result {
+            result = timeout(limit, operation::execute(self.addr.clone(), op, &mut progress, &self.messages)) => match result {
                 Ok(r) => r,
                 Err(e) => Err(anyhow::Error::new(e).context(format!("蓝牙操作超时（{} 秒），请核对设备状态", limit.as_secs()))),
             }
@@ -879,7 +415,7 @@ async fn astrobox_keeps_control_across_reset_and_busy_reconnect() {
     radio.state.send_replace(State::Disconnected);
     for op in [
         Operation::Watchfaces,
-        Operation::SetTime(Local::now().fixed_offset()),
+        Operation::SetTime(chrono::Local::now().fixed_offset()),
         Operation::InstallWatchface {
             path: PathBuf::new(),
         },

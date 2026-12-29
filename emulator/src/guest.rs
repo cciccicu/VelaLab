@@ -7,6 +7,9 @@ pub use apps::{AppActionError, AppStep, QuickApp, QuickApps, StopOutcome};
 mod data;
 pub use data::{GuestAppData, GuestDataTransfer};
 mod files;
+#[cfg(feature = "api")]
+#[doc(hidden)]
+pub use files::list_page;
 pub use files::{Files, GuestEntry, GuestStat};
 mod diagnostics;
 pub use diagnostics::{
@@ -36,7 +39,7 @@ use std::{fs::File, net::Ipv4Addr, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
-    time::{Instant, timeout},
+    time::{Instant, timeout_at},
 };
 use wire::*;
 
@@ -81,6 +84,15 @@ struct Connection {
     next: File,
 }
 
+struct Reply {
+    arg: u32,
+    data: Vec<u8>,
+}
+
+fn protocol(message: &'static str) -> crate::OperationError {
+    crate::ErrorCode::GuestProtocol.with_message(message)
+}
+
 struct Client {
     link: Option<Connection>,
     session: Session,
@@ -88,8 +100,9 @@ struct Client {
     /// Virtual clock at the greeting, for timing actions on slow TCG guests.
     virtual_ms: u32,
     since: Instant,
+    /// All frames of a bounded observation share its wall-clock deadline.
+    deadline: Option<Instant>,
     id: u32,
-    reply_arg: u32,
 }
 
 async fn acquire(file: &File, deadline: Instant) -> Result<()> {
@@ -127,13 +140,16 @@ impl Client {
             Err(std::fs::TryLockError::WouldBlock) => (),
         }
         drop(self.link.take());
-        let peer = self.session.resume_stream().await?;
+        let peer = match self.deadline {
+            Some(deadline) => self.session.guest_until(deadline).await?,
+            None => self.session.resume_stream().await?,
+        };
         ensure!(peer.boot == self.boot, crate::OperationError::changed());
         *self = peer;
         Ok(())
     }
 
-    async fn exchange(&mut self, op: Op, arg: u32, data: &[u8]) -> Result<Vec<u8>> {
+    async fn exchange(&mut self, op: Op, arg: u32, data: &[u8]) -> Result<Reply> {
         self.exchange_for(op, arg, data, WAIT).await
     }
 
@@ -143,8 +159,13 @@ impl Client {
         arg: u32,
         data: &[u8],
         limit: Duration,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Reply> {
         ensure!(data.len() <= CAPACITY - HEADER, "Guest Tools 请求过大");
+        let deadline = self.deadline.unwrap_or_else(|| Instant::now() + limit);
+        ensure!(
+            deadline > Instant::now(),
+            crate::ErrorCode::Timeout.with_message(format!("等待 Guest Tools 超时，未发送 {op:?}"))
+        );
         self.id = self.id.wrapping_add(1);
         let mut request = Vec::with_capacity(HEADER + data.len());
         for w in [
@@ -158,42 +179,57 @@ impl Client {
             request.extend(w.to_le_bytes());
         }
         request.extend(data);
-        let stream = &mut self.link.as_mut().context(LinkError::Disconnected)?.stream;
-        let mut header = [0; HEADER];
-        let body = timeout(limit, async {
+        // Return the connection only after consuming the complete reply. A cancelled
+        // or incomplete frame must not be mistaken for the next command's result.
+        let mut link = self.link.take().context(LinkError::Disconnected)?;
+        let (status, reply) = timeout_at(deadline, async {
+            let stream = &mut link.stream;
+            let mut header = [0; HEADER];
             stream
                 .write_all(&request)
                 .await
                 .context(LinkError::Disconnected)?;
+            // A length-only frame comes from the mailbox, before the
+            // firmware has accepted this request. EOF alone is ambiguous.
             stream
-                .read_exact(&mut header)
+                .read_exact(&mut header[..4])
                 .await
                 .context(LinkError::Disconnected)?;
-            let len = word(&header, 0) as usize;
+            ensure!(
+                word(&header, 0) != 4,
+                crate::ErrorCode::Busy
+                    .with_message("Guest Tools 仍在处理前一个请求，本次请求未送达设备")
+            );
+            stream
+                .read_exact(&mut header[4..])
+                .await
+                .context(LinkError::Disconnected)?;
+            let [len, magic, id, operation, status, arg]: [u32; HEADER / 4] =
+                std::array::from_fn(|i| word(&header, i));
+            let len = len as usize;
             ensure!(
                 (HEADER..=CAPACITY).contains(&len)
-                    && word(&header, 1) == MAGIC
-                    && word(&header, 2) == self.id
-                    && word(&header, 3) == op as u32,
+                    && magic == MAGIC
+                    && id == self.id
+                    && operation == op as u32,
                 LinkError::Protocol
             );
-            let mut body = vec![0; len - HEADER];
+            let mut data = vec![0; len - HEADER];
             stream
-                .read_exact(&mut body)
+                .read_exact(&mut data)
                 .await
                 .context(LinkError::Disconnected)?;
-            Ok::<_, anyhow::Error>(body)
+            Ok::<_, anyhow::Error>((status as i32, Reply { arg, data }))
         })
         .await
         .with_context(|| {
             format!("Guest Tools {op:?} 无响应，请检查设备启动状态，操作结果未知")
         })??;
-        self.reply_arg = word(&header, 5);
-        let status = word(&header, 4) as i32;
+        self.link = Some(link);
         if status != 0 {
             return Err(GuestError(status).into());
         }
-        Ok(body)
+        Ok(reply)
     }
 }
 
@@ -208,21 +244,29 @@ impl Session {
     }
 
     // Check the live target and version before any file operation.
-    async fn greeting(&self, challenge: u32, queue: Duration) -> Result<(Client, Vec<u8>)> {
+    async fn greeting(
+        &self,
+        challenge: u32,
+        queue: Duration,
+        deadline: Option<Instant>,
+    ) -> Result<(Client, GuestInfo)> {
         let run = self.active()?;
         let port = run.endpoints.guest.context(LinkError::Disabled)?;
         let next = self.run_lock_file("guest-next.lock")?;
         let slot = self.run_lock_file("guest.lock")?;
         // One mailbox per run, including across separate CLI processes.
         // Wait for local ownership only. Never retry an exchange.
-        let limit = Instant::now() + queue;
+        let limit = deadline.unwrap_or_else(|| Instant::now() + queue);
         acquire(&next, limit).await?;
         acquire(&slot, limit).await?;
         next.unlock()?;
-        let stream = timeout(WAIT, TcpStream::connect((Ipv4Addr::LOCALHOST, port)))
-            .await
-            .context("连接 Guest Tools 超时")?
-            .context(LinkError::Connect)?;
+        let stream = timeout_at(
+            deadline.unwrap_or_else(|| Instant::now() + WAIT),
+            TcpStream::connect((Ipv4Addr::LOCALHOST, port)),
+        )
+        .await
+        .context("连接 Guest Tools 超时")?
+        .context(LinkError::Connect)?;
         stream.set_nodelay(true)?;
         self.active()?;
         let mut client = Client {
@@ -235,63 +279,88 @@ impl Session {
             boot: run.session,
             virtual_ms: 0,
             since: Instant::now(),
+            deadline,
             id: getrandom::u32()?,
-            reply_arg: 0,
         };
-        let b = client.exchange(Op::Info, challenge, &[]).await?;
-        ensure!(
-            b.len() == INFO_WORDS * 4
-                && word(&b, 0) == challenge
-                && word(&b, 1) == VERSION
-                && word(&b, 10) == ABI_TAG
-                && word(&b, 2) == self.device.guest_profile()?.id(),
-            "Guest Tools 版本、固件或回显不符"
-        );
+        let reply = client.exchange(Op::Info, challenge, &[]).await?;
+        let info = self.info_from_reply(&reply.data, challenge)?;
         // QMP system_reset preserves the QEMU session and virtual clock,
         // but not the NuttX tasks or their open files.
-        client.boot.push_str(&format!("/{}", word(&b, 11)));
-        client.virtual_ms = word(&b, 4);
-        Ok((client, b))
+        client.boot.push_str(&format!("/{}", info.service_start_ms));
+        client.virtual_ms = info.virtual_ms;
+        Ok((client, info))
     }
 
     async fn guest(&self) -> Result<Client> {
-        Ok(self.greeting(getrandom::u32()?, SLOT_WAIT).await?.0)
+        Ok(self.greeting(getrandom::u32()?, SLOT_WAIT, None).await?.0)
+    }
+
+    async fn guest_until(&self, deadline: Instant) -> Result<Client> {
+        Ok(self
+            .greeting(getrandom::u32()?, SLOT_WAIT, Some(deadline))
+            .await?
+            .0)
     }
 
     // Extend only the local queue timeout for an ongoing transfer, live
     // log or terminal. The NSH lease is 30 virtual seconds.
     async fn resume_stream(&self) -> Result<Client> {
         Ok(self
-            .greeting(getrandom::u32()?, Duration::from_secs(15))
+            .greeting(getrandom::u32()?, Duration::from_secs(15), None)
             .await?
             .0)
     }
 
     pub async fn guest_info(&self, challenge: u32) -> Result<GuestInfo> {
-        let (_, b) = self.greeting(challenge, SLOT_WAIT).await?;
-        self.info_from_reply(&b)
+        Ok(self.greeting(challenge, SLOT_WAIT, None).await?.1)
     }
 
-    fn info_from_reply(&self, b: &[u8]) -> Result<GuestInfo> {
-        let ns = word(b, 6);
-        let rtc = i64::from_le_bytes(b[28..36].try_into()?);
-        let rtc_ns = word(b, 9);
-        ensure!(ns < 1_000_000_000 && rtc_ns < 1_000_000_000, "设备时间无效");
+    fn info_from_reply(&self, b: &[u8], challenge: u32) -> Result<GuestInfo> {
+        ensure!(
+            b.len() == INFO_WORDS * 4,
+            protocol("Guest Tools 握手长度无效")
+        );
+        let [
+            echo,
+            version,
+            image,
+            requests,
+            virtual_ms,
+            uptime,
+            ns,
+            rtc_lo,
+            rtc_hi,
+            rtc_ns,
+            abi,
+            service_start_ms,
+        ]: [u32; INFO_WORDS] = std::array::from_fn(|i| word(b, i));
+        ensure!(
+            echo == challenge
+                && version == VERSION
+                && abi == ABI_TAG
+                && image == self.device.guest_profile()?.id(),
+            protocol("Guest Tools 版本、固件或回显不符")
+        );
+        let rtc = (i64::from(rtc_hi) << 32) | i64::from(rtc_lo);
+        ensure!(
+            ns < 1_000_000_000 && rtc_ns < 1_000_000_000,
+            protocol("设备时间无效")
+        );
         Ok(GuestInfo {
             target: format!(
                 "{}@{}",
                 self.device.config.board, self.device.config.version
             ),
-            version: word(b, 1),
-            echo: word(b, 0),
-            requests: word(b, 3),
-            virtual_ms: word(b, 4),
-            service_start_ms: word(b, 11),
-            uptime_ms: u64::from(word(b, 5)) * 1000 + u64::from(ns / 1_000_000),
+            version,
+            echo,
+            requests,
+            virtual_ms,
+            service_start_ms,
+            uptime_ms: u64::from(uptime) * 1000 + u64::from(ns / 1_000_000),
             realtime_ms: rtc
                 .checked_mul(1000)
                 .and_then(|v| v.checked_add(i64::from(rtc_ns / 1_000_000)))
-                .context("设备时钟溢出")?,
+                .with_context(|| protocol("设备时钟溢出"))?,
         })
     }
 }
@@ -318,7 +387,7 @@ impl std::fmt::Display for GuestError {
         let code = self.0;
         let reason = match code {
             -2 => "ENOENT 路径不存在",
-            -3 => "ESRCH 终端已过期或关闭",
+            -3 => "ESRCH 会话已过期或不存在",
             -5 => "EIO 设备读写失败",
             -11 => "EAGAIN 资源暂不可用",
             -12 => "ENOMEM 内存不足",
@@ -336,7 +405,7 @@ impl std::fmt::Display for GuestError {
             -28 => "ENOSPC 空间不足",
             -38 => "ENOSYS 设备未提供所需服务",
             -39 => "ENOTEMPTY 目录非空",
-            _ => "设备文件服务错误",
+            _ => "设备服务错误",
         };
         write!(f, "Guest Tools {reason} ({code})")
     }

@@ -139,7 +139,7 @@ impl Session {
         let run = self.active()?;
         let page: Page = timeout(
             sample_timeout(self.model()) + Duration::from_secs(2),
-            protocol::request(&run, protocol::Request::Inspect),
+            protocol::inspect(&run),
         )
         .await
         .with_context(|| format!("{} 等待控件树超时", self.device.name))?

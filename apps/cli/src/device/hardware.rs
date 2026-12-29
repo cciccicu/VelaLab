@@ -178,7 +178,7 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
             crate::table(
                 &["输入", "单位", "范围"],
                 device.model().hardware().into_iter().map(columns).collect(),
-            );
+            )?;
             return Ok(());
         }
         Err(e) => return Err(e),
@@ -194,7 +194,7 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
                 row
             })
             .collect(),
-    );
+    )?;
     println!("采样数表示模拟硬件的读取记录，不能据此判断应用是否使用了输入");
     Ok(())
 }

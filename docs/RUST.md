@@ -13,7 +13,7 @@
 | [velalab-artifacts](../crates/artifacts/) | `inspect_artifact` 离线读取 RPK、表盘或 Canopus 包 |
 | [velalab-emulator](../emulator/src/lib.rs) | `Host` 管理实例目录，`Device` 管理一台实例，`Session` 操作一次运行中的设备。用 `install::deploy_resource` 把已有产物部署到指定实例 |
 
-`init::init(root, options)` 接受 `init::InitOptions::QuickApp`、`Watchface` 或 `Canopus`。快应用传 `package` 和 Toolkit 设置，表盘传 `id` 与 `target`，Canopus 另可指定模板和 SDK。`BuildOptions` 中的 `watchface_id` 和 `watchface_compiler` 仅用于表盘。`tool_version` 和 `tool_path` 指定构建工具，`output_dir` 指定产物目录。`build::BuildOptions::resolve` 读取工程配置，补齐表盘 ID、表盘或 Canopus 目标。`toolchain::manage` 和构建器使用相同的工程工具选择。`output_dir` 为 `None` 时保留快应用原始输出位置，其他工程默认输出到 `dist/`。
+`init::init(root, options)` 接受 `init::InitOptions::QuickApp`、`Watchface` 或 `Canopus`。快应用传 `package` 和 Toolkit 设置，表盘传 `id` 与 `target`，Canopus 另可指定模板和 SDK。`BuildOptions` 中的 `watchface_id` 和 `watchface_compiler` 仅用于表盘。`tool_version` 和 `tool_path` 指定构建工具，`output_dir` 指定产物目录。`build::BuildOptions::resolve` 优先使用传入的选项。VWF 的安装 ID 取自 `.vwf` 根元素，导入表盘的 ID 和默认构建目标取自工程配置。`toolchain::manage` 和构建器使用相同的工程工具选择。`output_dir` 为 `None` 时保留快应用原始输出位置，其他工程默认输出到 `dist/`。
 
 以下两个函数相互独立。只构建时无需创建 `Host`。部署已有文件时无需准备构建环境。异步服务中，大目录扫描与大文件检查可移入 `tokio::task::spawn_blocking`。
 
@@ -128,7 +128,7 @@ async fn create_lab(host: &Host) -> anyhow::Result<InstanceIdentity> {
 
 ## Interconnect 与 AstroBox
 
-`Session` 将操作绑定到当前运行。用 `session.send_interconnect(package, bytes).await?` 发送 `Vec<u8>`，返回本地入队序号。用 `session.interconnect_messages(Some(package), None).await?` 读取最近的双向消息，包名传 `None` 可读全部。续读时第二个参数传 `Some(&batch.cursor)`，游标包含本次运行的 `session` 和筛选前的序号 `after`。`batch.missed` 是筛选前缺失的条数。实例重启后传旧游标会返回 `SessionChanged`，序号超出当前记录则返回 `InvalidArgument`。
+`Session` 将操作绑定到当前运行。用 `session.send_interconnect(package, bytes).await?` 发送 `Vec<u8>`，返回本地入队序号。用 `session.interconnect_messages(Some(package), None).await?` 读取最近的双向消息，包名传 `None` 可读全部。续读时第二个参数传 `Some(&batch.cursor)`，游标包含本次运行的 `session` 和筛选前的序号 `after`。`batch.missed` 统计本地历史在筛选前淘汰、且游标还未读到的消息。上游蓝牙总线还承载其他类型的事件，溢出时只能在伴侣日志中报告，不能从丢失的事件数推算消息数。实例重启后传旧游标会返回 `SessionChanged`，序号超出当前记录则返回 `InvalidArgument`。
 
 `session.set_interconnect_peer(package, state).await?` 只改变本次内置连接中该包的手机端状态，并把通知放入发送队列。`interconnect::PeerState` 可选 `Connected`（默认）、`Disconnected`、`Uninstalled`。后两种状态会拒绝向该包发送消息。发送复用当前连接中的应用信息，未命中时查询安装列表。设备端自行变更安装后可调用 `session.registered_apps().await?` 刷新。
 
@@ -171,7 +171,7 @@ async fn inspect_lab(d: &Device) -> anyhow::Result<()> {
 | 需求 | `Session` 接口，标注 `device.` 的由实例提供 |
 |---|---|
 | 本地设置 | `device.config()` 和 `device.update_config(update)` 为同步接口。调试服务用 `DebugService::Enabled`、`Disabled`、`Removed` |
-| 诊断 | `guest_info(challenge)`、`diagnostics()`、`tasks()`、`storage(path)`。`device.faults()` 单独读当前 CPU、本次会话最后一次 QMP 复位 `last_reset` 和最近的 UART 异常，无需启用服务 |
+| 诊断 | `guest_info(challenge)`、`diagnostics()`、`tasks()`、`storage(path)`。`device.faults()` 单独读当前 CPU、本次会话最后一次 QMP 复位 `last_reset` 和机型指定的主日志串口最近 128 KiB 内的异常，无需启用服务 |
 | 在线文件 | `files().list(path)`、`files().stat(path)`、`files().mkdir(path)`、`files().rename(src, dest)`、`files().remove(path)`、`files().put(input, dest, replace)`、`files().get(src, output)` |
 | 应用 | `stop_app(package)` 和 `app_data(package)` 无需内置伴侣。`restart_app(package, page)` 需通过伴侣核对并启动，默认页传 `None`，指定页面传 `Some(page)` |
 | 应用日志 | `enable_app_events()` 显式请求系统 INFO，每次开机首次请求生效。返回 `false` 表示当前固件没有配置日志级别控制。见 [Guest Tools](GUEST_TOOLS.md) |
@@ -284,6 +284,6 @@ finger.up().await?;
 
 固件复位会中断正在进行的输入。丢弃旧的 `Touch`，待新画面出现后再按下。可用 `OperationError::classify(&error)` 取得错误码和消息，区分 `busy`、`timeout`、`session_changed` 和 `transport_failed`。
 
-`StartOptions.wait` 决定 `start` 和 `restart` 是否等待固件就绪。等待时可通过 `wait_timeout` 指定正的 `Duration`，默认根据机型和初始化选项确定。无需等待时传 `None`。等待超时或取消时，管理进程继续观察固件启动。启用 Guest Tools 后还会核对原生应答。若同时授权了开发初始化，等待式启动将实际读到的固件偏好放入 `Started.guest_preferences`。后续在线偏好可从 `diagnostics().await?.preferences` 另取。无论是否等待，管理进程都会在固件就绪后自动连接并校时一次。未授权开发初始化时，首次配对需要在设备屏幕上确认。查看 `Status.bluetooth` 判断连接状态，`Status.time_sent` 和 `Status.clock_error` 分别记录最近入队的时间和开机校时错误。手动设时成功也保留开机错误。`launch_app` 和 `set_time` 成功表示请求已入队，实际结果通过画面或设备回读确认。
+`StartOptions.wait` 决定 `start` 和 `restart` 是否等待固件就绪。等待时可通过 `wait_timeout` 指定正的 `Duration`，默认根据机型和初始化选项确定。无需等待时传 `None`。等待超时或取消时，管理进程继续观察固件启动。启用 Guest Tools 后还会核对原生应答。若同时授权了开发初始化，等待式启动将实际读到的固件偏好放入 `Started.guest_preferences`。该采样可能早于本次时区写入。后续在线偏好可从 `diagnostics().await?.preferences` 另取。无论是否等待，管理进程都会在固件就绪后自动连接并校时一次。未授权开发初始化时，首次配对需要在设备屏幕上确认。查看 `Status.bluetooth` 判断连接状态，`Status.time_sent` 和 `Status.clock_error` 分别记录最近入队的时间和开机校时错误。手动设时成功也保留开机错误。`launch_app` 和 `set_time` 成功表示请求已入队，实际结果通过画面或设备回读确认。
 
 若 QEMU 无响应，仍可从宿主读取日志或调用 `stop(true)`。

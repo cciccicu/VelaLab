@@ -31,8 +31,7 @@ impl Command {
                 return target.install(ResourceKind::Canopus, file, false).await;
             }
             Self::Status => {
-                status(target.session()?.canopus_status().await?);
-                return Ok(());
+                return status(target.session()?.canopus_status().await?);
             }
             Self::Enable { id } => target.session()?.set_module_enabled(&id, true).await?,
             Self::Disable { id } => target.session()?.set_module_enabled(&id, false).await?,
@@ -53,7 +52,7 @@ impl Command {
     }
 }
 
-fn status(summary: emulator::CanopusStatus) {
+fn status(summary: emulator::CanopusStatus) -> Result<()> {
     super::issues(summary.issues);
     if let Some(state) = summary.environment {
         if state.installers.is_empty() {
@@ -119,6 +118,7 @@ fn status(summary: emulator::CanopusStatus) {
                     ]
                 })
                 .collect(),
-        );
+        )?;
     }
+    Ok(())
 }

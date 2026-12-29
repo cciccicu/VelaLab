@@ -107,7 +107,7 @@ impl Command {
                         "最近状态时间",
                     ],
                     rows,
-                );
+                )?;
             }
             Self::Data { package, action } => match action {
                 None => {

@@ -24,7 +24,7 @@ pub(super) async fn set_peer(
     package: String,
     state: PeerState,
 ) -> anyhow::Result<()> {
-    super::require_app(&addr, &package).await?;
+    super::apps::require_app(&addr, &package).await?;
     let status = match state {
         PeerState::Connected => PhoneAppStatus::Connected,
         PeerState::Disconnected => PhoneAppStatus::Disconnected,
@@ -157,7 +157,7 @@ pub(super) async fn send(
     bytes: Vec<u8>,
     log: &watch::Sender<History>,
 ) -> anyhow::Result<u64> {
-    super::require_app(&addr, &package).await?;
+    super::apps::require_app(&addr, &package).await?;
     thirdparty_app::send_message(addr, package.clone(), bytes.clone()).await?;
     let mut id = 0;
     log.send_modify(|history| id = history.push(Direction::ToDevice, package, bytes));

@@ -50,7 +50,7 @@ impl Options {
             diagnostics(s, self.details, &mut out)?;
         }
         if let Some(report) = overview.faults {
-            faults(report, self.details);
+            faults(report, d.model().uart, self.details);
         }
         if let Some(tasks) = overview.tasks {
             print_tasks(tasks, &mut out)?;
@@ -160,7 +160,7 @@ fn diagnostics(s: GuestDiagnostics, details: bool, out: &mut impl Write) -> Resu
     Ok(())
 }
 
-fn faults(report: FaultReport, details: bool) {
+fn faults(report: FaultReport, uart: u8, details: bool) {
     if let Some(reset) = report.last_reset {
         println!(
             "本次运行第 {} 次复位  {}  {}",
@@ -174,10 +174,10 @@ fn faults(report: FaultReport, details: bool) {
         println!("当前 CPU  {error}");
     }
     if report.uart.is_empty() {
-        println!("串口末尾 128 KiB 未发现已识别的异常、断言或 panic");
+        println!("uart{uart}.log 末尾 128 KiB 未发现已识别的异常、断言或 panic");
     }
     for fault in report.uart {
-        println!("串口记录  {}", fault.reason);
+        println!("uart{uart}.log  {}", fault.reason);
         if details && let Some(regs) = fault.registers {
             registers(regs);
         }
@@ -260,7 +260,7 @@ fn status(s: Status, details: bool) {
         println!("GDB  target remote 127.0.0.1:{}", ports.gdb);
         println!("UART  127.0.0.1:{}", ports.uart);
     }
-    if let Some(p) = s.probe {
+    if let Some(ref p) = s.probe {
         if p.qmp != "running" {
             println!("虚拟机状态  {}", p.qmp);
         }
@@ -284,6 +284,11 @@ fn status(s: Status, details: bool) {
         None => return,
         Some(BootState::Starting) => {
             println!("固件  启动中");
+            if let Some(p) = s.probe
+                && !p.bt_page_scan
+            {
+                println!("蓝牙  尚未开放连接");
+            }
             return;
         }
         Some(BootState::Failed { error }) => {

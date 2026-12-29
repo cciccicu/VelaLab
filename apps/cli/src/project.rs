@@ -194,16 +194,16 @@ impl Targets {
                         ]
                     })
                     .collect(),
-            ),
+            )?,
             build::Targets::Canopus(items) => crate::table(
                 &["目标", "固件", "语言"],
                 items
                     .into_iter()
                     .map(|t| vec![t.target_id, t.firmware_version, t.language])
                     .collect(),
-            ),
+            )?,
             build::Targets::CanopusSdk(ids) => {
-                crate::table(&["固件目标"], ids.into_iter().map(|id| vec![id]).collect())
+                crate::table(&["固件目标"], ids.into_iter().map(|id| vec![id]).collect())?
             }
         }
         Ok(())
@@ -237,7 +237,7 @@ impl Inspect {
                     .into_iter()
                     .map(|p| vec![label(p.kind).into(), p.entry.display().to_string()])
                     .collect(),
-            );
+            )?;
             return Ok(());
         }
         let package = artifacts::inspect_artifact(&self.path, self.target.as_deref())?;

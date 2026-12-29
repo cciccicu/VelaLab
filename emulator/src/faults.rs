@@ -98,6 +98,13 @@ fn dump(lines: &[&str]) -> Option<Registers> {
 
 pub(crate) const EXCEPTION: &str = "### EXCEPTION ###";
 
+pub(crate) fn is_fault(line: &str) -> bool {
+    line.trim() == EXCEPTION
+        || line.contains("PANIC!!!")
+        || line.contains("_assert: Assertion failed")
+        || line.contains("Assertion failed panic:")
+}
+
 // BES prints the interrupted context before FaultInfo and the raw stack.
 // Its saved IPSR may differ from the exception the CPU is now handling.
 fn bes_dump(lines: &[&str]) -> Option<Registers> {
@@ -125,8 +132,7 @@ pub fn uart_faults(text: &str) -> VecDeque<FirmwareFault> {
     let mut reports = VecDeque::new();
     let mut after = VecDeque::<&str>::new();
     for line in text.lines().rev() {
-        let exception = line.trim() == EXCEPTION;
-        if exception || line.contains("PANIC!!!") || line.contains("_assert: Assertion failed") {
+        if is_fault(line) {
             let lines = after.make_contiguous();
             let mut reason: String = line
                 .trim()
@@ -134,7 +140,7 @@ pub fn uart_faults(text: &str) -> VecDeque<FirmwareFault> {
                 .filter(|c| !c.is_control())
                 .take(320)
                 .collect();
-            let registers = if exception {
+            let registers = if line.trim() == EXCEPTION {
                 if let Some(name) = lines.iter().find_map(|line| {
                     let (key, value) = line.split_once(':')?;
                     (key.trim() == "FaultInfo").then_some(value.trim())

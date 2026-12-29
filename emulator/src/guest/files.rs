@@ -1,6 +1,6 @@
 //! Paths are absolute NuttX paths. Never open, mount or copy a live disk
 //! image. The firmware decides permissions, names and mount semantics.
-use super::{Client, GuestError, Session, wire::*, word};
+use super::{Client, GuestError, Session, protocol, wire::*, word};
 use crate::ErrorCode;
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -73,8 +73,8 @@ fn decode_directory(page: &[u8], entries: &mut Vec<GuestEntry>) -> Result<()> {
 
 impl Client {
     pub(super) async fn stat(&mut self, path: &str) -> Result<GuestStat> {
-        let b = self.exchange(Op::Stat, 0, &path_bytes(path)?).await?;
-        ensure!(b.len() == 20, "设备元数据格式无效");
+        let b = self.exchange(Op::Stat, 0, &path_bytes(path)?).await?.data;
+        ensure!(b.len() == 20, protocol("设备元数据格式无效"));
         Ok(GuestStat {
             mode: word(&b, 0),
             size: u64::from_le_bytes(b[4..12].try_into()?),
@@ -91,32 +91,47 @@ impl Client {
     }
 
     pub(super) async fn list(&mut self, path: &str) -> Result<Vec<GuestEntry>> {
+        Ok(self.list_page(path, 0, usize::MAX).await?.0)
+    }
+
+    async fn list_page(
+        &mut self,
+        path: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<GuestEntry>, Option<usize>)> {
         let bytes = path_bytes(path)?;
         let mut entries = Vec::new();
-        loop {
-            let start = entries.len();
-            let page = self
-                .exchange(Op::List, u32::try_from(start)?, &bytes)
-                .await?;
-            decode_directory(&page, &mut entries)?;
-            if self.reply_arg == 0 {
-                // Some firmware truncates readdir names. A collision would
-                // make backup or recursive deletion target the wrong file.
-                let mut seen = std::collections::HashSet::new();
-                for item in &entries {
-                    ensure!(
-                        seen.insert(&item.name),
-                        "设备目录 {path} 返回重复名称 {}，固件可能截断了文件名",
-                        item.name
-                    );
-                }
-                return Ok(entries);
+        let out_of_range = || ErrorCode::InvalidArgument.with_message("目录偏移超出范围");
+        let next = loop {
+            let skip = u32::try_from(offset + entries.len()).with_context(out_of_range)?;
+            let page = self.exchange(Op::List, skip, &bytes).await?;
+            // At EOF an empty response carries the number of unskipped entries.
+            if page.data.is_empty() && page.arg != 0 && skip != 0 {
+                return Err(out_of_range().into());
             }
             ensure!(
-                self.reply_arg == 1 && entries.len() > start,
-                "设备目录分页响应异常"
+                page.arg == 0 || (page.arg == 1 && !page.data.is_empty()),
+                protocol("设备目录分页响应异常")
+            );
+            decode_directory(&page.data, &mut entries)
+                .with_context(|| protocol("设备目录响应格式无效"))?;
+            if entries.len() >= limit || page.arg == 0 {
+                break (entries.len() > limit || page.arg != 0).then(|| offset + limit);
+            }
+        };
+        // Some firmware truncates readdir names. Backup and recursive deletion
+        // always request the complete directory, including all frame boundaries.
+        let mut seen = std::collections::HashSet::new();
+        for item in &entries {
+            ensure!(
+                seen.insert(&item.name),
+                "设备目录 {path} 返回重复名称 {}，固件可能截断了文件名",
+                item.name
             );
         }
+        entries.truncate(limit);
+        Ok((entries, next))
     }
 
     pub(super) async fn download(&mut self, path: &str, output: &mut impl Write) -> Result<u64> {
@@ -138,7 +153,7 @@ impl Client {
         let mut offset = 0u32;
         loop {
             self.share_slot().await?;
-            let data = self.exchange(Op::Read, offset, &bytes).await?;
+            let data = self.exchange(Op::Read, offset, &bytes).await?.data;
             if virtual_file {
                 ensure!(
                     data.len() < CAPACITY - HEADER,
@@ -163,11 +178,12 @@ impl Client {
 
     pub(super) async fn upload(
         &mut self,
-        mut file: impl Read,
+        mut file: File,
         size: u32,
         dest: &str,
         replace: bool,
     ) -> Result<()> {
+        let modified = file.metadata()?.modified()?;
         path_bytes(dest)?;
         let (parent, name) = dest.rsplit_once('/').context("上传路径缺少父目录")?;
         ensure!(!name.is_empty(), GuestError(-21));
@@ -200,17 +216,22 @@ impl Client {
                 let n = (payload.len() - prefix).min((size - offset) as usize);
                 file.read_exact(&mut payload[prefix..prefix + n])?;
                 self.share_slot().await?;
-                self.exchange(Op::Write, offset, &payload[..prefix + n])
+                let reply = self
+                    .exchange(Op::Write, offset, &payload[..prefix + n])
                     .await
                     .with_context(|| format!("写入 {dest} 偏移 {offset}"))?;
                 created = true;
                 offset += n as u32;
-                ensure!(self.reply_arg == offset, "设备写入长度不符");
+                ensure!(reply.arg == offset, protocol("设备写入长度不符"));
                 if offset == size {
                     break;
                 }
             }
             ensure!(file.read(&mut [0; 1])? == 0, "上传源文件传输期间增长");
+            ensure!(
+                file.metadata()?.modified()? == modified,
+                "上传源文件传输期间被修改"
+            );
             ensure!(
                 self.stat(&stage).await?.size == u64::from(size),
                 "设备暂存文件长度不符"
@@ -241,10 +262,11 @@ impl Client {
                 }
             }
             // Only clean up a confirmed staging file on a healthy connection.
-            if created
-                && err.downcast_ref::<GuestError>().is_some()
-                && self.remove(&stage).await.is_ok()
-            {
+            if created && self.link.is_some() {
+                if let Err(cleanup) = self.remove(&stage).await {
+                    return Err(err)
+                        .with_context(|| format!("删除暂存文件 {stage} 失败，{cleanup:#}"));
+                }
                 return Err(err);
             }
             return Err(err).with_context(|| format!("上传未完成，请检查暂存路径 {stage}"));
@@ -264,6 +286,17 @@ impl Client {
 }
 
 pub struct Files<'a>(&'a Session);
+
+// Internal bridge for the MCP offset/limit contract. Other clients use Files::list.
+#[cfg(feature = "api")]
+pub async fn list_page(
+    session: &Session,
+    path: &str,
+    offset: usize,
+    limit: usize,
+) -> Result<(Vec<GuestEntry>, Option<usize>)> {
+    session.guest().await?.list_page(path, offset, limit).await
+}
 
 impl Session {
     pub fn files(&self) -> Files<'_> {

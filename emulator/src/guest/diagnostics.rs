@@ -1,6 +1,6 @@
 //! Scheduled samples from the live VFS. A PID can disappear between
 //! enumeration and reading its reports. Keep that distinct from a link error.
-use super::{Client, GuestError, GuestInfo, Op, Session, files::path_bytes, word};
+use super::{Client, GuestError, GuestInfo, Op, Session, files::path_bytes, protocol, word};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::time::Duration;
@@ -206,9 +206,12 @@ impl GuestTask {
 impl Client {
     pub(super) async fn preferences(&mut self, limit: Duration) -> Result<GuestPreferences> {
         let prefs = self.exchange_for(Op::Settings, 0, &[], limit).await?;
-        let fields: Vec<_> = std::str::from_utf8(&prefs)?.split('\0').collect();
+        let fields: Vec<_> = std::str::from_utf8(&prefs.data)
+            .with_context(|| protocol("系统设置不是 UTF-8"))?
+            .split('\0')
+            .collect();
         let [locale, guide, zone, offset] = fields[..] else {
-            anyhow::bail!("系统设置格式无效")
+            anyhow::bail!(protocol("系统设置格式无效"))
         };
         let tutorial = match guide {
             "false" | "0" => Some(false),
@@ -218,9 +221,12 @@ impl Client {
         Ok(GuestPreferences {
             locale: (!locale.is_empty()).then(|| line(locale)).transpose()?,
             time_zone: (!zone.is_empty()).then(|| line(zone)).transpose()?,
-            time_zone_offset: (!offset.is_empty()).then(|| offset.parse()).transpose()?,
+            time_zone_offset: (!offset.is_empty())
+                .then(|| offset.parse())
+                .transpose()
+                .with_context(|| protocol("系统时区偏移格式无效"))?,
             tutorial,
-            setup_errno: (self.reply_arg != 0).then_some(self.reply_arg),
+            setup_errno: (prefs.arg != 0).then_some(prefs.arg),
         })
     }
 
@@ -230,8 +236,8 @@ impl Client {
             bytes.extend(path_bytes(path.as_ref())?);
         }
         ensure!(bytes.len() <= 512, "设备报告请求过长");
-        let body = self.exchange(Op::Reports, 0, &bytes).await?;
-        reports(&body, paths.len())
+        let reply = self.exchange(Op::Reports, 0, &bytes).await?;
+        reports(&reply.data, paths.len()).with_context(|| protocol("设备报告格式无效"))
     }
 
     async fn pids(&mut self) -> Result<Vec<u32>> {
@@ -246,11 +252,18 @@ impl Client {
         Ok(ids)
     }
 
+    pub(super) async fn processes(&mut self) -> Result<Vec<(u32, String)>> {
+        let ids = self.pids().await?;
+        let out = self.task_names(&ids).await?;
+        ensure!(!out.is_empty(), "固件未提供完整任务名称");
+        Ok(out)
+    }
+
     // status.Name can be truncated. Match argv[0] exactly without
     // exporting command arguments or mistaking a common prefix for an app.
-    pub(super) async fn processes(&mut self) -> Result<Vec<(u32, String)>> {
+    pub(super) async fn task_names(&mut self, ids: &[u32]) -> Result<Vec<(u32, String)>> {
         let mut out = Vec::new();
-        for chunk in self.pids().await?.chunks(16) {
+        for chunk in ids.chunks(16) {
             let paths: Vec<_> = chunk
                 .iter()
                 .map(|pid| format!("/proc/{pid}/cmdline"))
@@ -270,7 +283,6 @@ impl Client {
                 }
             }
         }
-        ensure!(!out.is_empty(), "固件未提供完整任务名称");
         Ok(out)
     }
 
@@ -307,7 +319,9 @@ impl Session {
     }
 
     pub async fn diagnostics(&self) -> Result<GuestDiagnostics> {
-        let (mut client, hello) = self.greeting(getrandom::u32()?, super::SLOT_WAIT).await?;
+        let (mut client, info) = self
+            .greeting(getrandom::u32()?, super::SLOT_WAIT, None)
+            .await?;
         let host_time_ms = chrono::Utc::now().timestamp_millis();
         // /proc/self is evaluated in the native service, not a shell.
         // Sample its load before collecting the larger heap report or
@@ -327,7 +341,7 @@ impl Session {
         self.active()?;
         Ok(GuestDiagnostics {
             preferences,
-            info: self.info_from_reply(&hello)?,
+            info,
             kernel: line(&version?)?,
             cpu_load: optional(&cpu)?.map(line).transpose()?,
             service: GuestUsage::parse(&load, &stack, self.device.guest_profile()?.layout.ram)?,
@@ -343,13 +357,16 @@ impl Session {
 
 impl Client {
     pub(super) async fn storage(&mut self, path: &str) -> Result<GuestStorage> {
-        let b = self.exchange(Op::Storage, 0, &path_bytes(path)?).await?;
-        ensure!(b.len() == 40, "设备存储报告格式无效");
+        let b = self
+            .exchange(Op::Storage, 0, &path_bytes(path)?)
+            .await?
+            .data;
+        ensure!(b.len() == 40, protocol("设备存储报告格式无效"));
         let block_bytes = word(&b, 2);
         let bytes = |i: usize| -> Result<u64> {
             u64::from_le_bytes(b[i..i + 8].try_into()?)
                 .checked_mul(block_bytes as u64)
-                .context("设备存储容量溢出")
+                .with_context(|| protocol("设备存储容量溢出"))
         };
         Ok(GuestStorage {
             path: path.into(),

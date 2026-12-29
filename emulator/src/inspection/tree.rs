@@ -395,7 +395,9 @@ impl Observation {
             {
                 continue;
             }
-            if !crate::lifecycle::page_drawn(&nodes) {
+            // A running app can consist solely of full-screen, textless
+            // containers. Only boot detection needs evidence of a drawn dial.
+            if !nodes.iter().skip(1).any(|node| node.visible != Some(false)) {
                 return Ok(Self::Building(locator, mem.plan()));
             }
             return Ok(Self::Complete(Sample {

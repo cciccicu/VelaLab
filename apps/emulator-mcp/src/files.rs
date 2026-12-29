@@ -71,14 +71,9 @@ impl Server {
                         (1..=500).contains(&limit),
                         ErrorCode::InvalidArgument.with_message("limit 应在 1 到 500 之间")
                     );
-                    let items = d.files().list(&path).await?;
-                    ensure!(
-                        offset <= items.len(),
-                        ErrorCode::InvalidArgument.with_message("目录偏移超出范围")
-                    );
-                    let end = (offset + limit).min(items.len());
-                    let next = (end < items.len()).then_some(end);
-                    json!({"entries":&items[offset..end],"next_offset":next})
+                    let (entries, next) =
+                        emulator::guest::list_page(&d, &path, offset, limit).await?;
+                    json!({"entries":entries,"next_offset":next})
                 }
                 Stat {} => json!({"stat":d.files().stat(&path).await?}),
                 Upload { local, replace } => {

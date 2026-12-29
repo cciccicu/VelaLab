@@ -21,10 +21,10 @@ const MAX_IMAGE: u64 = 64 << 20;
 // expanded files before allocating, not just when writing YAFFS pages.
 const MAX_NAND: u64 = 512 << 20;
 
-pub(super) fn create(
+pub(super) fn prepare(
     dest: &Path,
     prepare: impl FnOnce(&Path) -> Result<InstanceIdentity>,
-) -> Result<InstanceIdentity> {
+) -> Result<(tempfile::TempDir, InstanceIdentity)> {
     if dest.try_exists()? {
         return Err(crate::InstanceError::AlreadyExists)
             .with_context(|| dest.display().to_string());
@@ -41,6 +41,10 @@ pub(super) fn create(
     let tmp = builder.prefix(".creating-").tempdir_in(root)?;
     let config = prepare(tmp.path())?;
     write_json(&tmp.path().join("device.json"), &config)?;
+    Ok((tmp, config))
+}
+
+pub(super) fn publish(tmp: tempfile::TempDir, dest: &Path) -> Result<()> {
     // Publishing must not replace another creator's directory, even if
     // that creator appeared while we were populating the image.
     #[cfg(target_os = "linux")]
@@ -51,7 +55,7 @@ pub(super) fn create(
     }
     #[cfg(not(target_os = "linux"))]
     fs::rename(tmp.path(), dest).with_context(|| format!("保存实例 {}", dest.display()))?;
-    Ok(config)
+    Ok(())
 }
 
 pub(crate) fn put(data: &mut [u8], pos: usize, bytes: &[u8]) {
@@ -441,7 +445,7 @@ mod tests {
         }
         drop(zip.finish()?);
         let instances = root.path().join("instances");
-        let err = create(&instances.join("unit"), |dir| {
+        let err = prepare(&instances.join("unit"), |dir| {
             from_ota(dir, &ota, crate::Model::select("n67", None)?)
         })
         .unwrap_err();
@@ -468,7 +472,7 @@ mod tests {
         let root = tempfile::tempdir()?;
         let ota = root.path().join("indexed.bin");
         fs::write(&ota, &raw)?;
-        let err = create(&root.path().join("unit"), |dir| {
+        let err = prepare(&root.path().join("unit"), |dir| {
             from_ota(dir, &ota, crate::Model::select("n67", None)?)
         })
         .unwrap_err();

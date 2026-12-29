@@ -201,6 +201,17 @@ impl<G> HardwareValue<G> {
     }
 }
 
+impl SensorSet {
+    pub(crate) fn inputs(self) -> &'static [HardwareCapability] {
+        match self {
+            Self::PowerOnly => &[],
+            Self::Imu => &[ACCEL, GYRO],
+            Self::ImuAndEnvironment { barometer: false } => &[ACCEL, GYRO, MAG, MOTION, LIGHT],
+            Self::ImuAndEnvironment { barometer: true } => &[ACCEL, GYRO, MAG, MOTION, LIGHT, BARO],
+        }
+    }
+}
+
 impl Model {
     fn hardware_inputs(&self) -> impl Iterator<Item = HardwareCapability> {
         let platform: &[HardwareCapability] = if self.is_xring() {
@@ -208,17 +219,11 @@ impl Model {
         } else {
             &[LEVEL, POWER]
         };
-        let imu: &[HardwareCapability] = if self.sensors == SensorSet::PowerOnly {
-            &[]
-        } else {
-            &[ACCEL, GYRO]
-        };
-        let environment: &[HardwareCapability] = match self.sensors {
-            SensorSet::ImuAndEnvironment { barometer: true } => &[MAG, MOTION, LIGHT, BARO],
-            SensorSet::ImuAndEnvironment { barometer: false } => &[MAG, MOTION, LIGHT],
-            _ => &[],
-        };
-        platform.iter().chain(imu).chain(environment).copied()
+        platform.iter().chain(self.sensors.inputs()).copied()
+    }
+
+    fn supports(&self, input: HardwareCapability) -> bool {
+        self.hardware_inputs().any(|capability| capability == input)
     }
 
     pub fn hardware(&self) -> Vec<HardwareCapability> {
@@ -247,10 +252,11 @@ impl InputField {
 
 impl HardwareInput {
     pub(crate) fn validate(self, model: &Model) -> Result<()> {
-        let kind = self.capability().kind;
+        let capability = self.capability();
         ensure!(
-            model.hardware_inputs().any(|c| c.kind == kind),
-            ErrorCode::Unsupported.with_message(format!("{} 不支持输入 {kind}", model.board))
+            model.supports(capability),
+            ErrorCode::Unsupported
+                .with_message(format!("{} 不支持输入 {}", model.board, capability.kind))
         );
         match self {
             Self::Acceleration(axes) => MG.check_axes(axes),
@@ -289,8 +295,14 @@ impl Session {
         use HardwareValue::*;
         let mut out = Vec::new();
         let mut add = |value: HardwareValue<GnssSignal>, samples| {
+            // A QEMU status block can include counters for absent peripherals.
+            // Keep the full block available through raw_hardware().
+            let capability = value.capability();
+            if !self.model().supports(capability) {
+                return;
+            }
             out.push(HardwareReading {
-                input: value.capability().input,
+                input: capability.input,
                 value,
                 samples,
             })

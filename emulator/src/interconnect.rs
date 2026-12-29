@@ -50,23 +50,25 @@ impl Session {
         Ok(id)
     }
 
-    fn message_request(
+    async fn message_stream(
         &self,
         package: Option<&str>,
         cursor: Option<&Cursor>,
         follow: bool,
-    ) -> Result<Request> {
+    ) -> Result<Stream> {
         if let Some(cursor) = cursor {
             ensure!(
                 cursor.session == self.id(),
                 ErrorCode::SessionChanged.with_message("消息游标属于另一次运行，请重新读取消息")
             );
         }
-        Ok(Request::Interconnect {
+        let request = Request::Interconnect {
             package: package.map(str::to_owned),
             after: cursor.map_or(0, |c| c.after),
             follow,
-        })
+        };
+        let io = protocol::open(&self.active()?, request).await?;
+        Ok(Stream { lines: io.lines() })
     }
 
     /// Pass None on the first read and the returned batch's cursor on subsequent calls.
@@ -75,8 +77,10 @@ impl Session {
         package: Option<&str>,
         cursor: Option<&Cursor>,
     ) -> Result<Batch> {
-        let req = self.message_request(package, cursor, false)?;
-        protocol::request(&self.active()?, req).await
+        self.message_stream(package, cursor, false)
+            .await?
+            .recv()
+            .await
     }
 
     /// The first batch includes retained history. Dropping the stream stops the subscription.
@@ -85,9 +89,7 @@ impl Session {
         package: Option<&str>,
         cursor: Option<&Cursor>,
     ) -> Result<Stream> {
-        let req = self.message_request(package, cursor, true)?;
-        let io = protocol::open(&self.active()?, req).await?;
-        Ok(Stream { lines: io.lines() })
+        self.message_stream(package, cursor, true).await
     }
 }
 

@@ -2,7 +2,7 @@
 //! destructive kernel log to discover whether it supports multiple readers.
 //! Saved files can rotate in place. Validate the previous overlap before
 //! accepting new records from a file or a moving RAM buffer.
-use super::{Client, GuestError, Op, Session, files::path_bytes};
+use super::{Client, GuestError, Op, Session, files::path_bytes, protocol};
 use crate::{
     LogEntry, LogSource,
     console::{self, LogBatch},
@@ -54,20 +54,20 @@ impl Client {
         let mut bytes = Vec::new();
         let mut next = 0;
         loop {
-            let data = self
+            let reply = self
                 .exchange(Op::Kmsg, next, &[])
                 .await
                 .with_context(|| format!("读取固件日志 {SOURCE}"))?;
             ensure!(
-                bytes.len() + data.len() <= MAX_SNAPSHOT,
+                bytes.len() + reply.data.len() <= MAX_SNAPSHOT,
                 "设备日志超过 1 MiB 快照上限"
             );
-            bytes.extend_from_slice(&data);
-            next = self.reply_arg;
+            bytes.extend_from_slice(&reply.data);
+            next = reply.arg;
             if next == 0 {
                 break;
             }
-            ensure!(!data.is_empty(), "固件日志返回空的中间帧");
+            ensure!(!reply.data.is_empty(), protocol("固件日志返回空的中间帧"));
         }
         Ok(bytes)
     }
@@ -99,7 +99,7 @@ impl Client {
         let path = path_bytes(path)?;
         while data.len() < (end - start) as usize {
             let offset = start + data.len() as u32;
-            let block = self.exchange(Op::Read, offset, &path).await?;
+            let block = self.exchange(Op::Read, offset, &path).await?.data;
             ensure!(!block.is_empty(), "读取期间日志被截断");
             data.extend_from_slice(&block[..block.len().min((end - offset) as usize)]);
         }

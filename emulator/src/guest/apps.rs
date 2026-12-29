@@ -11,6 +11,8 @@ use tokio::time::{Instant, sleep};
 use crate::overview::observe;
 use std::collections::BTreeMap;
 
+const PRESENTATION: Duration = Duration::from_secs(12);
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 pub struct QuickApps {
@@ -359,7 +361,7 @@ impl Session {
         let mut progress = AppProgress::default();
         let result = async {
             let _guard = self.lock_app(package)?;
-            let mut client = self.guest().await?;
+            let mut client = self.guest_until(Instant::now() + PRESENTATION).await?;
             let (_, app) = client.installed_app(package).await?;
             self.stop_app_in(client, app, &mut progress).await
         }
@@ -393,15 +395,20 @@ impl Session {
         let mut sent: Option<Vec<String>> = None;
         // A loaded TCG instance can advance only a fraction of a second
         // while preparing the page. Bound waits in wall time regardless.
-        const PRESENTATION: Duration = Duration::from_secs(12);
         let mut deadline = Instant::now() + PRESENTATION;
         let mut steps = 0u8;
         loop {
-            let mut client = self.guest().await?;
+            let mut client = self.guest_until(deadline).await?;
             ensure!(client.boot == boot, crate::OperationError::changed());
-            match client.app_pid(&tracked.package).await? {
-                None => return Ok(StopOutcome::Stopped),
-                Some(v) => ensure!(v == pid, "快应用任务已更换，退出操作中止"),
+            // Poll just this PID during animations. Recheck package uniqueness
+            // before a possible Back, or if the original task disappeared.
+            if page.shown.is_some()
+                || pid_for(&client.task_names(&[pid]).await?, &tracked.package)?.is_none()
+            {
+                match client.app_pid(&tracked.package).await? {
+                    None => return Ok(StopOutcome::Stopped),
+                    Some(v) => ensure!(v == pid, "快应用任务已更换，退出操作中止"),
+                }
             }
             page.publish(&mut client).await?;
             let now = client.virtual_ms;
@@ -511,7 +518,11 @@ impl Session {
                 .find(|a| a.package == package)
                 .with_context(|| format!("伴侣未列出快应用 {package}"))?;
             let stopped = self
-                .stop_app_in(self.guest().await?, app, &mut progress)
+                .stop_app_in(
+                    self.guest_until(Instant::now() + PRESENTATION).await?,
+                    app,
+                    &mut progress,
+                )
                 .await?;
             progress.completed.push(match stopped {
                 StopOutcome::Stopped => AppStep::Stopped,
@@ -525,7 +536,7 @@ impl Session {
             let deadline = Instant::now() + Duration::from_secs(8);
             loop {
                 self.active()?;
-                if let Some(pid) = self.guest().await?.app_pid(package).await? {
+                if let Some(pid) = self.guest_until(deadline).await?.app_pid(package).await? {
                     return Ok(pid);
                 }
                 ensure!(

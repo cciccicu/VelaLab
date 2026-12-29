@@ -8,6 +8,20 @@ use tokio::net::{
     tcp::{OwnedReadHalf, OwnedWriteHalf},
 };
 
+pub(crate) fn socket_port(chardevs: &Value, label: &str) -> Result<u16> {
+    chardevs
+        .as_array()
+        .and_then(|list| list.iter().find(|dev| dev["label"] == label))
+        .and_then(|dev| dev["filename"].as_str())
+        .and_then(|file| file.strip_prefix("disconnected:tcp:127.0.0.1:"))
+        .and_then(|address| address.split_once(','))
+        .filter(|(_, options)| options.split(',').any(|opt| opt == "server=on"))
+        .map(|(port, _)| port)
+        .and_then(|port| port.parse().ok())
+        .filter(|&port| port != 0)
+        .with_context(|| format!("QEMU 没有提供 {label} 的本地监听端口"))
+}
+
 pub struct Monitor<R, W> {
     lines: Lines<BufReader<R>>,
     output: W,

@@ -1,7 +1,7 @@
 //! Native NSH I/O on debug boots. A line is never replayed after a
 //! timeout. Never keep a mailbox lock while an IDE processes a frame.
 use super::{
-    Client, Op, Session,
+    Client, Op, Session, protocol,
     wire::{CAPACITY, HEADER},
 };
 use anyhow::{Context, Result, ensure};
@@ -37,14 +37,14 @@ impl GuestTerminal {
     pub async fn step(&mut self, input: &[u8]) -> Result<TerminalFrame> {
         let mut client = self.client().await?;
         let data = &input[..input.len().min(CAPACITY - HEADER)];
-        let output = client.exchange(Op::ShellIo, self.id, data).await?;
-        let closed = client.reply_arg >> 31 != 0;
-        let written = (client.reply_arg & 0x7fff_ffff) as usize;
-        ensure!(written <= data.len(), "NSH 输入计数无效");
+        let reply = client.exchange(Op::ShellIo, self.id, data).await?;
+        let closed = reply.arg >> 31 != 0;
+        let written = (reply.arg & 0x7fff_ffff) as usize;
+        ensure!(written <= data.len(), protocol("NSH 输入计数无效"));
         self.closed = closed;
         Ok(TerminalFrame {
             written,
-            output,
+            output: reply.data,
             closed,
         })
     }
@@ -70,9 +70,9 @@ impl Session {
         let mut client = self.guest().await?;
         self.active()?;
         let id = getrandom::u32()?;
-        client.exchange(Op::ShellOpen, id, args).await?;
+        let reply = client.exchange(Op::ShellOpen, id, args).await?;
         Ok(GuestTerminal {
-            pid: client.reply_arg,
+            pid: reply.arg,
             session: self.clone(),
             boot: client.boot,
             id,

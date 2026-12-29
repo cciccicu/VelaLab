@@ -159,6 +159,13 @@ pub struct Batch {
     pub failed: usize,
 }
 
+fn matches_face(expected: &artifacts::Face, face: &Watchface) -> bool {
+    face.id == expected.id
+        && face
+            .version_code
+            .is_none_or(|v| Some(v) == expected.version_code.map(u64::from))
+}
+
 fn app_receipt(info: &RpkInfo, installed: Option<App>) -> Installation {
     let confirmed = installed
         .as_ref()
@@ -193,8 +200,7 @@ fn snapshot(kind: ResourceKind, path: &Path, if_changed: bool) -> Result<Prepare
             .with_message(format!("产物类型不匹配，要求 {kind:?}，实际 {actual:?}"))
     );
     let storage = tempfile::tempdir().context("无法创建部署暂存目录")?;
-    let file = storage
-        .path()
+    let file = std::path::absolute(storage.path())?
         .join(artifact.path.file_name().context("产物缺少文件名")?);
     let program = if_changed
         .then(|| Program::read(&artifact.contents, &data))
@@ -250,11 +256,7 @@ impl Prepared {
                 .watchfaces()
                 .await?
                 .into_iter()
-                .find(|f| {
-                    f.id == info.id
-                        && f.version_code
-                            .is_none_or(|v| Some(v) == info.version_code.map(u64::from))
-                })
+                .find(|face| matches_face(info, face))
                 .map(InstallDetails::Watchface),
             Contents::Canopus(_) => unreachable!("rejected during preparation"),
         };
@@ -304,10 +306,7 @@ async fn deploy_one(session: &Session, contents: &Contents, path: &Path) -> Resu
         Contents::Watchface(expected) => {
             let face = session.install_watchface(path, &expected.id).await?;
             ensure!(
-                face.id == expected.id
-                    && face
-                        .version_code
-                        .is_none_or(|v| Some(v) == expected.version_code.map(u64::from)),
+                matches_face(expected, &face),
                 "读回表盘的 ID 或版本与部署产物不一致"
             );
             Ok(face_receipt(face))

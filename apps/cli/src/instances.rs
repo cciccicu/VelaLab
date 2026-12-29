@@ -161,7 +161,7 @@ impl Emulator {
                         ]
                     })
                     .collect(),
-            ),
+            )?,
             Self::List => crate::table(
                 &["名称", "预设", "设备", "固件", "状态"],
                 local_host()?
@@ -194,7 +194,7 @@ impl Emulator {
                         ]
                     })
                     .collect(),
-            ),
+            )?,
             Self::Create {
                 preset,
                 name,

@@ -156,12 +156,9 @@ async fn submit(
 
 impl Session {
     async fn input_generation(&self) -> Result<u64> {
-        timeout(
-            REQUEST_TIMEOUT,
-            protocol::request(&self.active()?, Request::InputGeneration),
-        )
-        .await
-        .context("读取设备复位代次超时")?
+        timeout(REQUEST_TIMEOUT, protocol::input_generation(&self.active()?))
+            .await
+            .context("读取设备复位代次超时")?
     }
 
     /// Pin a multi-step interaction to one firmware boot. Ordinary window

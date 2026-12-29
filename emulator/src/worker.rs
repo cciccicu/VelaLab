@@ -63,7 +63,7 @@ impl Service {
                         let mut q = endpoint.take().await?;
                         let devices = q.execute("query-chardev", serde_json::json!({})).await?;
                         endpoint.release(q);
-                        socket_port(&devices, "bt")
+                        qmp::socket_port(&devices, "bt")
                             .context("虚拟蓝牙仍被占用，请先在 AstroBox 中断开")?;
                     }
                     Ok(())
@@ -438,18 +438,6 @@ fn socket(id: &str) -> String {
     format!("socket,id={id},host=127.0.0.1,port=0,server=on,wait=off,nodelay=on")
 }
 
-fn socket_port(chardevs: &serde_json::Value, label: &str) -> Result<u16> {
-    chardevs
-        .as_array()
-        .and_then(|list| list.iter().find(|dev| dev["label"] == label))
-        .and_then(|dev| dev["filename"].as_str())
-        .and_then(|file| file.strip_prefix("disconnected:tcp:127.0.0.1:"))
-        .and_then(|port| port.strip_suffix(",server=on"))
-        .and_then(|port| port.parse().ok())
-        .filter(|&port| port != 0)
-        .with_context(|| format!("QEMU 没有提供 {label} 的本地监听端口"))
-}
-
 pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     let starting = d.startup_lock()?;
     let (kernel, settings) = d.guest_boot(debug)?;
@@ -573,7 +561,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     })
     .await
     .context("QEMU 初始化超时")??;
-    let port = |name: &str| socket_port(&sockets, name);
+    let port = |name: &str| qmp::socket_port(&sockets, name);
     let radio = Radio::new(d.config.mac.clone(), d.path.join("companion"), port("bt")?)?;
     let guest = settings.as_ref().map(|_| port("tools")).transpose()?;
     let debug = if debug {
@@ -674,10 +662,10 @@ mod tests {
             {"label":"external","filename":"disconnected:tcp:0.0.0.0:50000,server=on"},
             {"label":"pending","filename":"disconnected:tcp:127.0.0.1:0,server=on"}
         ]);
-        assert_eq!(socket_port(&devices, "control")?, 50420);
-        assert_eq!(socket_port(&devices, "tools")?, 50502);
+        assert_eq!(qmp::socket_port(&devices, "control")?, 50420);
+        assert_eq!(qmp::socket_port(&devices, "tools")?, 50502);
         for name in ["external", "pending", "missing", "compat_monitor0"] {
-            assert!(socket_port(&devices, name).is_err());
+            assert!(qmp::socket_port(&devices, name).is_err());
         }
         Ok(())
     }

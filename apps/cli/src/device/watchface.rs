@@ -39,7 +39,7 @@ impl Command {
                         ]
                     })
                     .collect(),
-            ),
+            )?,
             Self::Set { id } => {
                 target.session()?.set_watchface(&id).await?;
                 println!("已切换到 {id}");

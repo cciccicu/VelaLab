@@ -147,7 +147,7 @@ async fn main() -> Result<()> {
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| anyhow::anyhow!("用法 xring_relay <S4 开发实例> <新输出目录>"))?;
-    let client = Client::open(&name).await?;
+    let client = Client::open(&name)?;
     let session = &client.session;
     ensure!(
         session.model().board == "o62m",
@@ -158,9 +158,9 @@ async fn main() -> Result<()> {
     let temperature = original.baro_centi_c.context("缺少温度输入")?;
     let path = Path::new(&folder);
     fs::create_dir(path).with_context(|| format!("需要新目录 {}", path.display()))?;
-    client.connect().await?;
-    let result = measure(session, &client.radio, path).await;
-    let end = client.disconnect().await;
+    let radio = client.connect().await?;
+    let result = measure(session, &radio, path).await;
+    let end = xring_client::disconnect(radio).await;
     let restore = async {
         let d = snapshot(session).await?;
         if d.baro_pa != Some(pressure) || d.baro_centi_c != Some(temperature) {

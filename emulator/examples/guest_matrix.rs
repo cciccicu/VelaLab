@@ -16,8 +16,8 @@ use std::{
     time::Instant,
 };
 use velalab_emulator::{
-    ConfigUpdate, DebugService, DevelopmentSetup, Device, Host, LogSource, MODELS, Session,
-    SetupChange, StartOptions,
+    BluetoothState, ConfigUpdate, DebugService, DevelopmentSetup, Device, Host, LogSource, MODELS,
+    Session, SetupChange, StartOptions,
 };
 
 async fn transfer(d: &Session, out: &Path) -> Result<usize> {
@@ -211,6 +211,10 @@ async fn application(session: &Session, rpk: &Path, out: &Path, row: &mut Value)
         "卸载后应用仍在列表"
     );
     row["uninstalled"] = json!(true);
+    ensure!(
+        row["errors"].is_null(),
+        "快应用运行检查失败，详见 app.errors"
+    );
     Ok(())
 }
 
@@ -337,7 +341,6 @@ async fn check(
     }
     // Some firmware editions disable INFO logging or a paired service.
     // Record the capability separately from the native round trip.
-    let paired = row["setup"].is_string();
     let extra = &mut row["optional"];
     observe(
         extra,
@@ -346,6 +349,20 @@ async fn check(
             .await
             .map(|l| json!({"path":l.path, "lines": l.entries.len()})),
     );
+    // The combined boot wait can fail after the companion connected.
+    // Probe the current link without retrying setup or connecting it.
+    let paired = if unpaired {
+        extra["skipped"] = json!("未配对模式，跳过蓝牙查询");
+        false
+    } else {
+        let link = d.status().await.map(|s| s.bluetooth);
+        let connected = matches!(link, Ok(Some(BluetoothState::Connected)));
+        observe(extra, "bluetooth", link);
+        if !connected {
+            extra["skipped"] = json!("未确认内置伴侣已连接，跳过蓝牙查询");
+        }
+        connected
+    };
     if paired {
         observe(
             extra,
@@ -362,14 +379,17 @@ async fn check(
             "apps",
             d.registered_apps().await.map(|apps| apps.len()),
         );
-        if let Some(rpk) = rpk
-            && extra["apps"].is_number()
-        {
-            let result = application(&session, rpk, out, &mut extra["app"]).await;
-            observe(extra, "application", result.map(|_| true));
+        if let Some(rpk) = rpk {
+            if extra["apps"].is_number() {
+                let result = application(&session, rpk, out, &mut extra["app"]).await;
+                extra["application"] = json!(result.is_ok());
+                if let Err(e) = result {
+                    extra["errors"]["application"] = json!(format!("{e:#}"));
+                }
+            } else {
+                extra["skipped"] = json!("应用清单查询失败，跳过快应用测试");
+            }
         }
-    } else {
-        extra["skipped"] = json!("首次校时未完成，跳过蓝牙查询");
     }
     let last = d.guest_info(!nonce).await?;
     ensure!(
@@ -480,7 +500,8 @@ async fn main() -> Result<()> {
                 .map(|_| true),
             );
         }
-        if row["errors"] == json!({}) {
+        let app_ok = rpk.is_none() || row["optional"]["application"] == true;
+        if row["errors"] == json!({}) && app_ok {
             d.delete()?;
         } else {
             failed += 1;

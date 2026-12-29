@@ -2,27 +2,12 @@
 //! second client to a running companion or a radio already in use.
 use crate::{Session, qmp::Endpoint};
 use anyhow::{Context, Result, ensure};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::time::Duration;
 use tokio::{
     sync::Mutex,
     time::{sleep, timeout},
 };
-
-fn controller(rows: &Value) -> Result<u16> {
-    let dev = rows
-        .as_array()
-        .and_then(|list| list.iter().find(|r| r["label"] == "bt"))
-        .context("QEMU 未提供 XRING 虚拟蓝牙端点")?;
-    let address = dev["filename"].as_str().context("虚拟控制器地址无效")?;
-    let port = address
-        .strip_prefix("disconnected:tcp:127.0.0.1:")
-        .and_then(|s| s.split_once(','))
-        .filter(|(_, opts)| opts.split(',').any(|x| x == "server=on"))
-        .and_then(|(p, _)| p.parse::<u16>().ok())
-        .filter(|p| *p != 0);
-    port.context("虚拟控制器已连接或不是本机回环监听端点")
-}
 
 // Closing the previous peer can immediately trigger a new page attempt
 // from the watch. An open TCP listener alone does not mean the controller
@@ -65,9 +50,8 @@ impl PageScan {
 }
 
 // The initial 2.1 s scan window uses guest time. During the initial
-// RPK scan under Win64/Wine this can exceed ten host seconds.
-pub(crate) const CONTROLLER_TIMEOUT: Duration =
-    Duration::from_secs(if cfg!(windows) { 60 } else { 10 });
+// RPK scan on a loaded host this can exceed ten host seconds.
+pub(crate) const CONTROLLER_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) async fn controller_ready(probe: &Mutex<Endpoint>) -> Result<u16> {
     let mut progress = None;
@@ -88,7 +72,7 @@ pub(crate) async fn controller_ready(probe: &Mutex<Endpoint>) -> Result<u16> {
             ) {
                 let devices = q.execute("query-chardev", json!({})).await?;
                 endpoint.release(q);
-                break controller(&devices);
+                break crate::qmp::socket_port(&devices, "bt");
             }
             // Keep status queries available throughout the controller wait.
             endpoint.release(q);
@@ -169,7 +153,7 @@ mod tests {
 
     #[test]
     fn local_peer_only() {
-        let read = |s| controller(&json!([{"label": "bt", "filename": s}]));
+        let read = |s| crate::qmp::socket_port(&json!([{"label": "bt", "filename": s}]), "bt");
         assert_eq!(
             read("disconnected:tcp:127.0.0.1:13444,server=on").unwrap(),
             13444

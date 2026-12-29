@@ -76,7 +76,7 @@ fn list() -> Result<()> {
             vec![tool.kind.into(), tool.name.into(), versions]
         })
         .collect();
-    crate::table(&["类型", "工具", "受管版本"], rows);
+    crate::table(&["类型", "工具", "受管版本"], rows)?;
     Ok(())
 }
 

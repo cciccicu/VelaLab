@@ -514,10 +514,15 @@ fn do_not_walk_while_the_active_screen_needs_layout() -> Result<()> {
     assert!(invalid.to_string().contains("父地址无效"));
     img.write(CHILD + 4, &[ACTIVE]);
     assert!(first.agrees(&img.sparse(&first)?));
+    // A laid-out, full-screen child can be the app's only control.
     img.object(CHILD, ACTIVE, [0, 0, 211, 519]);
-    assert_eq!(
-        img.sparse(&first).err().unwrap().to_string(),
-        "layout pending"
+    img.write(CHILD + 44, &[1 << 1]);
+    let full = img.sparse(&first)?;
+    assert_eq!(full.nodes[1].bounds, full.nodes[0].bounds);
+    assert!(
+        full.nodes[1]
+            .properties
+            .contains(&crate::WidgetProperty::Clickable)
     );
     Ok(())
 }

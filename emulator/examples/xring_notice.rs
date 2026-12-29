@@ -10,7 +10,7 @@ use std::{
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 use xring_client::Client;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -22,6 +22,15 @@ enum View {
 
 const BODY: &str = "XRING local notification";
 const SOURCE: &str = "org.velalab.xring.demo";
+const OBSERVATION: Duration = Duration::from_secs(20);
+
+fn detail_visible(row: &Value) -> bool {
+    row["body_observed"] == true && row["matched"].as_array().is_some_and(|v| !v.is_empty())
+}
+
+fn marker_absent(row: &Value) -> bool {
+    row["matched"].as_array().is_some_and(Vec::is_empty) && row["body_observed"] == false
+}
 
 async fn observe(client: &Client, path: &Path, stage: &str, marker: &str) -> Result<Value> {
     let session = &client.session;
@@ -133,13 +142,14 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
                     .await?;
             }
         }
-        for i in 1..=6 {
+        // The title can precede the body by several frames on slow hosts.
+        let deadline = Instant::now() + OBSERVATION;
+        for i in 1.. {
             sleep(Duration::from_millis(520)).await;
             let row = observe(client, path, &format!("visible-{i}"), &marker).await?;
-            let shown = row["body_observed"] == true
-                && row["matched"].as_array().is_some_and(|a| !a.is_empty());
+            let shown = detail_visible(&row);
             log.push(row);
-            if shown && i >= 3 {
+            if shown || Instant::now() >= deadline {
                 break;
             }
         }
@@ -153,21 +163,21 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
     .await
     .context("撤回入队超时")??;
     let mut after = Vec::new();
-    for i in 1..=3 {
+    let deadline = Instant::now() + OBSERVATION;
+    for i in 1.. {
         sleep(Duration::from_millis(720)).await;
-        after.push(observe(client, path, &format!("after-{i}"), &marker).await?);
+        let row = observe(client, path, &format!("after-{i}"), &marker).await?;
+        let cleared = marker_absent(&row) && (view != View::Center || row["empty_center"] == true);
+        let asleep = row["awake"] == false;
+        after.push(row);
+        if cleared || asleep || Instant::now() >= deadline {
+            break;
+        }
     }
     // On S4 a reminder can outlast its notification center entry. Check
     // the screen after a real sleep/wake transition as a separate stage.
     let mut woke = false;
-    if !client
-        .session
-        .status()
-        .await?
-        .probe
-        .context("设备不在运行")?
-        .panel_visible
-    {
+    if after.last().is_some_and(|s| s["awake"] == false) {
         client.session.wake().await?;
         sleep(Duration::from_millis(700)).await;
         woke = true;
@@ -177,9 +187,7 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
     let shown = samples
         .iter()
         .any(|s| s["matched"].as_array().is_some_and(|v| !v.is_empty()));
-    let detail = samples.iter().any(|s| {
-        s["body_observed"] == true && s["matched"].as_array().is_some_and(|v| !v.is_empty())
-    });
+    let detail = samples.iter().any(detail_visible);
     // An unreadable tree or sleeping panel does not establish removal.
     let empty = after.iter().any(|row| row["empty_center"] == true);
     let cleared = shown
@@ -187,7 +195,7 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
             .iter()
             .rev()
             .find(|s| s["matched"].is_array())
-            .is_some_and(|s| s["matched"] == json!([]) && s["body_observed"] == false);
+            .is_some_and(marker_absent);
     Ok(json!({
         "session":client.session.id(),"title":title,"body":BODY,
         "enqueued":true,"marker_observed":shown,"detail_observed":detail,
@@ -207,12 +215,12 @@ async fn main() -> Result<()> {
         [n, p, mode] if mode == "--center" => (n, p, View::Center),
         _ => anyhow::bail!("用法 xring_notice <开发实例> <新输出目录> [--wake-after | --center]"),
     };
-    let client = Client::open(name).await?;
+    let client = Client::open(name)?;
     let path = Path::new(folder);
     fs::create_dir(path).with_context(|| format!("需要新目录 {}", path.display()))?;
-    client.connect().await?;
+    let radio = client.connect().await?;
     let result = trial(&client, path, view).await;
-    let end = client.disconnect().await;
+    let end = xring_client::disconnect(radio).await;
     let result = result?;
     end?;
     println!("{result}");

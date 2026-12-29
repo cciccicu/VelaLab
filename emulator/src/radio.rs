@@ -32,9 +32,9 @@ impl Session {
             }
             _ => {}
         }
-        timeout(limit, protocol::request(&run, protocol::Request::Radio(op)))
+        timeout(limit, protocol::radio(&run, op))
             .await
-            .context("等待蓝牙管理进程超时")?
+            .context("等待蓝牙请求完成超时，请检查固件启动和蓝牙连接状态")?
     }
 
     pub async fn registered_apps(&self) -> Result<Vec<App>> {

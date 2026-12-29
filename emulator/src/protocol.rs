@@ -128,6 +128,33 @@ pub(crate) async fn open(run: &Run, req: Request) -> Result<Channel> {
     send(&mut io, (&run.session, req)).await?;
     Ok(io)
 }
-pub(crate) async fn request<T: DeserializeOwned>(run: &Run, req: Request) -> Result<T> {
+async fn request<T: DeserializeOwned>(run: &Run, req: Request) -> Result<T> {
     response(&mut open(run, req).await?).await
+}
+
+// Keep each single-response request and its wire type together. Touch and
+// message subscriptions instead keep the channel open for further frames.
+pub(crate) async fn health(run: &Run, timeout_secs: u8) -> Result<Health> {
+    request(run, Request::Status { timeout_secs }).await
+}
+pub(crate) async fn cpu(run: &Run) -> Result<crate::faults::CpuSample> {
+    request(run, Request::Cpu).await
+}
+pub(crate) async fn wait_boot(run: &Run) -> Result<()> {
+    request(run, Request::WaitBoot).await
+}
+pub(crate) async fn inspect(run: &Run) -> Result<crate::inspection::Page> {
+    request(run, Request::Inspect).await
+}
+pub(crate) async fn radio(run: &Run, op: Operation) -> Result<companion::Outcome> {
+    request(run, Request::Radio(op)).await
+}
+pub(crate) async fn input_generation(run: &Run) -> Result<u64> {
+    request(run, Request::InputGeneration).await
+}
+pub(crate) async fn physical(
+    run: &Run,
+    input: crate::sensors::Physical,
+) -> Result<Option<crate::RawHardware>> {
+    request(run, Request::Physical(input)).await
 }

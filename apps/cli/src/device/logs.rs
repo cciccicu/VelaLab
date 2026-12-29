@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use clap::{Args, ValueEnum};
 use emulator::Device;
+use std::io::Write;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum LogSource {
@@ -41,7 +42,7 @@ impl Options {
                 ("蓝牙", logs.companion),
             ] {
                 if !body.is_empty() {
-                    println!("【{title}】\n{}", body.trim_end());
+                    writeln!(std::io::stdout(), "【{title}】\n{}", body.trim_end())?;
                 }
             }
             return Ok(());
@@ -61,11 +62,12 @@ impl Options {
                 None => d.read_log(source, n, errors, None).await?,
             };
             if cursor.is_none() || batch.gap {
-                println!(
+                writeln!(
+                    std::io::stdout(),
                     "【{}  {}】",
                     if batch.live { "实时" } else { "存档" },
                     batch.path
-                );
+                )?;
             }
             if batch.gap {
                 eprintln!("记录不连续，日志已轮转、设备重启或已超过追踪窗口");
@@ -74,7 +76,7 @@ impl Options {
                 eprintln!("日志已截断，仅显示最近记录");
             }
             if !follow && batch.entries.is_empty() {
-                println!("没有匹配的日志");
+                writeln!(std::io::stdout(), "没有匹配的日志")?;
             }
             print_entries(batch.entries)?;
             if !follow {
@@ -87,7 +89,6 @@ impl Options {
 }
 
 fn print_entries(entries: impl IntoIterator<Item = emulator::LogEntry>) -> Result<()> {
-    use std::io::Write;
     let mut out = std::io::stdout().lock();
     for entry in entries {
         write!(out, "[{}] [{}] ", entry.time, entry.task)?;

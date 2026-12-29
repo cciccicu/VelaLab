@@ -4,12 +4,7 @@ use super::Failure;
 use crate::{CanopusInfo, Deployment, Module, Session, Watchface};
 use anyhow::{Context, Result, bail, ensure};
 use companion::{Operation, Outcome};
-use std::path::{Path, PathBuf};
-
-fn artifact_path(path: &Path) -> Result<PathBuf> {
-    ensure!(path.is_file(), "找不到产物 {}", path.display());
-    Ok(std::path::absolute(path)?)
-}
+use std::path::Path;
 
 fn validate_face_id(id: &str) -> Result<()> {
     ensure!(
@@ -93,7 +88,7 @@ impl Session {
         version_code: i64,
     ) -> Result<Option<crate::App>> {
         let op = Operation::DeployApp {
-            rpk: artifact_path(path)?,
+            rpk: path.to_owned(),
             package: package.to_owned(),
             version_code,
         };
@@ -128,7 +123,7 @@ impl Session {
 
     pub(super) async fn install_watchface(&self, path: &Path, id: &str) -> Result<Watchface> {
         let op = Operation::InstallWatchface {
-            path: artifact_path(path)?,
+            path: path.to_owned(),
         };
         let Outcome::WatchfaceInstalled {
             installed_watchface,
@@ -191,7 +186,7 @@ impl Session {
 
     pub(super) async fn install_module(&self, package: &Path, id: &str) -> Result<Deployment> {
         let op = Operation::InstallModule {
-            package: artifact_path(package)?,
+            package: package.to_owned(),
         };
         module_result(
             self.deployment_request(op.clone(), &format!("安装模块 {id}"), Some(id))
