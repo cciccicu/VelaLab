@@ -5,6 +5,10 @@ use crate::lvgl::Format as LuaFormat;
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 
+mod easyface;
+pub use easyface::{profile, validate_target};
+pub(crate) use easyface::{select, target_layout};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Encoding {
@@ -77,6 +81,7 @@ impl IndexedLayout {
 #[derive(Debug, Serialize)]
 pub struct Profile {
     pub indexed_layout: IndexedLayout,
+    /// Editor metadata for EasyFace imports. Firmware capabilities use the target ID.
     pub device_type: u32,
     pub canvas: (u16, u16),
     pub shape: ScreenShape,
@@ -102,14 +107,7 @@ impl Profile {
     /// M67 stores one palette for the file. Its tinted I8 blocks have
     /// no per-color resource IDs or per-page palette index lists.
     pub(crate) fn global_recolor(&self) -> bool {
-        self.device_type == 11
-    }
-
-    /// The Pro band editors share a coordinate system for native AOD
-    /// layers. Always rebind controls and encode images for the main project.
-    pub(crate) fn shares_native_aod(&self, other: u32) -> bool {
-        const PRO_BANDS: &[u32] = &[11, 367, 567];
-        PRO_BANDS.contains(&self.device_type) && PRO_BANDS.contains(&other)
+        self.targets == ["xmb8p"]
     }
 
     pub(crate) fn supports_visibility(&self, status: [u8; 2]) -> bool {
@@ -120,12 +118,8 @@ impl Profile {
         }
     }
     pub fn native_alpha(&self) -> Result<LuaFormat> {
-        self.lua_native_alpha.with_context(|| {
-            format!(
-                "DeviceType={} 的 Lua 原生色深未确认，请用 PNG 或 I8",
-                self.device_type
-            )
-        })
+        self.lua_native_alpha
+            .context("当前目标的 Lua 原生色深未确认，请用 PNG 或 I8")
     }
 
     pub(crate) fn encoding(&self, format: ImageMode) -> Encoding {
@@ -187,22 +181,6 @@ const REDMI6: Profile = Profile {
     preview_sizes: &[(432, 514)],
     default_encoding: Encoding::BgraRle,
 };
-
-// An editor number is not always a firmware identifier. A second layout
-// requires an explicit --target and, if the artwork size changes, v:canvas.
-// Never infer the layout from the preview or the presence of a Lua entry.
-static DECLARED_LAYOUTS: &[Profile] = &[
-    Profile {
-        targets: &["xmws541"],
-        canvas: (466, 466),
-        ..S5
-    },
-    Profile {
-        // Existing Watch 6 calendar projects use the Watch 5 editor.
-        device_type: 465,
-        ..REDMI6
-    },
-];
 
 // Screen size is not the preview size. The 41 mm models use 466 px artwork,
 // including the S5 41 mm. Never send a 480 px S5 project to it.
@@ -318,15 +296,6 @@ pub(crate) static PROFILES: &[Profile] = &[
         default_encoding: Encoding::Bgra,
     },
 ];
-
-pub fn profile(device_type: u32) -> Result<&'static Profile> {
-    PROFILES
-        .iter()
-        .find(|p| p.device_type == device_type)
-        .with_context(|| {
-            format!("尚不支持 DeviceType={device_type}，请用 targets 查看当前小米资源目标")
-        })
-}
 
 /// Short names translated by the native watchface click handler. A
 /// package can be a system app and need not be installed as an RPK.
@@ -782,40 +751,7 @@ impl Selection {
             );
             return Ok(());
         }
-        let mut eligible = Vec::new();
-        for &id in self.profile.targets {
-            if supported(renderer(id)?) {
-                eligible.push(id);
-            }
-        }
-        if eligible.is_empty() {
-            for &id in DECLARED_LAYOUTS
-                .iter()
-                .filter(|p| {
-                    p.device_type == self.profile.device_type && p.canvas == self.profile.canvas
-                })
-                .flat_map(|p| p.targets)
-            {
-                if supported(renderer(id)?) {
-                    anyhow::bail!(
-                        "DeviceType={} 默认机型不支持{label}。若工程面向 {id}，请明确 --target {id}",
-                        self.profile.device_type
-                    );
-                }
-            }
-        }
-        ensure!(
-            !eligible.is_empty(),
-            "DeviceType={} 暂不支持{label}",
-            self.profile.device_type
-        );
-        ensure!(
-            eligible.len() == self.profile.targets.len(),
-            "DeviceType={} 各机型对{label}的支持不同，请明确 --target {}",
-            self.profile.device_type,
-            eligible.join(" 或 ")
-        );
-        Ok(())
+        easyface::require_for_profile(self.profile, label, supported)
     }
 
     pub fn check_v9(self, compression: Compression) -> Result<()> {
@@ -900,8 +836,7 @@ impl Selection {
         for id in &self.profile.targets[1..] {
             ensure!(
                 renderer(id)?.weights == weights,
-                "DeviceType={} 各机型字重不同，请明确 --target",
-                self.profile.device_type
+                "各机型字重不同，请明确 --target"
             );
         }
         weights.context("未指定系统字重编码")
@@ -976,7 +911,7 @@ pub fn target_capabilities(target: &Target) -> Result<TargetCapabilities> {
             Platform::Xring => "xring",
         },
         profile,
-        declared_layouts: DECLARED_LAYOUTS
+        declared_layouts: easyface::DECLARED_LAYOUTS
             .iter()
             .filter(|p| p.targets.contains(&target.id))
             .collect(),
@@ -986,11 +921,6 @@ pub fn target_capabilities(target: &Target) -> Result<TargetCapabilities> {
 
 pub fn targets() -> Result<Vec<TargetCapabilities>> {
     devices::TARGETS.iter().map(target_capabilities).collect()
-}
-
-/// Validate a conventional project without an explicit canvas.
-pub fn validate_target(device_type: u32, target: &Target) -> Result<()> {
-    project_profile(device_type, None, Some(target)).map(|_| ())
 }
 
 impl TargetCapabilities {
@@ -1032,76 +962,6 @@ impl TargetCapabilities {
     }
 }
 
-pub(crate) fn select(
-    device_type: u32,
-    canvas: Option<(u16, u16)>,
-    target: Option<&Target>,
-) -> Result<Selection> {
-    Ok(Selection {
-        profile: project_profile(device_type, canvas, target)?,
-        target: target.map(|t| t.id),
-    })
-}
-
-fn project_profile(
-    device_type: u32,
-    canvas: Option<(u16, u16)>,
-    target: Option<&Target>,
-) -> Result<&'static Profile> {
-    let source = profile(device_type)?;
-    let Some(t) = target else {
-        ensure!(
-            canvas.is_none_or(|size| size == source.canvas),
-            "DeviceType={device_type} 默认画布为 {}x{}，其他 v:canvas 请核对尺寸并明确指定 --target",
-            source.canvas.0,
-            source.canvas.1
-        );
-        return Ok(source);
-    };
-    target_layout(source, canvas, &target_capabilities(t)?)
-}
-
-pub(crate) fn target_layout(
-    source: &'static Profile,
-    canvas: Option<(u16, u16)>,
-    caps: &TargetCapabilities,
-) -> Result<&'static Profile> {
-    let device_type = source.device_type;
-    if let Some(layout) = caps
-        .declared_layouts
-        .iter()
-        .find(|p| p.device_type == device_type)
-    {
-        ensure!(
-            canvas.unwrap_or(source.canvas) == layout.canvas,
-            "目标 {} 需要 {}×{} 的布局。DeviceType={device_type} 默认为 {}×{}，只有已按小屏排版的工程才能显式声明 v:canvas=\"{}x{}\"。不会自动缩放",
-            caps.id,
-            layout.canvas.0,
-            layout.canvas.1,
-            source.canvas.0,
-            source.canvas.1,
-            layout.canvas.0,
-            layout.canvas.1
-        );
-        return Ok(layout);
-    }
-    let expected = caps.profile;
-    ensure!(
-        device_type == expected.device_type && canvas.is_none_or(|size| size == expected.canvas),
-        "目标 {} ({}) 需要 DeviceType={}、画布 {}×{}，工程为 DeviceType={device_type}、画布 {}×{}",
-        caps.id,
-        caps.name,
-        expected.device_type,
-        expected.canvas.0,
-        expected.canvas.1,
-        canvas.unwrap_or(source.canvas).0,
-        canvas.unwrap_or(source.canvas).1
-    );
-    Ok(expected)
-}
-
 pub fn resolve_target(id: &str) -> Result<&'static Target> {
-    devices::by_id(id).with_context(|| {
-        format!("未知表盘资源目标 {id:?}，请填写 xmb10 等资源 ID，DeviceType 由工程指定")
-    })
+    devices::by_id(id).with_context(|| format!("未知表盘资源目标 {id:?}，请填写 xmb10 等资源 ID"))
 }

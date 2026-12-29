@@ -95,9 +95,6 @@ pub(super) fn push(n: Node<'_>, page: &mut Page, rect: Rect, kind: Kind) -> Resu
 impl Scene<'_> {
     pub(super) fn action(&self, value: &str) -> Result<Action> {
         if let Some(path) = value.strip_prefix("lua:") {
-            let path = path
-                .strip_prefix("app/")
-                .context("脚本点击动作应为 lua:app/ 下的文件")?;
             return Action::lua(&self.asset(path)?);
         }
         Action::parse(value)
@@ -111,9 +108,7 @@ impl Scene<'_> {
             ("Rive", ".riv")
         };
         ensure!(depth == 0, "{label} 入口必须直接放在 screen 或 aod 下");
-        let src = required(n, "src")?
-            .strip_prefix("app/")
-            .with_context(|| format!("{label} src 应为 app/ 下的文件"))?;
+        let src = required(n, "src")?;
         ensure!(
             src.ends_with(extension),
             "{label} 入口应为 {extension} 文件"

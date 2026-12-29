@@ -167,8 +167,7 @@ impl SystemText {
             } => {
                 ensure!(
                     profile.system_arc_text,
-                    "DeviceType={} 不支持可靠的系统弧形文字，请用本地字体或直排文字",
-                    profile.device_type
+                    "当前目标不支持可靠的系统弧形文字，请用本地字体或直排文字"
                 );
                 ensure!(
                     (1..=512).contains(&radius) && sweep_tenths != 0,

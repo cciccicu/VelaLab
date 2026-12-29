@@ -1,6 +1,6 @@
 //! Bind file ownership once, including the first style that actually
 //! uses Lua or Rive. Directory conventions are irrelevant to the file encoder.
-use super::{AppEntry, AppFile, Page, Scripts, files, subdirectory};
+use super::{AppEntry, AppFile, Page, Scripts, files};
 use crate::engine::assets::AppAssets;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -26,36 +26,13 @@ impl AppEntry {
 }
 
 impl AppAssets {
-    fn files(self, dir: &Path) -> Result<Vec<(String, PathBuf)>> {
-        let root = subdirectory(dir, "app")?
-            .with_context(|| format!("缺少 app 目录 {}", dir.join("app").display()))?;
+    pub(super) fn directory(self, root: &Path, prefix: &str) -> Result<Vec<(String, PathBuf)>> {
         let mut result = vec![];
-        visit(&root, "", &mut result, 0, self)?;
+        visit(root, prefix, &mut result, 0, self)?;
         Ok(result)
     }
 
-    /// The installer extracts all pages under one directory. A local
-    /// AOD/app must never shadow a day file. Some installers also overwrite
-    /// only the beginning of a file when updating an existing installation.
-    fn prefix(self, root: &Path, local_aod: bool) -> Result<String> {
-        match (self.version, local_aod) {
-            (Some(v), false) => Ok(format!("v{v}/")),
-            (Some(v), true) => Ok(format!("a{v}/")),
-            (None, false) => Ok(String::new()),
-            (None, true) => {
-                if let Some(main) = subdirectory(root, "app")? {
-                    ensure!(
-                        subdirectory(&main, "_aod")?.is_none(),
-                        "使用独立 AOD/app 时，请保留 app/_aod 目录名或指定 v:version"
-                    );
-                }
-                Ok("_aod/".into())
-            }
-        }
-    }
-
-    fn install(self, root: &Path, local: bool, inputs: Vec<(String, PathBuf)>) -> Result<Scripts> {
-        let prefix = self.prefix(root, local)?;
+    pub(super) fn install(self, prefix: &str, inputs: Vec<(String, PathBuf)>) -> Scripts {
         let files = inputs
             .into_iter()
             .map(|(key, path)| AppFile {
@@ -64,47 +41,26 @@ impl AppAssets {
                 path,
             })
             .collect();
-        Ok(Scripts::Files {
+        Scripts::Files {
             encoding: self,
             files,
-        })
+        }
     }
 
-    pub(super) fn bind(
-        self,
-        pages: &mut [Page],
-        mut declared: Option<Vec<(String, PathBuf)>>,
-    ) -> Result<()> {
-        let root = pages.first().context("工程缺少页面")?.dir.clone();
-        let mut owner = None;
-        for (i, page) in pages.iter_mut().enumerate() {
-            if !page.uses_app() {
-                continue;
+    /// Each declared file is installed once. A page with a private file
+    /// table has already been bound by the frontend.
+    pub(super) fn bind(self, pages: &mut [Page], files: Vec<(String, PathBuf)>) {
+        let mut shared = pages
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, page)| matches!(page.scripts, Scripts::None) && page.uses_app());
+        if let Some((owner, first)) = shared.next() {
+            let prefix = self.version.map(|v| format!("v{v}/")).unwrap_or_default();
+            first.scripts = self.install(&prefix, files);
+            for (_, page) in shared {
+                page.scripts = Scripts::Shared { owner };
             }
-            let local =
-                page.theme.aod && page.dir != root && subdirectory(&page.dir, "app")?.is_some();
-            page.scripts = if local {
-                self.install(
-                    &root,
-                    true,
-                    self.files(&page.dir).context("读取 AOD app 资源")?,
-                )?
-            } else if let Some(owner) = owner {
-                Scripts::Shared { owner }
-            } else {
-                owner = Some(i);
-                let files = match declared.take() {
-                    Some(files) => files,
-                    None => self.files(&root).context(if page.theme.aod {
-                        "读取 AOD 共用 app 资源"
-                    } else {
-                        "读取 app 资源"
-                    })?,
-                };
-                self.install(&root, false, files)?
-            };
         }
-        Ok(())
     }
 }
 

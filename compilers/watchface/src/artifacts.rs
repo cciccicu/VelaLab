@@ -14,7 +14,6 @@ pub fn compile_pair(
     directory: &Path,
     target: Option<&crate::catalog::Target>,
 ) -> Result<CompileArtifact> {
-    files::check_destination(project, directory)?;
     let face = project.with_extension("face");
     let filename = face.file_name().context("工程名无效")?;
     files::new_directory(directory, |stage| {

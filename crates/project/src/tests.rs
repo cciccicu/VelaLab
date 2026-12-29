@@ -292,7 +292,7 @@ async fn native_clock_template_builds_and_keeps_decimal_identity() {
         },
     )
     .unwrap();
-    assert_eq!(created.entry, root.join("watchface.xml"));
+    assert_eq!(created.entry, root.join("main.vwf"));
     let targets = velalab_watchface::project_targets(&created.entry).unwrap();
     assert!(targets.iter().any(|t| t.id == "xmb10"));
     assert!(targets.iter().any(|t| t.id == "xmb11"));
@@ -300,7 +300,7 @@ async fn native_clock_template_builds_and_keeps_decimal_identity() {
     assert_eq!(select_project(&root).unwrap().entry, created.entry);
     let mut req = BuildOptions::default().resolve(root.clone()).await.unwrap();
     let artifact = build(&req).await.unwrap().remove(0);
-    assert_eq!(artifact.path, root.join("dist/watchface.face"));
+    assert_eq!(artifact.path, root.join("dist/main.face"));
     let info = velalab_watchface::inspect(&artifact.path).unwrap();
     assert_eq!(info.title.as_deref(), Some("Mint & Slate"));
     assert_eq!(info.watchface_id, "000039");
@@ -320,10 +320,12 @@ async fn native_clock_template_builds_and_keeps_decimal_identity() {
     let options = BuildOptions {
         watchface_id: Some("0007".into()),
         target: Some("xmb11".into()),
+        output_dir: Some(root.join("assets")),
         ..Default::default()
     };
     let req = options.resolve(created.entry).await.unwrap();
     let artifact = build(&req).await.unwrap().remove(0);
+    assert_eq!(artifact.path, root.join("assets/main.face"));
     assert_eq!(
         velalab_watchface::inspect(&artifact.path)
             .unwrap()
@@ -331,19 +333,20 @@ async fn native_clock_template_builds_and_keeps_decimal_identity() {
         "0007"
     );
     assert_eq!(artifact.target.as_deref(), Some("xmb11"));
+    let other = file(&root, "Blue.vwf", starter.replace("000039", "000040"));
+    assert!(select_project(&root).unwrap_err().is::<SelectionError>());
+    let blue = BuildOptions::default()
+        .resolve(other.clone())
+        .await
+        .unwrap();
+    assert_eq!(blue.watchface_id.as_deref(), Some("000040"));
+    fs::remove_file(other).unwrap();
     fs::remove_file(root.join("velalab.json")).unwrap();
-    assert!(
-        BuildOptions::default()
-            .resolve(root.clone())
-            .await
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("--id")
-    );
+    let lone = BuildOptions::default().resolve(root.clone()).await.unwrap();
+    assert_eq!(lone.watchface_id.as_deref(), Some("000039"));
     file(
         &root,
-        "watchface.xml",
+        "main.vwf",
         "<watchface name=\"oops\"><screan/></watchface>",
     );
     assert!(format!("{:#}", select_project(&root).unwrap_err()).contains("screen"));

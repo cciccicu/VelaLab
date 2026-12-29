@@ -409,7 +409,7 @@ fn a_lua_button_can_own_the_only_entry_and_must_reference_a_script() {
         extended_xml(466, "", &hit.replace("Stop.lua", "stop.lua")),
     );
     let err = run("xmb10").unwrap_err().to_string();
-    assert!(err.contains("app/lua/stop.lua"), "{err}");
+    assert!(err.contains("找不到入口 lua/stop.lua"), "{err}");
     lab.write(
         PROJECT,
         extended_xml(466, "", &hit.replace("Stop.lua", "../bad.lua")),

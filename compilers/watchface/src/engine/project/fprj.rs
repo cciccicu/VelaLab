@@ -4,7 +4,7 @@ use super::{
     resource, source, source_code, subdirectory, validate_id, xml,
 };
 use crate::{
-    engine::model::*,
+    engine::{assets::AppAssets, model::*},
     profiles::{self, Profile},
 };
 use anyhow::{Context, Result, ensure};
@@ -24,6 +24,43 @@ mod siblings;
 mod themes;
 use screen::Screen;
 pub use siblings::{fprj_directory_entry, is_aod_page};
+
+// EasyFace packages app/ recursively. A separate AOD/app can override
+// the main folder and needs its own installation prefix.
+fn bind_scripts(app: AppAssets, pages: &mut [Page]) -> Result<()> {
+    let root = pages[0].dir.clone();
+    let mut shared = None;
+    for page in pages.iter_mut().filter(|p| p.uses_app()) {
+        if page.theme.aod
+            && page.dir != root
+            && let Some(dir) = subdirectory(&page.dir, "app")?
+        {
+            let prefix = match app.version {
+                Some(v) => format!("a{v}/"),
+                None => {
+                    if let Some(main) = subdirectory(&root, "app")? {
+                        ensure!(
+                            subdirectory(&main, "_aod")?.is_none(),
+                            "使用独立 AOD/app 时，请保留 app/_aod 目录名或指定 v:version"
+                        );
+                    }
+                    "_aod/".into()
+                }
+            };
+            let files = app.directory(&dir, "").context(page.location.clone())?;
+            page.scripts = app.install(&prefix, files);
+        } else {
+            shared.get_or_insert_with(|| page.location.clone());
+        }
+    }
+    if let Some(owner) = shared {
+        let dir = subdirectory(&root, "app")?
+            .with_context(|| format!("{owner} 缺少 app 目录 {}", root.join("app").display()))?;
+        let files = app.directory(&dir, "").context(owner)?;
+        app.bind(pages, files);
+    }
+    Ok(())
+}
 
 fn output_format(root: Node<'_, '_>) -> Result<Format> {
     Ok(match root.attribute((THEME_NAMESPACE, "format")) {
@@ -111,7 +148,7 @@ pub(in crate::engine) fn load(
             pages.push(source);
         }
     }
-    app.bind(&mut pages, None)?;
+    bind_scripts(app, &mut pages)?;
     Ok(Project {
         profile,
         format,
@@ -159,7 +196,7 @@ fn source_page(path: &Path, aod: bool, profile: &Profile) -> Result<Page> {
     let root = doc.root_element();
     let device = device_type(root)?;
     ensure!(
-        device == profile.device_type || (aod && profile.shares_native_aod(device)),
+        device == profile.device_type || (aod && shares_native_aod(profile.device_type, device)),
         "{} DeviceType={device} 与主工程 {} 不同",
         if aod { "息屏" } else { "主题" },
         profile.device_type
@@ -174,6 +211,13 @@ fn source_page(path: &Path, aod: bool, profile: &Profile) -> Result<Page> {
         "跨机型共用息屏仅支持原生控件，脚本与动画入口应声明主工程的 DeviceType"
     );
     Ok(page)
+}
+
+// EasyFace Pro band projects share the same native AOD canvas.
+// Scripted AODs still have to match the main project's DeviceType.
+fn shares_native_aod(main: u32, aod: u32) -> bool {
+    const PRO_BANDS: &[u32] = &[11, 367, 567];
+    PRO_BANDS.contains(&main) && PRO_BANDS.contains(&aod)
 }
 
 pub(in crate::engine) fn device_type(root: Node<'_, '_>) -> Result<u32> {

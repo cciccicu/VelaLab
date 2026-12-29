@@ -1,4 +1,4 @@
-<watchface name="Layers" version="65538">
+<watchface id="921736408" name="Layers" version="65538">
   <screen preview="images/{target}.png">
     <image media="(shape: round)" src="images/ring.png" style="left: 50%; top: 50%; translate: -50% -50%" />
     <group>
@@ -7,7 +7,7 @@
       <text id="native">NATIVE</text>
       <rect style="top: 52%; left: 50%; translate: -50% 0; width: 74px; height: 2px; background-color: #244345" />
     </group>
-    <lua media="(target: xmb10)" src="app/lua/main.lua" />
+    <lua media="(target: xmb10)" src="lua/main.lua" />
     <text id="date">{month:D2} / {day:D2}</text>
   </screen>
 

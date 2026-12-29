@@ -641,7 +641,7 @@ fn exported_numeric_clock_retains_the_same_face_and_fields_in_all_inputs() {
         }),
     );
     lab.write(PROJECT, xml);
-    lab.write("src/watchface.xml", r#"<watchface name="Scope"><screen preview="images/p.png">
+    lab.write("src/main.vwf", r#"<watchface name="Scope"><screen preview="images/p.png">
        <text style="top:34px;font-family:system-digits;font-size:28px;height:40px;text-align:center">{hour:D2}:{minute:D2}:{second:D2}</text>
     </screen></watchface>"#);
     lab.write("src/manifest.xml", r#"<Watchface name="Scope" id="87010041" width="212" height="520">
@@ -655,7 +655,7 @@ fn exported_numeric_clock_retains_the_same_face_and_fields_in_all_inputs() {
         PROJECT,
         "src/wfDef.json",
         "src/manifest.xml",
-        "src/watchface.xml",
+        "src/main.vwf",
     ] {
         let req = CompileRequest {
             project: lab.path(entry),

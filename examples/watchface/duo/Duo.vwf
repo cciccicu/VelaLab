@@ -1,4 +1,4 @@
-<watchface name="Duo" lang-zh-cn="双格" version="65537">
+<watchface id="921736412" name="Duo" lang-zh-cn="双格" version="65537">
   <screen media="(supports: linked_options)" preview="images/{target}.png">
     <text class="time amber hours">{hour:D2}</text>
     <text class="time sky minutes">{minute:D2}</text>

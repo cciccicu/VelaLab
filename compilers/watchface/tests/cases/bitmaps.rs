@@ -179,7 +179,7 @@ fn shared_bitmap_recipes_expand_for_each_screen_and_aod_before_local_art() {
 #[test]
 fn solstice_reuses_drawings_but_keeps_clocks_and_target_specific_actions_live() {
     let lab = Lab::new();
-    let xml = include_str!("../../../../examples/watchface/solstice/watchface.xml");
+    let xml = include_str!("../../../../examples/watchface/solstice/Solstice.vwf");
     lab.write(
         "src/fonts/Dial.ttf",
         include_bytes!("../../../../examples/watchface/solstice/fonts/Dial.ttf"),

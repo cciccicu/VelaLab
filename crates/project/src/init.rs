@@ -60,15 +60,15 @@ pub fn init(root: &Path, options: InitOptions) -> Result<Project> {
             ("src/manifest.json", config)
         }
         InitOptions::Watchface { id, target } => {
-            let (id, target) = watchface(
+            let target = watchface(
                 &source,
                 name,
                 id.as_deref(),
                 target.as_deref().unwrap_or("xmb10"),
             )?;
             (
-                "watchface.xml",
-                json!({"type": ProjectKind::Watchface, "id": id, "target": target}),
+                "main.vwf",
+                json!({"type": ProjectKind::Watchface, "target": target}),
             )
         }
         InitOptions::Canopus {
@@ -200,21 +200,14 @@ fn quickapp(root: &Path, name: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn watchface(
-    root: &Path,
-    name: &str,
-    id: Option<&str>,
-    target: &str,
-) -> Result<(String, &'static str)> {
+fn watchface(root: &Path, name: &str, id: Option<&str>, target: &str) -> Result<&'static str> {
     let target = velalab_watchface::resolve_target(target)?;
     let profile = velalab_watchface::target_capabilities(target)?.profile;
-    let valid_id = |s: &str| (1..=12).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit());
     let id = match id {
         Some(value) => {
-            ensure!(valid_id(value), "表盘 ID 需要 1 至 12 位十进制数字");
+            velalab_watchface::validate_id(value)?;
             value.to_owned()
         }
-        None if valid_id(name) => name.to_owned(),
         None => (100_000_000 + RandomState::new().hash_one(name) % 900_000_000).to_string(),
     };
     fs::create_dir_all(root.join("images"))?;
@@ -223,13 +216,14 @@ fn watchface(
         .replace('<', "&lt;")
         .replace('"', "&quot;");
     let (width, height) = profile.canvas;
-    let project = include_str!("init/watchface.xml")
+    let project = include_str!("init/main.vwf")
         .replace("{width}", &width.to_string())
         .replace("{height}", &height.to_string())
+        .replace("{id}", &id)
         .replace("{title}", &title);
     fs::write(root.join("images/cover.png"), cover(width, height)?)?;
-    fs::write(root.join("watchface.xml"), project)?;
-    Ok((id, target.id))
+    fs::write(root.join("main.vwf"), project)?;
+    Ok(target.id)
 }
 
 // Preview the clock at 10:08 without requiring a font on the host.

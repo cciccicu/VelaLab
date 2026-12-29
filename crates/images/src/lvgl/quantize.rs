@@ -1,6 +1,7 @@
 //! Deterministic weighted median cut. Opaque frames follow the Pillow RGB
 //! authoring workflow (see FORMAT.md). Splitting ranges within one sample vector
 //! keeps the final palette in left-to-right order regardless of hash iteration.
+use anyhow::{Result, ensure};
 use std::{cmp::Reverse, collections::HashMap, ops::Range};
 
 type Color = [u8; 4];
@@ -175,9 +176,18 @@ fn distance(a: Color, b: Color) -> u32 {
 
 /// After the split, compare to nearby representatives, preserving the region
 /// on ties. By the triangle inequality no representative outside 2r can win.
-pub fn indexed(rgba: &[u8], capacity: usize) -> (Vec<Color>, Vec<u8>) {
+pub fn indexed(rgba: &[u8], capacity: usize) -> Result<(Vec<Color>, Vec<u8>)> {
+    ensure!(
+        (1..=256).contains(&capacity),
+        "索引色调色板容量必须在 1 到 256 之间"
+    );
+    ensure!(
+        !rgba.is_empty() && rgba.len().is_multiple_of(4),
+        "需要完整的 RGBA 像素"
+    );
+    let pixels = u32::try_from(rgba.len() / 4)?;
     let (mut samples, shift) = histogram(rgba);
-    let starts = partition(&mut samples, (rgba.len() / 4) as u32, capacity);
+    let starts = partition(&mut samples, pixels, capacity);
     let palette: Vec<_> = starts
         .windows(2)
         .map(|pair| average(&samples[pair[0]..pair[1]]))
@@ -218,5 +228,5 @@ pub fn indexed(rgba: &[u8], capacity: usize) -> (Vec<Color>, Vec<u8>) {
         .chunks_exact(4)
         .map(|p| indices[&key(p, shift)])
         .collect();
-    (palette, data)
+    Ok((palette, data))
 }

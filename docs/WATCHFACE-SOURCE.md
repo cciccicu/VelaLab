@@ -1,6 +1,6 @@
-# VelaLab 表盘源码 v1
+# VelaLab 表盘源码（VWF）
 
-`watchface.xml` 是 UTF-8 文件。编译器把布局、数据绑定和素材编成原厂固件使用的 `.face`。不需要设备运行 CSS 或 JavaScript。已有 `.fprj`、Vela `manifest.xml`、GMF `wfDef.json` 可继续[直接编译](../compilers/watchface/README.md)。
+VWF 使用 UTF-8 编码的 XML，扩展名是 `.vwf`。每份文件定义一个独立表盘，可包含多种样式和息屏。编译器把布局、数据绑定和素材编成原厂固件使用的 `.face`。不需要设备运行 CSS 或 JavaScript。已有 `.fprj`、Vela `manifest.xml`、GMF `wfDef.json` 可继续[直接编译](../compilers/watchface/README.md)。
 
 ## 从空目录开始
 
@@ -10,37 +10,36 @@
 velalab init watchface --target xmb10 --id 0000921
 velalab targets --project .
 velalab build .
-velalab inspect dist/watchface.face
+velalab inspect dist/main.face
 ```
 
-模板包含系统时钟、息屏和预览。改动后重新构建，用 [CLI](CLI.md) 安装到已配对的实例。也可在仓库根目录直接执行 `velalab build examples/watchface/mint`。独立编译器读取文件时显式传入 `--id` 和 `--target`。
+新建的 `main.vwf` 内含安装 ID、系统时钟和息屏，封面放在 `images/cover.png`。省略 `--id` 时会生成一个九位数字 ID 并写入源码，以后构建沿用这个值。改动后重新构建，用 [CLI](CLI.md) 安装到已配对的实例。也可在仓库根目录直接执行 `velalab build examples/watchface/mint`。独立编译器读取文件时显式传入 `--id` 和 `--target`。
 
 | 想做的表盘 | 可直接修改的工程 |
 | --- | --- |
-| 从几何图形做一套亮屏、息屏和封面 | [Solstice](../examples/watchface/solstice/watchface.xml) 用 `path` 画数字和山景，按画布重排。同一份低电变色适配 18 个目标，点底部卡片选时区或查看步数 |
+| 从几何图形做一套亮屏、息屏和封面 | [Solstice](../examples/watchface/solstice/Solstice.vwf) 用 `path` 画数字和山景，按画布重排。同一份低电变色适配 18 个目标，点底部卡片选时区或查看步数 |
 | 自定义字体或 Lua 混排 | [Mint](../examples/watchface/mint)、[Layers](../examples/watchface/layers) 均附 18 个目标的封面。Layers 只在 `xmb10` 加载计数脚本 |
-| 指针、仪表、状态、动画与透明按钮 | [Orbit](../examples/watchface/orbit/watchface.xml) 用同一布局适配三款 336 × 480 的手环 |
-| 同一套布局切换昼夜图案 | [Sky](../examples/watchface/sky/watchface.xml) 用 7 种画布的图片适配 18 个目标，点击 TIMER 进入倒计时 |
-| 多样式、配色、候选组件与位置 | [Shift](../examples/watchface/shift/watchface.xml) 适用于 `xmb10p`。在设备端长按进入编辑 |
-| 换卡片时让息屏跟着变 | [Duo](../examples/watchface/duo/watchface.xml) 按 `linked_options` 能力选择目标 |
-| 圆屏和胶囊屏共用世界时钟、天气、倾斜时钟 | [Skies](../examples/watchface/skies/watchface.xml) 含无气象数据、日夜图标和倾斜息屏布局 |
+| 指针、仪表、状态、动画与透明按钮 | [Orbit](../examples/watchface/orbit/Orbit.vwf) 用同一布局适配三款 336 × 480 的手环 |
+| 同一套布局切换昼夜图案 | [Sky](../examples/watchface/sky/Sky.vwf) 用 7 种画布的图片适配 18 个目标，点击 TIMER 进入倒计时 |
+| 多样式、配色、候选组件与位置 | [Shift](../examples/watchface/shift/Shift.vwf) 适用于 `xmb10p`。在设备端长按进入编辑 |
+| 换卡片时让息屏跟着变 | [Duo](../examples/watchface/duo/Duo.vwf) 按 `linked_options` 能力选择目标 |
+| 圆屏和胶囊屏共用世界时钟、天气、倾斜时钟 | [Skies](../examples/watchface/skies/Skies.vwf) 含无气象数据、日夜图标和倾斜息屏布局 |
 
 ## Mint 自定义字体时钟
 
-`velalab.json` 负责工程类型、安装 ID 和默认构建目标。
+`velalab.json` 记录工程类型和默认构建目标。同目录的作品共用这份设置。
 
 ```json
 {
   "type": "watchface",
-  "id": "921736407",
   "target": "xmb10"
 }
 ```
 
-`watchface.xml` 中，主屏用自己的字体显示时间，用设备字体显示步数。息屏复用时钟的样式。宽屏自动换大字。
+`Mint.vwf` 里，主屏用自己的字体显示时间，用设备字体显示步数。息屏复用时钟的样式。宽屏自动换大字。
 
 ```xml
-<watchface name="Mint" version="65537">
+<watchface id="921736407" name="Mint" version="65537">
   <screen preview="images/{target}.png">
     <text class="clock">{hour:D2}:{minute:D2}</text>
     <text id="steps">{steps} 步</text>
@@ -87,10 +86,11 @@ velalab inspect dist/watchface.face
 
 ## 工程与页面
 
-- 固定文件名 `watchface.xml` 和小写根元素 `watchface`。`name` 是表盘标题，`version` 是写入产物的十进制版本码，默认 `65537`。源码中不重复填写安装 ID、DeviceType 或画布尺寸。
-- `velalab build` 的 `--id`、`--target` 分别覆盖工程默认值。也可单独构建源文件，同时传入两项。ID 为 1 至 12 位十进制字符串，保留前导零。目标采用[资源 ID](../compilers/watchface/PROFILES.md)。缺项时指出缺哪项。扫描工程无需先选设备或读图片。
+- 文件名自行决定。目录里只有一个入口时可直接 `velalab build`。同时有 `Mint.vwf` 和 `Blue.vwf` 时，用 `velalab build Blue.vwf` 选中后者，默认生成 `dist/Blue.face`。两个作品可以引用同一套素材，各自指定安装 ID，互不合并。
+- 根元素用小写 `watchface`。`id` 是安装 ID，使用 1 至 12 位十进制数字，保留前导零。更新同一作品时沿用 ID 并递增 `version`，默认版本码为 `65537`。`name` 是显示标题。
+- `velalab build` 可用 `--id` 临时覆盖或补充安装 ID，用 `--target` 指定[资源目标](../compilers/watchface/PROFILES.md)。无 `velalab.json` 时也可直接执行 `velalab build Mint.vwf --target xmb10`。画布由目标决定。
 - 根下放一个或多个 `screen`、可选的 `aod` 和至多一个 `style`，也可以声明共用的 [`bitmap`](#页内位图)。第一张主屏是默认样式。单样式可省略 `theme`。多样式时每张主屏写唯一的 `theme="Mint"` 等名称。无息屏、一个无 `theme` 的共用息屏、每个样式各一个同名息屏，三选一。按名字关联，顺序调整不会错配。
-- 每张主屏指定 `preview`，尺寸遵循目标允许的预览规格。封面仅供表盘列表展示，息屏无独立封面。资源路径以 `watchface.xml` 所在目录为准。封面、图片和动画、字体、Lua 和 Rive 入口、Lua 点击路径均可用 `{target}` 代入本次资源 ID，`{canvas}` 代入画布尺寸（例如 `212x520`），`{theme}` 代入当前样式名。
+- 每张主屏指定 `preview`，尺寸遵循目标允许的预览规格。封面仅供表盘列表展示，息屏无独立封面。资源用相对路径，起点为 `.vwf` 所在目录，可在该目录及其子目录中自行组织。封面、图片和动画、字体、Lua 和 Rive 入口、Lua 点击路径均可用 `{target}` 代入本次资源 ID，`{canvas}` 代入画布尺寸（例如 `212x520`），`{theme}` 代入当前样式名。
 - 页面内按 XML 顺序输出原生控件。`group` 提供局部坐标和共用文字样式，编译时展开，保持子项顺序，不引入裁剪、滚动或运行时容器。
 
 根元素还接受 `lang-zh-cn="薄荷"` 等本地化名称和 `images`。默认 `auto` 按图片或整套图集选真彩与无额外量化损失的索引色。可指定 `truecolor-raw`、`truecolor-rle`、`i8-raw` 或 `i8-rle`，强制 I8 时超过 256 色会量化。这些设置不改变页面布局。手环 8 Pro 与 REDMI Watch 4 使用短目录，多样式只能共用一个息屏。单样式的配色差异见[设备端编辑](#设备端编辑)。
@@ -100,7 +100,7 @@ velalab inspect dist/watchface.face
 用 `themes` 按顺序展开多个样式。例如下例先构建 Dawn，再构建 Dusk，两页都保留实时秒数和倒计时入口。为每种样式准备同名目录，分别放入 `cover.png`、`sky.png` 和 `moon.png`。可以把 `images/{theme}/` 换成 `images/{target}/{theme}/` 分机型放图。
 
 ```xml
-<watchface name="Sky">
+<watchface id="86991367" name="Sky">
   <screen themes="Dawn|Dusk" preview="images/{theme}/cover.png">
     <image src="images/{theme}/sky.png" action="timer"/>
     <text style="top:46%;text-align:center">{hour:D2}:{minute:D2}:{second:D2}</text>
@@ -248,10 +248,10 @@ velalab inspect dist/watchface.face
 
 ### 页内位图
 
-`bitmap` 把静态图层合成为一张可复用的透明图片。下例可以直接保存为 `watchface.xml`，不需要其他文件。列表封面画圆盘，主屏复用它并加上点击动作和原生时钟。
+`bitmap` 把静态图层合成为一张可复用的透明图片。下例可以直接保存为 `Glow.vwf`，不需要其他文件。列表封面画圆盘，主屏复用它并加上点击动作和原生时钟。
 
 ```xml
-<watchface name="Glow">
+<watchface id="87112514" name="Glow">
   <screen preview="#cover">
     <bitmap id="star" class="disc">
       <rect class="disc" style="border-radius:50%;background-image:linear-gradient(#FFD67A,#FF3856)"/>
@@ -286,12 +286,12 @@ velalab inspect dist/watchface.face
 下面的圆形表底只在圆屏构建时读取。手环 10 仅保留时钟和脚本入口。其他目标保留时钟及各自命中的节点。
 
 ```xml
-<watchface name="Layers">
+<watchface id="921736408" name="Layers">
   <screen preview="images/{target}.png">
     <image media="(shape: round)" src="images/ring.png"
            style="left: 50%; top: 50%; translate: -50% -50%" />
     <text style="top: 25%; height: 66px; font-size: 48px; text-align: center">{hour:D2}:{minute:D2}</text>
-    <lua media="(target: xmb10)" src="app/lua/main.lua" />
+    <lua media="(target: xmb10)" src="lua/main.lua" />
   </screen>
 </watchface>
 ```
@@ -439,10 +439,10 @@ velalab inspect dist/watchface.face
 
 在 Watch S3 和 REDMI Watch 6 上，同屏绑定秒值的系统文字或慢速控件会让连续秒针变成一秒一跳。可让系统文字只显示时分，或在本地字体数字和指针上使用相同的 `refresh-ms`。手环 11 的 4.100.179 固件上同屏显示系统秒值也能连续走针。数字、状态图、进度和动态本地字的请求间隔为 16–1000 毫秒，原生指针允许到 65535 毫秒。实际刷新率取决于固件。系统文字和动画有自己的时序。
 
-复现时复制 Mint 工程，把 Orbit 的 `hour.png`、`minute.png`、`second.png` 放入副本的 `images/`，用下文替换 `watchface.xml`，构建时传 `--target xmws3 --id 87010061`。
+复现时复制 Mint 工程，把 Orbit 的 `hour.png`、`minute.png`、`second.png` 放入副本的 `images/`，将下文保存为 `Sweep.vwf`，执行 `velalab build Sweep.vwf --target xmws3`。
 
 ```xml
-<watchface name="Sweep" version="65547">
+<watchface id="87010061" name="Sweep" version="65547">
   <screen preview="images/xmws3.png">
     <hand value="{hour}" src="images/hour.png" style="transform-origin: 7px 74px"/>
     <hand value="{minute}" src="images/minute.png" style="transform-origin: 5px 105px"/>
@@ -473,7 +473,7 @@ velalab inspect dist/watchface.face
 
 `panel`、`when`、`otherwise`、`choice` 可写 `flex-direction: row` 或 `column`，让固件按实时内容自动排版。`justify-content`、`align-content`、`align-items` 分别控制主轴、交叉轴和成员对齐，支持 `start`、`center`、`end`，`gap` 范围为 -511 到 511px。固件自动排版限 10 个直接成员，每个成员从 (0, 0) 开始。更多成员可以写在子面板中，或用 `row` 和固定坐标在编译期定位。`group` 仍会展开。多段本地文字按一个文字框排版，`gap` 不会插到冒号或单位两侧。指针按整个表盘框占位，建议给它和文字明确的宽高。旋转后的图集锚点若超出左上边界，请放进有足够余量的固定尺寸 `panel`。
 
-`action` 可写在 `tap`、`image`、`rect`、`path`、`panel`、`choice`、`when` 和 `otherwise` 上。息屏不接受点击动作。常用动作有 `steps`、`hrm`、`weather`、`timer`、`stopwatch`、`settings`、`alarm`、`calendar`，更多见[动作表](../compilers/watchface/src/engine/project/actions.rs)。`app:org.vela.keytrial` 打开已安装快应用。`lua:app/lua/Stop.lua` 打开表盘内的独立脚本页。请核对目标对应的 `workout_shortcuts`、`quick_app_shortcuts`、`lua_shortcuts` 和设备上实际安装的应用。
+`action` 可写在 `tap`、`image`、`rect`、`path`、`panel`、`choice`、`when` 和 `otherwise` 上。息屏不接受点击动作。常用动作有 `steps`、`hrm`、`weather`、`timer`、`stopwatch`、`settings`、`alarm`、`calendar`，更多见[动作表](../compilers/watchface/src/engine/project/actions.rs)。`app:org.vela.keytrial` 打开已安装快应用。`lua:lua/Stop.lua` 打开表盘内的独立脚本页。请核对目标对应的 `workout_shortcuts`、`quick_app_shortcuts`、`lua_shortcuts` 和设备上实际安装的应用。
 
 ```xml
 <choose style="top: 40%; height: 48px">
@@ -592,7 +592,7 @@ velalab inspect dist/watchface.face
 - 唯一的条件源是电量时，同页面还可有常驻电量。若条件同时依赖电量和秒数，秒数的变化也可能重建控件，此时不能依赖电量通知。
 - 活动数据（步数、距离、热量、站立、运动分钟）与活动目标（步数、热量、站立、运动时长）使用两份缓存。只显示目标不能让步数持续更新，反过来也一样。四种活动进度都能保持两份缓存更新。见[步数增长](WATCHFACE-FIRMWARE.md#轮换期间步数增长)与[目标首次取值](WATCHFACE-FIRMWARE.md#活动目标首次取值)。
 - 若某类读数只在分支里短暂出现，编译器会从这一类中挑选未占用的字段，生成一张 1×1 透明的单帧状态图维持订阅。两类都需要时优先共用一条进度记录。常驻控件或条件已经保持相应缓存时，不重复生成。没有空闲字段时，请将一个读数或进度放在条件组外。
-- 时钟可以反复使用。蓝牙状态、闹钟等读数缺少可靠的切换初值，请放在分支外。各分支相同位置、样式、顺序的读数可以保持常驻，前后图层仍按原顺序绘制。自动排版的容器会整体处理。参见 [Shift](../examples/watchface/shift/watchface.xml)。
+- 时钟可以反复使用。蓝牙状态、闹钟等读数缺少可靠的切换初值，请放在分支外。各分支相同位置、样式、顺序的读数可以保持常驻，前后图层仍按原顺序绘制。自动排版的容器会整体处理。参见 [Shift](../examples/watchface/shift/Shift.vwf)。
 - 当前天气与条件组同页时查 `conditional_weather`。Watch S3 和 REDMI Watch 5 eSIM 的部分固件在换组时把 23°C 读成 5888，即使条件只看时间。编译器对含当前天气的这类页面改用下文的状态图。需要动态切换文字或动作时，按 `media="(supports: conditional_weather)"` 选择布局。单独的预报、日出日落及其他页面不受这项限制。
 
 ### 单数据源图层
@@ -688,12 +688,29 @@ velalab inspect dist/watchface.face
 </options>
 ```
 
-- `link="1"` 到 `"9"` 让不同页面共享用户选择，需 `linked_options`。同一编号的候选按 `name` 对应，编译器会对齐顺序及默认项。息屏的 `options` 需要主屏对应项。参考 [Duo](../examples/watchface/duo/watchface.xml) 的时间和电量两张卡片。联动编号和可选位置不能在同页混用。
+- `link="1"` 到 `"9"` 让不同页面共享用户选择，需 `linked_options`。同一编号的候选按 `name` 对应，编译器会对齐顺序及默认项。息屏的 `options` 需要主屏对应项。参考 [Duo](../examples/watchface/duo/Duo.vwf) 的时间和电量两张卡片。联动编号和可选位置不能在同页混用。
 - 在主屏加 `colors="#7EE6C5 #FFB96C"`。本地字体或进度设 `color: palette`，矩形可用 `background-color: palette`。图片路径 `images/{color}/ring.png` 依次取 `7ee6c5` 和 `ffb96c` 目录的等大图片。整盘最多 32 色。预览、选项缩略图与焦点图保持固定。
 - 手环 8 Pro 可编译单主屏的全局换色。用默认的 `auto` 或 `i8-rle`，主屏至少有一处使用 `palette` 的本地字体或单色图形。例如将时间字形和冒号一起换色，背景图保持原样。息屏要写固定颜色，不能用 `{color}` 切换整张图片。已核对内置表盘格式，尚未在设备上验证切换。REDMI Watch 4 暂未开放配色。
 
 ## Lua 和 Rive
 
-`lua` 和 `rive` 是页面直属入口，每页各至多一个，例如 `<lua src="app/lua/main.lua"/>` 和 `<rive src="app/dial.riv"/>`。可与原生内容同屏。入口或脚本动作生效时才打包相应 `app/` 下的依赖。`lua-images` 写在根元素，用法见[脚本资源](../compilers/watchface/AUTHORING.md)。脚本自行创建 LVGL 对象，安排透明背景、坐标、计时与触摸。CSS 只作用于原生布局，Lua 不能按这里的 XML id 查找控件。
+`lua` 和 `rive` 是页面直属入口，每页各至多一个，可与原生内容同屏。编译器自动打包本次目标启用的入口和 `action="lua:…"` 引用的文件。VWF 不扫描 `app/`，脚本和动画的目录名可以自行选择。
 
-要检查混排，请用 [Layers 的脚本](../examples/watchface/layers/app/lua/main.lua) 和 `xmb10`，唤醒后隔一两秒截两帧，同时观察原生秒值与脚本计数。位图字形要看截图，`widget-tree` 不会把它们还原成字符串。实际测过的机型、固件、编辑和息屏画面见[验证记录](WATCHFACE-VALIDATION.md)。交付前请在自己的目标上复核，尤其注意同尺寸设备的文字、脚本和实时条件差异。
+在根元素下用 `files` 声明脚本动态加载的模块、图片等依赖。`src` 可指向单个文件或整个目录，目录会递归打包。下例仅在 `xmb10` 上打包两个脚本及 `icons/` 中的素材。
+
+```xml
+<watchface id="921736409" name="Counter">
+  <files src="lua/helpers.lua" media="(target: xmb10)" />
+  <files src="icons/" media="(target: xmb10)" />
+  <screen preview="cover.png">
+    <text>{second:D2}</text>
+    <lua src="lua/main.lua" media="(target: xmb10)" />
+  </screen>
+</watchface>
+```
+
+同一作品的各页共享脚本资源。编译器在版本目录下保留相对路径，例如 `v65537/lua/main.lua`。某个目标没有启用脚本、脚本动作或 Rive 入口时，`files` 不打包。FPRJ 仍按 EasyFace 的 `app/` 约定收集资源。
+
+`lua-images` 写在根元素，用法见[脚本资源](../compilers/watchface/AUTHORING.md)。脚本自行创建 LVGL 对象，安排透明背景、坐标、计时与触摸。CSS 只作用于原生布局，Lua 不能按这里的 XML id 查找控件。
+
+要检查混排，请用 [Layers 的脚本](../examples/watchface/layers/lua/main.lua) 和 `xmb10`，唤醒后隔一两秒截两帧，同时观察原生秒值与脚本计数。位图字形要看截图，`widget-tree` 不会把它们还原成字符串。实际测过的机型、固件、编辑和息屏画面见[验证记录](WATCHFACE-VALIDATION.md)。交付前请在自己的目标上复核，尤其注意同尺寸设备的文字、脚本和实时条件差异。

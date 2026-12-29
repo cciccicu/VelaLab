@@ -17,7 +17,7 @@ use velalab_toolchain::{
     aiot::json,
     paths::{absolute, excluded_dir, writer},
 };
-use velalab_watchface::project_device_type as device_type;
+use velalab_watchface::{EntryFormat, project_device_type as device_type};
 use walkdir::WalkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +46,8 @@ pub struct Project {
     pub entry: PathBuf,
     #[serde(skip)]
     pub(crate) config: Option<config::Config>,
+    #[serde(skip)]
+    watchface_id: Option<String>,
 }
 
 fn quick_root(entry: &Path) -> Result<PathBuf> {
@@ -118,9 +120,7 @@ pub fn entry_kind(entry: &Path) -> Option<ProjectKind> {
             Some(ProjectKind::Canopus)
         }
         "manifest.json" => Some(ProjectKind::QuickApp),
-        _ if velalab_watchface::EntryFormat::detect(entry).is_some() => {
-            Some(ProjectKind::Watchface)
-        }
+        _ if EntryFormat::detect(entry).is_some() => Some(ProjectKind::Watchface),
         _ => None,
     }
 }
@@ -132,15 +132,18 @@ pub(crate) fn from_entry(entry: &Path) -> Result<Project> {
         return select_project(parent);
     }
     let kind = entry_kind(entry).context(
-        "请指定 velalab.json、manifest.json、Canopus.toml、watchface.xml、.fprj、表盘 manifest.xml 或 wfDef.json",
+        "请指定 velalab.json、manifest.json、Canopus.toml、.vwf、.fprj、表盘 manifest.xml 或 wfDef.json",
     )?;
-    let root = match kind {
-        ProjectKind::QuickApp => quick_root(entry)?,
+    let (root, mut watchface_id) = match kind {
+        ProjectKind::QuickApp => (quick_root(entry)?, None),
         ProjectKind::Canopus => {
             velalab_canopus::read_manifest(entry)?;
-            parent.to_owned()
+            (parent.to_owned(), None)
         }
-        ProjectKind::Watchface => velalab_watchface::validate_project(entry)?.to_owned(),
+        ProjectKind::Watchface => {
+            let (root, id) = velalab_watchface::project_header(entry)?;
+            (root.to_owned(), id)
+        }
     };
     let config = config::read(&root)?;
     if let Some(config) = &config {
@@ -151,11 +154,18 @@ pub(crate) fn from_entry(entry: &Path) -> Result<Project> {
             config.kind.as_str(),
             entry.display()
         );
+        // Imported formats take their installation ID from the project.
+        // Two VWF files in the same directory must never inherit a shared ID.
+        if kind == ProjectKind::Watchface && EntryFormat::detect(entry) != Some(EntryFormat::Native)
+        {
+            watchface_id = config.id.clone();
+        }
     }
     Ok(Project {
         kind,
         root,
         entry: entry.to_owned(),
+        watchface_id,
         config,
     })
 }
@@ -177,6 +187,10 @@ struct Folder {
 
 /// Multiple roots may overlap. Canonical concrete entries are unique and sorted.
 pub fn detect_projects_in(roots: &[PathBuf]) -> Result<Vec<Project>> {
+    discover(roots, None)
+}
+
+fn discover(roots: &[PathBuf], face_dir: Option<&Path>) -> Result<Vec<Project>> {
     ensure!(
         !roots.is_empty(),
         "至少指定一个工程、目录或 .code-workspace"
@@ -220,6 +234,14 @@ pub fn detect_projects_in(roots: &[PathBuf]) -> Result<Vec<Project>> {
                     Ok(project) => {
                         found.insert(entry.to_owned(), project);
                     }
+                    // A broken VWF in the selected directory must not silently
+                    // redirect the build to a different, valid sibling.
+                    Err(e)
+                        if entry.parent() == face_dir
+                            && EntryFormat::detect(entry) == Some(EntryFormat::Native) =>
+                    {
+                        return Err(e.context(format!("无效的工程入口 {}", entry.display())));
+                    }
                     Err(e) if e.is::<io::Error>() => {
                         return Err(e.context(format!("读取 {}", entry.display())));
                     }
@@ -232,10 +254,10 @@ pub fn detect_projects_in(roots: &[PathBuf]) -> Result<Vec<Project>> {
     }
     // Resolve after discovery so the order of entries and workspace roots is irrelevant.
     let mut faces = HashMap::<&Path, Vec<&Path>>::new();
-    for face in found.values().filter(|p| {
-        velalab_watchface::EntryFormat::detect(&p.entry)
-            == Some(velalab_watchface::EntryFormat::Fprj)
-    }) {
+    for face in found
+        .values()
+        .filter(|p| EntryFormat::detect(&p.entry) == Some(EntryFormat::Fprj))
+    {
         faces.entry(&face.root).or_default().push(&face.entry);
     }
     let mut pages = Vec::new();
@@ -284,9 +306,9 @@ impl std::fmt::Display for SelectionError {
                     .collect::<Vec<_>>()
                     .join("、")
             ),
-            Self::MissingWatchfaceId => {
-                f.write_str("缺少表盘 ID，请在 velalab.json 指定 id 或传入 --id")
-            }
+            Self::MissingWatchfaceId => f.write_str(
+                "缺少表盘 ID，请在构建时指定，或在 VWF 根元素中设置 id（导入工程用 velalab.json）",
+            ),
             Self::MultipleTargets(ids) => write!(
                 f,
                 "请用 target 指定完整固件目标。可选目标为 {}",
@@ -302,7 +324,7 @@ fn primary_entry(root: &Path, kind: ProjectKind) -> Result<Option<PathBuf>> {
     let entry = root.join(match kind {
         ProjectKind::QuickApp => "src/manifest.json",
         ProjectKind::Canopus => "Canopus.toml",
-        ProjectKind::Watchface => "watchface.xml",
+        ProjectKind::Watchface => return Ok(None),
     });
     let present =
         entry.try_exists()? || (kind == ProjectKind::QuickApp && root.join("src/app.ux").is_file());
@@ -328,7 +350,11 @@ pub fn select_project(path: &Path) -> Result<Project> {
     {
         return select_entry(&entry);
     }
-    let mut projects = detect_projects(&root)?;
+    let face_dir = config
+        .as_ref()
+        .is_none_or(|c| c.kind == ProjectKind::Watchface)
+        .then_some(root.as_path());
+    let mut projects = discover(std::slice::from_ref(&root), face_dir)?;
     if root.is_dir() {
         if let Some(config) = config {
             projects.retain(|p| p.root == root);
@@ -347,11 +373,9 @@ pub fn select_project(path: &Path) -> Result<Project> {
             return select_entry(&primary);
         }
         if projects.len() > 1
-            && projects.iter().all(|p| {
-                p.root == root
-                    && velalab_watchface::EntryFormat::detect(&p.entry)
-                        == Some(velalab_watchface::EntryFormat::Fprj)
-            })
+            && projects
+                .iter()
+                .all(|p| p.root == root && EntryFormat::detect(&p.entry) == Some(EntryFormat::Fprj))
         {
             let paths: Vec<_> = projects.iter().map(|p| p.entry.as_path()).collect();
             if let Some(main) = velalab_watchface::fprj_directory_entry(&paths)?
@@ -373,9 +397,6 @@ pub fn select_project(path: &Path) -> Result<Project> {
     }
     match projects.len() {
         1 => Ok(projects.remove(0)),
-        0 if root.is_dir() && root.join("watchface.xml").is_file() => {
-            select_entry(&root.join("watchface.xml"))
-        }
         0 => bail!(SelectionError::NoProject(path.to_owned())),
         _ => bail!(SelectionError::MultipleProjects(
             projects.into_iter().map(|p| p.entry).collect()

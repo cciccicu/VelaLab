@@ -38,7 +38,7 @@ impl BuildOptions {
                 "canopus"
             }
             ProjectKind::Watchface => {
-                watchface_id = watchface_id.or_else(|| config.and_then(|c| c.id.clone()));
+                watchface_id = watchface_id.or_else(|| project.watchface_id.clone());
                 ensure!(watchface_id.is_some(), SelectionError::MissingWatchfaceId);
                 target = target.or_else(|| config.and_then(|c| c.target.clone()));
                 self.watchface_compiler.as_deref().unwrap_or("rust")

@@ -16,9 +16,9 @@
 | xmws4、xmws4xring、xmws441、xmws541 | 462 | 466×466 | 326×326、464×464、466×466 | BGRA RLE | 32 |
 | xmws5 | 562 | 480×480 | 480×480 | BGRA RLE | 32 |
 
-- 表中预览是主屏封面支持的尺寸。FPRJ 的 `Screen.Bitmap` 相对于 `images/`，`watchface.xml` 的 `preview` 相对于工程目录。小尺寸预览不会改变控件坐标。
+- 表中预览是主屏封面支持的尺寸。FPRJ 的 `Screen.Bitmap` 相对于 `images/`，VWF 的 `preview` 相对于工程目录。小尺寸预览不会改变控件坐标。
 - FPRJ 未指定格式时保留标准目录。466、567 上比较真彩压缩前后的整块大小，计入图集每帧长度表，只在不增加体积时启用 RLE。要固定原始编码可指定 `truecolor-raw`。
-- FPRJ 用 `standard`、`truecolor-rle`、`truecolor-raw` 选择标准布局，用 `auto`、`i8-rle`、`i8-raw` 选择索引布局。其余三个入口采用索引布局。`watchface.xml` 的 `images` 可独立控制编码。`indexed_layout` 为 `short` 的两款早期设备只接受共用息屏。其他目标支持每个样式单独配置息屏（`per_theme_aod`），与编辑联动是两项能力。见[四款固件对照](../../docs/WATCHFACE-FIRMWARE.md#多样式息屏与编辑联动)。手环 8 Pro 支持单主屏的全局换色（`global_recolor`），REDMI Watch 4 暂未开放配色。手环 9 的普通真彩图是 [RGB565+A8](../../docs/WATCHFACE-FIRMWARE.md#手环-9-真彩与索引色)，取最近颜色等级。其余用 BGRA，不能把手环 10 和 11 的 Lua 色深照搬到普通控件。独立命令 `targets` 和库函数 `target_capabilities` 从同一份配置生成实际可选值。
+- FPRJ 用 `standard`、`truecolor-rle`、`truecolor-raw` 选择标准布局，用 `auto`、`i8-rle`、`i8-raw` 选择索引布局。其余三个入口采用索引布局。VWF 的 `images` 可独立控制编码。`indexed_layout` 为 `short` 的两款早期设备只接受共用息屏。其他目标支持每个样式单独配置息屏（`per_theme_aod`），与编辑联动是两项能力。见[四款固件对照](../../docs/WATCHFACE-FIRMWARE.md#多样式息屏与编辑联动)。手环 8 Pro 支持单主屏的全局换色（`global_recolor`），REDMI Watch 4 暂未开放配色。手环 9 的普通真彩图是 [RGB565+A8](../../docs/WATCHFACE-FIRMWARE.md#手环-9-真彩与索引色)，取最近颜色等级。其余用 BGRA，不能把手环 10 和 11 的 Lua 色深照搬到普通控件。独立命令 `targets` 和库函数 `target_capabilities` 从同一份配置生成实际可选值。
 - Lua 的 LVGL `CF_TRUE_COLOR_ALPHA` 随设备使用 3 或 4 字节像素，与普通表盘图片编码彼此独立。普通 S5 的 32 位透明图已经与原生控件逐像素对照。Watch 4 的色深依据见下文。
 - 系统弧形文字在手环 9 和 9 Pro 上出现过错字或缺字。这两种工程请用本地字体绘制弧形字，或改用水平系统文字。
 - REDMI Watch 6 上使用画布一致的 465 日历工程时显式指定 `--target xmrw6`，将按 565 机型能力处理。没有具体目标的 465 项目仍采用 Watch 5 系列的共同能力，不能加入 Lua。手环 Pro 的旧工程可以复用同画布、不含脚本的独立息屏素材，能力按主工程复核。

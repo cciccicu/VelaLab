@@ -1,4 +1,4 @@
-<watchface name="Mint" version="65537">
+<watchface id="921736407" name="Mint" version="65537">
   <screen preview="images/{target}.png">
     <text class="clock">{hour:D2}:{minute:D2}</text>
     <text id="steps">{steps} 步</text>

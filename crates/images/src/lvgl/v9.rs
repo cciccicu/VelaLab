@@ -194,13 +194,8 @@ pub(super) fn wrap(meta: &Info, raw: &[u8], method: Compression) -> Result<Vec<u
     }
     out.resize(24, 0);
     if method == Compression::Rle {
-        let step = block(meta.format);
-        ensure!(
-            raw.len().is_multiple_of(step),
-            "LVGL v9 RLE 行补齐与像素宽度不匹配"
-        );
         out[12] = 1;
-        rle::append(&mut out, raw, step, true);
+        rle::append(&mut out, raw, block(meta.format), true)?;
     } else {
         out[12] = 2;
         out.extend_from_slice(&lz4_flex::block::compress(raw));

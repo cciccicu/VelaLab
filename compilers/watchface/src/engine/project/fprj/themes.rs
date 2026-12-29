@@ -178,7 +178,7 @@ pub(super) fn project(
             pages.extend([page, night]);
         }
     }
-    app.bind(&mut pages, None)?;
+    super::bind_scripts(app, &mut pages)?;
     Ok(Project {
         profile,
         format,

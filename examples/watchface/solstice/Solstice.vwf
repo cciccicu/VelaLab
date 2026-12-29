@@ -1,4 +1,4 @@
-<watchface name="Solstice" version="65537">
+<watchface id="921736414" name="Solstice" version="65537">
   <!-- One set of strokes is shared by the hour, minute, preview and AOD. -->
   <bitmap id="n0" class="cell">
     <path class="ink" viewBox="0 0 64 96" d="M12 31 a20 20 0 0 1 40 0 V65 a20 20 0 0 1 -40 0 Z"/>

@@ -302,10 +302,18 @@ impl Widget {
         }
     }
 
-    fn uses_app(&self) -> bool {
-        matches!(self.kind, Kind::Entry(_))
-            || matches!(self.action(), Some(Action::Lua(_)))
-            || matches!(&self.kind, Kind::Group { children, .. } if children.iter().any(Self::uses_app))
+    fn visit_app_files(&self, visit: &mut impl FnMut(&str)) {
+        if let Kind::Entry(entry) = &self.kind {
+            visit(entry.key());
+        }
+        if let Some(Action::Lua(path)) = self.action() {
+            visit(path);
+        }
+        if let Kind::Group { children, .. } = &self.kind {
+            for child in children {
+                child.visit_app_files(visit);
+            }
+        }
     }
 }
 
@@ -510,7 +518,15 @@ impl RenderSettings {
 
 impl Page {
     pub fn uses_app(&self) -> bool {
-        self.widgets.iter().any(Widget::uses_app)
+        let mut used = false;
+        self.visit_app_files(|_| used = true);
+        used
+    }
+
+    pub fn visit_app_files(&self, mut visit: impl FnMut(&str)) {
+        for widget in &self.widgets {
+            widget.visit_app_files(&mut visit);
+        }
     }
 
     pub fn new(path: &Path, theme: Theme, preview: Option<ImageRef>) -> Self {

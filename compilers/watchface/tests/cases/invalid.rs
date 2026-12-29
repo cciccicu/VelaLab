@@ -20,33 +20,12 @@ fn bad_requests_and_directories_cannot_replace_a_previous_artifact() {
         let err = compile(&r).unwrap_err().to_string();
         assert!(err.contains("ID") && err.contains("辰.fprj"), "{err}");
     }
-    for file in [
-        "test.exe",
-        "other.bin",
-        "noextension",
-        "src/app/bad.face",
-        "src/images/a/b/c.face",
-        "src/aOd/other.face",
-        "src/assets/resource.bin",
-    ] {
+    for file in ["test.exe", "other.bin", "noextension"] {
         let mut r = req.clone();
         r.output = lab.path(file);
         assert!(compile(&r).is_err(), "{file}");
         assert!(!r.output.exists());
     }
-    assert!(
-        lab.err(&[
-            "compile",
-            "-p",
-            PROJECT,
-            "--id",
-            "33",
-            "--output-dir",
-            "src/app/build"
-        ])
-        .contains("资源目录")
-    );
-    assert!(!lab.path("src/app").exists());
     let mut r = req.clone();
     r.project = PathBuf::from("relative/test.fprj");
     assert!(compile(&r).unwrap_err().to_string().contains("绝对"));
@@ -273,10 +252,6 @@ fn symlinks_and_case_conflicts_are_rejected() {
     symlink("alt.png", lab.path("src/images/link.png")).unwrap();
     assert!(compile(&req).unwrap_err().to_string().contains("链接"));
     lab.project(362, "x", STATIC);
-    symlink("src/images", lab.path("alias")).unwrap();
-    let mut next = req.clone();
-    next.output = lab.path("alias/deep/save.face");
-    assert!(compile(&next).unwrap_err().to_string().contains("资源目录"));
     lab.write("old.face", b"keep");
     fs::create_dir_all(req.output.parent().unwrap()).unwrap();
     symlink("../old.face", &req.output).unwrap();

@@ -1,4 +1,4 @@
-<watchface name="Orbit" version="65538">
+<watchface id="921736409" name="Orbit" version="65538">
   <screen media="(width: 336px) and (height: 480px)" preview="images/cover.png">
     <image src="images/base.png" />
     <group class="dial">

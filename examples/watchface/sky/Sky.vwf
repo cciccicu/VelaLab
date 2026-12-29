@@ -1,4 +1,4 @@
-<watchface name="Sky" version="65539">
+<watchface id="86991367" name="Sky" version="65539">
   <screen themes="Dawn|Dusk" preview="images/{theme}/{canvas}.jpg">
     <image src="images/{theme}/{canvas}-bg.jpg"/>
     <text class="clock">{hour:D2}:{minute:D2}</text>

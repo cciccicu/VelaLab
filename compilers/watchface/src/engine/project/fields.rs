@@ -1,4 +1,4 @@
-//! Formatting syntax shared by the brace-based inputs (FPRJ, watchface.xml)
+//! Formatting syntax shared by the brace-based inputs (FPRJ, VWF)
 //! and printf-based inputs (manifest.xml and exported GMF text).
 use super::{FieldFormat, Segment};
 use crate::ValueType;

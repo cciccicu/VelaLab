@@ -1,4 +1,4 @@
-//! The EasyFace extension and watchface.xml use the same translated
+//! The EasyFace extension and VWF use the same translated
 //! names, in their own attribute namespaces.
 use super::Translations;
 use crate::locales::LANGUAGES;

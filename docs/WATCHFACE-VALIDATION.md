@@ -43,7 +43,7 @@ Linux x86-64，Rust 1.95，分支 `agent/watchface-compiler-v1`。18 个[编译�
 
 | 目标和工程 | 观察与结论 |
 |---|---|
-| 手环 9、10、10 NFC、11、11 NFC · Signal 86002175/65538 | 在下表同版 OTA 上使用 `watchface.xml` 的 `<rect visible="{charging}" style="left:50%;translate:-50% 0;top:290px;width:82px;height:10px;background-color:#50ff33"/>`。执行 `device 实例名 hardware power on`，退出系统充电页后，表盘横条出现。换成 `off` 后横条消失。只看顶部系统闪电不能验证控件。四款 466 输出与正式编译器逐字节相同。手环 9 的组合测试还包含未开放的系统数字字形。 |
+| 手环 9、10、10 NFC、11、11 NFC · Signal 86002175/65538 | 在下表同版 OTA 上使用 VWF 的 `<rect visible="{charging}" style="left:50%;translate:-50% 0;top:290px;width:82px;height:10px;background-color:#50ff33"/>`。执行 `device 实例名 hardware power on`，退出系统充电页后，表盘横条出现。换成 `off` 后横条消失。只看顶部系统闪电不能验证控件。四款 466 输出与正式编译器逐字节相同。手环 9 的组合测试还包含未开放的系统数字字形。 |
 | S5 46mm · p62@4.103.055 | Wave 86001039/65538 在主屏插入 `<rive src="app/wave.riv"/>`，使用 Drift 的原始资源，秒数 35 → 36 时三颗球分别移动。Bnative 86002981/65538 在 `lua-images="native"` 下同时展示普通图片和 Lua 加载的 .bin。两次对照 144×60 像素全部相同，Lua 计数独立刷新。两份输出均与正式编译器一致。 |
 | S5 46mm · SkyTest 87110201/65540 | p62 上通过虚拟蓝牙切换天气并校时。中间的 `weather_icon` 在晴天 12:13 / 21:13 返回 5 / 7，小雨 09:13 / 22:13 返回 16 / 17，无数据时返回 38 / 39。两侧为当天预报，晴雨两轮分别是 5、6 和 7、8。点按后进入系统天气，显示南京小雨 20℃。已开放 `xmws5`，用正式版本重编去掉底部四行实验读数的工程，与同内容的测试构建逐字节相同。 |
 
@@ -120,9 +120,9 @@ v=bin/velalab
 wf=libexec/velalab-watchface
 "$v" targets --project examples/watchface/layers
 "$v" build examples/watchface/layers -o output/layers
-"$wf" compile -p examples/watchface/layers/watchface.xml --target xmb10 \
+"$wf" compile -p examples/watchface/layers/Layers.vwf --target xmb10 \
   --id 921736408 -o output/direct.face
-cmp output/direct.face output/layers/watchface.face
+cmp output/direct.face output/layers/Layers.face
 "$wf" inspect --details output/direct.face
 "$v" emulator create o66@3.1.33 lab10
 "$v" device lab10 start
@@ -139,7 +139,7 @@ sleep 2
 "$v" device lab10 stop
 ```
 
-换用 [Mint](../examples/watchface/mint/watchface.xml) 并分别 `set-time 09:59`、`set-time 10:00`，可检查冒号位置。观察息屏需在系统设置中启用息屏显示并等到实际变暗。点击、长按和滑动命令见 [CLI](CLI.md)。例如在 q66 安装 [Relay](../examples/watchface/relay/wfDef.json)，点下方卡片，再右滑返回，长按表盘进入编辑，换成 POWER 并保存，再点同一位置。
+换用 [Mint](../examples/watchface/mint/Mint.vwf) 并分别 `set-time 09:59`、`set-time 10:00`，可检查冒号位置。观察息屏需在系统设置中启用息屏显示并等到实际变暗。点击、长按和滑动命令见 [CLI](CLI.md)。例如在 q66 安装 [Relay](../examples/watchface/relay/wfDef.json)，点下方卡片，再右滑返回，长按表盘进入编辑，换成 POWER 并保存，再点同一位置。
 
 ## 修复核对
 
@@ -153,7 +153,7 @@ sleep 2
 
 ## 原厂固件实测
 
-表内按 **安装 ID / 读回版本** 记录。用 `watchface list` 核对当前项，首次引导、运动或设置页挡住表盘时先退出再截图。版本为测试当时的构建，包含修复前后的对照。实验工程以 `watchface.xml` 为主，仓库中可直接运行的工程见[示例索引](../compilers/watchface/README.md#从项目开始)。
+表内按 **安装 ID / 读回版本** 记录。用 `watchface list` 核对当前项，首次引导、运动或设置页挡住表盘时先退出再截图。版本为测试当时的构建，包含修复前后的对照。实验工程以 VWF 为主，仓库中可直接运行的工程见[示例索引](../compilers/watchface/README.md#从项目开始)。
 
 | 目标 · 预设及 OTA | 输入与观察 |
 | --- | --- |

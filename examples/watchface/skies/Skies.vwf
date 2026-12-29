@@ -1,4 +1,4 @@
-<watchface name="Skies" lang-zh-cn="晴时" version="65541">
+<watchface id="921736413" name="Skies" lang-zh-cn="晴时" version="65541">
   <screen media="(width: 212px) and (height: 520px), (target: xmws5), (target: xmws541)"
           preview="images/{target}.png">
     <group class="card">

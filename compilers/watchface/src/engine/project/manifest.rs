@@ -434,7 +434,7 @@ pub(in crate::engine) fn load(
         res.declared.files.is_empty() || pages.iter().any(Page::uses_app),
         "声明的 File 需要 Layout 或 luaApplication 引用入口"
     );
-    app.bind(&mut pages, Some(res.app_files))?;
+    app.bind(&mut pages, res.app_files);
     Ok(Project {
         profile,
         version,

@@ -168,7 +168,7 @@ impl Builder<'_> {
         self.app
             .get(file)
             .copied()
-            .with_context(|| format!("找不到入口 app/{file}，请核对路径和大小写"))
+            .with_context(|| format!("找不到入口 {file}，请核对路径和大小写"))
     }
 
     fn texture(&mut self, files: &[ImageRef], role: TextureRole) -> Result<Texture> {
@@ -303,7 +303,7 @@ impl Builder<'_> {
             Kind::Group { style, children } => self.group(w, top, style, children)?,
             Kind::Entry(_) if !top => bail!("app 入口应放在页面顶层"),
             Kind::Entry(AppEntry::Rive(entry)) if self.aod => {
-                bail!("尚未确认息屏能播放 Rive 动画，请将 app/{entry} 放在正常页")
+                bail!("尚未确认息屏能播放 Rive 动画，请将 {entry} 放在正常页")
             }
             Kind::Entry(entry) => self.entry(entry.key())?,
             Kind::Static { file, button } => {

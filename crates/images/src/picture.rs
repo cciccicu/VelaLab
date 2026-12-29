@@ -75,7 +75,7 @@ impl Picture {
         let mut reader = Self::png_reader(bytes)?;
         ensure!(
             reader.info().animation_control.is_none(),
-            "静态控件不接受 APNG。请用 Shape=41 和 v:animation"
+            "静态图片不接受 APNG 动画，请提供单帧图片"
         );
         let picture = Self::next_png(&mut reader)?;
         reader.finish()?;

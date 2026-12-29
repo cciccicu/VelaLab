@@ -16,7 +16,7 @@ use velalab_watchface::{
 #[derive(Parser)]
 #[command(
     version,
-    about = "离线编译 watchface.xml、.fprj、表盘 manifest.xml 与 wfDef.json，检查和解包表盘"
+    about = "离线编译 VWF (.vwf)、.fprj、表盘 manifest.xml 与 wfDef.json，检查和解包表盘"
 )]
 struct Cli {
     /// 缩进显示 JSON
@@ -48,7 +48,7 @@ enum Command {
     },
     /// 编译指定工程，写入单个文件或在新目录中生成一对相同的文件
     Compile {
-        /// watchface.xml、.fprj、表盘 manifest.xml 或 wfDef.json 文件
+        /// VWF (.vwf)、.fprj、表盘 manifest.xml 或 wfDef.json 文件
         #[arg(short, long)]
         project: PathBuf,
         /// AstroBox 资源 ID，例如 xmb10。仅 .fprj 可按工程 DeviceType 省略

@@ -1,6 +1,6 @@
 # 编写表盘
 
-新建工程优先阅读 [watchface.xml 源码指南](../../docs/WATCHFACE-SOURCE.md)。下文记录已有工程的直接写法。所有入口都由同一个 Rust 编译器检查设备能力、布局和资源引用。指定控件的位置和大小时使用目标屏幕像素。编译器不更改画布比例。
+新建工程优先阅读 [VWF 源码指南](../../docs/WATCHFACE-SOURCE.md)。下文记录已有工程的直接写法。所有入口都由同一个 Rust 编译器检查设备能力、布局和资源引用。指定控件的位置和大小时使用目标屏幕像素。编译器不更改画布比例。
 
 ## EasyFace 工程
 
@@ -145,7 +145,7 @@ Shape 39 横排按旋转后的整组宽度排下一个控件，留白也占位�
 
 ### 条件分组
 
-在未提供完整条件分组的目标上，或在不支持 `conditional_editing` 的设备上编辑第一套样式时，单个整数可切换不同位置和尺寸的静态图层、同源状态图和有限范围的同源位图数字（Shape 32），规则同 [watchface.xml](../../docs/WATCHFACE-SOURCE.md#单数据源图层)。
+在未提供完整条件分组的目标上，或在不支持 `conditional_editing` 的设备上编辑第一套样式时，单个整数可切换不同位置和尺寸的静态图层、同源状态图和有限范围的同源位图数字（Shape 32），规则同 [VWF](../../docs/WATCHFACE-SOURCE.md#单数据源图层)。
 
 在支持此功能的目标上，`Shape="34" v:choose="1"` 使固件按实时数据选择首个满足条件的子组。每个子组都用 `Shape="34"`，填写 `v:when="@second_ones &gt;= 3 and @second_ones &lt; 7"` 等表达式。支持与有符号整数作 `==`、`!=`、`>`、`>=`、`<`、`<=` 比较，`and` 优先于 `or`。可以写括号，例如 `v:when="(@second_ones &lt; 3 or @second_ones >= 7) and @second_ones != 1"`。末项必须是 `v:when="else"`。小于号在 XML 属性里须转义。
 

@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 
 HERE = Path(__file__).resolve().parent
-SOLSTICE = HERE.parents[2] / "examples/watchface/solstice/watchface.xml"
+SOLSTICE = HERE.parents[2] / "examples/watchface/solstice/Solstice.vwf"
 GROUPS = {"card", "color", "cycle", "duet", "solo", "swap"}
 
 
@@ -88,7 +88,7 @@ def main():
         targets = [t for t in targets if t["id"] == args.target]
         if not targets:
             parser.error(f"unknown target {args.target}")
-    cases = {p.stem: args.prepared / p.stem / "watchface.xml" for p in sorted(HERE.glob("*.xml"))}
+    cases = {p.stem: args.prepared / p.stem / "main.vwf" for p in sorted(HERE.glob("*.xml"))}
     cases["solstice"] = SOLSTICE
     cases["fprj"] = args.prepared / "fprj/row.fprj"
     for target in targets:

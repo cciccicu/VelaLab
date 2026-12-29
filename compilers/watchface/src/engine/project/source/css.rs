@@ -58,7 +58,7 @@ impl Sheet {
                     range.end = last.end;
                 }
                 let pos = parser.position(node, range);
-                format!("watchface.xml <style> 行 {} 列 {}", pos.row, pos.col)
+                format!("VWF <style> 行 {} 列 {}", pos.row, pos.col)
             })?;
         Ok(sheet)
     }

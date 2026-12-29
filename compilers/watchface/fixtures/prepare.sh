@@ -7,7 +7,7 @@ for src in compilers/watchface/fixtures/*.xml; do
     name=${src##*/}
     dir="$out/${name%.xml}"
     mkdir -p "$dir/images"
-    cp "$src" "$dir/watchface.xml"
+    cp "$src" "$dir/main.vwf"
     cp "$covers"/*[0-9].jpg "$dir/images/"
 done
 cp examples/watchface/skies/images/{moon,sun}.png "$out/weather/images/"

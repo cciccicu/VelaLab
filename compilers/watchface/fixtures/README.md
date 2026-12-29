@@ -63,7 +63,7 @@ echo "$d"
 "$wf" targets
 
 compile_case() {
-    local name=$1 target=$2 id=$3 entry=watchface.xml
+    local name=$1 target=$2 id=$3 entry=main.vwf
     if [ "$name" = fprj ]; then entry=row.fprj; fi
     "$wf" compile -p "$d/$name/$entry" --target "$target" --id "$id" -o "$d/$name-$target.face"
 }

@@ -17,7 +17,9 @@ mod text;
 mod themes;
 mod widgets;
 
-pub use entry::{EntryFormat, project_device_type, project_targets, validate_project};
+pub use entry::{
+    EntryFormat, project_device_type, project_header, project_targets, validate_project,
+};
 pub use project::fprj::{fprj_directory_entry, is_aod_page};
 
 pub fn compile(request: &CompileRequest) -> Result<CompileArtifact> {
@@ -55,7 +57,6 @@ fn build(
         dest.display()
     );
     let path = &request.project;
-    files::check_destination(path, dest).with_context(|| format!("检查输出 {}", dest.display()))?;
     let (mut project, selection, device_type) = entry::load(path, target)?;
     project.inputs.check_output(dest)?;
     project.prepare_groups(selection)?;

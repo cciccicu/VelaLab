@@ -99,7 +99,7 @@ fn source(value: &str, key: &str) -> Result<[u8; 2]> {
 }
 
 fn source_code(value: &str, key: &str) -> Result<[u8; 2]> {
-    // EasyFace's extended source IDs combine two hex words, e.g. 1000911
+    // FPRJ and GMF extended source IDs combine two hex words, e.g. 1000911
     // selects 0A11, and 10951 selects 0952. The resulting two bytes are BE.
     let mut s = value.trim();
     if s.starts_with('@') {

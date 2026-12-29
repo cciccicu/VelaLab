@@ -1,4 +1,4 @@
-//! VelaLab watchface.xml. Resolve the active tree before matching styles,
+//! VelaLab VWF. Resolve the active tree before matching styles,
 //! associating named AOD pages or looking up anything in the filesystem.
 mod bitmap;
 mod controls;
@@ -19,7 +19,7 @@ mod vector;
 
 use super::{files, localized, num, parse, required, resource};
 use crate::engine::{
-    assets::{AppAssets, Inputs},
+    assets::{AppAssets, Inputs, resolve},
     model::*,
 };
 use crate::profiles::TargetCapabilities;
@@ -29,8 +29,8 @@ use css::Sheet;
 use layout::Rect;
 use roxmltree::NodeId;
 use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
+    collections::{BTreeSet, HashMap, HashSet},
+    path::{Path, PathBuf},
 };
 use style::TextStyle;
 
@@ -51,7 +51,7 @@ fn layers(page: Node<'_>) -> impl Iterator<Item = Node<'_>> {
 
 fn location(n: Node<'_>) -> Location {
     let pos = n.document().text_pos_at(n.range().start);
-    let mut path = format!("watchface.xml <{}>", n.tag_name().name());
+    let mut path = format!("VWF <{}>", n.tag_name().name());
     if let Some(id) = n.attribute("id") {
         path.push_str(&format!(" #{id}"));
     } else if let Some(theme) = n.attribute("theme").or_else(|| n.attribute("themes")) {
@@ -102,6 +102,9 @@ pub(in crate::engine) fn check(root: Node<'_>) -> Result<()> {
         "{} 需要小写根元素 <watchface>",
         location(root)
     );
+    if let Some(id) = root.attribute("id") {
+        crate::runtime::validate_id(id).with_context(|| location(root))?;
+    }
     let name = required(root, "name").with_context(|| location(root))?;
     ensure!(
         name.len() <= 64 && !name.chars().any(char::is_control),
@@ -174,6 +177,15 @@ impl Scene<'_> {
                     }
                 }
                 "aod" | "bitmap" => {}
+                "files" => {
+                    attributes(n, &["src", "media"]).with_context(|| location(n))?;
+                    ensure!(
+                        elements(n).next().is_none(),
+                        "{} files 不能包含子元素",
+                        location(n)
+                    );
+                    required(n, "src").with_context(|| location(n))?;
+                }
                 "style" => {
                     attributes(n, &[]).with_context(|| location(n))?;
                     ensure!(
@@ -475,12 +487,57 @@ fn palette(screen: Node<'_>, global: &mut Vec<u32>) -> Result<Vec<u32>> {
     Ok(local)
 }
 
+// VWF includes active entry points and explicit dependencies only. Lua
+// resolves dynamic imports at runtime, so keep paths relative to the VWF.
+fn script_files(
+    root: Node<'_>,
+    view: &TargetCapabilities,
+    pages: &[Page],
+    app: AppAssets,
+) -> Result<Vec<(String, PathBuf)>> {
+    let dir = &pages[0].dir;
+    let mut names = BTreeSet::new();
+    for page in pages {
+        page.visit_app_files(|name| {
+            names.insert(name.to_owned());
+        });
+    }
+    for n in elements(root).filter(|n| n.has_tag_name("files")) {
+        if enabled(n, view, None)? {
+            let src = required(n, "src")?;
+            names.insert(
+                resource(src.strip_suffix('/').unwrap_or(src)).with_context(|| location(n))?,
+            );
+        }
+    }
+    let mut files = Vec::new();
+    for name in names {
+        let path = resolve(dir, &name)?;
+        if path.is_dir() {
+            files.extend(app.directory(&path, &format!("{name}/"))?);
+        } else {
+            files.push((app.name(name), path));
+        }
+    }
+    // An explicitly included directory may already contain an entry script.
+    files.sort_by_cached_key(|(key, _)| key.to_lowercase());
+    files.dedup();
+    for pair in files.windows(2) {
+        ensure!(
+            !pair[0].0.eq_ignore_ascii_case(&pair[1].0),
+            "脚本资源路径冲突或转换后重名：{}",
+            pair[0].0
+        );
+    }
+    Ok(files)
+}
+
 pub(in crate::engine) fn load(
     path: &Path,
     root: Node<'_>,
     view: TargetCapabilities,
 ) -> Result<Project> {
-    attributes(root, &["name", "version", "images", "lua-images"])
+    attributes(root, &["id", "name", "version", "images", "lua-images"])
         .with_context(|| location(root))?;
     let images = ImageMode::parse(root.attribute("images").unwrap_or("auto"))
         .with_context(|| format!("{} images", location(root)))?;
@@ -493,9 +550,10 @@ pub(in crate::engine) fn load(
     let (mut pages, colors) = Scene::render(path, root, &view, &title)?;
     if let Some(entry) = pages.iter().find(|p| p.uses_app()) {
         let loc = entry.location.clone();
-        AppAssets::parse(root.attribute("lua-images"), selection, Some(version))
-            .and_then(|app| app.bind(&mut pages, None))
-            .context(loc)?;
+        let app = AppAssets::parse(root.attribute("lua-images"), selection, Some(version))
+            .context(loc.clone())?;
+        let inputs = script_files(root, &view, &pages, app).context(loc)?;
+        app.bind(&mut pages, inputs);
     }
     Ok(Project {
         profile,

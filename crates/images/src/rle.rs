@@ -2,7 +2,17 @@
 //! Vela adds a size header. LVGL 8 I8 has a separate literal policy.
 use anyhow::{Context, Result, ensure};
 
-pub fn append(result: &mut Vec<u8>, data: &[u8], stride: usize, group_literals: bool) {
+pub fn append(
+    result: &mut Vec<u8>,
+    data: &[u8],
+    stride: usize,
+    group_literals: bool,
+) -> Result<()> {
+    ensure!(
+        stride > 0 && data.len().is_multiple_of(stride),
+        "RLE 输入必须由完整像素组成，当前 {} 字节，像素宽度 {stride}",
+        data.len()
+    );
     let limit = 127;
     let mut stream = data.chunks_exact(stride).peekable();
     let mut literals = None;
@@ -29,6 +39,7 @@ pub fn append(result: &mut Vec<u8>, data: &[u8], stride: usize, group_literals: 
         result.push(if n == 1 { 0x81 } else { n });
         result.extend_from_slice(px);
     }
+    Ok(())
 }
 
 pub(crate) fn expand(
@@ -74,7 +85,7 @@ pub fn expand_frame(
     );
     let spec = u32::from_le_bytes(frame[4..8].try_into().unwrap()) as usize;
     ensure!(
-        spec & 15 == stride && spec >> 4 == pixels * stride,
+        stride > 0 && spec & 15 == stride && pixels.checked_mul(stride) == Some(spec >> 4),
         "解压尺寸或像素宽度不符"
     );
     expand(&frame[8..], stride, pixels, output)

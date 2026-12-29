@@ -392,7 +392,7 @@ fn convert(pic: &Picture, want: Format) -> Result<(Format, Vec<u8>)> {
     };
     let mut out = Vec::new();
     if f.indexed() {
-        let (palette, indices) = quantize::indexed(&pic.rgba, f.entries());
+        let (palette, indices) = quantize::indexed(&pic.rgba, f.entries())?;
         return Ok((f, palette_data(f, pic, palette, &indices)));
     }
     if matches!(f, A1 | A2 | A4 | A8) {

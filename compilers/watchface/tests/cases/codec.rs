@@ -443,7 +443,7 @@ fn mixed_bitmap_and_jpeg_sources_match_rgba_png_in_all_frontends() {
     let target = resolve_target("xmb10").unwrap();
     for (entry, mixed) in [
         (
-            "src/watchface.xml",
+            "src/main.vwf",
             r#"<watchface name="Sky"><screen preview="images/sky.jpeg">
           <image src="images/mark.bmp" style="left:50%; translate:-50% 0"/>
           <atlas value="{second_ones}"><frame at="0" src="images/mark.bmp"/><frame at="5" src="images/mark.png"/></atlas>

@@ -23,7 +23,7 @@ pub fn read(path: &Path, max: usize) -> Result<Vec<u8>> {
         path.display()
     );
     let mut data = Vec::with_capacity(meta.len() as usize);
-    file.take(max as u64 + 1)
+    file.take((max as u64).saturating_add(1))
         .read_to_end(&mut data)
         .with_context(|| format!("读取 {} 失败", path.display()))?;
     ensure!(data.len() <= max, "{} 超过 {max} 字节", path.display());

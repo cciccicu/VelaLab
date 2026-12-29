@@ -23,7 +23,7 @@ pub(super) async fn build(
     let name = Path::new(source.file_name().context("表盘入口路径无效")?).with_extension("face");
     let output = out.join(&name);
     let path = if request.toolchain.provider == "rust" {
-        // The compiler validates the actual destination and publishes atomically.
+        // The compiler publishes the finished artifact atomically.
         let input = CompileRequest {
             project: source.clone(),
             output,
@@ -44,7 +44,6 @@ pub(super) async fn build(
         if let Some(t) = target {
             velalab_watchface::validate_target(project::device_type(source)?, t)?;
         }
-        velalab_watchface::check_destination(source, &output)?;
         let staging = tempfile::tempdir()?;
         let file = project::absolute(staging.path())?.join(name);
         easyface(
@@ -114,20 +113,12 @@ fn copy_project(source: &Path, dest: &Path) -> Result<()> {
         if item.file_type().is_dir() {
             fs::create_dir_all(to)?;
         } else if item.file_type().is_file() {
-            // Keep the selected project and its always-on page. Compiler.exe
-            // also scans siblings, so omit other projects and prior outputs.
-            let ext = path.extension().unwrap_or_default();
-            if ext.eq_ignore_ascii_case("face") {
+            // EasyFace discovers neighbouring styles and AOD files itself.
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("face"))
+            {
                 continue;
-            }
-            if path != source && ext.eq_ignore_ascii_case("fprj") {
-                if project::aod_owner(path) != Some(root) {
-                    continue;
-                }
-                ensure!(
-                    velalab_watchface::is_aod_page(source, path)?,
-                    "AOD 目录中需要唯一的息屏 .fprj，且不能与内联主题混用"
-                );
             }
             fs::copy(path, to)?;
         }
@@ -200,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_selected_face_and_its_sources_reach_the_compiler() {
+    fn easyface_sees_neighbouring_styles_but_not_outputs_or_nested_projects() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("工程");
         let dest = tmp.path().join("staged");
@@ -223,10 +214,10 @@ mod tests {
         assert!(toolchain::guard_easyface(&root.join("Compiler.exe")).is_err());
         assert!(copy_project(&source, &root.join("inside")).is_err());
         copy_project(&source, &dest).unwrap();
-        for name in ["one.fprj", "image.png", "output"] {
+        for name in ["one.fprj", "two.FPRJ", "image.png", "output"] {
             assert!(dest.join(name).exists());
         }
-        for name in ["two.FPRJ", "ADb.Exe", "one.face", "output/one.face", "AOD"] {
+        for name in ["ADb.Exe", "one.face", "output/one.face", "AOD"] {
             assert!(!dest.join(name).exists());
         }
     }

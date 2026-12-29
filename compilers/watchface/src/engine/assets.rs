@@ -167,7 +167,7 @@ impl<'a> Images<'a> {
         }
         let frame = Rc::new(Frame {
             size: (img.width, img.height),
-            palette: codec.exact_palette(&img, file.truecolor_tile()),
+            palette: codec.exact_palette(&img, file.truecolor_tile())?,
             data: codec
                 .encode(&img)
                 .with_context(|| format!("编码图片 {file:?}"))?,
@@ -342,15 +342,15 @@ impl AppAssets {
                 let format = match kind {
                     "i8" => Format::I8,
                     "argb8888" => Format::Argb8888,
-                    _ => bail!(
-                        "v:lua-images={value:?} 无效，v9-i8 或 v9-argb8888 可追加 -rle 或 -lz4"
-                    ),
+                    _ => {
+                        bail!("lua-images={value:?} 无效，v9-i8 或 v9-argb8888 可追加 -rle 或 -lz4")
+                    }
                 };
                 selection.check_v9(codec)?;
                 (format, Container::V9(codec))
             }
             Some(other) => {
-                bail!("v:lua-images={other:?} 无效，请使用 native、i8、i8-rle 或 v9 系列")
+                bail!("lua-images={other:?} 无效，请使用 native、i8、i8-rle 或 v9 系列")
             }
         };
         Ok(Self {
@@ -408,8 +408,7 @@ impl AppAssets {
                 {
                     ensure!(
                         actual == expected,
-                        "Lua 资源 {name:?} 为 {actual} 位原生色深，DeviceType={} 需要 {expected} 位，请重新转换或用 PNG/I8",
-                        profile.device_type
+                        "Lua 资源 {name:?} 为 {actual} 位原生色深，当前目标需要 {expected} 位，请重新转换或用 PNG/I8"
                     );
                 }
             }

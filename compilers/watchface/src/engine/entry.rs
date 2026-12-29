@@ -22,7 +22,10 @@ pub enum EntryFormat {
 impl EntryFormat {
     pub fn detect(path: &Path) -> Option<Self> {
         let name = path.file_name()?;
-        if name.eq_ignore_ascii_case("watchface.xml") {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("vwf"))
+        {
             Some(Self::Native)
         } else if name.eq_ignore_ascii_case("manifest.xml") {
             Some(Self::Manifest)
@@ -51,14 +54,11 @@ enum Input<'a> {
 impl Entry {
     fn open(path: &Path) -> Result<Self> {
         let format = EntryFormat::detect(path)
-            .context("工程路径应指向 watchface.xml、.fprj、表盘 manifest.xml 或 wfDef.json")?;
+            .context("工程路径应指向 .vwf、.fprj、表盘 manifest.xml 或 wfDef.json")?;
         let text = if format == EntryFormat::Native {
             let bytes = super::files::read(path, 4 * 1024 * 1024)?;
-            let text = String::from_utf8(bytes).context("watchface.xml 应为 UTF-8 文件")?;
-            ensure!(
-                !text.contains('\0'),
-                "watchface.xml 包含 NUL，请使用 UTF-8 编码"
-            );
+            let text = String::from_utf8(bytes).context("VWF 应为 UTF-8 文件")?;
+            ensure!(!text.contains('\0'), "VWF 包含 NUL，请使用 UTF-8 编码");
             text
         } else {
             project::project_text(path)?
@@ -99,16 +99,22 @@ pub fn project_device_type(path: &Path) -> Result<u32> {
 /// Identify a watchface and return the directory that owns project
 /// settings and build outputs. Scanning does not evaluate controls or art.
 pub fn validate_project(path: &Path) -> Result<&Path> {
+    Ok(project_header(path)?.0)
+}
+
+/// Project discovery reads the root and the optional VWF identity in one pass.
+pub fn project_header(path: &Path) -> Result<(&Path, Option<String>)> {
     let entry = Entry::open(path)?;
     let dir = super::files::parent(path);
-    match entry.parse()? {
+    Ok(match entry.parse()? {
+        Input::Native(doc) => (dir, doc.root_element().attribute("id").map(str::to_owned)),
         Input::Gmf(text) => {
             gmf::device_type(text)?;
-            Ok(dir)
+            (dir, None)
         }
-        Input::Manifest(_) => Ok(manifest::owner(path).unwrap_or(dir)),
-        _ => Ok(dir),
-    }
+        Input::Manifest(_) => (manifest::owner(path).unwrap_or(dir), None),
+        Input::Fprj(..) => (dir, None),
+    })
 }
 
 /// Only layout and product declarations constrain this list. Per-control
@@ -163,7 +169,7 @@ pub(super) fn load(
     };
     match Entry::open(path)?.parse()? {
         Input::Native(doc) => {
-            let view = select("watchface.xml")?;
+            let view = select("VWF")?;
             let selection = view.selection();
             Ok((
                 source::load(path, doc.root_element(), view)?,

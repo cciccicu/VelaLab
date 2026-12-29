@@ -1,6 +1,6 @@
 # VelaLab Rust 表盘编译器
 
-从 [VelaLab `watchface.xml`](../../docs/WATCHFACE-SOURCE.md)、EasyFace `.fprj`、Vela 表盘 `manifest.xml` 或 GMF `wfDef.json` 生成小米 Vela 表盘。在 Linux、Windows 上共用同一个 Rust 库。生成表盘不需要运行 Windows 编译器、模拟器、Python 或外部图片转换工具。VelaLab 仍可在 Windows 显式选择 EasyFace。
+从 [VelaLab VWF（`.vwf`）](../../docs/WATCHFACE-SOURCE.md)、EasyFace `.fprj`、Vela 表盘 `manifest.xml` 或 GMF `wfDef.json` 生成小米 Vela 表盘。在 Linux、Windows 上共用同一个 Rust 库。生成表盘不需要运行 Windows 编译器、模拟器、Python 或外部图片转换工具。VelaLab 仍可在 Windows 显式选择 EasyFace。
 
 ## 先做一个能运行的表盘
 
@@ -9,11 +9,11 @@
 ```sh
 cargo build --locked --release -p velalab-watchface
 wf=target/release/velalab-watchface
-"$wf" targets --project examples/watchface/mint/watchface.xml
-"$wf" compile --target xmb10 -p examples/watchface/mint/watchface.xml \
-  --id 921736407 -o output/watchface.face
-"$wf" inspect --details output/watchface.face
-"$wf" unpack output/watchface.face -o output/mint-files
+"$wf" targets --project examples/watchface/mint/Mint.vwf
+"$wf" compile --target xmb10 -p examples/watchface/mint/Mint.vwf \
+  --id 921736407 -o output/Mint.face
+"$wf" inspect --details output/Mint.face
+"$wf" unpack output/Mint.face -o output/mint-files
 ```
 
 VelaLab 主命令使用相同的 Rust 库，可读取工程目录中的 `velalab.json`。`--output` 指定产物目录。
@@ -21,10 +21,10 @@ VelaLab 主命令使用相同的 Rust 库，可读取工程目录中的 `velalab
 ```sh
 bin/velalab targets watchface
 bin/velalab build examples/watchface/mint --output output/host
-bin/velalab inspect output/host/watchface.face
+bin/velalab inspect output/host/Mint.face
 ```
 
-新建工程时，在准备好的目录中执行 `velalab init watchface --target xmb11`。它会生成 `watchface.xml` 动态时钟、息屏和预览图，将目标和表盘 ID 写入 `velalab.json`。省略目标时默认使用 `xmb10`。之后在该目录运行 `velalab build` 即可，`--target` 和 `--id` 可临时覆盖默认值。Windows 上可给 `build` 传入 `--compiler easyface --tool-path <Compiler.exe路径>`，用于支持 EasyFace 的 `.fprj` 工程。
+新建工程时，在准备好的目录中执行 `velalab init watchface --target xmb11`。它会生成 `main.vwf` 和预览图。源码包含安装 ID、动态时钟和息屏，`velalab.json` 只记录类型和默认目标。省略目标时默认使用 `xmb10`。之后在该目录运行 `velalab build` 即可，`--target` 和 `--id` 可临时覆盖默认值。同一目录可以有多份独立的 `.vwf`，请指定要构建的文件，如 `velalab build Sky.vwf`。默认产物为 `dist/Sky.face`。Windows 上可给 `build` 传入 `--compiler easyface --tool-path <Compiler.exe路径>`，用于支持 EasyFace 的 `.fprj` 工程。
 
 在 Windows 上可使用 `target\release\velalab-watchface.exe` 或构建脚本生成的 `libexec\velalab-watchface.exe`。设置过 `CARGO_TARGET_DIR` 时相应调整路径。解包目录需要是新目录。查看 `manifest.json` 可定位预览、页面、控件、资源编号、帧和文件偏移。解包不还原原始工程。`inspect` 检查结构，不能代替设备安装和动态验证。
 
@@ -37,13 +37,13 @@ bin/velalab inspect output/host/watchface.face
 
 | 示例 | 可直接使用的目标 | 可以修改的内容 |
 |---|---|---|
-| [Mint](../../examples/watchface/mint/watchface.xml)、[Layers](../../examples/watchface/layers/watchface.xml) | 全部 18 个 | 本地字体和息屏、圆屏表底、原生秒值与 Lua 计数混排（Lua 限 xmb10） |
-| [Solstice](../../examples/watchface/solstice/watchface.xml) | 全部 18 个 | 用路径和渐变画时钟、山景和封面，按画布重排。低电变色，底部显示可选城市或步数 |
-| [Sky](../../examples/watchface/sky/watchface.xml) | 全部 18 个 | 双样式共用布局、按画布选择素材、实时秒数与计时入口 |
-| [Orbit](../../examples/watchface/orbit/watchface.xml) | xmb8p、xmb9p、xmb10p | 时分秒针、仪表、双进度、数字、状态图、动画和倒计时跳转 |
-| [Shift](../../examples/watchface/shift/watchface.xml) | xmb10p | 多样式、配色、位置、条件与自选卡片 |
-| [Duo](../../examples/watchface/duo/watchface.xml) | 支持 `linked_options` 的 6 个目标 | 亮屏与息屏同步编辑 |
-| [Skies](../../examples/watchface/skies/watchface.xml) | xmb10、xmb11 含 NFC、xmws5、xmws541 | 世界时间、斜排时钟、天气日夜图标与缺失状态 |
+| [Mint](../../examples/watchface/mint/Mint.vwf)、[Layers](../../examples/watchface/layers/Layers.vwf) | 全部 18 个 | 本地字体和息屏、圆屏表底、原生秒值与 Lua 计数混排（Lua 限 xmb10） |
+| [Solstice](../../examples/watchface/solstice/Solstice.vwf) | 全部 18 个 | 用路径和渐变画时钟、山景和封面，按画布重排。低电变色，底部显示可选城市或步数 |
+| [Sky](../../examples/watchface/sky/Sky.vwf) | 全部 18 个 | 双样式共用布局、按画布选择素材、实时秒数与计时入口 |
+| [Orbit](../../examples/watchface/orbit/Orbit.vwf) | xmb8p、xmb9p、xmb10p | 时分秒针、仪表、双进度、数字、状态图、动画和倒计时跳转 |
+| [Shift](../../examples/watchface/shift/Shift.vwf) | xmb10p | 多样式、配色、位置、条件与自选卡片 |
+| [Duo](../../examples/watchface/duo/Duo.vwf) | 支持 `linked_options` 的 6 个目标 | 亮屏与息屏同步编辑 |
+| [Skies](../../examples/watchface/skies/Skies.vwf) | xmb10、xmb11 含 NFC、xmws5、xmws541 | 世界时间、斜排时钟、天气日夜图标与缺失状态 |
 | [Relay](../../examples/watchface/relay/wfDef.json) | xmb11 | GMF 嵌套、动效、点击和编辑 |
 | [Trail](../../examples/watchface/trail/resources/manifest.xml) | xmb11 | Vela XML 运动参数、快应用、可点布局和息屏 |
 | [Metro](../../examples/watchface/metro/resources/manifest.xml) | xmb11 | 两个样式及息屏、配色、组件位置、计时或电量、快捷方式与动画 |
@@ -92,12 +92,12 @@ fn build(source: &Path, output: PathBuf, id: String, resource: &str) -> Result<(
 }
 ```
 
-工程路径应为绝对路径。输出 `.face` 或 `resource.bin`，写入前先回读校验，成功才替换目标。`EntryFormat::detect` 按文件名识别。`validate_project` 检查工程声明并返回工程根目录，`project_targets` 筛选可选目标，构建时再处理控件和资源。`project_device_type` 只读取 EasyFace 声明。未指定资源目标的 `.fprj` 可以调用 `compile`。`CompileArtifact` 返回原始 `device_type`（只有 .fprj 有）、资源 `target`、安装 ID、版本、字节数和路径。成品没有原工程型号字段，`inspect` 不推测原始设备。
+工程路径应为绝对路径。输出 `.face` 或 `resource.bin`，写入前先回读校验，成功才替换目标。`EntryFormat::detect` 按扩展名或约定文件名识别。`validate_project` 检查工程声明并返回工程根目录，`project_targets` 筛选可选目标，构建时再处理控件和资源。`project_device_type` 只读取 EasyFace 声明。未指定资源目标的 `.fprj` 可以调用 `compile`。`CompileArtifact` 返回原始 `device_type`（只有 .fprj 有）、资源 `target`、安装 ID、版本、字节数和路径。成品没有原工程型号字段，`inspect` 不推测原始设备。
 
 ## 创作约定
 
 - [设备与格式](PROFILES.md) 列出画布、预览、机型限制和实测边界。
-- [watchface.xml](../../docs/WATCHFACE-SOURCE.md) 说明内置源码、样式表、组件、数据绑定及交互。
+- [VWF 源码指南](../../docs/WATCHFACE-SOURCE.md) 说明内置源码、样式表、组件、数据绑定及交互。
 - [控件和资源](AUTHORING.md) 说明 FPRJ、Vela XML、GMF 入口、实时文字与数据、动画、主题、点击和 Lua。
 - [二进制说明](FORMAT.md) 记录表盘、LVGL 图片与分发容器的校验约定。
 - 独立程序 `velalab-watchface` 成功向 stdout 写 JSON。业务错误向 stderr 写 JSON，退出码为 1，参数错误为 2。库返回 `anyhow::Result`。主命令 `velalab` 使用终端文本输出。

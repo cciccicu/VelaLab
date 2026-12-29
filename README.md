@@ -51,7 +51,7 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 ### 从表盘源码到设备画面
 
-[Layers](examples/watchface/layers/watchface.xml) 用 [VelaLab 表盘源码](docs/WATCHFACE-SOURCE.md) 布置时钟、秒值和日期，手环 10 再加载 [Lua 脚本](examples/watchface/layers/app/lua/main.lua) 绘制独立计数器。两部分都在原厂固件上刷新。
+[Layers](examples/watchface/layers/Layers.vwf) 用 [VelaLab 表盘源码](docs/WATCHFACE-SOURCE.md) 布置时钟、秒值和日期，手环 10 再加载 [Lua 脚本](examples/watchface/layers/lua/main.lua) 绘制独立计数器。两部分都在原厂固件上刷新。
 
 ```powershell
 .\bin\velalab.exe inspect .\examples\watchface\layers
@@ -59,11 +59,11 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 .\bin\velalab.exe build .\examples\watchface\layers --output .local\layers
 ```
 
-这三步无需启动设备。工程的 `velalab.json` 已指定目标 `xmb10` 和表盘 ID `921736408`。自己的作品应选择未占用的 ID。启动实例后会自动连接并按宿主机本地时间校时一次。首次启动时，先在屏幕上[确认配对](docs/BUILD.md#首次连接)，再安装 `build` 输出的文件。
+这三步无需启动设备。`velalab.json` 指定目标 `xmb10`，`Layers.vwf` 声明表盘 ID `921736408`。自己的作品应选择未占用的 ID。启动实例后会自动连接并按宿主机本地时间校时一次。首次启动时，先在屏幕上[确认配对](docs/BUILD.md#首次连接)，再安装 `build` 输出的文件。
 
 ```powershell
 .\bin\velalab.exe device band10 start
-.\bin\velalab.exe device band10 watchface install .local\layers\watchface.face
+.\bin\velalab.exe device band10 watchface install .local\layers\Layers.face
 .\bin\velalab.exe device band10 watchface list
 ```
 

@@ -26,8 +26,8 @@ mod timezone;
 #[path = "workouts.rs"]
 mod workouts;
 
-const ENTRY: &str = "src/watchface.xml";
-const MINT: &str = include_str!("../../../../examples/watchface/mint/watchface.xml");
+const ENTRY: &str = "src/main.vwf";
+const MINT: &str = include_str!("../../../../examples/watchface/mint/Mint.vwf");
 const FONT: &[u8] = include_bytes!("../../../../examples/watchface/mint/fonts/Dial.ttf");
 
 fn source(lab: &Lab, xml: &str) -> CompileRequest {
@@ -59,7 +59,7 @@ fn error(lab: &Lab, xml: &str, id: &str, reason: &str) {
         .to_string();
     assert!(
         err.contains(reason)
-            && err.contains("watchface.xml")
+            && err.contains("main.vwf")
             && err.contains(id)
             && err.contains('行')
             && err.contains('列'),
@@ -998,22 +998,26 @@ fn rive_and_lua_keep_independent_entries_and_one_shared_file_table() {
     let lab = Lab::new();
     lab.set_preview(466, 466);
     let wave = include_bytes!("../../../../examples/watchface/drift/app/wave.riv");
-    let animation = r#"<rive src="app/wave.riv"/>"#;
-    let lua = r#"<lua src="app/clock.lua"/>"#;
-    let xml = document(&format!("{animation}{lua}"));
-    lab.write("src/app/wave.riv", wave);
-    lab.write("src/app/clock.lua", "return 1");
+    let animation = r#"<rive src="wave.riv"/>"#;
+    let lua = r#"<lua src="scripts/clock.lua"/>"#;
+    let xml = document(&format!("{animation}{lua}"))
+        .replace("<screen ", r#"<files src="scripts/"/><screen "#);
+    lab.write("src/wave.riv", wave);
+    lab.write("src/scripts/clock.lua", "return 1");
+    lab.write("src/scripts/util.lua", "return 2");
+    lab.write("src/app/unrelated.lua", "return 3");
     let doc = build(&lab, &xml, "xmws541");
     let files = records(&doc, 0, "app_file");
     let layers = records(&doc, 0, "element");
-    assert_eq!(files.len(), 2);
-    for (layer, key) in layers.iter().zip(["wave.riv", "clock.lua"]) {
+    assert_eq!(files.len(), 3);
+    for (layer, key) in layers.iter().zip(["wave.riv", "scripts/clock.lua"]) {
         let asset = files.iter().find(|f| f["id"] == layer["target"]).unwrap();
         assert_eq!(asset["path"], format!("v65537/{key}"));
     }
     assert_eq!(layers.len(), 2);
     lab.cmd(&["unpack", "out/moon.face", "-o", "split"]);
     assert_eq!(lab.read("split/app/v65537/wave.riv"), wave);
+    assert_eq!(lab.read("split/app/v65537/scripts/util.lua"), b"return 2");
     error(&lab, &xml, "xmws4", "Rive");
     error(
         &lab,

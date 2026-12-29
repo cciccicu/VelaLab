@@ -66,11 +66,11 @@ impl Codec {
         }
     }
 
-    pub fn exact_palette(self, img: &Picture, truecolor_tile: bool) -> Option<Vec<u8>> {
+    pub fn exact_palette(self, img: &Picture, truecolor_tile: bool) -> Result<Option<Vec<u8>>> {
         // RGB565 rounds before mixing, while I8 can blend from the
         // original 8-bit channels. Switching midway leaves a visible seam.
         if self.choice != Choice::WithPalette || (truecolor_tile && self.format == 6) {
-            return None;
+            return Ok(None);
         }
         let mut colors = HashMap::new();
         let mut data = vec![0u8; 1024];
@@ -80,14 +80,16 @@ impl Codec {
             let index = match colors.entry(px) {
                 std::collections::hash_map::Entry::Occupied(c) => *c.get(),
                 std::collections::hash_map::Entry::Vacant(c) => {
-                    let slot = u8::try_from(next).ok()?;
+                    let Ok(slot) = u8::try_from(next) else {
+                        return Ok(None);
+                    };
                     data[4 * next..4 * next + 4].copy_from_slice(&[px[2], px[1], px[0], px[3]]);
                     *c.insert(slot)
                 }
             };
             data.push(index);
         }
-        Some(rle(&data, 1, true))
+        rle(&data, 1, true).map(Some)
     }
 
     pub fn choose<'a>(
@@ -162,12 +164,12 @@ impl Codec {
 
     pub fn encode(self, img: &Picture) -> Result<Vec<u8>> {
         if self.format == 0x10 {
-            let pixels = indexed(img);
-            return Ok(if self.compression == 0 {
-                pixels
+            let pixels = indexed(img)?;
+            return if self.compression == 0 {
+                Ok(pixels)
             } else {
                 rle(&pixels, 1, true)
-            });
+            };
         }
         let stride = if self.format == 6 { 3 } else { 4 };
         let mut raw = Vec::with_capacity(img.rgba.len() / 4 * stride);
@@ -187,25 +189,25 @@ impl Codec {
         if self.compression == 0 {
             return Ok(raw);
         }
-        Ok(rle(&raw, stride, self.choice != Choice::Fixed))
+        rle(&raw, stride, self.choice != Choice::Fixed)
     }
 }
 
-pub(super) fn indexed(img: &Picture) -> Vec<u8> {
-    let (palette, indices) = quantize::indexed(&img.rgba, 256);
+fn indexed(img: &Picture) -> Result<Vec<u8>> {
+    let (palette, indices) = quantize::indexed(&img.rgba, 256)?;
     let mut raw = Vec::with_capacity(1024 + indices.len());
     for [r, g, b, a] in palette {
         raw.extend_from_slice(&[b, g, r, a]);
     }
     raw.resize(1024, 0);
     raw.extend_from_slice(&indices);
-    raw
+    Ok(raw)
 }
 
-fn rle(data: &[u8], stride: usize, group_literals: bool) -> Vec<u8> {
+fn rle(data: &[u8], stride: usize, group_literals: bool) -> Result<Vec<u8>> {
     let mut result = Vec::new();
     result.extend_from_slice(&0x5aa521e0u32.to_le_bytes());
     result.extend_from_slice(&(((data.len() as u32) << 4) | stride as u32).to_le_bytes());
-    crate::rle::append(&mut result, data, stride, group_literals);
-    result
+    crate::rle::append(&mut result, data, stride, group_literals)?;
+    Ok(result)
 }
