@@ -3,6 +3,7 @@
 #         libglib2.0-dev libpixman-1-dev zlib1g-dev and Rust >= 1.95.
 # bash scripts/build-linux.sh --qemu-archives /path/to/qemu-archives
 # bash scripts/build-linux.sh --fetch       # clean checkout without sources
+# bash scripts/build-linux.sh --qemu-source ../qemu-miwear
 # bash scripts/build-linux.sh --rust-only   # reuse an existing QEMU
 set -euo pipefail
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -10,6 +11,7 @@ usage() {
     cat <<'HELP'
 用法：bash scripts/build-linux.sh [--release] [--guest] 来源
   --qemu-archives 目录  校验并解包固定的五份归档，使用已准备的 AstroBox 模块
+  --qemu-source 目录    使用本地 QEMU 源码，获取缺少的 AstroBox 模块
   --fetch              从上游获取缺少的固定源码，不重置现有工作树
   --rust-only          只编译 Rust，复用已准备的 AstroBox 模块和 QEMU
   --release            使用 Cargo 的 release 配置（默认 dev）
@@ -35,6 +37,7 @@ fi
 case ${1:-} in
     --help|-h) usage; exit 0 ;;
     --qemu-archives) [[ $# == 2 && -d $2 ]] || fail '请指定 QEMU 源码归档目录'; archives=$(realpath "$2") ;;
+    --qemu-source) [[ $# == 2 && -f $2/configure ]] || fail '请指定 QEMU 源码目录'; src=$(realpath "$2") ;;
     --fetch|--rust-only) [[ $# == 1 ]] || fail '参数过多' ;;
     *) usage >&2; exit 1 ;;
 esac
@@ -47,7 +50,7 @@ jobs=${JOBS:-$(nproc)}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || fail 'JOBS 需要正整数'
 if [[ -z ${JOBS:-} && $jobs -gt 16 ]]; then jobs=16; fi
 command -v cargo >/dev/null || fail '缺少 Cargo，请先准备 Rust 1.95 或更新版本'
-command -v git >/dev/null || fail '缺少补丁校验工具 Git'
+command -v git >/dev/null || fail '缺少 Git'
 
 # A CLI can be polled during an incremental build. Direct installation can
 # briefly leave the public path missing, partially written or not executable.
@@ -77,13 +80,17 @@ checkout() {
 }
 
 astrobox=$root/third_party/astrobox
-if [[ $mode == --fetch ]]; then export GIT_TERMINAL_PROMPT=0; fi
+fetch_modules=false
+if [[ $mode == --fetch || $mode == --qemu-source ]]; then
+    fetch_modules=true
+    export GIT_TERMINAL_PROMPT=0
+fi
 while read -r -a spec; do
     repo=${spec[0]}
     rev=${spec[1]}
     module=${repo,,}
     dir=$modules/${module//-/_}
-    if [[ $mode == --fetch ]]; then
+    if "$fetch_modules"; then
         checkout "https://github.com/AstralSightStudios/AstroBox-NG-Module-$repo.git" "$rev" "$dir"
     elif [[ -e $dir/.git && $(git -C "$dir" rev-parse HEAD) != "$rev" ]]; then
         fail "$dir 不是指定版本 $rev"
@@ -97,10 +104,10 @@ while read -r -a spec; do
     done
 done < "$astrobox/revisions.txt"
 
-# The hashes cover the five clean git archives, before any VelaLab patches.
+# These archives come from git archive, with a directory prefix per repository.
 verify_archives() {
-    (cd "$archives" && sha256sum -c - <<'HASHES'
-ee99bc54cb5cea6bef8667c6386518397559239bdf372a27693e9b946e2656b3  qemu-miwear.tar.gz
+    (cd "$archives" && sha256sum -c - <<HASHES
+$qemu_archive_sha256  qemu-miwear.tar.gz
 b62ba62c977bca19d4f1d2cbba744adcb929fd05369f6085faee151fcc42201d  dtc.tar.gz
 51fe412c5cc0f3f0eda1d0e2ab482f95cf9dfa2fb80dd5efa880a95dad6d5a71  keycodemapdb.tar.gz
 3f391fa35e72a391321cb90989ba0a6c96b67ea2feaf4883653df3187e3b5acd  berkeley-softfloat-3.tar.gz
@@ -109,12 +116,12 @@ HASHES
     )
 }
 
-prepare_qemu() {
+populate_qemu() {
     local dir=$1 sub rev
     if [[ $mode == --qemu-archives ]]; then
         tar -xzf "$archives/qemu-miwear.tar.gz" -C "$dir" --strip-components=1
     else
-        checkout https://github.com/AstralSightStudios/qemu-miwear.git "$qemu_rev" "$dir/src"
+        checkout "$qemu_repo" "$qemu_rev" "$dir/src"
         dir=$dir/src
     fi
     for sub in dtc keycodemapdb berkeley-softfloat-3 berkeley-testfloat-3; do
@@ -129,14 +136,11 @@ prepare_qemu() {
             cp -r "$dir/subprojects/packagefiles/$sub/." "$dir/subprojects/$sub/"
         fi
     done
-    apply_qemu_patches "$dir"
 }
 
-if [[ $mode != --rust-only ]]; then
-    for tool in ninja pkg-config python3 make cc; do
-        command -v "$tool" >/dev/null || fail "缺少构建工具 $tool"
-    done
-    pkg-config --print-errors --exists glib-2.0 gthread-2.0 pixman-1 zlib
+prepare_pinned_qemu() {
+    local parent stage
+    source "$root/scripts/qemu-source.sh"
     if [[ $mode == --qemu-archives ]]; then verify_archives; fi
     # Upstream configure disallows both whitespace and ':' anywhere in
     # either absolute path. Move only the QEMU build, not the user project.
@@ -150,26 +154,34 @@ if [[ $mode != --rust-only ]]; then
         printf '工程路径含空白或冒号，QEMU 在临时目录构建 %s\n' "$cache" >&2
     fi
     mkdir -p "$cache"
-    source "$root/scripts/qemu-source.sh"
-    # A failed extraction never becomes a reusable build. Changed patches get
-    # a new source and build directory instead of a half-patched checkout.
-    key=$(printf '%s\n' "$mode" "$qemu_rev" "$(sha256sum "${patches[@]}")" | sha256sum)
-    src=$cache/linux-qemu-${key:0:16}
+    src=$cache/linux-qemu-${qemu_rev:0:12}-${mode#--}
     if [[ ! -d $src ]]; then
         stage=$(mktemp -d "$cache/.qemu-XXXXXX")
-        prepare_qemu "$stage"
+        populate_qemu "$stage"
         mv -T "$stage" "$src"
     fi
     if [[ $mode == --fetch ]]; then src=$src/src; fi
-    qemu_patches_applied "$src" \
-        || fail "QEMU 构建缓存与预期补丁序列不一致，位置 $src"
+}
+
+if [[ $mode != --rust-only ]]; then
+    for tool in ninja pkg-config python3 make cc; do
+        command -v "$tool" >/dev/null || fail "缺少构建工具 $tool"
+    done
+    pkg-config --print-errors --exists glib-2.0 gthread-2.0 pixman-1 zlib
+    configure_args=()
+    if [[ $mode == --qemu-source ]]; then
+        [[ ! $src =~ [[:space:]:] ]] || fail 'QEMU 源码目录不能含空白和冒号'
+    else
+        prepare_pinned_qemu
+        configure_args+=(--disable-download)
+    fi
     mkdir -p "$src/build" libexec/qemu/keymaps
     (
         cd "$src/build"
         if [[ ! -f build.ninja ]]; then
             ../configure --target-list=arm-softmmu --without-default-features \
                 --enable-system --enable-tcg --enable-vnc --enable-pixman --enable-fdt=internal \
-                --disable-download --disable-docs --disable-werror --disable-debug-info --enable-strip
+                "${configure_args[@]}" --disable-docs --disable-werror --disable-debug-info --enable-strip
         fi
         ninja -j"$jobs" qemu-system-arm
     )

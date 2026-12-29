@@ -50,7 +50,7 @@ cargo check --locked -p velalab-emulator --lib --target-dir .local/companion-tar
 bash scripts/build-qemu.sh
 ```
 
-脚本使用固定源码提交，构建 ARM 系统模拟器，收集 Windows 程序和运行依赖至 `libexec/qemu`。源码克隆保持 LF。此电脑的 MSYS2 软件包数据库原有锁，部分依赖单独解压到 `.local/deps`，保留了系统数据库和锁。首次构建用到的 dtc、keycodemapdb、berkeley-softfloat-3 和 berkeley-testfloat-3 按 QEMU 的 `subprojects/*.wrap` 取对应提交。后两者使用同名 `packagefiles` 的构建文件。
+脚本将 [QEMU Fork](https://github.com/cciccicu/qemu-miwear) 的固定提交检出到 `.local/windows-qemu-<提交前缀>/`，构建 ARM 系统模拟器，再将程序和运行依赖放到 `libexec/qemu`。源码检出保持 LF。首次构建用到的 dtc、keycodemapdb、berkeley-softfloat-3 和 berkeley-testfloat-3 按 QEMU 的 `subprojects/*.wrap` 取对应提交。后两者使用同名 `packagefiles` 的构建文件。
 
 ## Linux
 
@@ -63,7 +63,7 @@ bash scripts/build-linux.sh --release --fetch
 
 后续只改 Rust 代码时执行 `bash scripts/build-linux.sh --release --rust-only`。省略 `--release` 使用开发配置。`JOBS` 控制并行度。Linux 版程序与 Windows 版的目录布局和命令参数一致，文件名没有 `.exe` 后缀。两端只在构建 QEMU 时需要 Python。
 
-Linux 下使用 Guest Tools 时执行以下命令。若现有 QEMU 已包含 [Guest Tools 补丁](../third_party/qemu/guest-tools.patch)，可把构建命令中的 `--fetch` 换成 `--rust-only`。
+Linux 下使用 Guest Tools 时执行以下命令。若已有同一版本的 QEMU，可把构建命令中的 `--fetch` 换成 `--rust-only`。
 
 ```bash
 rustup target add thumbv7m-none-eabi
@@ -72,6 +72,25 @@ bash scripts/test-guest-rom.sh
 ```
 
 最后一条命令分别按两个 ROM 窗口链接同一份源码，比较可执行字节。设备程序只依赖 Rust `core`，采用 Thumb 小端、位置无关的只读代码和数据。链接脚本拒绝静态可写段。构建不需要 Vela SDK、Canopus 或额外的 ARM 链接器。安装与运行时都检查接口版本，改动共用的 ABI 或协议后请一起重编宿主和设备程序。
+
+## 本地联调 QEMU
+
+两个平台共用 [QEMU 版本文件](../scripts/qemu-source.sh)。默认构建按提交缓存源码，Fork 上有新提交时仍使用指定版本。改动硬件模型时可直接编译本地工作树，包括尚未提交的修改。路径相对执行命令时的目录，避免空格和冒号。
+
+```bash
+# 在 VelaLab 根目录执行。已有 Fork 工作树时直接使用它的路径。
+git -c core.autocrlf=false clone -b velalab https://github.com/cciccicu/qemu-miwear.git ../qemu-miwear
+
+# Windows，MSYS2 UCRT64
+bash scripts/build-qemu.sh --qemu-source ../qemu-miwear
+
+# Linux
+bash scripts/build-linux.sh --release --guest --qemu-source ../qemu-miwear
+```
+
+这两条构建命令都使用指定工作树的 `build/` 做增量编译，不切换提交。Linux 首次配置本地源码时由 QEMU 准备所需子项目。只想试用已编译的程序时，设置 `VELALAB_QEMU` 指向可执行文件即可。
+
+联调通过后先把硬件改动推到 Fork，再更新 VelaLab 中的 `qemu_rev`。Linux 的 `--qemu-archives` 使用同一提交生成的 `qemu-miwear.tar.gz` 和四份子项目归档。在 Fork 根目录按[版本文件](../scripts/qemu-source.sh)中的命令生成对应的 `qemu_archive_sha256`。
 
 ## 新建开发设备
 
@@ -144,8 +163,7 @@ $ota = '.local\firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 ## 源码与改动
 
-- AstralSight Studios 的 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear/tree/0d8b784cbeb521c83111a19d5b2906bc22b23f02) 按其 [COPYING](https://github.com/AstralSightStudios/qemu-miwear/blob/0d8b784cbeb521c83111a19d5b2906bc22b23f02/COPYING) 和各源码文件许可使用。Windows 与 Linux 读取同一份 [QEMU 版本及补丁清单](../scripts/qemu-source.sh)。
-- [QEMU 补丁](../third_party/qemu/)分开维护 [TCG 子页指令翻译](../third_party/qemu/tcg-subpage.patch)、[QMP 读内存](../third_party/qemu/qmp-ram.patch)、共享外设、BES 和玄戒 T1 适配。两类机器由同一个 `qemu-system-arm` 提供。
+- 硬件模拟由 [VelaLab 的 qemu-miwear 分支](https://github.com/cciccicu/qemu-miwear/tree/velalab) 提供，保留 [AstralSight Studios 上游](https://github.com/AstralSightStudios/qemu-miwear) 的提交历史、[COPYING](https://github.com/cciccicu/qemu-miwear/blob/velalab/COPYING) 和各文件的许可。BES 和玄戒 T1 由同一个 `qemu-system-arm` 提供。具体分工见[第三方源码边界](../third_party/README.md#qemu)。
 - AstralSight Studios 的 [MirageKit](https://github.com/AstralSightStudios/Mirage/tree/fda2da9dd40507590f12f9ffc62b072aca91c244/Packages/MirageKit) 使用 AGPL-3.0。Rust 开发实例参考其 BindInfo 和 BindSeed 存储约定。表盘编译器的资料和许可见[第三方说明](../compilers/watchface/THIRD_PARTY.md)。
 - [伴侣代码](../emulator/companion/src/lib.rs) 基于 AstralSight Studios / AstroBox 开发团队的 [Bluetooth 示例](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/examples/emulator.rs)，使用 [AGPL-3.0](../emulator/companion/LICENSE)。[构建脚本](../scripts/build.ps1) 固定了 [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core/tree/2e47df1f3f553c08c37d440d99748e13ade24d82)、[Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/tree/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597)、[Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb/tree/03a92010056dd41af114f6f46fd612104b27bd7b) 和 [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack/tree/baa814b3d90454c127008a85ac307acf92b4914f)。
 - [Core 补丁](../third_party/astrobox/headless.patch) 让桌面 RPC 随未使用的网络栈一起关闭。[时区补丁](../third_party/astrobox/time.patch) 将两项偏移改成 protobuf 的 `sint32`，以 15 分钟为单位。对照 [Gadgetbridge 的 TimeZone 定义](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/branch/master/GBProtobufGenerator/src/main/proto/xiaomi/wear_common.proto) 后，在两款设备均实测修复了东八区慢四小时的问题。

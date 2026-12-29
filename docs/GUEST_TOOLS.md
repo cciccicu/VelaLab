@@ -22,7 +22,7 @@ v=./bin/velalab
 "$v" device lab9 screenshot
 ```
 
-Windows PowerShell 使用 `.\scripts\build.ps1 -Guest`，另按构建说明生成带补丁的 QEMU。下文以 `velalab` 代表 `.\bin\velalab.exe` 或 `./bin/velalab`。示例设备名为 `lab9`，已占用时另取名字。
+Windows PowerShell 使用 `.\scripts\build.ps1 -Guest`，另按[构建说明](BUILD.md#windows-qemu)生成包含虚拟设备的 QEMU。下文以 `velalab` 代表 `.\bin\velalab.exe` 或 `./bin/velalab`。示例设备名为 `lab9`，已占用时另取名字。
 
 `tools info` 要求设备返回给定的 u32。另传一个数，核对回显、累计请求数、固件运行时间和 QEMU 虚拟时间。`tools tasks` 可看到名为 `velalab` 的原生任务。`tools status` 仅读本地设置，不能证明服务活着。
 

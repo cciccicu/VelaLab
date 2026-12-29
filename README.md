@@ -17,7 +17,7 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 ## 已确定的方向
 
 1. **原厂固件优先。** 使用对应型号的完整 OTA 包构建虚拟设备。按机型需要加载 AP、资源、存储分区及其他处理器镜像。保留原始固件，运行产生的可写状态按实例隔离。首要目标是运行原厂系统，单独预览 RPK 不能证明设备模拟成功。
-2. **以 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear) 为首选底座。** 复用已实现的芯片和外设模型。VelaLab 直接从原厂全量 OTA 生成每个实例的设备镜像和虚拟伴侣配置。
+2. **在 [qemu-miwear 的 VelaLab 分支](https://github.com/cciccicu/qemu-miwear/tree/velalab) 维护硬件模拟。** 复用上游芯片和外设模型。VelaLab 直接从原厂全量 OTA 生成每个实例的设备镜像和虚拟伴侣配置。
 3. **AI 可以独立操作。** 在无 GUI 环境下，AI 也能通过 CLI 构建工程，通过模拟器 MCP 或 CLI 管理实例和调试设备。编译、安装和启动是独立操作，调用方决定何时执行。
 4. **通过真实画面判断结果。** 截图来自虚拟屏幕，坐标按设备实际像素解释。输入已发出与页面已发生预期变化要分开报告。`device <实例名> widget-tree` 可从宿主读取当前页面的控件树，调试无需向快应用注入代码。
 5. **故障可诊断、可恢复。** 即使固件卡死，宿主仍能查看日志、诊断和停止指定实例，其他设备继续运行。默认保留现场，由调用者决定是否重启。
@@ -130,7 +130,7 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 | [apps/cli/](apps/cli/) · [apps/emulator-mcp/](apps/emulator-mcp/) | 分别处理终端命令和 [模拟器 MCP 工具](apps/emulator-mcp/src/)，直接调用共享 Rust 库 |
 | [apps/desktop/](apps/desktop/) · [apps/vscode/](apps/vscode/) | 分别为独立模拟器窗口和 VS Code 开发环境预留 |
 | [emulator/](emulator/) | 设备预设、固件解析、实例管理、安装与读回、画面和输入，包含[蓝牙伴侣](emulator/companion/) |
-| [third_party/](third_party/) | [QEMU 补丁](third_party/qemu/) 和 [AstroBox 版本与补丁](third_party/astrobox/)，上游检出与业务源码分离 |
+| [third_party/](third_party/) | [AstroBox 版本与补丁](third_party/astrobox/) 及 [QEMU 源码维护说明](third_party/README.md#qemu) |
 | [compilers/watchface/](compilers/watchface/) | Rust 表盘编译器、资源目标和独立程序 |
 | [compilers/canopus/](compilers/canopus/) | Canopus SDK、模板、固件目标选择、C 和 Rust 编译与打包 |
 | [crates/project/](crates/project/) | [初始化](crates/project/src/init.rs)和识别三类工程，按调用方指定的工具和目标[构建](crates/project/src/build/) |

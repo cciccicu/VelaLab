@@ -2,9 +2,14 @@
 # Run in MSYS2 UCRT64 with gcc, pkgconf, python, glib2, pixman, ninja, meson,
 # make, diffutils and Git. Only the ARM system emulator is built.
 set -euo pipefail
+if [[ $# == 2 && $1 == --qemu-source ]]; then
+    src=$(cd "$2" && pwd)
+elif [[ $# != 0 ]]; then
+    echo 'Usage: bash scripts/build-qemu.sh [--qemu-source DIR]' >&2
+    exit 1
+fi
 cd "$(dirname "$0")/.."
 root=$PWD
-src=$root/.local/qemu-miwear
 dest=$root/libexec/qemu
 # shellcheck source=scripts/qemu-source.sh
 source "$root/scripts/qemu-source.sh"
@@ -18,14 +23,19 @@ if [[ -d $deps/ucrt64 ]]; then
     export PKG_CONFIG_PATH PYTHONPATH
 fi
 
-if [[ ! -d $src/.git ]]; then
-    git init -q "$src"
-    git -C "$src" config core.autocrlf false
-    git -C "$src" fetch --depth=1 https://github.com/AstralSightStudios/qemu-miwear.git "$qemu_rev"
-    git -C "$src" checkout --detach FETCH_HEAD
+if [[ $# == 0 ]]; then
+    src=$root/.local/windows-qemu-${qemu_rev:0:12}
+    if [[ ! -d $src/.git ]]; then
+        git init -q "$src"
+        git -C "$src" config core.autocrlf false
+    fi
+    if ! git -C "$src" rev-parse --verify HEAD >/dev/null 2>&1; then
+        git -C "$src" fetch --depth=1 "$qemu_repo" "$qemu_rev"
+        git -C "$src" checkout --detach FETCH_HEAD
+    fi
+    [[ $(git -C "$src" rev-parse HEAD) == "$qemu_rev" ]] || { echo "Expected qemu-miwear $qemu_rev" >&2; exit 1; }
 fi
-[[ $(git -C "$src" rev-parse HEAD) == "$qemu_rev" ]] || { echo "Expected qemu-miwear $qemu_rev" >&2; exit 1; }
-complete_qemu_patches "$src"
+[[ -f $src/configure ]] || { echo "Missing QEMU configure in $src" >&2; exit 1; }
 mkdir -p "$src/build"
 cd "$src/build"
 if [[ ! -f build.ninja ]]; then
