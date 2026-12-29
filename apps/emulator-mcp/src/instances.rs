@@ -127,6 +127,9 @@ struct Create {
     version: Option<String>,
     /// 匹配预设与版本的本地原厂全量 OTA 路径，省略时按需下载
     ota: Option<PathBuf>,
+    /// 指定语言（如 zh_CN）以启用 Guest Tools、首次虚拟配对确认及开机同步。
+    #[schemars(extend("pattern" = "^[a-z]{2}_[A-Z]{2}$"))]
+    tools: Option<String>,
 }
 
 impl Create {
@@ -137,6 +140,7 @@ impl Create {
                 self.version.as_deref(),
                 &self.instance,
                 self.ota.as_deref(),
+                self.tools.map(emulator::guest::GuestSettings::development),
             )
             .await?;
         Ok(describe(

@@ -15,7 +15,7 @@ velalab device lab9 start
 velalab device lab9 screenshot screen.png
 ```
 
-首次配对时，查看截图并在设备上确认。无图形界面时可用 `velalab device lab9 tap X Y` 点击确认按钮。不同固件以实际画面为准。之后用同一名称操作这台设备。
+上面的普通实例首次配对时，查看截图并在设备上确认。无图形界面时可用 `velalab device lab9 tap X Y` 点击确认按钮。不同固件以实际画面为准。之后用同一名称操作这台设备。
 
 ```sh
 velalab device lab9 status
@@ -75,6 +75,8 @@ velalab toolchain remove quickapp@2.0.5
 
 仅创建时的预设参数接受 AstroBox 别名。设备操作始终指定实例名。更多创建选项见[构建说明](BUILD.md)。
 
+创建时加 `--tools` 表示启用[原生 Guest Tools](GUEST_TOOLS.md)并授权自动确认本实例的首次虚拟配对和开发初始化，默认初始语言 `zh_CN`，已配对的设备保留现有语言。已有实例可停机后只启用服务，保留原来的初始化流程。
+
 下面每行都加 `velalab device 名称` 前缀。
 
 | 操作 | 说明 |
@@ -82,6 +84,14 @@ velalab toolchain remove quickapp@2.0.5
 | `start`、`stop`、`restart` | 默认等待固件启动就绪，启动或重启可加 `--no-wait` 提前返回、加 `--debug` 在本次启动开放本机 GDB 和串口。停止或重启可加 `--force` 处理无响应实例 |
 | `status`、`logs [-n 数量]` | 查看运行状态或串口、模拟器、蓝牙输出。每类默认 40 行 |
 | `logs --source quickapp`、`logs --source system` | 快应用 Console 与 JS 调用栈，或全部系统日志。按文件顺序取最后 1 至 500 条，默认 40 条 |
+| `faults` | 当前 CPU 寄存器、本次运行最后一次 QMP 复位和串口中的异常。独立于原生服务 |
+| `tools status`、`tools enable [--setup [语言]]`、`tools disable`、`tools remove` | 查看本地设置或在停机时切换服务。`--setup` 的授权与创建时的 `--tools` 相同 |
+| `tools info [整数]`、`tools diag`、`tools tasks`、`tools storage 路径` | 在线回显、时钟与内存池、任务与栈、指定挂载点空间 |
+| `tools ls [路径]`、`tools stat 路径`、`tools mkdir 路径`、`tools mv 路径 新路径`、`tools rm 路径` | 运行中的设备目录、属性和文件操作。删除目录要求为空 |
+| `tools get 设备路径 本地文件`、`tools put 本地文件 设备路径 [--replace]` | 分帧读写，下载到新文件，上传显式指定替换才允许覆盖 |
+| `tools shell [命令]`、`tools gdb` | 本次以 `--debug` 启动时可用。交互终端或单条命令，生成会话专用的 GDB 命令文件 |
+| `logs --source quickapp --online` | 在线日志，页面切换用 `navigation`，全部系统日志用 `system`。`--follow` 持续读取，`--errors` 筛选异常 |
+| `widget-tree [--details] [--watch] [--at X Y]` | 查看交互状态和裁剪前坐标。`--at` 只显示矩形覆盖坐标的节点，`--watch` 随整页变化更新。三个选项可单独使用 |
 | `nsh "uname -a"` | 使用本次调试启动的串口。只在收到实时 NSH 提示符后发送命令 |
 | `sensor`、`sensor 子命令` | 查看或设置模拟硬件输入，具体机型和单位见[传感器](SENSORS.md) |
 | `screenshot [文件]`、`widget-tree` | 保存实时 PNG 或查看当前控件层次。省略文件时写入实例目录的 `screenshot.png`。`--raw` 保留完整矩形画布 |
@@ -89,13 +99,17 @@ velalab toolchain remove quickapp@2.0.5
 | `button 按键`、`crown 步数` | 按实体键或旋转表冠。按键可加 `--duration 毫秒`，表冠可用负数 |
 | `set-time 时间` | 本地时间如 `09:30`、`"2026-12-31 23:58:00"` 或带偏移的 RFC 3339。仅给时分时使用电脑当天日期 |
 | `install 文件` | 自动识别 RPK、表盘和 Canopus。仅此操作可用逗号分隔多个实例，如 `velalab device lab9,lab10 install demo.rpk` |
+| `install 文件 --if-changed` | 在线核对 RPK 或表盘内容，相同则跳过安装，安装后复核 |
+| `quickapp status`、`quickapp stop 包名`、`quickapp restart 包名 [--page 页面]` | 核对任务、状态和页面，确认前台后正常退出，重启后返回新任务号 |
+| `quickapp data 包名` | 查看实际程序和数据位置。应用退出后可追加 `export 文件` 导出备份、`import 文件` 导入同包名的 ZIP，或 `clear` 清理数据 |
+| `canopus status` | 在线检查 Manager 资源、注册表大小、收件箱和运行节点 |
 | `quickapp list`、`quickapp launch 包名 [--page 页面]`、`quickapp remove 包名` | 查询、启动和卸载快应用 |
 | `watchface list`、`watchface set ID`、`watchface remove ID` | 查询、切换和卸载表盘 |
 | `canopus info`、`canopus list` | 查询设备报告的固件目标、框架和已装模块 |
 | `canopus enable ID`、`canopus disable ID`、`canopus activate ID` | 启用、禁用和激活模块 |
 | `canopus rollback ID [--cancel-pending]`、`canopus remove ID` | 回退、取消待生效的切换或移除模块 |
 
-每次开机后，模拟器在后台连接并自动校时一次。启动返回后，首次使用仍可能等待屏幕上的配对确认。此时可以截图、点按和查询状态。手动设时会等开机校时结束，所有时间按宿主机时区显示。后续重连不再校时。模拟器退出时释放连接，保留配对。
+每次开机后，模拟器在后台连接并自动校时一次。普通启动返回后，首次使用仍可能等待屏幕上的配对确认。此时可以截图、点按和查询状态。启用 Guest Tools 时，默认启动会核对原生应答。若授权开发初始化，还会等待发送校时、读取固件保存的语言和时区。`--no-wait` 可提前返回。`start --timeout 120` 和 `restart --timeout 120` 将本次等待上限设为 120 秒。超时会结束这次等待，后台继续启动、连接和校时。可用 `status` 或 `logs` 查看进度。手动设时会等开机校时结束，所有时间按宿主机时区显示。后续重连不再校时。模拟器退出时释放连接，保留配对。
 
 `status` 显示最近发送的时间和开机校时错误。设备没有提供校时完成回执，核对实际显示请查看表盘。CLI 正常输出文本或表格，失败向标准错误输出原因并返回非零。多台安装按设备报告结果，任一失败则整体返回非零。
 
@@ -118,6 +132,7 @@ velalab device band10 swipe 0 0 106 260 --raw
 
 ```powershell
 velalab device lab9 logs --source quickapp -n 80
+velalab device lab9 logs --source navigation -n 40
 velalab device lab9 logs --source system -n 20
 ```
 
@@ -135,6 +150,8 @@ velalab device lab9 nsh "uname -a"
 ```
 
 `start` 和 `status` 会列出本次启动的两个本机地址。用支持 ARM 的 GDB 执行输出中的 `target remote 127.0.0.1:端口`、`info registers pc`、`detach`。调试器暂停 CPU 期间设备服务也会暂停。串口同时保存到本次运行日志，可用 TCP 终端直接连接。NSH 的命令输出可能与启动消息交错。未出现提示符时不发送命令。下次普通开机恢复为纯日志串口。
+
+详见[开发实例操作与常见失败](GUEST_TOOLS.md)。在线操作要求该固件具备相应能力，见[实测表](GUEST_RESULTS.md)。
 
 ## Canopus
 

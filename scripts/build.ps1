@@ -1,4 +1,5 @@
 # Build the VelaLab Rust binaries.
+param([switch]$Guest)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path -Parent $PSScriptRoot
@@ -39,4 +40,13 @@ New-Item -ItemType Directory -Path $bin, $libexec -Force | Out-Null
 Copy-Item -LiteralPath "$target/debug/velalab.exe" -Destination $bin -Force
 foreach ($program in 'velalab-emulator', 'velalab-emulator-mcp', 'velalab-watchface') {
     Copy-Item -LiteralPath "$target/debug/$program.exe" -Destination $libexec -Force
+}
+if ($Guest) {
+    Push-Location $root
+    try {
+        rustc '@emulator/guest/build.args' -o "$libexec/velalab-guest.elf"
+        if ($LASTEXITCODE -ne 0) { throw "Build Guest Tools after rustup target add thumbv7m-none-eabi" }
+    } finally {
+        Pop-Location
+    }
 }

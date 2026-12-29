@@ -7,7 +7,9 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use velalab_emulator::{BluetoothState, Device, DeviceInfo, Host, WidgetTree, XringDiagnostics};
+use velalab_emulator::{
+    BluetoothState, Device, DeviceInfo, Host, WidgetTree, WorkerCode, WorkerError, XringDiagnostics,
+};
 
 pub(super) struct Lab {
     cli: PathBuf,
@@ -101,13 +103,19 @@ impl Lab {
             ensure!(Instant::now() < until, "等待开机校时超时");
             if !confirmed && status.bluetooth == Some(BluetoothState::Connecting) {
                 let tree = self.drawn_page(until)?;
-                let labels: Vec<_> = tree
+                let mut labels: Vec<_> = tree
                     .nodes
                     .iter()
                     .filter_map(|n| n.text.as_deref())
                     .collect();
-                if labels == ["配对请求", "AstroBox"] {
-                    let buttons: Vec<_> = tree.nodes.iter().filter(|n| n.kind == "btn").collect();
+                // The S4 system layer paints its title after the peer name.
+                labels.sort_unstable();
+                if labels == ["AstroBox", "配对请求"] {
+                    let buttons: Vec<_> = tree
+                        .nodes
+                        .iter()
+                        .filter(|n| matches!(n.kind.as_str(), "btn" | "zoombtn"))
+                        .collect();
                     ensure!(
                         tree.session == session && buttons.len() == 2,
                         "配对会话或控件异常"
@@ -115,7 +123,6 @@ impl Lab {
                     let left = buttons[0].bounds;
                     let right = buttons[1].bounds;
                     let [x1, y1, x2, y2] = right;
-                    let midpoint = i32::from(tree.screen[0]) / 2;
                     let known = match (status.device.board.as_str(), status.device.version.as_str())
                     {
                         ("o65m", "3.110.078") => {
@@ -125,9 +132,8 @@ impl Lab {
                         }
                         ("o62m", "3.1.115") => {
                             tree.screen == [466, 466]
-                                && left[2] < midpoint
-                                && x1 >= midpoint
-                                && y1 >= midpoint
+                                && left == [85, 334, 228, 429]
+                                && right == [237, 334, 380, 429]
                         }
                         _ => false,
                     };
@@ -160,7 +166,8 @@ impl Lab {
             match self.rt.block_on(device.inspect()) {
                 Err(e)
                     if Instant::now() < until
-                        && format!("{e:#}").contains("活动屏幕尚未绘制控件") =>
+                        && e.downcast_ref::<WorkerError>()
+                            .is_some_and(|w| w.code == WorkerCode::WidgetPending) =>
                 {
                     thread::sleep(Duration::from_millis(300));
                 }

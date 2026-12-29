@@ -25,9 +25,7 @@ if [[ ! -d $src/.git ]]; then
     git -C "$src" checkout --detach FETCH_HEAD
 fi
 [[ $(git -C "$src" rev-parse HEAD) == "$qemu_rev" ]] || { echo "Expected qemu-miwear $qemu_rev" >&2; exit 1; }
-if ! qemu_patches_applied "$src" 2>/dev/null; then
-    apply_qemu_patches "$src"
-fi
+complete_qemu_patches "$src"
 mkdir -p "$src/build"
 cd "$src/build"
 if [[ ! -f build.ninja ]]; then

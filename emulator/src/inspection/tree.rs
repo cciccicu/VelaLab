@@ -4,13 +4,42 @@ use super::{
     display::{Layers, Layout, Locator, Rect},
     memory::{MissingPages, Snapshot, Span},
 };
-use crate::WidgetNode;
+use crate::{WidgetLayer, WidgetNode, WidgetProperty};
 use anyhow::{Context, Result, ensure};
 use std::collections::{HashMap, HashSet};
 
 const MAX_NODES: usize = 16_384;
 const MAX_TEXT: usize = 4096;
 const HIDDEN: u32 = 1;
+
+// See LVGL src/core/lv_obj.h (8.3.11 and 9.2.2). Ignore the firmware's
+// private bits and the layout bookkeeping immediately after lv_state_t.
+fn properties(flags: u32, state: u16, overflow: bool) -> Vec<WidgetProperty> {
+    use WidgetProperty::*;
+    [
+        (flags & (1 << 1), Clickable),
+        (flags & (1 << 2), ClickFocusable),
+        (flags & (1 << 3), Checkable),
+        (flags & (1 << 4), Scrollable),
+        (flags & (1 << 13), PressLock),
+        (flags & (1 << 14), EventBubble),
+        (flags & (1 << 15), GestureBubble),
+        (flags & (1 << 16), AdvancedHitTest),
+        (flags & (1 << 18), Floating),
+        (u32::from(overflow), OverflowVisible),
+    ]
+    .into_iter()
+    .filter_map(|(bit, prop)| (bit != 0).then_some(prop))
+    .chain(
+        [
+            Checked, Focused, FocusKey, Edited, Hovered, Pressed, Scrolled, Disabled,
+        ]
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, prop)| (state & (1 << i) != 0).then_some(prop)),
+    )
+    .collect()
+}
 
 fn intersect(a: Rect, b: Rect) -> Option<Rect> {
     let r = [
@@ -229,7 +258,12 @@ impl Walk<'_> {
             m.ram(addr, l.object_size) && self.seen.insert(addr),
             "控件地址无效或重复"
         );
-        ensure!(m.word(addr + 4)? == up, "控件父子关系已变化");
+        let parent_addr = m.word(addr + 4)?;
+        ensure!(
+            parent_addr == 0 || m.ram(parent_addr, l.object_size),
+            "控件父地址无效"
+        );
+        ensure!(parent_addr == up, super::pending("控件父子关系已变化"));
         let flags = m.word(addr + l.object_size - 8)?;
         if flags & HIDDEN != 0 {
             return Ok(());
@@ -256,6 +290,8 @@ impl Walk<'_> {
             kind: class.kind,
             text,
             bounds: clipped.unwrap_or(bounds),
+            unclipped_bounds: (clipped != Some(bounds)).then_some(bounds),
+            properties: properties(flags, m.word(addr + l.object_size - 4)? as u16, overflow),
             // Screen/parent clipping proves exclusion, never opacity,
             // lack of occlusion, clickability or a round-panel mask.
             visible: clipped.is_none().then_some(false),
@@ -298,6 +334,7 @@ impl Walk<'_> {
 
 pub(super) struct Sample {
     pub locator: Locator,
+    pub layer: WidgetLayer,
     layers: Layers,
     addresses: Vec<u32>,
     pub ranges: Vec<Span>,
@@ -337,7 +374,11 @@ impl Observation {
         // A pairing request, tutorial, or other foreground window can live
         // on the system layer. Empty overlay containers and gesture handlers
         // must not mask the page. Avoid reporting a covered page's controls.
-        for root in [layers.system, layers.top, layers.active] {
+        for (layer, root) in [
+            (WidgetLayer::System, layers.system),
+            (WidgetLayer::Top, layers.top),
+            (WidgetLayer::Active, layers.active),
+        ] {
             let (nodes, addresses) = walk.layer(root)?;
             // A full-panel image can be the entire foreground, even without
             // labels. Small permanent icons are not evidence of a page.
@@ -359,6 +400,7 @@ impl Observation {
             }
             return Ok(Self::Complete(Sample {
                 locator,
+                layer,
                 layers,
                 addresses,
                 ranges: mem.plan(),
@@ -374,13 +416,7 @@ impl Sample {
         self.locator == b.locator
             && self.layers == b.layers
             && self.addresses == b.addresses
-            && self.nodes.len() == b.nodes.len()
-            && self.nodes.iter().zip(&b.nodes).all(|(x, y)| {
-                x.parent == y.parent
-                    && x.kind == y.kind
-                    && x.bounds == y.bounds
-                    && x.text == y.text
-                    && x.visible == y.visible
-            })
+            && self.layer == b.layer
+            && self.nodes == b.nodes
     }
 }

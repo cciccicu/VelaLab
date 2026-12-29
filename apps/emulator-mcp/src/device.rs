@@ -11,7 +11,7 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::time::{Duration, sleep, timeout};
+use tokio::time::{Duration, timeout};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +30,11 @@ struct Start {
     /// 等到固件就绪。首次配对确认可在返回后操作。
     #[serde(default = "wait_for_boot")]
     wait: bool,
+    /// wait 为 true 时的等待上限，单位为秒。超时后后台继续启动。
+    timeout_seconds: Option<u64>,
+    /// 仅本次开机开放本机 GDB、串口，并允许已启用的 Tools 启动 NSH。
+    #[serde(default)]
+    debug: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -49,6 +54,11 @@ struct Restart {
     force: bool,
     #[serde(default = "wait_for_boot")]
     wait: bool,
+    /// wait 为 true 时的等待上限，单位为秒。超时后后台继续启动。
+    timeout_seconds: Option<u64>,
+    /// 仅本次开机开放本机 GDB、串口，并允许已启用的 Tools 启动 NSH。
+    #[serde(default)]
+    debug: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -68,11 +78,19 @@ fn default_lines() -> usize {
 #[serde(deny_unknown_fields)]
 struct Logs {
     instance: String,
-    /// quickapp 读取 Console、JS 异常及调用栈，system 读取全部系统日志。省略时返回串口、模拟器和蓝牙输出。
+    /// quickapp 读取 Console、JS 异常及调用栈，navigation 读取系统视图、应用状态与路由事件，system 读取全部系统日志。省略时返回串口、模拟器和蓝牙输出。
     source: Option<emulator::LogSource>,
     #[serde(default = "default_lines")]
     #[schemars(range(min = 1, max = 500))]
     lines: usize,
+    /// 指定 source 时，仅保留固件错误、断言和 JS 异常
+    #[serde(default)]
+    errors_only: bool,
+    /// 通过 Guest Tools 读取活动日志，返回下次续读所需的 cursor
+    #[serde(default)]
+    online: bool,
+    /// 上次返回的 cursor。传入此值表示在线续读，保持 source 不变。
+    cursor: Option<emulator::guest::GuestLogCursor>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -94,7 +112,11 @@ struct Tree {
     instance: String,
     /// 仅保留文本包含此字符串的控件
     text: Option<String>,
-    /// 等待指定文本出现的最长毫秒数。默认 0 仅取一次。正数需要非空 text。
+    /// 等待整页条件满足后，仅输出矩形包含屏幕像素 [x,y] 的节点。不会点击。
+    at: Option<[u16; 2]>,
+    /// 上次完整控件树的 revision。等待内容变化，需指定 timeout_ms。
+    after: Option<String>,
+    /// 等待指定文本出现或页面变化的毫秒数。指定两项时需同时满足。默认 0 仅取一次。
     #[serde(default)]
     timeout_ms: u32,
     /// 从匹配结果的第几项开始，首项为 0
@@ -224,7 +246,11 @@ fn status(s: Status, diagnostics: bool) -> Result<Value> {
         out["worker_error"] = json!(error);
     }
     out["panel_visible"] = json!(s.probe.as_ref().map(|p| p.panel_visible));
+    out["qmp"] = json!(s.probe.as_ref().map(|p| &p.qmp));
     out["time_sent"] = json!(s.time_sent);
+    if let Some(prefs) = &s.guest_preferences {
+        out["guest_preferences"] = json!(prefs);
+    }
     if let Some(error) = &s.clock_error {
         out["clock_error"] = json!(error);
     }
@@ -263,7 +289,8 @@ impl Server {
             status(
                 d.start(emulator::StartOptions {
                     wait: p.wait,
-                    debug: false,
+                    wait_timeout: p.timeout_seconds.map(Duration::from_secs),
+                    debug: p.debug,
                 })
                 .await?,
                 false,
@@ -291,7 +318,8 @@ impl Server {
                     p.force,
                     emulator::StartOptions {
                         wait: p.wait,
-                        debug: false,
+                        wait_timeout: p.timeout_seconds.map(Duration::from_secs),
+                        debug: p.debug,
                     },
                 )
                 .await?,
@@ -305,19 +333,50 @@ impl Server {
     #[tool(annotations(read_only_hint = true))]
     async fn device_status(&self, Parameters(p): Parameters<StatusQuery>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
-            status(d.status().await?, p.diagnostics)
+            let live = d.status().await?;
+            let symbols = p.diagnostics && live.debug.is_some();
+            let mut out = status(live, p.diagnostics)?;
+            // Reading optional settings must never gate host diagnostics.
+            match d.guest_settings() {
+                Ok(settings) => {
+                    if symbols && settings.as_ref().is_some_and(|s| s.enabled) {
+                        match d.guest_gdb() {
+                            Ok(script) => out["tools_gdb"] = json!(script),
+                            Err(e) => out["tools_error"] = json!(format!("{e:#}")),
+                        }
+                    }
+                    out["tools"] = json!(settings);
+                }
+                Err(e) => out["tools_error"] = json!(format!("{e:#}")),
+            }
+            Ok(out)
         })
         .await
     }
 
-    /// 读取日志，无需设备响应。快应用调试选 source=quickapp。固件写盘可能有延迟。
+    /// 查看本次会话最后一次 QMP 复位、串口异常和断言（末尾 128 KiB），另读当前 CPU 寄存器。无需 Guest Tools，已停止时仍可读记录。
+    #[tool(annotations(read_only_hint = true))]
+    async fn device_faults(&self, Parameters(p): Parameters<Instance>) -> CallToolResult {
+        self.on_device(&p.instance, |d| async move {
+            Ok(serde_json::to_value(d.faults().await?)?)
+        })
+        .await
+    }
+
+    /// 默认离线读日志，无需设备响应。快应用选 source=quickapp。online 或 cursor 需 Guest Tools，固件写盘可能有延迟。
     #[tool(annotations(read_only_hint = true))]
     async fn device_logs(&self, Parameters(p): Parameters<Logs>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
             if let Some(source) = p.source {
-                let log = tokio::task::spawn_blocking(move || d.firmware_log(source, p.lines)).await??;
+                if p.online || p.cursor.is_some(){
+                    let log=d.guest_log(source,p.lines,p.errors_only,p.cursor.as_ref()).await?;
+                    return Ok(json!({"instance":d.name(),"source":source,"path":log.cursor.path(),"entries":log.entries,"cursor":log.cursor,"gap":log.gap,"truncated":log.truncated}));
+                }
+                let mut log = tokio::task::spawn_blocking(move || d.firmware_log(source, p.lines)).await??;
+                if p.errors_only {log.entries.retain(emulator::LogEntry::is_error);}
                 return Ok(serde_json::to_value(log)?);
             }
+            anyhow::ensure!(!p.online && p.cursor.is_none() && !p.errors_only,"在线读取或筛选错误需要指定 source");
             let logs = tokio::task::spawn_blocking(move || d.logs(p.lines)).await??;
             Ok(json!({"instance":logs.instance,"firmware":logs.uart,"emulator":logs.qemu,"bluetooth":logs.companion}))
         }).await
@@ -349,29 +408,41 @@ impl Server {
     /// 读取当前页面控件，可等待指定文本出现。bounds 为 [左,上,右,下] 像素，节点 ID 仅当次有效。
     #[tool(annotations(read_only_hint = true))]
     async fn device_widget_tree(&self, Parameters(p): Parameters<Tree>) -> CallToolResult {
-        if p.limit == 0 || (p.timeout_ms > 0 && p.text.as_deref().is_none_or(str::is_empty)) {
+        if p.limit == 0
+            || p.after.as_ref().is_some_and(|r| {
+                p.timeout_ms == 0
+                    || r.len() != 64
+                    || !r
+                        .bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            })
+            || (p.timeout_ms > 0
+                && p.after.is_none()
+                && p.text.as_deref().is_none_or(str::is_empty))
+        {
             return device_reply(
                 &p.instance,
-                Err(anyhow::anyhow!("limit 必须为正数，等待时需指定非空 text")),
+                Err(anyhow::anyhow!(
+                    "limit 必须为正数，等待时需指定非空 text 或携带上次 revision 的 after 和正数 timeout_ms"
+                )),
                 "invalid_argument",
             );
         }
-        let text = &p.text;
+        let text = p.text.as_deref();
+        let after = p.after.as_deref();
         let read = self.on_device(&p.instance, |d| async move {
-            loop {
-                let mut tree = d.inspect().await?;
-                if let Some(text) = text {
-                    tree.nodes.retain(|n| n.text.as_ref().is_some_and(|s| s.contains(text)));
-                }
-                let total = tree.nodes.len();
-                if p.timeout_ms == 0 || total > 0 {
-                    let nodes = tree.nodes.into_iter().skip(p.offset).take(p.limit).collect::<Vec<_>>();
-                    let end = p.offset + nodes.len();
-                    return Ok(json!({"instance":d.name(),"screen":tree.screen,"total":total,"offset":p.offset,
-                        "next_offset":(end<total).then_some(end),"nodes":nodes}));
-                }
-                sleep(Duration::from_millis(150)).await;
+            let mut tree = if p.timeout_ms == 0 { d.inspect().await? } else { d.wait_for_widgets(text, after).await? };
+            if let Some(at) = p.at {
+                tree.retain_at(at)?;
             }
+            if let Some(text) = text {
+                tree.nodes.retain(|n| n.text.as_ref().is_some_and(|s| s.contains(text)));
+            }
+            let total = tree.nodes.len();
+            let nodes = tree.nodes.into_iter().skip(p.offset).take(p.limit).collect::<Vec<_>>();
+            let end = p.offset + nodes.len();
+            Ok(json!({"instance":d.name(),"screen":tree.screen,"layer":tree.layer,"revision":tree.revision,
+                "total":total,"offset":p.offset, "next_offset":(end<total).then_some(end),"nodes":nodes}))
         });
         if p.timeout_ms == 0 {
             return read.await;
@@ -380,7 +451,7 @@ impl Server {
             Ok(result) => result,
             Err(_) => CallToolResult::structured_error(json!({
                 "error":"widget_timeout","instance":p.instance,"text":p.text,"timeout_ms":p.timeout_ms,
-                "message":"在指定时间内未观测到匹配的控件"
+                "message":"在指定时间内未观测到匹配的控件树"
             })),
         }
     }

@@ -18,11 +18,12 @@ Bluetooth 仅使用上游的 `src/emu/codec.rs` 和 `src/emu/session.rs`。[伴�
 
 ## QEMU
 
-两端构建脚本按 [qemu-source.sh](../scripts/qemu-source.sh) 的固定提交和顺序整组应用补丁。每个上游文件只出现在一份补丁中。
+两端构建脚本按 [qemu-source.sh](../scripts/qemu-source.sh) 的固定提交和顺序整组应用补丁。设备实现按文件划分。`guest-tools` 在 `hw/arm/meson.build` 末尾另加独立的源文件登记，与 `machine-build` 修改的开头分开。这样已有的 Windows 工作树可追加最后一个补丁。
 
 | 补丁 | 作用 |
 |---|---|
 | [tcg-subpage](qemu/tcg-subpage.patch) | TCG 单条指令子页翻译缓存。由板级 CPU 显式启用，每次取指仍需探测映射 |
+| [guest-tools](qemu/guest-tools.patch) | 可选的实例专用 ROM、独立 RAM、MMIO 和本机字符设备。原生任务和协议见[设备程序](../emulator/guest/README.md) |
 | [qmp-ram](qemu/qmp-ram.patch) | 为控件树观测提供分段内存读取命令 |
 | [machine-build](qemu/machine-build.patch) | ARM 机器注册和构建文件 |
 | [storage-input](qemu/storage-input.patch) | SDHCI、eMMC、触摸和 NFC |

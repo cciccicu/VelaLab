@@ -59,7 +59,7 @@ pub enum Operation {
         page: String,
     },
     /// None samples the host clock only after the connection is ready.
-    SyncTime(Option<DateTime<FixedOffset>>),
+    SyncTime(Option<DateTime<FixedOffset>>, Option<String>),
     Watchfaces,
     InstallWatchface {
         path: PathBuf,
@@ -335,6 +335,54 @@ fn app_readback_must_be_unique() {
     assert!(observed_app(vec![app.clone(), app], "test.one").is_err());
 }
 
+fn zone_name(name: &str) -> bool {
+    !name.split('/').any(|p| matches!(p, "" | "." | ".."))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/+_-".contains(&b))
+}
+
+// On Linux chrono::Local honors TZ, while iana_time_zone reads the system
+// default. Firmware can prefer the persisted name over the numeric offset.
+#[cfg(target_os = "linux")]
+fn named_zone(tz: &str) -> Option<&str> {
+    let tz = tz.strip_prefix(':').unwrap_or(tz);
+    let name = tz.strip_prefix("/usr/share/zoneinfo/").unwrap_or(tz);
+    if !zone_name(name) {
+        return None;
+    }
+    std::path::Path::new("/usr/share/zoneinfo")
+        .join(name)
+        .is_file()
+        .then_some(name)
+}
+
+/// Use the same installed zone for initial preferences and the paired clock.
+pub fn host_zone() -> Result<String> {
+    #[cfg(target_os = "linux")]
+    if let Ok(tz) = std::env::var("TZ")
+        && let Some(name) = named_zone(&tz)
+    {
+        return Ok(name.to_owned());
+    }
+    let name = iana_time_zone::get_timezone()?;
+    ensure!(zone_name(&name), "宿主机时区名称无效");
+    Ok(name)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn tz_must_name_an_installed_zone() {
+    for tz in ["../etc/hosts", "/etc/passwd", "GMT-8:00", "", "foo//bar"] {
+        assert_eq!(named_zone(tz), None);
+    }
+    if std::path::Path::new("/usr/share/zoneinfo/Asia/Shanghai").is_file() {
+        for tz in ["Asia/Shanghai", ":/usr/share/zoneinfo/Asia/Shanghai"] {
+            assert_eq!(named_zone(tz), Some("Asia/Shanghai"));
+        }
+    }
+}
+
 async fn execute(addr: String, op: Operation, progress: &mut Progress) -> Result<Outcome> {
     match op {
         Operation::Connect => Ok(Outcome::Connection { connected: true }),
@@ -439,10 +487,10 @@ async fn execute(addr: String, op: Operation, progress: &mut Progress) -> Result
                 launch_sent: package,
             })
         }
-        Operation::SyncTime(time) => {
+        Operation::SyncTime(time, locale) => {
             // Firmware persists this ID and loads its zone database at boot.
             // A synthetic "GMT+08:00" makes n67 display UTC after restarting.
-            let id = iana_time_zone::get_timezone()?;
+            let id = host_zone()?;
             let now = time.map_or_else(Local::now, |instant| instant.with_timezone(&Local));
             let offset = now.offset().local_minus_utc();
             ensure!(offset % 900 == 0, "设备时区偏移必须是 15 分钟的整数倍");
@@ -469,7 +517,13 @@ async fn execute(addr: String, op: Operation, progress: &mut Progress) -> Result
                 },
                 is_12_hour_format: false,
             };
-            device::sync::sync_time(addr, props).await?;
+            device::sync::sync_time(addr.clone(), props).await?;
+            if let Some(locale) = locale {
+                device::sync::set_language(addr, locale.clone())
+                    .await
+                    .context("发送设备语言设置")?;
+                log::info!(target:"emubt","已发送语言设置 {locale}");
+            }
             Ok(Outcome::Time {
                 time_sent: now.to_rfc3339_opts(SecondsFormat::Millis, false),
             })
@@ -485,6 +539,7 @@ pub struct Radio {
     port: u16,
     state: watch::Sender<State>,
     link: Mutex<Option<Arc<Session>>>,
+    connecting: std::sync::Mutex<std::sync::Weak<Session>>,
 }
 
 impl Radio {
@@ -498,6 +553,7 @@ impl Radio {
             port,
             state: watch::channel(State::Disconnected).0,
             link: Mutex::new(None),
+            connecting: Default::default(),
         })
     }
 
@@ -535,7 +591,7 @@ impl Radio {
     async fn prepare_link(
         &self,
         link: &mut Option<Arc<Session>>,
-        op: &Operation,
+        op: &mut Operation,
         controller_ready: impl Future<Output = Result<()>>,
     ) -> Result<()> {
         if matches!(op, Operation::Disconnect) {
@@ -559,7 +615,15 @@ impl Radio {
             controller_ready.await?;
             let session = Session::open("127.0.0.1", self.port, Some(self.dir.join("link-keys")))
                 .map_err(|e| anyhow!("虚拟蓝牙: {e}"))?;
+            // The requested language is an onboarding default. A returning
+            // device still needs a clock sync, but owns its current locale.
+            if let Operation::SyncTime(_, locale @ Some(_)) = op
+                && session.paired(codec::parse_bdaddr(&self.addr).context("无效的模拟器蓝牙地址")?)
+            {
+                *locale = None;
+            }
             *link = Some(session.clone());
+            *self.connecting.lock().unwrap() = Arc::downgrade(&session);
             self.state.send_replace(State::Connecting);
             let result = timeout(
                 CONNECT_TIMEOUT,
@@ -585,7 +649,7 @@ impl Radio {
     /// already received before readback or a diagnostic query.
     pub async fn run_after(
         &self,
-        op: Operation,
+        mut op: Operation,
         controller_ready: impl Future<Output = Result<()>>,
         interrupted: impl Future<Output = anyhow::Error>,
     ) -> Result<Outcome> {
@@ -594,7 +658,7 @@ impl Radio {
         tokio::select! {
             biased;
             error = &mut interrupted => return Err(error),
-            result = self.prepare_link(&mut link, &op, controller_ready) => result?,
+            result = self.prepare_link(&mut link, &mut op, controller_ready) => result?,
         }
         if matches!(op, Operation::Disconnect) {
             return Ok(Outcome::Connection { connected: false });
@@ -636,5 +700,42 @@ impl Radio {
                 readback_failed: progress.failure(error)?,
             }),
         }
+    }
+}
+
+impl Radio {
+    /// Called alongside the initial sync. Do not read the display while
+    /// the controller is still starting or when reconnecting a paired watch.
+    pub async fn first_pair_attempt(&self) -> Result<bool> {
+        self.state
+            .subscribe()
+            .wait_for(|s| *s == State::Connecting)
+            .await?;
+        let id = codec::parse_bdaddr(&self.addr).context("无效的模拟器蓝牙地址")?;
+        Ok(self
+            .connecting
+            .lock()
+            .unwrap()
+            .upgrade()
+            .is_some_and(|s| !s.paired(id)))
+    }
+
+    /// The transport mutex is held until SPP has finished connecting.
+    /// Observe that same session without extending its lifetime or reading files.
+    pub fn pairing_local_device(&self) -> bool {
+        let Some(session) = self.connecting.lock().unwrap().upgrade() else {
+            return false;
+        };
+        let Some(id) = codec::parse_bdaddr(&self.addr) else {
+            return false;
+        };
+        let status = session.status();
+        self.state() == State::Connecting
+            && !status.encrypted
+            && !status.custom_rfcomm
+            && status
+                .link
+                .is_some_and(|a| a.eq_ignore_ascii_case(&self.addr))
+            && !session.paired(id)
     }
 }

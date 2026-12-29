@@ -18,6 +18,9 @@ pub enum Emulator {
         /// 指定本地原厂全量固件
         #[arg(long)]
         ota: Option<PathBuf>,
+        /// 启用 Guest Tools，允许首次虚拟配对确认，跳过新手教程并同步语言（默认 zh_CN）
+        #[arg(long,num_args=0..=1,default_missing_value="zh_CN",value_name="LOCALE")]
+        tools: Option<String>,
     },
     /// 删除已停止的实例和它的全部存档
     Delete { name: String },
@@ -137,10 +140,17 @@ impl Emulator {
                     })
                     .collect(),
             ),
-            Self::Create { preset, name, ota } => {
+            Self::Create {
+                preset,
+                name,
+                ota,
+                tools,
+            } => {
                 let (board, version) = parse_preset(&preset)?;
-                let cfg = local_host()?
-                    .create(board, version, &name, ota.as_deref())
+                let host = local_host()?;
+                let settings = tools.map(emulator::guest::GuestSettings::development);
+                let cfg = host
+                    .create(board, version, &name, ota.as_deref(), settings)
                     .await?;
                 println!("已创建 {name}  {board}  固件 {}", cfg.version);
             }

@@ -40,7 +40,36 @@ fn tools_expose_typed_inputs_defaults_and_outputs() {
         assert!(schema(name)["properties"]["query"].is_object());
     }
     assert_eq!(schema("device_status")["additionalProperties"], false);
+    for (name, field) in [
+        ("device_start", "debug"),
+        ("device_restart", "debug"),
+        ("device_logs", "online"),
+        ("device_install", "if_changed"),
+        ("guest_transfer", "replace"),
+        ("guest_diagnostics", "tasks"),
+        ("quickapp_list", "runtime"),
+    ] {
+        assert_eq!(
+            schema(name)["properties"][field]["default"],
+            false,
+            "{name}"
+        );
+    }
+    assert_eq!(schema("guest_files")["properties"]["limit"]["default"], 100);
+    for name in ["guest_files", "guest_diagnostics", "device_faults"] {
+        assert_eq!(
+            tool(name).annotations.as_ref().unwrap().read_only_hint,
+            Some(true)
+        );
+    }
     for name in [
+        "guest_configure",
+        "guest_transfer",
+        "guest_edit",
+        "guest_shell",
+        "quickapp_data",
+        "quickapp_stop",
+        "quickapp_restart",
         "emulator_delete_instance",
         "quickapp_uninstall",
         "watchface_uninstall",
@@ -60,6 +89,25 @@ fn tools_expose_typed_inputs_defaults_and_outputs() {
             .read_only_hint,
         Some(true)
     );
+}
+
+#[test]
+fn guest_errno_is_preserved_through_context() {
+    for (errno, code) in [
+        (-2, "path_not_found"),
+        (-13, "permission_denied"),
+        (-30, "permission_denied"),
+        (-16, "busy"),
+        (-17, "path_already_exists"),
+        (-28, "no_space"),
+        (-38, "unsupported"),
+        (-5, "guest_error"),
+    ] {
+        let error = anyhow::Error::new(emulator::guest::GuestError(errno)).context("/data/demo");
+        let status = error_response(error, "device_operation_failed");
+        assert_eq!(status["error"], code);
+        assert!(status["message"].as_str().unwrap().contains("/data/demo"));
+    }
 }
 
 #[test]

@@ -1,0 +1,11 @@
+--edition=2024
+--crate-name=velalab_guest
+--target=thumbv7m-none-eabi
+-Cdebuginfo=2
+-Copt-level=z
+-Clto=fat
+-Ccodegen-units=1
+-Cpanic=abort
+-Crelocation-model=ropi
+-Clink-arg=-Temulator/guest/guest.ld
+emulator/guest/main.rs

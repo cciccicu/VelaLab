@@ -2,7 +2,9 @@
 mod console;
 pub use console::{FirmwareLog, LogEntry, LogSource};
 mod development;
+pub mod faults;
 mod firmware;
+pub mod guest;
 mod host;
 pub use host::local_host;
 mod input;
@@ -24,7 +26,7 @@ pub use xring::Diagnostics as XringDiagnostics;
 
 pub use companion::{App, CanopusInfo, Deployment, Module, State as BluetoothState, Watchface};
 pub use input::{Gesture, Touch, Wake};
-pub use inspection::{WidgetNode, WidgetTree};
+pub use inspection::{WidgetLayer, WidgetNode, WidgetProperty, WidgetTree};
 pub use lifecycle::{DebugPorts, DeviceInfo, Exit, Logs, Probe, StartOptions, Status, Stopped};
 pub use model::{
     Button, Firmware, MODELS, Model, Platform, QuickAppNote, ScreenShape, Storage, WakeMethod,
@@ -183,10 +185,27 @@ pub fn operation_error(
         match failure.code {
             WorkerCode::Busy => "busy",
             WorkerCode::Timeout => "timeout",
+            WorkerCode::WidgetPending => "widget_pending",
             WorkerCode::SessionChanged => "session_changed",
             WorkerCode::BootFailed => "boot_failed",
             WorkerCode::Transport => "transport_failed",
             WorkerCode::DeviceOperationFailed => default_code,
+        }
+    } else if let Some(guest::GuestError(errno)) = error.downcast_ref::<guest::GuestError>() {
+        match errno {
+            -2 => "path_not_found",
+            -1 | -13 | -30 => "permission_denied",
+            -16 => "busy",
+            -17 => "path_already_exists",
+            -28 => "no_space",
+            -38 => "unsupported",
+            _ => "guest_error",
+        }
+    } else if let Some(link) = error.downcast_ref::<guest::LinkError>() {
+        match link {
+            guest::LinkError::Disabled => "guest_disabled",
+            guest::LinkError::Protocol => "guest_protocol",
+            _ => "transport_failed",
         }
     } else if error.is::<tokio::sync::TryLockError>() || error.is::<std::fs::TryLockError>() {
         "busy"
@@ -331,13 +350,7 @@ impl Device {
 
     async fn radio(&self, op: Operation) -> Result<Outcome> {
         let run = self.active()?;
-        let mut limit = op.timeout()
-            + companion::CONNECT_TIMEOUT
-            + Operation::SyncTime(None).timeout()
-            + self.boot_wait_limit();
-        if self.model.is_xring() {
-            limit += xring::CONTROLLER_TIMEOUT;
-        }
+        let limit = op.timeout() + self.boot_wait_limit(true);
         match (self.model.quick_app_note, &op) {
             (
                 Some(note @ QuickAppNote::NoService(v)),
@@ -374,7 +387,8 @@ impl Device {
     }
     /// Set an instant while keeping the same host time zone as boot synchronization.
     pub async fn set_time(&self, time: DateTime<FixedOffset>) -> Result<String> {
-        let Outcome::Time { time_sent } = self.radio(Operation::SyncTime(Some(time))).await? else {
+        let Outcome::Time { time_sent } = self.radio(Operation::SyncTime(Some(time), None)).await?
+        else {
             anyhow::bail!("校时响应无效")
         };
         Ok(time_sent)

@@ -15,6 +15,7 @@ use tokio::{
 pub enum WorkerCode {
     Busy,
     Timeout,
+    WidgetPending,
     SessionChanged,
     BootFailed,
     Transport,
@@ -103,6 +104,7 @@ pub(crate) type Channel = BufReader<TcpStream>;
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Request {
     Status { timeout_secs: u8 },
+    Cpu,
     WaitBoot,
     Inspect,
     Radio(Operation),

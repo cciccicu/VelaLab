@@ -9,6 +9,22 @@ use crate::Model;
 use anyhow::Result;
 use std::sync::Arc;
 
+#[test]
+fn pending_layout_survives_the_worker_boundary() -> Result<()> {
+    use crate::{WorkerCode, WorkerError, operation_error};
+    let e = super::pending("活动页面仍为空或正在排版");
+    let wire = WorkerError::new(anyhow::Error::new(e), WorkerCode::DeviceOperationFailed);
+    let decoded: WorkerError = serde_json::from_slice(&serde_json::to_vec(&wire)?)?;
+    let e = anyhow::Error::new(decoded).context("读取控件树失败");
+    assert_eq!(operation_error(&e, "other").0, "widget_pending");
+    let failed = WorkerError::new(
+        anyhow::anyhow!("活动页面仍为空或正在排版"),
+        WorkerCode::DeviceOperationFailed,
+    );
+    assert_eq!(failed.code, WorkerCode::DeviceOperationFailed);
+    Ok(())
+}
+
 impl Sample {
     fn read(mem: Snapshot, layout: Layout, hint: Option<super::Locator>) -> Result<Self> {
         match Observation::read(mem, layout, hint)? {
@@ -80,6 +96,38 @@ impl Image {
         let snap = Snapshot::new(Arc::new(Map::test_map()), blocks);
         Sample::read(snap, Layout::of(Model::find("o66")?), Some(s.locator))
     }
+}
+
+#[test]
+fn interaction_state_and_clipping_belong_to_the_observation() -> Result<()> {
+    use super::{Page, WidgetLayer, WidgetProperty::*};
+    let mut img = Image::new();
+    img.write(CHILD + 44, &[0x400a, 0xdead0021]);
+    let one = img.read()?;
+    assert_eq!(one.layer, WidgetLayer::Active);
+    let button = &one.nodes[1];
+    assert_eq!(button.unclipped_bounds, Some([-8, 8, 21, 30]));
+    assert_eq!(
+        button.properties,
+        [Clickable, Checkable, EventBubble, Checked, Pressed]
+    );
+    let mut page = Page {
+        layer: one.layer,
+        nodes: one.nodes.clone(),
+    };
+    let old = page.revision("boot")?;
+    assert_eq!(old, page.revision("boot")?);
+    assert_ne!(old, page.revision("other")?);
+    img.write(CHILD + 48, &[0x8080]);
+    let two = img.sparse(&one)?;
+    assert!(!one.agrees(&two));
+    page.nodes = two.nodes;
+    assert_eq!(
+        page.nodes[1].properties,
+        [Clickable, Checkable, EventBubble, Disabled]
+    );
+    assert_ne!(old, page.revision("boot")?);
+    Ok(())
 }
 
 #[test]
@@ -374,13 +422,26 @@ fn image_only_overlay_does_not_leak_a_covered_page() -> Result<()> {
 fn widget_tree_keeps_session_order_clipped_bounds_and_unknown_visibility() -> Result<()> {
     let encoded = serde_json::json!({
         "instance":"dev", "session":"970-15", "screen":[192,490],
+        "revision":"a".repeat(64), "layer":"active",
         "nodes":[
-            {"id":7, "parent":null, "kind":"view", "text":null, "bounds":[0,0,191,489], "visible":true},
-            {"id":2, "parent":7, "kind":"text", "text":"测试", "bounds":[-1,3,7,11], "visible":null}
+            {"id":7, "parent":null, "kind":"view", "text":null, "bounds":[0,0,191,489], "visible":true,
+              "unclipped_bounds":null,"properties":["scrollable"]},
+            {"id":2, "parent":7, "kind":"text", "text":"测试", "bounds":[0,3,7,11], "visible":null,
+              "unclipped_bounds":[-1,3,7,11],"properties":["clickable","pressed"]}
         ]
     });
-    let tree: super::WidgetTree = serde_json::from_value(encoded.clone())?;
-    assert_eq!(serde_json::to_value(tree)?, encoded);
+    let mut tree: super::WidgetTree = serde_json::from_value(encoded.clone())?;
+    assert_eq!(serde_json::to_value(&tree)?, encoded);
+    assert!(tree.retain_at([192, 0]).is_err());
+    tree.retain_at([7, 11])?;
+    assert_eq!(tree.nodes.len(), 2);
+    tree.retain_at([7, 12])?;
+    assert_eq!(tree.nodes[0].id, 7);
+    assert_eq!(tree.nodes.len(), 1);
+    assert_eq!(tree.revision, "a".repeat(64));
+    tree.nodes[0].visible = Some(false);
+    tree.retain_at([0, 0])?;
+    assert!(tree.nodes.is_empty());
     Ok(())
 }
 
@@ -436,13 +497,15 @@ fn do_not_walk_while_the_active_screen_needs_layout() -> Result<()> {
         "layout pending"
     );
     img.write(ACTIVE + 48, &[0]);
-    assert!(
-        img.sparse(&first)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("父子")
+    let changing = img.sparse(&first).err().unwrap();
+    assert_eq!(
+        crate::operation_error(&changing, "invalid").0,
+        "widget_pending"
     );
+    img.write(CHILD + 4, &[0xffff_fffc]);
+    let invalid = img.sparse(&first).err().unwrap();
+    assert_eq!(crate::operation_error(&invalid, "invalid").0, "invalid");
+    assert!(invalid.to_string().contains("父地址无效"));
     img.write(CHILD + 4, &[ACTIVE]);
     assert!(first.agrees(&img.sparse(&first)?));
     img.object(CHILD, ACTIVE, [0, 0, 211, 519]);
@@ -475,6 +538,11 @@ fn page_change_collects_sibling_addresses_without_hiding_damage() -> Result<()> 
     Map::test_map().expand(&mut sample.ranges, pages)?;
     assert!(pages.covered_by(&sample.ranges));
     assert_eq!(img.sparse(&sample)?.nodes.len(), 4);
+    // Preserve the reason a sparse observation was incomplete over RPC.
+    let pending = miss.context(super::pending("控件树观测范围仍在变化"));
+    let wire = crate::WorkerError::new(pending, crate::WorkerCode::DeviceOperationFailed);
+    assert_eq!(wire.code, crate::WorkerCode::WidgetPending);
+    assert!(wire.message.contains("控件已移动到新的内存页"));
 
     // Structural errors still win over legitimate earlier misses.
     sample.ranges = old;

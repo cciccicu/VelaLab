@@ -1,0 +1,129 @@
+//! Native NSH I/O on debug boots. A line is never replayed after a
+//! timeout. Never keep a mailbox lock while an IDE processes a frame.
+use super::{
+    Client, Device, Op,
+    wire::{CAPACITY, HEADER},
+};
+use anyhow::{Context, Result, ensure};
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
+
+pub struct GuestTerminal {
+    pub pid: u32,
+    device: Device,
+    boot: String,
+    id: u32,
+    closed: bool,
+}
+
+#[derive(Debug)]
+pub struct TerminalFrame {
+    pub written: usize,
+    pub output: Vec<u8>,
+    pub closed: bool,
+}
+
+impl GuestTerminal {
+    async fn client(&self) -> Result<Client> {
+        ensure!(!self.closed, "NSH 终端已关闭");
+        let client = self.device.resume_stream().await?;
+        ensure!(client.boot == self.boot, "NSH 终端所属实例已重启");
+        Ok(client)
+    }
+
+    /// Feed at most one frame and drain any available output. The caller
+    /// owns bytes after 'written'. Poll even with empty input to keep a
+    /// terminal alive. The device reclaims abandoned FIFOs after 30 virtual s.
+    pub async fn step(&mut self, input: &[u8]) -> Result<TerminalFrame> {
+        let mut client = self.client().await?;
+        let data = &input[..input.len().min(CAPACITY - HEADER)];
+        let output = client.exchange(Op::ShellIo, self.id, data).await?;
+        let closed = client.reply_arg >> 31 != 0;
+        let written = (client.reply_arg & 0x7fff_ffff) as usize;
+        ensure!(written <= data.len(), "NSH 输入计数无效");
+        self.closed = closed;
+        Ok(TerminalFrame {
+            written,
+            output,
+            closed,
+        })
+    }
+
+    pub async fn close(self) -> Result<()> {
+        if !self.closed {
+            self.client()
+                .await?
+                .exchange(Op::ShellClose, self.id, &[])
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+impl Device {
+    async fn start_shell(&self, args: &[u8]) -> Result<GuestTerminal> {
+        let run = self.active()?;
+        ensure!(
+            run.endpoints.debug.is_some(),
+            "NSH 终端仅在 --debug 启动时可用"
+        );
+        let mut client = self.guest().await?;
+        ensure!(
+            self.active()?.session == run.session,
+            "打开终端时实例已重启"
+        );
+        let id = getrandom::u32()?;
+        client.exchange(Op::ShellOpen, id, args).await?;
+        Ok(GuestTerminal {
+            pid: client.reply_arg,
+            device: self.clone(),
+            boot: client.boot,
+            id,
+            closed: false,
+        })
+    }
+
+    /// The same guest task and working directory survive across lines.
+    pub async fn guest_terminal(&self) -> Result<GuestTerminal> {
+        self.start_shell(&[]).await
+    }
+
+    /// Capture stdout and stderr from the firmware's sh -c. EOF does not
+    /// carry a POSIX exit code. Long-running jobs belong in guest_terminal.
+    pub async fn guest_command(&self, command: &str) -> Result<Vec<u8>> {
+        ensure!(
+            !command.trim().is_empty()
+                && !command.contains(['\0', '\r', '\n'])
+                && command.len() <= 1024,
+            "请输入一行 NSH 命令，最多 1024 字节"
+        );
+        let mut args = command.as_bytes().to_vec();
+        args.push(0);
+        let mut terminal = self.start_shell(&args).await?;
+        let result = timeout(Duration::from_secs(15), async {
+            let mut bytes = vec![];
+            loop {
+                let frame = terminal.step(&[]).await?;
+                ensure!(
+                    frame.output.len() + bytes.len() <= 1024 * 1024,
+                    "NSH 输出超过 1 MiB，请使用交互终端"
+                );
+                bytes.extend(&frame.output);
+                if frame.closed {
+                    return Ok::<_, anyhow::Error>(bytes);
+                }
+                if frame.output.is_empty() {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            }
+        })
+        .await
+        .context("NSH 命令未在 15 秒内结束，执行结果未知")
+        .and_then(|r| r);
+        // A close releases the pipes. Never send the command again.
+        if result.is_err() {
+            let _ = timeout(super::WAIT, terminal.close()).await;
+        }
+        result
+    }
+}

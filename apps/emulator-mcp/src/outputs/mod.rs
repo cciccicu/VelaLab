@@ -84,6 +84,7 @@ fn instance(status: bool) -> Value {
             ),
         ),
         ("panel_visible", nullable(boolean())),
+        ("qmp", nullable(string())),
         ("time_sent", nullable(string())),
     ]);
     let exit = object(
@@ -102,6 +103,16 @@ fn instance(status: bool) -> Value {
             ("worker_error", error),
             ("exit", exit),
             ("diagnostics", json!({"type":"object"})),
+            (
+                "tools",
+                nullable(json!(schemars::schema_for!(emulator::guest::GuestSettings))),
+            ),
+            ("tools_error", string()),
+            (
+                "guest_preferences",
+                json!(schemars::schema_for!(emulator::guest::GuestPreferences)),
+            ),
+            ("tools_gdb", string()),
         ],
     )
 }
@@ -114,6 +125,11 @@ fn widget() -> Value {
             ("kind", string()),
             ("text", nullable(string())),
             ("bounds", dimensions(4)),
+            ("unclipped_bounds", nullable(dimensions(4))),
+            (
+                "properties",
+                array(json!(schemars::schema_for!(emulator::WidgetProperty))),
+            ),
             ("visible", nullable(boolean())),
         ],
         &[],
@@ -137,6 +153,9 @@ fn device(name: &str) -> Option<Value> {
         "emulator_create_instance" => return Some(instance(false)),
         "emulator_delete_instance" => fields.push(("deleted", boolean())),
         "device_start" | "device_restart" | "device_status" => return Some(instance(true)),
+        "device_faults" => {
+            return Some(json!(schemars::schema_for!(emulator::faults::FaultReport)));
+        }
         "device_stop" => fields.extend([("stopped", boolean()), ("reason", string())]),
         "device_logs" => {
             let entry = object(
@@ -156,9 +175,15 @@ fn device(name: &str) -> Option<Value> {
                     ("firmware", string()),
                     ("emulator", string()),
                     ("bluetooth", string()),
-                    ("source", json!({"enum":["quickapp","system"]})),
+                    ("source", json!(schemars::schema_for!(emulator::LogSource))),
                     ("path", string()),
                     ("entries", array(entry)),
+                    (
+                        "cursor",
+                        json!(schemars::schema_for!(emulator::guest::GuestLogCursor)),
+                    ),
+                    ("gap", boolean()),
+                    ("truncated", boolean()),
                 ],
             );
             schema["oneOf"] = json!([
@@ -175,6 +200,11 @@ fn device(name: &str) -> Option<Value> {
         ]),
         "device_widget_tree" => fields.extend([
             ("screen", dimensions(2)),
+            (
+                "layer",
+                json!({"type":"string","enum":["active","top","system"]}),
+            ),
+            ("revision", string()),
             ("total", integer()),
             ("offset", integer()),
             ("next_offset", nullable(integer())),
@@ -191,6 +221,25 @@ fn device(name: &str) -> Option<Value> {
             fields.extend([("sent", integer()), ("results", array(step))]);
         }
         "device_set_time" => fields.push(("time_sent", string())),
+        "guest_configure" => fields.push((
+            "tools",
+            nullable(json!(schemars::schema_for!(emulator::guest::GuestSettings))),
+        )),
+        "guest_diagnostics" => {
+            return Some(json!(schemars::schema_for!(crate::guest::DiagnosticsReply)));
+        }
+        "guest_files" => return Some(json!(schemars::schema_for!(crate::guest::FilesReply))),
+        "guest_transfer" => fields.extend([
+            ("path", string()),
+            ("local", string()),
+            ("bytes", integer()),
+        ]),
+        "guest_edit" => fields.extend([
+            ("path", string()),
+            ("to", nullable(string())),
+            ("applied", boolean()),
+        ]),
+        "guest_shell" => fields.push(("output", string())),
         "device_sensors" => {
             return Some(json!(schemars::schema_for!(crate::device::SensorReply)));
         }

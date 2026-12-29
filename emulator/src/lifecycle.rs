@@ -21,6 +21,8 @@ use tokio::{
 #[derive(Debug, Clone, Copy)]
 pub struct StartOptions {
     pub wait: bool,
+    /// Client-side deadline after QEMU starts. None uses the device default.
+    pub wait_timeout: Option<Duration>,
     /// Open loopback GDB and UART sockets for this boot only.
     pub debug: bool,
 }
@@ -33,6 +35,8 @@ pub struct DebugPorts {
 
 #[derive(Serialize, Deserialize, Debug)]
 pub(crate) struct Endpoints {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guest: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debug: Option<DebugPorts>,
     pub control: u16,
@@ -256,6 +260,9 @@ pub struct Status {
     /// Last clock message sent this boot, not a readback from the guest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_sent: Option<String>,
+    /// Observed on a waiting development start. status() stays host-only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guest_preferences: Option<crate::guest::GuestPreferences>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock_error: Option<WorkerError>,
     #[serde(flatten)]
@@ -385,7 +392,7 @@ impl Device {
             pid,
         }
     }
-    fn logs_dir(&self, id: &str) -> PathBuf {
+    pub(super) fn logs_dir(&self, id: &str) -> PathBuf {
         self.path.join("runs").join(id)
     }
     fn uart(&self, folder: &Path) -> PathBuf {
@@ -393,6 +400,33 @@ impl Device {
     }
     pub(super) fn uart_tail(&self, run: &Run, lines: usize) -> Result<String> {
         tail(&self.uart(&self.logs_dir(&run.session)), lines)
+    }
+    /// The most recent session's UART tail (128 KiB) survives a stop.
+    /// A live sample is independent of Guest Tools, pairing and GDB.
+    pub async fn faults(&self) -> Result<crate::faults::FaultReport> {
+        let run = self.current()?.context("实例尚未启动过")?;
+        let reset = self.logs_dir(&run.session).join("last-reset.json");
+        let mut report = crate::faults::FaultReport {
+            instance: self.name.clone(),
+            session: run.session.clone(),
+            last_reset: reset.try_exists()?.then(|| read_json(&reset)).transpose()?,
+            live: None,
+            live_error: None,
+            uart: crate::faults::uart_faults(&self.uart_tail(&run, usize::MAX)?),
+        };
+        if run.alive()? {
+            match timeout(
+                protocol::REQUEST_TIMEOUT,
+                protocol::request(&run, protocol::Request::Cpu),
+            )
+            .await
+            {
+                Ok(Ok(sample)) => report.live = Some(sample),
+                Ok(Err(e)) => report.live_error = Some(format!("{e:#}")),
+                Err(_) => report.live_error = Some("读取 CPU 现场超时".into()),
+            }
+        }
+        Ok(report)
     }
     pub fn logs(&self, lines: usize) -> Result<Logs> {
         ensure!((1..=500).contains(&lines), "日志行数应在 1 到 500 之间");
@@ -441,6 +475,7 @@ impl Device {
             worker_error: None,
             bluetooth: None,
             time_sent: None,
+            guest_preferences: None,
             clock_error: None,
             probe: None,
             qmp_error: None,
@@ -621,8 +656,7 @@ impl Device {
         }
     }
     async fn check_boot_page(&self, service: &worker::Service) -> Result<()> {
-        let nodes = service.inspect().await?;
-        ensure!(page_drawn(&nodes), "活动页面仍为空");
+        let nodes = service.inspect().await?.nodes;
         ensure!(
             !self.model.is_xring() || !crate::xring::starting_animation(&nodes),
             "XRING 正在播放开机动画"
@@ -639,10 +673,16 @@ impl Device {
         }
     }
 
-    pub(super) fn boot_wait_limit(&self) -> Duration {
-        // The final probe and inspection may start just before the deadline.
-        Duration::from_secs(self.model.boot_seconds + u64::from(self.boot_probe_seconds()) + 2)
-            + crate::inspection::sample_timeout(self.model)
+    pub(super) fn boot_wait_limit(&self, sync: bool) -> Duration {
+        let mut limit = Duration::from_secs(self.model.boot_seconds);
+        if sync {
+            limit +=
+                companion::CONNECT_TIMEOUT + companion::Operation::SyncTime(None, None).timeout();
+            if self.model.is_xring() {
+                limit += crate::xring::CONTROLLER_TIMEOUT;
+            }
+        }
+        limit
     }
 
     /// The worker owns this observation even if the client that started the
@@ -653,9 +693,8 @@ impl Device {
         logs: &Path,
         after_reset: bool,
     ) -> Result<()> {
-        let seconds = self.model.boot_seconds;
-        let deadline = Instant::now() + Duration::from_secs(seconds);
         let mut boot = BootProgress::default();
+        let mut phase = String::new();
         let uart_path = self.uart(logs);
         // A panic from a previous boot is still present in the same UART log.
         let offset = if after_reset && uart_path.try_exists()? {
@@ -671,10 +710,11 @@ impl Device {
             if updated != uart_updated {
                 uart_updated = updated;
                 let uart = tail_since(&uart_path, 120, offset)?;
-                if let Some(line) = uart
-                    .lines()
-                    .find(|s| s.contains("PANIC!!!") || s.contains("Assertion failed panic:"))
-                {
+                if let Some(line) = uart.lines().find(|s| {
+                    s.trim() == crate::faults::EXCEPTION
+                        || s.contains("PANIC!!!")
+                        || s.contains("Assertion failed panic:")
+                }) {
                     bail!(
                         "固件启动时崩溃，实例已保留。{line}，日志 {}",
                         logs.display()
@@ -696,13 +736,10 @@ impl Device {
                     "活动页面"
                 }
             };
-            ensure!(
-                Instant::now() < deadline,
-                WorkerError {
-                    code: WorkerCode::Timeout,
-                    message: format!("等待{waiting}超时 ({seconds}s)，已保留运行中的实例"),
-                }
-            );
+            if phase != waiting {
+                eprintln!("正在等待{waiting}");
+                waiting.clone_into(&mut phase);
+            }
             let interval = if probe.xring.is_some() && boot.page_drawn {
                 50
             } else {
@@ -711,16 +748,35 @@ impl Device {
             sleep(Duration::from_millis(interval)).await;
         }
     }
-    async fn started(&self, run: Run, wait: bool) -> Result<Status> {
-        if wait {
-            timeout(
-                self.boot_wait_limit(),
-                protocol::request::<()>(&run, protocol::Request::WaitBoot),
-            )
+    async fn started(&self, run: Run, options: StartOptions) -> Result<Status> {
+        let preferences = if options.wait {
+            let setup = run.endpoints.guest.is_some()
+                && self.guest_settings()?.is_some_and(|s| s.setup.is_some());
+            let limit = options
+                .wait_timeout
+                .unwrap_or_else(|| self.boot_wait_limit(setup));
+            timeout(limit, async {
+                protocol::request::<()>(&run, protocol::Request::WaitBoot).await?;
+                if run.endpoints.guest.is_some() {
+                    self.guest_started(setup, limit)
+                        .await
+                        .context("固件已启动，Guest Tools 就绪检查失败")
+                } else {
+                    Ok(None)
+                }
+            })
             .await
-            .context("等待管理进程报告固件启动状态超时")??;
-        }
-        let s = self.status().await?;
+            .with_context(|| {
+                format!(
+                    "等待启动超时（{} 秒），实例继续运行，可用 status 查看进度",
+                    limit.as_secs()
+                )
+            })??
+        } else {
+            None
+        };
+        let mut s = self.status().await?;
+        s.guest_preferences = preferences;
         ensure!(
             s.session.as_ref() == Some(&run.session) && s.device.pid == Some(run.pid),
             "启动的实例已停止或重启，日志 {}",
@@ -733,7 +789,7 @@ impl Device {
             let _lock = self.lifecycle_lock()?;
             self.spawn(options.debug).await?
         };
-        self.started(run, options.wait).await
+        self.started(run, options).await
     }
     async fn stop_run(&self, run: Run, force: bool) -> Result<Stopped> {
         let dir = self.logs_dir(&run.session);
@@ -788,7 +844,7 @@ impl Device {
             }
             self.spawn(options.debug).await?
         };
-        self.started(run, options.wait).await
+        self.started(run, options).await
     }
 }
 
@@ -917,6 +973,8 @@ mod tests {
             kind: "object".into(),
             text: None,
             bounds: [0, 0, 211, 519],
+            unclipped_bounds: None,
+            properties: vec![],
             visible: None,
         };
         let mut layer = crate::WidgetNode {
@@ -971,6 +1029,7 @@ mod tests {
             pid,
             created: process_time(pid)?.context("缺少测试进程")? as f64,
             endpoints: Endpoints {
+                guest: None,
                 debug: None,
                 control: 0,
                 service: 0,

@@ -1,6 +1,7 @@
 //! Native provisioning of *new* virtual development devices.
 //! Storage conventions: MirageKit fda2da9, BindInfo / BindSeed. No copied
-//! device databases, Bluetooth bonds, external provisioning tools or guest changes.
+//! device databases, Bluetooth bonds or external provisioning tools.
+//! Only the explicit guest option extends the stock startup volume.
 mod unqlite;
 
 use crate::{Config, Host, Model, firmware, provision, write_json};
@@ -10,16 +11,22 @@ use unqlite::database;
 
 impl Host {
     /// Prepare a development image without preinstalled quick apps. This never starts a device.
-    /// The first Bluetooth connection still requires the firmware's confirmation.
+    /// Guest settings are applied inside the unpublished staging directory.
     pub async fn create(
         &self,
         board: &str,
         version: Option<&str>,
         name: &str,
         ota: Option<&Path>,
+        guest: Option<crate::guest::GuestSettings>,
     ) -> Result<Config> {
         let selected = Model::select(board, version)?;
         let dest = self.path(name)?;
+        if let Some(s) = &guest {
+            s.validate(board, selected.firmware.version)?;
+        }
+        let host = self.clone();
+        let instance = name.to_owned();
         let local = ota.map(std::path::absolute).transpose()?;
         let cache = self
             .executable
@@ -40,9 +47,22 @@ impl Host {
                     "请提供原厂全量 OTA 文件 {}",
                     source.display()
                 );
-                provision::from_ota(dir, &source, selected).with_context(|| {
+                let config = provision::from_ota(dir, &source, selected).with_context(|| {
                     format!("从 {} 创建开发实例 {}", source.display(), dest.display())
-                })
+                })?;
+                if let Some(settings) = guest {
+                    let d = crate::Device {
+                        host,
+                        path: dir.to_owned(),
+                        name: instance,
+                        model: selected.model,
+                        config,
+                        raw_screen: false,
+                    };
+                    d.stage_guest(Some(settings))?;
+                    return Ok(d.config);
+                }
+                Ok(config)
             })
         })
         .await?
@@ -182,17 +202,17 @@ mod tests {
         let original = b"PK\x03\x04incomplete";
         fs::write(&ota, original)?;
         assert!(
-            host.create("o66", None, "broken", Some(&ota))
+            host.create("o66", None, "broken", Some(&ota), None)
                 .await
                 .is_err()
         );
         assert!(
-            host.create("o66", None, "bad-name", Some(dir.path()))
+            host.create("o66", None, "bad-name", Some(dir.path()), None)
                 .await
                 .is_err()
         );
         assert!(
-            host.create("o66", None, "../outside", Some(&ota))
+            host.create("o66", None, "../outside", Some(&ota), None)
                 .await
                 .is_err()
         );

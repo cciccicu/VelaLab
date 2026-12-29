@@ -12,6 +12,13 @@
 
 脚本按照 [AstroBox 模块清单](../third_party/astrobox/revisions.txt)准备源码和补丁，并按根目录的 `Cargo.lock` 构建 Rust 程序。QEMU 单独构建，见下节。上游检出、项目补丁和宿主代码的位置见[第三方源码边界](../third_party/README.md)。
 
+如需[独立 Guest Tools](GUEST_TOOLS.md)，在第一次编译前安装 Rust 官方的 ARM 目标，再加 `-Guest`。QEMU 也要按下文重新构建，不能沿用没有通信设备的旧程序。
+
+```powershell
+rustup target add thumbv7m-none-eabi
+.\scripts\build.ps1 -Guest
+```
+
 ## 程序与数据目录
 
 从源码构建时，项目根目录也是本地运行根目录。分发时保留 `bin/` 和 `libexec/` 的相对位置。只有 `bin/` 需要加入 PATH。
@@ -21,6 +28,7 @@
 | `bin/velalab.exe` | [命令行](../apps/cli/) | 例如 `velalab emulator list` |
 | `libexec/velalab-emulator.exe` | [模拟器管理进程](../emulator/src/main.rs) | 每个运行中的实例独立启动一个，随设备退出 |
 | `libexec/qemu/` | QEMU、动态库与键盘映射 | 由管理进程启动 `qemu-system-arm.exe` |
+| `libexec/velalab-guest.elf` | 可选的[原生服务](../emulator/guest/main.rs) | 跨机型共用。宿主读取可装载段，调试符号供 GDB 使用 |
 | `libexec/velalab-emulator-mcp.exe` | [模拟器 MCP](../apps/emulator-mcp/) | 配置绝对路径，默认使用 stdio，加 `--http 17867` 启用本机 HTTP |
 | `libexec/velalab-watchface.exe` | [独立表盘编译器](../compilers/watchface/README.md) | 可直接调用 `compile`、`inspect` 或 `unpack` |
 
@@ -54,6 +62,16 @@ bash scripts/build-linux.sh --release --fetch
 ```
 
 后续只改 Rust 代码时执行 `bash scripts/build-linux.sh --release --rust-only`。省略 `--release` 使用开发配置。`JOBS` 控制并行度。Linux 版程序与 Windows 版的目录布局和命令参数一致，文件名没有 `.exe` 后缀。两端只在构建 QEMU 时需要 Python。
+
+Linux 下使用 Guest Tools 时执行以下命令。若现有 QEMU 已包含 [Guest Tools 补丁](../third_party/qemu/guest-tools.patch)，可把构建命令中的 `--fetch` 换成 `--rust-only`。
+
+```bash
+rustup target add thumbv7m-none-eabi
+bash scripts/build-linux.sh --release --guest --fetch
+bash scripts/test-guest-rom.sh
+```
+
+最后一条命令分别按两个 ROM 窗口链接同一份源码，比较可执行字节。设备程序只依赖 Rust `core`，采用 Thumb 小端、位置无关的只读代码和数据。链接脚本拒绝静态可写段。构建不需要 Vela SDK、Canopus 或额外的 ARM 链接器。安装与运行时都检查接口版本，改动共用的 ABI 或协议后请一起重编宿主和设备程序。
 
 ## 新建开发设备
 
@@ -103,7 +121,7 @@ $ota = '.local\firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 ### 首次连接
 
-固件就绪后模拟器自动连接虚拟蓝牙。`start` 无需等到配对完成即可返回。在首次使用的实例上，查看截图，核对 AstroBox 的配对请求并点勾。
+固件就绪后模拟器自动连接虚拟蓝牙。普通实例的 `start` 无需等到配对完成即可返回。在首次使用的实例上，查看截图，核对 AstroBox 的配对请求并点勾。若创建时使用 `--tools`，或开机前执行了 `tools enable --setup`，则已授权本实例的开发初始化。此时管理进程会确认识别到的首次虚拟配对框。默认的 `start` 还会核对原生应答，在校时后读回固件保存的语言和时区。仅首次虚拟配对时发送初始语言，之后开机保留设备上的语言设置。单独执行 `tools enable` 会保留手动确认，启动时只增加原生应答检查。
 
 ```powershell
 .\bin\velalab.exe device dev10 wake

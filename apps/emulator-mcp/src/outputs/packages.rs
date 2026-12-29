@@ -8,7 +8,13 @@ fn quickapp() -> Value {
             ("package", string()),
             ("version", integer()),
         ],
-        &[],
+        &[
+            ("pid", nullable(integer())),
+            ("last_state", nullable(string())),
+            ("last_transition", nullable(string())),
+            ("pages", array(string())),
+            ("page_shown", nullable(boolean())),
+        ],
     )
 }
 
@@ -74,8 +80,19 @@ fn install() -> Value {
     ]});
     // A readback failure can still carry a partial receipt alongside the error.
     let mut receipt = object(
-        &[("accepted", boolean()), ("confirmed", boolean())],
+        &[("accepted", nullable(boolean())), ("confirmed", boolean())],
         &[
+            (
+                "verification",
+                object(
+                    &[
+                        ("skipped", boolean()),
+                        ("files", integer()),
+                        ("bytes", integer()),
+                    ],
+                    &[],
+                ),
+            ),
             ("app", nullable(quickapp())),
             ("watchface", watchface()),
             ("id", string()),
@@ -112,7 +129,33 @@ pub(super) fn schema(name: &str) -> Option<Value> {
     let mut fields = vec![("instance", string())];
     match name {
         "device_install" => return Some(install()),
-        "quickapp_list" => fields.push(("quickapps", array(quickapp()))),
+        "quickapp_list" => {
+            fields.push(("quickapps", array(quickapp())));
+            return Some(object(&fields, &[("log_error", nullable(string()))]));
+        }
+        "quickapp_stop" => fields.extend([
+            ("package", string()),
+            ("changed", boolean()),
+            ("stopped", boolean()),
+        ]),
+        "quickapp_restart" => fields.extend([("package", string()), ("pid", integer())]),
+        "quickapp_data" => {
+            fields.push(("package", string()));
+            return Some(object(
+                &fields,
+                &[
+                    (
+                        "data",
+                        json!(schemars::schema_for!(emulator::guest::GuestAppData)),
+                    ),
+                    ("removed", integer()),
+                    (
+                        "transfer",
+                        json!(schemars::schema_for!(emulator::guest::GuestDataTransfer)),
+                    ),
+                ],
+            ));
+        }
         "quickapp_launch" => fields.extend([("package", string()), ("sent", boolean())]),
         "quickapp_uninstall" => fields.extend([
             ("package", string()),
@@ -130,6 +173,10 @@ pub(super) fn schema(name: &str) -> Option<Value> {
             ("removed", boolean()),
             ("confirmed", boolean()),
         ]),
+        "canopus_status" => fields.push((
+            "environment",
+            json!(schemars::schema_for!(emulator::install::CanopusEnvironment)),
+        )),
         "canopus_info" => fields.extend([
             ("target_id", nullable(string())),
             ("framework_revision", integer()),

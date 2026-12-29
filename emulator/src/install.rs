@@ -1,6 +1,9 @@
 //! Install existing artifacts on one or more devices. Building and launching are separate.
+mod canopus;
 mod device;
-use crate::{App, Deployment, Device, Host, Watchface};
+pub use canopus::CanopusEnvironment;
+pub(crate) const WATCHFACE_MARKET: &str = "/data/app/watchface/market";
+use crate::{App, Deployment, Device, Host, Watchface, guest::Program};
 use anyhow::{Context, Result, ensure};
 use artifacts::{Contents, Inspection, RpkInfo, inspect_bytes};
 pub use companion::{ModuleFailure, ReadbackFailure};
@@ -69,10 +72,25 @@ impl Failure {
     }
 }
 
+/// In comparison mode an unchanged package has an observation, but no
+/// installation was requested and hence there is no new acknowledgement.
+#[derive(Debug, Serialize)]
+pub struct VerifiedFiles {
+    pub files: usize,
+    pub bytes: u64,
+    pub skipped: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Installation {
+    pub observed: Receipt,
+    pub verification: Option<VerifiedFiles>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct DeviceResult {
     pub instance: String,
-    pub outcome: Result<Receipt, Failure>,
+    pub outcome: Result<Installation, Failure>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,7 +112,14 @@ fn app_receipt(info: &RpkInfo, installed: Option<App>) -> Receipt {
 
 // A new build may replace the original path while the first device is online.
 // Every worker in a batch receives exactly the bytes inspected at its start.
-fn snapshot(path: &Path) -> Result<(Inspection, tempfile::TempDir, PathBuf)> {
+struct Prepared {
+    artifact: Inspection,
+    file: PathBuf,
+    _storage: tempfile::TempDir,
+    program: Option<Program>,
+}
+
+fn snapshot(path: &Path, if_changed: bool) -> Result<Prepared> {
     let path =
         dunce::canonicalize(path).with_context(|| format!("找不到部署产物 {}", path.display()))?;
     let data = artifacts::read_file(&path)?;
@@ -103,20 +128,100 @@ fn snapshot(path: &Path) -> Result<(Inspection, tempfile::TempDir, PathBuf)> {
     let file = storage
         .path()
         .join(artifact.path.file_name().context("产物缺少文件名")?);
+    let program = if_changed
+        .then(|| Program::read(&artifact.contents, &data))
+        .transpose()?;
     fs::write(&file, data).context("无法暂存待部署的产物")?;
-    Ok((artifact, storage, file))
+    Ok(Prepared {
+        artifact,
+        file,
+        _storage: storage,
+        program,
+    })
 }
 
-async fn prepare(path: &Path) -> Result<(Inspection, tempfile::TempDir, PathBuf)> {
+async fn prepare(path: &Path, if_changed: bool) -> Result<Prepared> {
     let path = path.to_owned();
-    tokio::task::spawn_blocking(move || snapshot(&path)).await?
+    tokio::task::spawn_blocking(move || snapshot(&path, if_changed)).await?
 }
 
 impl Device {
     /// Install on the instance opened by this handle, even across asynchronous UI work.
-    pub async fn install(&self, path: &Path) -> Result<Receipt> {
-        let (artifact, _storage, file) = prepare(path).await?;
-        deploy_one(self, &artifact.contents, &file).await
+    pub async fn install(&self, path: &Path, if_changed: bool) -> Result<Installation> {
+        prepare(path, if_changed).await?.install(self).await
+    }
+}
+
+impl Prepared {
+    async fn install(&self, d: &Device) -> Result<Installation> {
+        let contents = &self.artifact.contents;
+        let Some(program) = &self.program else {
+            return Ok(Installation {
+                observed: deploy_one(d, contents, &self.file).await?,
+                verification: None,
+            });
+        };
+        // Validate the link before sending even a first install. Preserve the
+        // normal phone-side identity and version checks on every deployment.
+        let session = d.active()?.session;
+        d.guest_info(getrandom::u32()?).await?;
+        let existing = match contents {
+            Contents::QuickApp(info) => d
+                .apps()
+                .await?
+                .into_iter()
+                .find(|a| a.package == info.package && a.version == info.version_code)
+                .map(|a| app_receipt(info, Some(a))),
+            Contents::Watchface(info) => d
+                .watchfaces()
+                .await?
+                .into_iter()
+                .find(|f| {
+                    f.id == info.id
+                        && f.version_code
+                            .is_none_or(|v| Some(v) == info.version_code.map(u64::from))
+                })
+                .map(Receipt::Watchface),
+            Contents::Canopus(_) => unreachable!("rejected during preparation"),
+        };
+        let verified = |observed, skipped| Installation {
+            observed,
+            verification: Some(VerifiedFiles {
+                files: program.count(),
+                bytes: program.bytes,
+                skipped,
+            }),
+        };
+        if let Some(row) = existing
+            && program.difference(d).await?.is_none()
+        {
+            ensure!(
+                session == d.active()?.session,
+                crate::WorkerError::changed()
+            );
+            return Ok(verified(row, true));
+        }
+        ensure!(
+            session == d.active()?.session,
+            crate::WorkerError::changed()
+        );
+        let receipt = deploy_one(d, contents, &self.file).await?;
+        let check = async {
+            if let Some(different) = program.difference(d).await? {
+                anyhow::bail!("设备程序文件不一致 {different}");
+            }
+            ensure!(
+                session == d.active()?.session,
+                crate::WorkerError::changed()
+            );
+            Ok(())
+        };
+        check.await.map_err(|e: anyhow::Error| ReadbackFailure {
+            id: program.id.clone(),
+            reboot_required: None,
+            reason: format!("{e:#}"),
+        })?;
+        Ok(verified(receipt, false))
     }
 }
 
@@ -149,7 +254,12 @@ async fn deploy_one(device: &Device, contents: &Contents, path: &Path) -> Result
 
 /// One outcome per distinct instance, in caller order. A failed or unpaired
 /// device does not prevent an independent device from receiving the package.
-pub async fn deploy(host: &Host, path: &Path, instances: &[String]) -> Result<Batch> {
+pub async fn deploy(
+    host: &Host,
+    path: &Path,
+    instances: &[String],
+    if_changed: bool,
+) -> Result<Batch> {
     ensure!(!instances.is_empty(), "必须指定至少一台设备");
     // Bind every target before dispatch. A deleted and recreated name must
     // never redirect a later installation to a new device.
@@ -164,11 +274,11 @@ pub async fn deploy(host: &Host, path: &Path, instances: &[String]) -> Result<Ba
         }
         targets.push((name, device));
     }
-    let (artifact, _storage, file) = prepare(path).await?;
+    let prepared = prepare(path, if_changed).await?;
     let mut devices = Vec::with_capacity(targets.len());
     for (name, device) in targets {
         let outcome = match device {
-            Ok(device) => deploy_one(&device, &artifact.contents, &file).await,
+            Ok(device) => prepared.install(&device).await,
             Err(error) => Err(error),
         }
         .map_err(|e| Failure::from_error(e, "install_failed"));
@@ -179,7 +289,7 @@ pub async fn deploy(host: &Host, path: &Path, instances: &[String]) -> Result<Ba
     }
     let failed = devices.iter().filter(|d| d.outcome.is_err()).count();
     Ok(Batch {
-        artifact,
+        artifact: prepared.artifact,
         devices,
         failed,
     })
@@ -284,17 +394,37 @@ mod tests {
     }
 
     #[test]
+    fn program_comparison_rejects_ambiguous_paths() {
+        for name in ["pages/../misc", "pages//index", "pages\\index"] {
+            let bytes = zip(&[MANIFEST, ENTRY, (name, "x")]);
+            if let Ok(rpk) = rpk(&bytes) {
+                assert!(
+                    Program::read(&Contents::QuickApp(rpk), &bytes).is_err(),
+                    "{name}"
+                );
+            }
+        }
+        let bytes = zip(&[MANIFEST, ENTRY]);
+        let mut info = rpk(&bytes).unwrap();
+        info.package = "../other".into();
+        assert!(Program::read(&Contents::QuickApp(info), &bytes).is_err());
+    }
+
+    #[test]
     fn another_build_cannot_change_the_payload_mid_batch() {
         let temp = tempfile::tempdir().unwrap();
         let original = temp.path().join("artifact.bin");
         let data = zip(&[MANIFEST, ENTRY]);
         fs::write(&original, &data).unwrap();
-        let (info, storage, file) = snapshot(&original).unwrap();
+        let prepared = snapshot(&original, true).unwrap();
+        let file = prepared.file.clone();
+        let info = &prepared.artifact;
+        assert_eq!(prepared.program.as_ref().unwrap().count(), 2);
         assert!(matches!(info.contents, Contents::QuickApp(_)));
         assert_eq!(info.path, dunce::canonicalize(&original).unwrap());
         fs::write(original, b"another build").unwrap();
         assert_eq!(fs::read(&file).unwrap(), data);
-        drop(storage);
+        drop(prepared);
         assert!(!file.exists());
     }
 
@@ -304,13 +434,13 @@ mod tests {
         let file = temp.path().join("file.rpk");
         fs::write(&file, zip(&[MANIFEST, ENTRY])).unwrap();
         let host = Host::new("unused", "unused", temp.path());
-        assert!(deploy(&host, &file, &[]).await.is_err());
+        assert!(deploy(&host, &file, &[], false).await.is_err());
         assert!(
-            deploy(&host, &file, &["x".into(), "x".into()])
+            deploy(&host, &file, &["x".into(), "x".into()], false)
                 .await
                 .is_err()
         );
-        let batch = deploy(&host, &file, &["z".into(), "a".into()])
+        let batch = deploy(&host, &file, &["z".into(), "a".into()], false)
             .await
             .unwrap();
         assert_eq!(batch.failed, 2);

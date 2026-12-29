@@ -47,11 +47,11 @@ async fn build_app(entry: &Path, out: &Path) -> Result<Inspection> {
 }
 
 async fn distribute(host: &Host, path: &Path, names: &[String]) -> Result<install::Batch> {
-    install::deploy(host, path, names).await
+    install::deploy(host, path, names, false).await
 }
 ```
 
-已有设备句柄时可用 `device.install(path).await`，成功返回 `install::Receipt`。批量部署按请求顺序返回 `Batch.devices`，逐项检查 `outcome`。收到回执后用 `confirmed()` 判断是否已从设备读回预期结果，`reboot_required()` 返回可选的重启要求。
+已有设备句柄时可用 `device.install(path, false).await`，成功返回 `install::Installation`。批量部署按请求顺序返回 `Batch.devices`，逐项检查 `outcome`。用 `observed.confirmed()` 判断是否从设备读回预期结果，`observed.reboot_required()` 返回可选的重启要求。最后一个参数为 `true` 时要求在线核对 RPK 或表盘。`verification` 报告文件数、字节数和 `skipped`。跳过时 `observed` 来自当前设备状态，没有重新发送安装。
 
 批量部署中单台失败时查看 `install::Failure` 的 `receipt`。设备接受安装后若在读回期间复位，`FailureReceipt::Readback` 会保留已收到的回执。模块明确拒绝操作时为 `FailureReceipt::Rejected`。调用 `device.install` 出错时，可用 `install::Failure::from_error(error, "install_failed")` 取得相同结构。
 
@@ -90,8 +90,8 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 | 需求 | 调用 |
 |---|---|
 | 机型能力 | `velalab_emulator::MODELS` 每款设备一条。`Model::find(board)` 查找预设，`Model::from_config(config)` 核对代号、产品和固件版本。`device.model()` 返回预设，`device.config().version` 给出实例使用的版本 |
-| 实例管理 | `host.devices()` 列出实例，`host.device(name)` 打开指定实例。`host.create(board, version, name, ota).await` 从原厂全量 OTA 创建实例 |
-| 电源与诊断 | `device.start(options)`、`stop(force)`、`restart(force, options)`、`status()` 均为异步。普通启动传 `StartOptions { wait: true, debug: false }`。调试启动可从 `Status.debug` 取得端口，用 `nsh(command).await` 读取 NSH 回显。停机后 `delete()` 删除实例及其存档 |
+| 实例管理 | `host.devices()` 列出实例，`host.device(name)` 打开指定实例。`host.create(board, version, name, ota, None).await` 从原厂全量 OTA 创建实例 |
+| 电源与诊断 | `device.start(options)`、`stop(force)`、`restart(force, options)`、`status()` 均为异步。普通启动传 `StartOptions { wait: true, wait_timeout: None, debug: false }`。调试启动可从 `Status.debug` 取得端口，用 `nsh(command).await` 读取 NSH 回显。停机后 `delete()` 删除实例及其存档 |
 | 日志 | 同步调用 `logs(lines)` 读串口和宿主日志，`firmware_log(LogSource::Quickapp, lines)` 读快应用输出和 JS 调用栈，`LogSource::System` 读系统日志 |
 | 硬件输入 | `sensor_inputs().await` 读取当前输入，`set_sensor(input).await` 设置 `SensorInput`。支持范围见[传感器](SENSORS.md) |
 | 实时画面 | `frame().await` 获取一帧，`subscribe_frames().await` 持续接收原始画面 |
@@ -109,13 +109,53 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 use velalab_emulator::{Config, Host};
 
 async fn create_lab(host: &Host) -> anyhow::Result<Config> {
-    host.create("q66", Some("4.100.211"), "lab", None).await
+    host.create("q66", Some("4.100.211"), "lab", None, None).await
 }
 ```
 
 由 `device.model()` 取 `screen`、`shape`、`corner_radius`、`wake` 和 `buttons`。`model.visible_span(y)` 返回该行落在[屏幕轮廓](DEVICES.md#屏幕形状与遮罩)内的横坐标区间，包含起点且不包含终点。坐标及 RGB 缓冲区仍使用完整矩形。RFB 的行对齐已由宿主处理，212 像素和 466 像素宽的画面无需二次裁切。
 
+## 可选的 Guest Tools
+
+[操作约束和实测范围](GUEST_TOOLS.md)适用于以下全部接口。`Host::create` 最后一个参数接受 `Option<guest::GuestSettings>`。例如 `Some(GuestSettings::development("zh_CN".into()))` 同时授权开发初始化。仅需设备服务时传 `Some(GuestSettings { enabled: true, setup: None })`。不要在 UI 线程同步准备实例镜像。
+
+```rust
+use velalab_emulator::{Device, LogSource, StartOptions, guest::GuestSettings};
+
+async fn inspect_lab(d: &Device) -> anyhow::Result<()> {
+    // 已创建、已停止的自有开发实例
+    d.configure_guest(Some(GuestSettings::development("zh_CN".into())))?;
+    d.start(StartOptions { wait: true, wait_timeout: None, debug: false }).await?;
+    let info = d.guest_info(314159).await?;
+    anyhow::ensure!(info.echo == 314159);
+    let entries = d.guest_list("/data").await?;
+    let batch = d.guest_log(LogSource::System, 40, true, None).await?;
+    println!("{} entries, {} errors", entries.len(), batch.entries.len());
+    Ok(())
+}
+```
+
+| 需求 | `Device` 接口 |
+|---|---|
+| 本地设置 | 同步 `guest_settings()`、`configure_guest(Some(settings))`、`disable_guest()`、`configure_guest(None)`。后者移除 |
+| 诊断 | `guest_info(challenge)`、`guest_diagnostics()`、`guest_tasks()`、`guest_storage(path)`。`faults()` 单独读当前 CPU、本次会话最后一次 QMP 复位 `last_reset` 和最近的 UART 异常，无需启用服务 |
+| 在线文件 | `guest_list(path)`、`guest_stat(path)`、`guest_mkdir(path)`、`guest_rename(src, dest)`、`guest_remove(path)`、`guest_put(input, dest, replace)`、`guest_get(src, output)` |
+| 应用 | `guest_apps()`、`guest_restart_app(package, page)`、`guest_stop_app(package)`。默认页面传空字符串。`guest_app_data(package)` 返回实际程序路径和数据目录 |
+| 备份 | `guest_export_data(package, path)`、`guest_import_data(package, path)`、`guest_clear_data(package)`。`path` 为宿主上的 ZIP 路径 |
+| 调试 | `guest_command(line)`、`guest_terminal()` 需要调试启动。同步 `guest_gdb()` 返回本次启动的 GDB 命令文本 |
+| 框架状态 | `canopus_environment()` 用 Guest Tools 读取可选的安装资源和节点状态。`canopus_info()` 仍直连 Supervisor |
+
+`GuestDiagnostics.service` 和 `GuestTask.usage` 给出任务 CPU 与栈读数。`stack_in_extension` 通过固件报告的可用栈范围核对，未给出栈地址时为 `None`。JSON 中任务的用量字段直接放在任务对象内。
+
+除标明同步的接口外均异步。`LogSource::Navigation` 在离线 `firmware_log` 和在线 `guest_log` 中都可筛选系统页面管理器和快应用状态、路由事件。用 `guest_log(source, lines, errors_only, Some(&batch.cursor))` 续读同一日志源。`gap` 表示会话、日志轮转或覆盖造成的缺口，`truncated` 表示本批超过行数限制。首个批次的旧记录不能当作刚发生的事件。
+
+交互终端通过 `GuestTerminal::step(&bytes).await` 处理输入与输出。仅移除 `written` 个输入字节，按终端字节流处理 `output`，无输入时仍须定期传空切片。收到 `closed` 停止，否则离开终端时调用 `close().await`。各次调用间不持有通信锁。服务会在约 30 秒虚拟时间无交互后关闭会话。子任务若在启动中，会保留 FIFO 直到确认取消，其间再次打开会收到 `EBUSY`。通信中断不重放命令。文件错误可通过 `downcast_ref::<guest::GuestError>()` 取得原始负 errno。
+
 ## 读取当前页面
+
+对完整的 `WidgetTree` 调用 `tree.retain_at([x, y])?`，按前序保留覆盖像素的节点。该操作仅修改本地结果，输出仍使用完整页面的 `revision`。
+
+页面的 `layer` 和 `revision`、节点的 `properties` 和 `unclipped_bounds` 可用于突出可交互区域、当前按下或选中状态以及裁剪情况。调用 `device.wait_for_widgets(text, Some(&tree.revision)).await` 等待满足可选文本条件且内容有变化的新页面。用 `tokio::time::timeout` 给等待设置上限。`inspect` 可能返回表示排版或控件关系变化的 `widget_pending`。只有显式等待会继续观察该状态。其他错误和会话变化直接返回。该接口采样 LVGL，只报告成功观测到的变化，不保证抓住两帧之间的每个事件。
 
 `device.inspect().await?` 返回 `WidgetTree`，包含实例名、会话、屏幕尺寸和前序排列的 `nodes`。每个节点的 `id` 和 `parent` 只在本次结果中有效。`kind` 表示固件运行时对象类型，`text` 仅含可确认的文本。`bounds` 使用裁剪后的设备像素坐标 `[左, 上, 右, 下]`，包括右边和下边。`visible=None` 表示可见性未知，不能据此推断遮挡、圆屏掩模或是否可以点击。
 
@@ -174,6 +214,6 @@ finger.up().await?;
 
 固件复位会中断正在进行的输入。丢弃旧的 `Touch`，待新画面出现后再按下。可用 `operation_error(&error, "device_operation_failed")` 取得错误码和消息，区分 `busy`、`timeout`、`session_changed` 和 `transport_failed`。
 
-`StartOptions.wait` 决定 `start` 是否等待固件就绪。无论是否等待，管理进程都会在固件就绪后自动连接并校时一次。首次配对时需要在设备屏幕上确认。查看 `Status.bluetooth` 判断连接状态，`Status.time_sent` 和 `Status.clock_error` 分别记录最近发送的时间和开机校时错误。`launch` 和 `set_time` 返回表示请求已发送，实际结果通过画面或设备回读确认。
+`StartOptions.wait` 决定 `start` 和 `restart` 是否等待固件就绪。`wait_timeout` 接受 `Option<Duration>`，默认根据机型和初始化选项确定。等待超时或取消时，管理进程继续观察固件启动。启用 Guest Tools 后还会核对原生应答。若同时授权了开发初始化，等待式启动将实际读到的固件偏好放入 `Status.guest_preferences`。调用 `status()` 时该字段为空，在线偏好可从 `guest_diagnostics().await?.preferences` 另取。无论是否等待，管理进程都会在固件就绪后自动连接并校时一次。未授权开发初始化时，首次配对需要在设备屏幕上确认。查看 `Status.bluetooth` 判断连接状态，`Status.time_sent` 和 `Status.clock_error` 分别记录最近发送的时间和开机校时错误。`launch` 和 `set_time` 返回表示请求已发送，实际结果通过画面或设备回读确认。
 
 关闭窗口只需释放订阅。需要关机时显式调用 `stop(false)`。若 QEMU 无响应，仍可从宿主读取日志或调用 `stop(true)`。

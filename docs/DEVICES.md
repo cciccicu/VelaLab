@@ -5,6 +5,8 @@
 - 创建默认版手环 11 实例用 `velalab emulator create q66 dev`。指定版本用 `velalab emulator create q66@4.100.211 dev211`。实例名由你决定，后续启动用 `velalab device dev211 start`。固件缓存、本地 OTA 及首次配对见[构建与创建实例](BUILD.md#新建开发设备)。
 - 表盘编译目标采用 AstroBox 资源 ID，格式与验证范围见[表盘编译目标](../compilers/watchface/PROFILES.md)。Canopus 模块需通过 `velalab device <实例名> canopus info` 另行核对 Supervisor 返回的完整固件目标。
 
+已登记的原生服务、虚拟配对确认、快应用和日志源按不同能力验证，见[Guest Tools 实测表](GUEST_RESULTS.md)。
+
 ## CLI 预设别名
 
 仅 CLI 的 `emulator create` 预设参数接受 16 个 AstroBox ID 作为小米设备代号的别名。一个 ID 对应多款设备时按下表选定标准款，其余 ID 直接对应各自的唯一预设。指定版本仍在选定预设内查找。例如 `xmb9@3.1.35` 选中 `n66`，要创建 NFC 版请用 `n66nfc`。
@@ -116,6 +118,8 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 | [下键打开快捷设置](screens/p65-down.png) | [下键打开运动列表](screens/q63-down.png) |
 
 ## 加入另一款设备
+
+原厂流程可独立运行后，再按[原生服务适配步骤](../emulator/guest/README.md#加入预设或新版本)确认该版本的 AP、ABI 和配对画面。没有对应条目时普通实例仍可用。
 
 1. 先确认小米设备代号、硬件型号与平台。核对 [AstroBox 表盘资源目标](../compilers/watchface/src/catalog.rs)的对应关系，然后在固定版本的 [qemu-miwear 板级定义](https://github.com/AstralSightStudios/qemu-miwear/blob/0d8b784cbeb521c83111a19d5b2906bc22b23f02/hw/arm/bes_board.c) 核对板名、芯片、屏幕可见区域、触摸控制器和按键。缺少硬件模型时先补 QEMU。
 2. 在 [`emulator/src/model/`](../emulator/src/model/) 下创建 `<board>.rs`，独立定义该机型的 `PRESET`，并在 [`model.rs`](../emulator/src/model.rs) 的 `boards!` 列表注册。写明产品标识、资源 ID、芯片、屏幕、串口、存储、按键和启动参数，固件列表首项为默认版本。不要继承另一款设备、引用分组模板或按屏幕尺寸套用参数。即使两款设备可以使用同一份 OTA，也要各自列出可用版本。QEMU 的 `profile` 参数直接采用 `board`。表盘的画布、编码和能力需在[编译器](../compilers/watchface/PROFILES.md)单独验证。

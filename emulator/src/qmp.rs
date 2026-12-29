@@ -43,6 +43,26 @@ impl Endpoint {
 }
 
 impl Socket {
+    /// CPU 0 is the AP on these Cortex-M machines. Read the fixed control
+    /// registers without pausing the VM or attaching to the GDB stub.
+    pub async fn cpu(&mut self) -> Result<crate::faults::CpuSample> {
+        let [status, raw] = self
+            .commands([
+                ("query-status", json!({})),
+                (
+                    "human-monitor-command",
+                    json!({"command-line": "info registers", "cpu-index": 0}),
+                ),
+            ])
+            .await?;
+        Ok(crate::faults::CpuSample {
+            qmp: status["status"].as_str().context("QMP 状态无效")?.into(),
+            registers: crate::faults::Registers::from_monitor(
+                raw.as_str().context("QMP 寄存器响应无效")?,
+            )?,
+        })
+    }
+
     pub async fn probe(&mut self, model: &crate::Model) -> Result<Probe> {
         if model.is_xring() {
             crate::xring::probe(self).await
@@ -203,10 +223,10 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Monitor<R, W> {
             bail!("{command}: QMP 响应没有结果");
         }
     }
-    pub async fn events(mut self, on_reset: impl Fn()) -> Option<String> {
+    pub async fn events(mut self, mut on_reset: impl FnMut(&str)) -> Option<String> {
         while let Ok(event) = self.read().await {
             if event["event"] == "RESET" {
-                on_reset();
+                on_reset(event["data"]["reason"].as_str().unwrap_or("unknown"));
             }
         }
         self.reason
@@ -254,6 +274,27 @@ mod tests {
                 ])
             );
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reset_reasons_are_distinct_from_shutdown() -> Result<()> {
+        let (client, mut peer) = pair().await?;
+        for (event, reason) in [
+            ("RESET", "guest-reset"),
+            ("RESET", "host-qmp-system-reset"),
+            ("SHUTDOWN", "host-qmp-quit"),
+        ] {
+            let message = json!({"event": event, "data": {"reason": reason}});
+            peer.write_all(format!("{message}\r\n").as_bytes()).await?;
+        }
+        drop(peer);
+        let mut resets = Vec::new();
+        let exit = client
+            .events(|reason| resets.push(reason.to_string()))
+            .await;
+        assert_eq!(exit.as_deref(), Some("host-qmp-quit"));
+        assert_eq!(resets, ["guest-reset", "host-qmp-system-reset"]);
         Ok(())
     }
 

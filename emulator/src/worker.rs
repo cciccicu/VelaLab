@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use companion::{Operation, Outcome, Radio, State};
 use std::{fs::File, path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
-    io::BufReader,
+    io::{AsyncBufReadExt, BufReader},
     net::TcpListener,
     process::Command,
     sync::{Mutex, watch},
@@ -22,6 +22,7 @@ pub(super) struct Service {
     model: &'static crate::Model,
     session: String,
     radio: Radio,
+    setup: Option<String>,
     startup: watch::Sender<Startup>,
     probe: Mutex<qmp::Endpoint>,
     input: Mutex<qmp::Endpoint>,
@@ -33,8 +34,13 @@ impl Service {
         self.radio.state() == State::Connected
     }
 
-    pub(super) async fn inspect(&self) -> Result<Vec<crate::WidgetNode>> {
-        self.inspector.inspect(self.connected()).await
+    pub(super) async fn inspect(&self) -> Result<crate::inspection::Page> {
+        let generation = self.startup.borrow().generation;
+        self.until_reset(
+            generation,
+            self.inspector.inspect(self.connected(), generation),
+        )
+        .await
     }
 
     async fn reset_error(&self, generation: u64) -> anyhow::Error {
@@ -59,7 +65,6 @@ impl Service {
     }
 
     fn reset(&self) {
-        self.inspector.on_reset();
         self.startup
             .send_modify(|s| *s = Startup::new(s.generation + 1));
     }
@@ -104,17 +109,29 @@ impl Service {
         if !self.update(generation, |s| s.boot = BootState::Ready) {
             return;
         }
-        eprintln!("正在连接设备，若出现配对请求请在设备上确认");
-        let result = self
-            .radio(Operation::SyncTime(None), generation)
-            .await
-            .and_then(|outcome| {
-                let Outcome::Time { time_sent } = outcome else {
-                    anyhow::bail!("校时响应无效");
-                };
-                Ok(time_sent)
-            })
-            .map_err(|e| WorkerError::new(e, WorkerCode::DeviceOperationFailed));
+        let sync = self.radio(Operation::SyncTime(None, self.setup.clone()), generation);
+        tokio::pin!(sync);
+        let result = if self.setup.is_some() {
+            tokio::select! {
+                outcome = &mut sync => outcome,
+                consent = crate::guest::setup::confirm_pairing(device,&self.radio) => {
+                    if let Err(e)=consent {
+                        eprintln!("未能提交开发配对确认，可在设备上确认，{e:#}");
+                    }
+                    sync.await
+                }
+            }
+        } else {
+            eprintln!("正在连接设备，若出现配对请求请在设备上确认");
+            sync.await
+        }
+        .and_then(|outcome| {
+            let Outcome::Time { time_sent } = outcome else {
+                anyhow::bail!("校时响应无效");
+            };
+            Ok(time_sent)
+        })
+        .map_err(|e| WorkerError::new(e, WorkerCode::DeviceOperationFailed));
         match &result {
             Ok(time) => eprintln!("已发送开机校时 {time}"),
             Err(error) => eprintln!("开机校时失败，{error}"),
@@ -122,19 +139,25 @@ impl Service {
         self.update(generation, |s| s.clock = Some(result));
     }
 
-    async fn wait_ready(&self, radio: bool) -> Result<u64> {
+    async fn wait_ready(&self, io: &mut Channel, request: &Request) -> Result<u64> {
+        let starting = matches!(request, Request::WaitBoot);
+        let wait_clock = !starting || self.setup.is_some();
         let mut rx = self.startup.subscribe();
         let before = rx.borrow().clone();
-        let ready = rx
-            .wait_for(|s| {
+        // The client owns the wait. Never run a queued device action after
+        // its client has timed out and closed this one-request connection.
+        let ready = tokio::select! {
+            biased;
+            _ = io.fill_buf() => anyhow::bail!("等待启动的客户端已断开"),
+            result = rx.wait_for(|s| {
                 s.generation != before.generation
                     || match s.boot {
                         BootState::Starting => false,
                         BootState::Failed { .. } => true,
-                        BootState::Ready => !radio || s.clock.is_some(),
+                        BootState::Ready => !wait_clock || s.clock.is_some(),
                     }
-            })
-            .await?;
+            }) => result?,
+        };
         ensure!(
             ready.generation == before.generation,
             WorkerError::changed()
@@ -144,9 +167,8 @@ impl Service {
         }
         // A request already waiting for initial connection shares its failure.
         // A later explicit operation can open a fresh connection.
-        if radio
-            && before.clock.is_none()
-            && !self.connected()
+        if wait_clock
+            && (starting || (before.clock.is_none() && !self.connected()))
             && let Some(Err(error)) = &ready.clock
         {
             return Err(error.clone().into());
@@ -291,15 +313,27 @@ impl Service {
             .await
             .context("等待管理请求超时")??;
         ensure!(session == self.session, WorkerError::changed());
-        let generation = self.startup.borrow().generation;
+        let generation = match &req {
+            Request::WaitBoot | Request::Radio(_) => self.wait_ready(io, &req).await?,
+            _ => self.startup.borrow().generation,
+        };
         match req {
-            Request::WaitBoot => {
-                self.wait_ready(false).await?;
-                send(io, Ok::<_, WorkerError>(())).await
-            }
+            Request::WaitBoot => send(io, Ok::<_, WorkerError>(())).await,
             Request::Inspect => {
                 let nodes = self.inspect().await?;
                 send(io, Ok::<_, WorkerError>(nodes)).await
+            }
+            Request::Cpu => {
+                let sample = timeout(IO_TIMEOUT, async {
+                    let mut endpoint = self.probe.lock().await;
+                    let mut monitor = endpoint.take().await?;
+                    let cpu = monitor.cpu().await?;
+                    endpoint.release(monitor);
+                    Ok::<_, anyhow::Error>(cpu)
+                })
+                .await
+                .context("QMP 寄存器查询超时")??;
+                send(io, Ok::<_, WorkerError>(sample)).await
             }
             Request::Status { timeout_secs } => {
                 let probe = self
@@ -320,7 +354,6 @@ impl Service {
                 send(io, Ok::<_, WorkerError>(health)).await
             }
             Request::Radio(op) => {
-                let generation = self.wait_ready(true).await?;
                 let result = self.radio(op, generation).await?;
                 if let Outcome::Time { time_sent } = &result {
                     ensure!(
@@ -362,25 +395,30 @@ impl Service {
     }
 }
 
-async fn reserve() -> Result<TcpListener> {
-    Ok(TcpListener::bind((LOCAL, 0)).await?)
+// Let QEMU bind ephemeral ports itself. Closing a reservation before
+// QEMU can bind it races other instances (including their tool sockets).
+fn socket(id: &str) -> String {
+    format!("socket,id={id},host=127.0.0.1,port=0,server=on,wait=off,nodelay=on")
+}
+
+fn socket_port(chardevs: &serde_json::Value, label: &str) -> Result<u16> {
+    chardevs
+        .as_array()
+        .and_then(|list| list.iter().find(|dev| dev["label"] == label))
+        .and_then(|dev| dev["filename"].as_str())
+        .and_then(|file| file.strip_prefix("disconnected:tcp:127.0.0.1:"))
+        .and_then(|port| port.strip_suffix(",server=on"))
+        .and_then(|port| port.parse().ok())
+        .filter(|&port| port != 0)
+        .with_context(|| format!("QEMU 没有提供 {label} 的本地监听端口"))
 }
 
 pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     let starting = d.startup_lock()?;
+    let (kernel, settings) = d.guest_boot(debug)?;
     let logs = d.path.join("runs").join(session);
-    let api = reserve().await?;
+    let api = TcpListener::bind((LOCAL, 0)).await?;
     let service = api.local_addr()?.port();
-    let ports = [
-        reserve().await?,
-        reserve().await?,
-        reserve().await?,
-        reserve().await?,
-        reserve().await?,
-    ];
-    let [control, probe, input, bt, inspect] =
-        ports.each_ref().map(|s| s.local_addr().unwrap().port());
-    let radio = Radio::new(d.config.mac.clone(), d.path.join("companion"), bt)?;
     let mut cmd = Command::new(&d.host.qemu);
     cmd.current_dir(&d.path)
         .kill_on_drop(true)
@@ -395,7 +433,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
             "-M",
             &d.model.machine(),
             "-kernel",
-            "vela_ap.bin",
+            kernel,
             "-display",
             "none",
             "-monitor",
@@ -405,6 +443,14 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
             "-qmp",
             "stdio",
         ]);
+    if settings.is_some() {
+        cmd.args([
+            "-chardev",
+            &socket("tools"),
+            "-device",
+            &format!("velalab-tools,rom={},chardev=tools", crate::guest::ROM),
+        ]);
+    }
     if d.model.is_xring() {
         cmd.args(crate::xring::QEMU_ARGS);
     }
@@ -414,7 +460,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
         "-chardev",
         // Like the companion end, send the controller's short HCI
         // replies promptly, without waiting for a previous TCP ACK.
-        &format!("socket,id=bt,host=127.0.0.1,port={bt},server=on,wait=off,nodelay=on"),
+        &socket("bt"),
         "-global",
         "driver=bes.btss,property=chardev,value=bt",
     ]);
@@ -425,12 +471,15 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
             cmd.args(["-icount", "shift=4"]);
         }
     }
-    // Under Linux TCG contention the default 1 ms HCI_Reset reply can
-    // overtake the sender taking TX-done (bes_serial_hci2 assertion).
-    // Give best1503 the reset time used by the other two BES machines.
+    // Match bes_btss.c's two timing constraints on Linux TCG. AppBringUp
+    // closes the temporary RX mailbox immediately after taking TX-done:
+    // a late vendor response asserts in hal_intersys_rx_irq_handler.
+    // HCI_Reset, conversely, must leave time to consume TX-done.
     #[cfg(target_os = "linux")]
     if d.model.chip == "best1503" {
         cmd.args([
+            "-global",
+            "driver=bes.btss,property=latency-us,value=0",
             "-global",
             "driver=bes.btss,property=reset-latency-us,value=100000",
         ]);
@@ -443,40 +492,36 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     ) {
         cmd.args(["-drive", "if=sd,index=0,format=raw,file=emmc.img"]);
     }
-    for port in [control, probe, input, inspect] {
+    for name in ["control", "probe", "input", "inspect"] {
         cmd.args([
+            "-chardev",
+            &socket(name),
             "-qmp",
-            &format!("tcp:127.0.0.1:{port},server=on,wait=off,nodelay=on"),
+            &format!("chardev:{name}"),
         ]);
     }
-    let debug_sockets = if debug {
-        Some([reserve().await?, reserve().await?])
-    } else {
-        None
-    };
-    let debug = debug_sockets.as_ref().map(|pair| {
-        let [gdb, uart] = pair.each_ref().map(|s| s.local_addr().unwrap().port());
-        cmd.args(["-gdb", &format!("tcp:127.0.0.1:{gdb}")]);
-        crate::DebugPorts { gdb, uart }
-    });
+    if debug {
+        cmd.args(["-chardev", &socket("debug"), "-gdb", "chardev:debug"]);
+    }
     for i in 0..3 {
         let file = format!("runs/{session}/uart{i}.log");
-        if let Some(ports) = debug.filter(|_| i == d.model.uart) {
-            cmd.args(["-chardev", &format!(
-                "socket,id=console,host=127.0.0.1,port={},server=on,wait=off,nodelay=on,logfile={file}", ports.uart
-            ), "-serial", "chardev:console"]);
+        if debug && i == d.model.uart {
+            cmd.args([
+                "-chardev",
+                &format!("{},logfile={file}", socket("console")),
+                "-serial",
+                "chardev:console",
+            ]);
         } else {
             cmd.args(["-serial", &format!("file:{file}")]);
         }
     }
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
-    drop(ports);
-    drop(debug_sockets);
     let mut child = cmd.spawn().context("启动 QEMU 失败")?;
     let pid = child.id().context("QEMU 已退出")?;
     let created = process_time(pid)?.context("QEMU 启动后立即退出")? as f64;
-    let (monitor, vnc) = timeout(Duration::from_secs(10), async {
+    let (monitor, vnc, sockets) = timeout(Duration::from_secs(10), async {
         let mut monitor =
             qmp::Monitor::init(child.stdout.take().unwrap(), child.stdin.take().unwrap()).await?;
         let vnc = monitor.execute("query-vnc", serde_json::json!({})).await?;
@@ -484,29 +529,56 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
             .as_str()
             .context("QEMU 没有开启 VNC")?
             .parse::<u16>()?;
-        Ok::<_, anyhow::Error>((monitor, port))
+        let sockets = monitor
+            .execute("query-chardev", serde_json::json!({}))
+            .await?;
+        Ok::<_, anyhow::Error>((monitor, port, sockets))
     })
     .await
     .context("QEMU 初始化超时")??;
+    let port = |name: &str| socket_port(&sockets, name);
+    let radio = Radio::new(d.config.mac.clone(), d.path.join("companion"), port("bt")?)?;
+    let guest = settings.as_ref().map(|_| port("tools")).transpose()?;
+    let debug = if debug {
+        Some(crate::DebugPorts {
+            gdb: port("debug")?,
+            uart: port("console")?,
+        })
+    } else {
+        None
+    };
     let state = Arc::new(Service {
         model: d.model,
         session: session.to_string(),
         radio,
+        setup: settings.and_then(|s| s.setup),
         startup: watch::channel(Startup::new(0)).0,
-        probe: Mutex::new(qmp::Endpoint::new(probe)),
-        input: Mutex::new(qmp::Endpoint::new(input)),
-        inspector: Inspector::new(&d, inspect, vnc),
+        probe: Mutex::new(qmp::Endpoint::new(port("probe")?)),
+        input: Mutex::new(qmp::Endpoint::new(port("input")?)),
+        inspector: Inspector::new(&d, port("inspect")?, vnc),
     });
     let watch = Arc::clone(&state);
-    let events = tokio::spawn(monitor.events(move || watch.reset()));
+    let reset_path = logs.join("last-reset.json");
+    let events = tokio::spawn(monitor.events(move |reason| {
+        watch.reset();
+        let reset = crate::faults::Reset {
+            generation: watch.startup.borrow().generation,
+            at: stamp(),
+            reason: reason.into(),
+        };
+        if let Err(error) = write_json(&reset_path, &reset) {
+            eprintln!("无法记录 QMP 复位事件 {reset:?}，{error:#}");
+        }
+    }));
     let run = Run {
         instance_id: d.config.instance_id,
         session: session.to_owned(),
         pid,
         created,
         endpoints: Endpoints {
+            guest,
             debug,
-            control,
+            control: port("control")?,
             service,
             vnc,
         },
@@ -549,4 +621,27 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     };
     write_json(&logs.join("exit.json"), &exit)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_publish_qemu_owned_loopback_listeners() -> Result<()> {
+        let devices = json!([
+            {"label":"compat_monitor0","filename":"stdio"},
+            {"label":"control","filename":"disconnected:tcp:127.0.0.1:50420,server=on"},
+            {"label":"tools","filename":"disconnected:tcp:127.0.0.1:50502,server=on"},
+            {"label":"external","filename":"disconnected:tcp:0.0.0.0:50000,server=on"},
+            {"label":"pending","filename":"disconnected:tcp:127.0.0.1:0,server=on"}
+        ]);
+        assert_eq!(socket_port(&devices, "control")?, 50420);
+        assert_eq!(socket_port(&devices, "tools")?, 50502);
+        for name in ["external", "pending", "missing", "compat_monitor0"] {
+            assert!(socket_port(&devices, name).is_err());
+        }
+        Ok(())
+    }
 }

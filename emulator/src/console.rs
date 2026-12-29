@@ -1,6 +1,7 @@
 //! Read the firmware's own saved log, independently of the serial port or guest services.
 mod exfat;
 mod nand;
+pub(crate) mod navigation;
 
 use crate::{Device, Storage};
 use anyhow::{Context, Result, ensure};
@@ -17,6 +18,8 @@ use std::{
 pub enum LogSource {
     /// 快应用 Console、运行时与 JS 异常
     Quickapp,
+    /// 系统页面管理器、快应用状态和路由事件
+    Navigation,
     /// 固件保存的全部系统日志
     System,
 }
@@ -37,6 +40,25 @@ pub struct LogEntry {
     pub core: String,
     pub tag: Option<String>,
     pub message: String,
+}
+
+impl LogEntry {
+    /// Severity belongs to the firmware. A JS traceback can arrive as INFO.
+    pub fn is_error(&self) -> bool {
+        matches!(
+            self.level.as_deref(),
+            Some("ERROR" | "ALERT" | "FATAL" | "CRIT" | "EMERG")
+        ) || self.message.starts_with("[jse_dump_obj:")
+            || [
+                "Uncaught ",
+                "Unhandled promise",
+                "Assertion failed",
+                "PANIC!!!",
+                crate::faults::EXCEPTION,
+            ]
+            .iter()
+            .any(|marker| self.message.contains(marker))
+    }
 }
 
 const MAX_BYTES: usize = 16 << 20;
@@ -149,7 +171,7 @@ fn header(line: &str) -> Option<LogEntry> {
     })
 }
 
-fn parse(data: &[u8], source: LogSource, limit: usize) -> Result<VecDeque<LogEntry>> {
+pub(crate) fn parse(data: &[u8], source: LogSource, limit: usize) -> Result<VecDeque<LogEntry>> {
     let mut entries = VecDeque::<LogEntry>::new();
     let mut recognized = false;
     let mut keep = false;
@@ -171,8 +193,13 @@ fn parse(data: &[u8], source: LogSource, limit: usize) -> Result<VecDeque<LogEnt
                 error.message.push_str(frame);
                 continue;
             }
-            keep = matches!(source, LogSource::System)
-                || matches!(entry.tag.as_deref(), Some("quickapp" | "AIOTJS" | "qapp"));
+            keep = match source {
+                LogSource::System => true,
+                LogSource::Quickapp => {
+                    matches!(entry.tag.as_deref(), Some("quickapp" | "AIOTJS" | "qapp"))
+                }
+                LogSource::Navigation => navigation::includes(&entry),
+            };
             if keep {
                 if entries.len() == limit {
                     entries.pop_front();

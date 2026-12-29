@@ -1,0 +1,328 @@
+//! Paths are absolute NuttX paths. Never open, mount or copy a live disk
+//! image. The firmware decides permissions, names and mount semantics.
+use super::{Client, Device, GuestError, wire::*, word};
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+use std::{
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
+
+#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+pub struct GuestEntry {
+    pub name: String,
+    /// NuttX d_type (4 directory, 8 regular, 10 symbolic link).
+    pub kind: u8,
+}
+
+#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+pub struct GuestStat {
+    pub mode: u32,
+    pub size: u64,
+    pub mtime: i64,
+}
+
+impl GuestStat {
+    pub fn directory(&self) -> bool {
+        self.mode & 0xf000 == 0x4000
+    }
+    pub fn regular(&self) -> bool {
+        self.mode & 0xf000 == 0x8000
+    }
+}
+
+pub(super) fn path_bytes(path: &str) -> Result<Vec<u8>> {
+    ensure!(path.len() < 256, GuestError(-36));
+    let rest = path.strip_prefix('/').context("设备路径须以 / 开头")?;
+    ensure!(
+        !path.chars().any(char::is_control)
+            && (rest.is_empty() || rest.split('/').all(|part| !matches!(part, "" | "." | ".."))),
+        "设备路径不能含空段、点路径或控制字符"
+    );
+    let mut bytes = path.as_bytes().to_vec();
+    bytes.push(0);
+    Ok(bytes)
+}
+
+fn decode_directory(page: &[u8], entries: &mut Vec<GuestEntry>) -> Result<()> {
+    let mut rest = page;
+    while let Some((&kind, name)) = rest.split_first() {
+        let end = memchr::memchr(0, name).context("目录项缺少结束符")?;
+        ensure!((1..=255).contains(&end), "目录项长度无效");
+        let text = std::str::from_utf8(&name[..end]).context("目录项不是 UTF-8")?;
+        ensure!(
+            !matches!(text, "." | "..") && !text.contains('/'),
+            "设备返回无效文件名"
+        );
+        entries.push(GuestEntry {
+            name: text.to_owned(),
+            kind,
+        });
+        rest = &name[end + 1..];
+    }
+    Ok(())
+}
+
+impl Client {
+    pub(super) async fn stat(&mut self, path: &str) -> Result<GuestStat> {
+        let b = self.exchange(Op::Stat, 0, &path_bytes(path)?).await?;
+        ensure!(b.len() == 20, "设备元数据格式无效");
+        Ok(GuestStat {
+            mode: word(&b, 0),
+            size: u64::from_le_bytes(b[4..12].try_into()?),
+            mtime: i64::from_le_bytes(b[12..20].try_into()?),
+        })
+    }
+
+    pub(super) async fn rename(&mut self, src: &str, dest: &str, replace: bool) -> Result<()> {
+        let mut paths = path_bytes(src)?;
+        paths.extend(path_bytes(dest)?);
+        self.exchange(Op::Rename, u32::from(replace), &paths)
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn list(&mut self, path: &str) -> Result<Vec<GuestEntry>> {
+        let bytes = path_bytes(path)?;
+        let mut entries = Vec::new();
+        loop {
+            let start = entries.len();
+            let page = self
+                .exchange(Op::List, u32::try_from(start)?, &bytes)
+                .await?;
+            decode_directory(&page, &mut entries)?;
+            if self.reply_arg == 0 {
+                return Ok(entries);
+            }
+            ensure!(
+                self.reply_arg == 1 && entries.len() > start,
+                "设备目录分页响应异常"
+            );
+        }
+    }
+
+    pub(super) async fn download(&mut self, path: &str, output: &mut impl Write) -> Result<u64> {
+        let stat = self.stat(path).await?;
+        self.download_file(path, stat, output).await
+    }
+
+    pub(super) async fn download_file(
+        &mut self,
+        path: &str,
+        stat: GuestStat,
+        output: &mut impl Write,
+    ) -> Result<u64> {
+        let bytes = path_bytes(path)?;
+        ensure!(!stat.directory(), GuestError(-21));
+        ensure!(stat.regular(), GuestError(-13));
+        let virtual_file = path.starts_with("/proc/");
+        let size = u32::try_from(stat.size).context("设备文件超过 32 位偏移范围")?;
+        let mut offset = 0u32;
+        loop {
+            self.share_slot().await?;
+            let data = self.exchange(Op::Read, offset, &bytes).await?;
+            if virtual_file {
+                ensure!(
+                    data.len() < CAPACITY - HEADER,
+                    "动态报告超过单帧，无法保证一致性"
+                );
+                output.write_all(&data)?;
+                return Ok(data.len() as u64);
+            }
+            ensure!(
+                data.len() <= (size - offset) as usize && (!data.is_empty() || size == 0),
+                "传输中设备文件长度发生变化"
+            );
+            output.write_all(&data)?;
+            offset += data.len() as u32;
+            if offset == size {
+                break;
+            }
+        }
+        ensure!(self.stat(path).await? == stat, "传输中设备文件属性发生变化");
+        Ok(stat.size)
+    }
+
+    pub(super) async fn upload(
+        &mut self,
+        mut file: impl Read,
+        size: u32,
+        dest: &str,
+        replace: bool,
+    ) -> Result<()> {
+        path_bytes(dest)?;
+        let (parent, name) = dest.rsplit_once('/').context("上传路径缺少父目录")?;
+        ensure!(!name.is_empty(), GuestError(-21));
+        match self.stat(dest).await {
+            Ok(_) if !replace => return Err(GuestError(-17).into()),
+            Ok(s) => ensure!(s.regular(), GuestError(-21)),
+            Err(e) if matches!(e.downcast_ref::<GuestError>(), Some(GuestError(-2))) => (),
+            Err(e) => return Err(e),
+        }
+        let directory = if parent.is_empty() { "/" } else { parent };
+        ensure!(self.stat(directory).await?.directory(), GuestError(-20));
+        // Create an exclusive sibling on the destination filesystem. An
+        // uncertain disconnect never causes a replay or destination removal.
+        let stage = format!("{parent}/.vlt-{:016x}", getrandom::u64()?);
+        let mut payload = path_bytes(&stage)?;
+        let prefix = payload.len();
+        payload.resize(CAPACITY - HEADER, 0);
+        let mut offset = 0;
+        let mut created = false;
+        let result = async {
+            loop {
+                let n = (payload.len() - prefix).min((size - offset) as usize);
+                file.read_exact(&mut payload[prefix..prefix + n])?;
+                self.share_slot().await?;
+                self.exchange(Op::Write, offset, &payload[..prefix + n])
+                    .await
+                    .with_context(|| format!("写入 {dest} 偏移 {offset}"))?;
+                created = true;
+                offset += n as u32;
+                ensure!(self.reply_arg == offset, "设备写入长度不符");
+                if offset == size {
+                    break;
+                }
+            }
+            ensure!(file.read(&mut [0; 1])? == 0, "上传源文件传输期间增长");
+            ensure!(
+                self.stat(&stage).await?.size == u64::from(size),
+                "设备暂存文件长度不符"
+            );
+            self.rename(&stage, dest, replace).await
+        }
+        .await;
+        if let Err(mut err) = result {
+            // YAFFS can return EINVAL when the volume fills. Sample before
+            // unlinking the staging file, without substituting our own errno.
+            if matches!(
+                err.downcast_ref::<GuestError>(),
+                Some(GuestError(-5 | -22 | -27 | -28))
+            ) {
+                match self.storage(directory).await {
+                    Ok(fs) => {
+                        err = err.context(format!(
+                            "{directory} 可用 {} B，上传总计 {size} B",
+                            fs.available_bytes
+                        ));
+                    }
+                    Err(e) if e.downcast_ref::<GuestError>().is_some() => (),
+                    Err(e) => {
+                        return Err(err).with_context(|| {
+                            format!("检查空间失败 {e:#}，请检查暂存路径 {stage}")
+                        });
+                    }
+                }
+            }
+            // Only clean up a confirmed staging file on a healthy connection.
+            if created
+                && err.downcast_ref::<GuestError>().is_some()
+                && self.remove(&stage).await.is_ok()
+            {
+                return Err(err);
+            }
+            return Err(err).with_context(|| format!("上传未完成，请检查暂存路径 {stage}"));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn remove(&mut self, path: &str) -> Result<()> {
+        self.exchange(Op::Remove, 0, &path_bytes(path)?).await?;
+        Ok(())
+    }
+
+    pub(super) async fn mkdir(&mut self, path: &str) -> Result<()> {
+        self.exchange(Op::Mkdir, 0, &path_bytes(path)?).await?;
+        Ok(())
+    }
+}
+
+impl Device {
+    pub async fn guest_stat(&self, path: &str) -> Result<GuestStat> {
+        self.guest().await?.stat(path).await
+    }
+    pub async fn guest_list(&self, path: &str) -> Result<Vec<GuestEntry>> {
+        self.guest().await?.list(path).await
+    }
+    pub async fn guest_mkdir(&self, path: &str) -> Result<()> {
+        self.guest().await?.mkdir(path).await
+    }
+    pub async fn guest_rename(&self, src: &str, dest: &str) -> Result<()> {
+        self.guest().await?.rename(src, dest, false).await
+    }
+    pub async fn guest_remove(&self, path: &str) -> Result<()> {
+        self.guest().await?.remove(path).await
+    }
+
+    pub async fn guest_get(&self, path: &str, output: &Path) -> Result<u64> {
+        let output = std::path::absolute(output)?;
+        ensure!(!output.try_exists()?, "本地目标已存在 {}", output.display());
+        let mut temp = tempfile::NamedTempFile::new_in(output.parent().context("本地目标无效")?)?;
+        let size = self.guest().await?.download(path, &mut temp).await?;
+        temp.persist_noclobber(output)?;
+        Ok(size)
+    }
+
+    pub async fn guest_put(&self, input: &Path, dest: &str, replace: bool) -> Result<u64> {
+        let file = File::open(input).with_context(|| input.display().to_string())?;
+        let meta = file.metadata()?;
+        ensure!(meta.is_file(), "仅支持上传普通文件");
+        let size = u32::try_from(meta.len()).context("上传文件超过 32 位偏移范围")?;
+        self.guest()
+            .await?
+            .upload(file, size, dest, replace)
+            .await?;
+        Ok(size.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absolute_names_are_byte_bounded() -> Result<()> {
+        assert_eq!(path_bytes("/")?, b"/\0");
+        assert_eq!(path_bytes("/数据/a b")?, "/数据/a b\0".as_bytes());
+        assert_eq!(path_bytes(&format!("/{}", "a".repeat(254)))?.len(), 256);
+        for bad in [
+            "",
+            "a",
+            "//",
+            "/./x",
+            "/a/",
+            "/..",
+            "/b/../a",
+            "/a\0b",
+            "/a\nb",
+            &format!("/{}", "例".repeat(85)),
+        ] {
+            assert!(path_bytes(bad).is_err(), "{bad:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn validate_each_directory_page_before_using_its_names() -> Result<()> {
+        let mut out = vec![];
+        decode_directory("\x04目录\0\x08foo\0".as_bytes(), &mut out)?;
+        decode_directory(&[], &mut out)?;
+        assert_eq!((out[0].kind, out[0].name.as_str()), (4, "目录"));
+        assert_eq!(out[1].kind, 8);
+        for bad in [
+            b"\x04".as_slice(),
+            b"\x08x",
+            b"\x08\0",
+            b"\x04../x\0",
+            b"\x04..\0",
+            b"\x04\xff\0",
+        ] {
+            assert!(decode_directory(bad, &mut out).is_err());
+        }
+        assert_eq!(out.len(), 2);
+        Ok(())
+    }
+}

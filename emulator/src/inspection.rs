@@ -7,19 +7,13 @@ mod tests;
 mod transport;
 mod tree;
 
-use crate::{Device, Model, WorkerError, lifecycle, protocol, qmp, screen::Viewer};
+use crate::{Device, Model, WorkerCode, WorkerError, lifecycle, protocol, qmp, screen::Viewer};
 use anyhow::{Context, Result, ensure};
 use display::{Layout, Locator};
 use memory::{Map, Span};
 use serde::{Deserialize, Serialize};
-use std::{
-    path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use sha2::{Digest, Sha256};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, task::spawn_blocking, time::timeout};
 use transport::Buffer;
 use tree::{Observation, Sample};
@@ -29,11 +23,71 @@ pub struct WidgetTree {
     pub instance: String,
     pub session: String,
     pub screen: [u16; 2],
+    pub layer: WidgetLayer,
+    /// Content token for the full, unfiltered sample within this session.
+    pub revision: String,
     /// Preorder. IDs are unique only within this observation.
     pub nodes: Vec<WidgetNode>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl WidgetTree {
+    /// Keep the overlapping rectangles from a screenshot pixel in tree order.
+    /// The revision still describes the entire page. Occlusion, shape masks,
+    /// custom hit tests and event handlers are outside this geometric query.
+    pub fn retain_at(&mut self, [x, y]: [u16; 2]) -> Result<()> {
+        ensure!(x < self.screen[0] && y < self.screen[1], "坐标超出屏幕范围");
+        let (x, y) = (i32::from(x), i32::from(y));
+        self.nodes.retain(|node| {
+            let [left, top, right, bottom] = node.bounds;
+            node.visible != Some(false)
+                && (left..=right).contains(&x)
+                && (top..=bottom).contains(&y)
+        });
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WidgetLayer {
+    Active,
+    Top,
+    System,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Page {
+    pub layer: WidgetLayer,
+    pub nodes: Vec<WidgetNode>,
+}
+
+/// Set bits shared by the observed LVGL 8 and 9 layouts. Clickable is
+/// a local flag, not proof of a reachable hit target or event handler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WidgetProperty {
+    Clickable,
+    ClickFocusable,
+    Checkable,
+    Scrollable,
+    PressLock,
+    EventBubble,
+    GestureBubble,
+    AdvancedHitTest,
+    Floating,
+    OverflowVisible,
+    Checked,
+    Focused,
+    FocusKey,
+    Edited,
+    Hovered,
+    Pressed,
+    Scrolled,
+    Disabled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WidgetNode {
     pub id: u32,
     pub parent: Option<u32>,
@@ -41,7 +95,18 @@ pub struct WidgetNode {
     pub text: Option<String>,
     /// Device pixels, [left, top, right, bottom], inclusive, possibly clipped.
     pub bounds: [i32; 4],
+    /// Set only for objects clipped by a viewport.
+    pub unclipped_bounds: Option<[i32; 4]>,
+    pub properties: Vec<WidgetProperty>,
     pub visible: Option<bool>,
+}
+
+impl Page {
+    fn revision(&self, session: &str) -> Result<String> {
+        let mut digest = Sha256::new();
+        serde_json::to_writer(&mut digest, &(session, self))?;
+        Ok(format!("{:x}", digest.finalize()))
+    }
 }
 
 // A page change may require a fresh walk of both XRING DDR banks.
@@ -55,13 +120,22 @@ pub(super) fn sample_timeout(model: &Model) -> Duration {
     })
 }
 
+// The display is valid, but the transition has not produced a stable page.
+// Only an explicit wait may keep observing this condition.
+fn pending(message: &str) -> WorkerError {
+    WorkerError {
+        code: WorkerCode::WidgetPending,
+        message: message.into(),
+    }
+}
+
 impl Device {
     /// Read the current foreground LVGL page in preorder. Bounds include the
     /// last device pixel and are clipped by viewports. Hidden subtrees are
     /// omitted. A dark panel, an unstable page or invalid data is an error.
     pub async fn inspect(&self) -> Result<WidgetTree> {
         let run = self.active()?;
-        let nodes: Vec<WidgetNode> = timeout(
+        let page: Page = timeout(
             sample_timeout(self.model) + Duration::from_secs(2),
             protocol::request(&run, protocol::Request::Inspect),
         )
@@ -75,10 +149,47 @@ impl Device {
         );
         Ok(WidgetTree {
             instance: self.name.clone(),
+            revision: page.revision(&run.session)?,
             session: run.session,
             screen: self.model.screen,
-            nodes,
+            layer: page.layer,
+            nodes: page.nodes,
         })
+    }
+
+    /// Wait for the next matching stable sample. The caller can use a
+    /// deadline or cancel the future. Layout in progress is not a match.
+    /// Panel-off, session changes, read and transport errors propagate.
+    pub async fn wait_for_widgets(
+        &self,
+        text: Option<&str>,
+        after: Option<&str>,
+    ) -> Result<WidgetTree> {
+        let session = self.active()?.session;
+        loop {
+            match self.inspect().await {
+                Ok(tree) => {
+                    ensure!(tree.session == session, WorkerError::changed());
+                    if after != Some(&tree.revision)
+                        && text.is_none_or(|s| {
+                            tree.nodes
+                                .iter()
+                                .any(|n| n.text.as_ref().is_some_and(|t| t.contains(s)))
+                        })
+                    {
+                        return Ok(tree);
+                    }
+                }
+                Err(e)
+                    if e.downcast_ref::<WorkerError>()
+                        .is_some_and(|w| w.code == WorkerCode::WidgetPending) =>
+                {
+                    ensure!(self.active()?.session == session, WorkerError::changed());
+                }
+                Err(e) => return Err(e),
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
     }
 }
 
@@ -127,7 +238,6 @@ impl Hint {
 }
 
 pub(crate) struct Inspector {
-    generation: AtomicU64,
     model: &'static Model,
     path: PathBuf,
     port: u16,
@@ -150,7 +260,6 @@ async fn check_panel(q: &mut qmp::Socket, model: &Model) -> Result<crate::Probe>
 impl Inspector {
     pub fn new(d: &Device, port: u16, vnc: u16) -> Self {
         Self {
-            generation: AtomicU64::new(0),
             model: d.model,
             path: d.path.clone(),
             port,
@@ -159,32 +268,25 @@ impl Inspector {
         }
     }
 
-    pub fn on_reset(&self) {
-        self.generation.fetch_add(1, Ordering::Release);
-    }
-
-    pub async fn inspect(&self, connected: bool) -> Result<Vec<WidgetNode>> {
-        let mut state = self.state.try_lock().context("该实例正在读取控件树")?;
-        let generation = self.generation.load(Ordering::Acquire);
-        let result = timeout(
+    pub async fn inspect(&self, connected: bool, generation: u64) -> Result<Page> {
+        // A caller's wait deadline can expire mid-sample. Let the worker
+        // finish using its QMP connection and shared buffer before taking
+        // the next sample. Keep the queue inside the client's 2 s margin.
+        let mut state = timeout(Duration::from_millis(750), self.state.lock())
+            .await
+            .map_err(|_| WorkerError {
+                code: protocol::WorkerCode::Busy,
+                message: "该实例正在读取控件树".into(),
+            })?;
+        timeout(
             sample_timeout(self.model),
             self.sample(&mut state, connected, generation),
         )
-        .await;
-        // Reset can interrupt a read before it reaches the final panel check.
-        ensure!(
-            self.generation.load(Ordering::Acquire) == generation,
-            WorkerError::changed()
-        );
-        result.context("控件树观测超时")?
+        .await
+        .context("控件树观测超时")?
     }
 
-    async fn sample(
-        &self,
-        state: &mut State,
-        connected: bool,
-        generation: u64,
-    ) -> Result<Vec<WidgetNode>> {
+    async fn sample(&self, state: &mut State, connected: bool, generation: u64) -> Result<Page> {
         let endpoint = state
             .connection
             .get_or_insert_with(|| qmp::Endpoint::new(self.port));
@@ -278,14 +380,10 @@ impl Inspector {
                     let since = building_since.get_or_insert_with(tokio::time::Instant::now);
                     ensure!(
                         since.elapsed() < Duration::from_millis(1500),
-                        "活动页面仍为空或正在排版"
+                        pending("活动页面仍为空或正在排版")
                     );
                     tokio::time::sleep(Duration::from_millis(20)).await;
                     check_panel(&mut q, self.model).await?;
-                    ensure!(
-                        self.generation.load(Ordering::Acquire) == generation,
-                        WorkerError::changed()
-                    );
                     plan = Some((loc, if locator.is_some() { ranges } else { pages }));
                     last = None;
                     continue;
@@ -307,11 +405,15 @@ impl Inspector {
                         }
                         expansions += 1;
                         plan = Some((loc, ranges));
-                    } else if !discovered
+                    } else if locator.is_some()
                         && (e.is::<memory::MissingPages>() || e.is::<display::DisplayChanged>())
                     {
-                        if e.is::<display::DisplayChanged>() {
-                            state.hint = None;
+                        // Valid addresses moved out of the sparse snapshot, or
+                        // its display was replaced. Rediscover once. A second
+                        // move is a transition, never widen to an invalid bank.
+                        state.hint = None;
+                        if discovered {
+                            return Err(e.context(pending("控件树观测范围仍在变化")));
                         }
                     } else {
                         return Err(e.context("读取活动页面时数据不一致"));
@@ -327,7 +429,10 @@ impl Inspector {
                 state.before_display = None;
                 state.hint = Some(Hint::learned(map, &current, state.hint.take()));
                 endpoint.release(q);
-                return Ok(current.nodes);
+                return Ok(Page {
+                    layer: current.layer,
+                    nodes: current.nodes,
+                });
             }
             // Don't discard the additional ranges between two walks
             // of a page that is still being laid out. A full discovery
@@ -340,6 +445,6 @@ impl Inspector {
             plan = Some((current.locator, next));
             last = Some(current);
         }
-        anyhow::bail!("控件树持续变化，待页面稳定后再试")
+        Err(pending("控件树持续变化，待页面稳定后再试").into())
     }
 }

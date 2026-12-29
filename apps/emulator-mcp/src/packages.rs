@@ -16,6 +16,39 @@ struct Install {
     /// 运行中的实例名。安装到单台也传数组。
     #[schemars(extend("minItems"=1,"uniqueItems"=true))]
     instances: Vec<String>,
+    /// 需 Guest Tools。核对安装的 RPK 程序文件或二进制表盘。已有内容一致时跳过发送。
+    #[serde(default)]
+    if_changed: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AppList {
+    instance: String,
+    /// 通过 Guest Tools 同时核对任务、最近的生命周期状态与页面
+    #[serde(default)]
+    runtime: bool,
+}
+
+#[derive(Deserialize, serde::Serialize, JsonSchema, Default)]
+#[serde(rename_all = "lowercase")]
+enum DataAction {
+    #[default]
+    Locate,
+    Export,
+    Import,
+    Clear,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AppData {
+    instance: String,
+    package: String,
+    #[serde(default)]
+    action: DataAction,
+    /// 仅 export 或 import 使用，指定 MCP 服务端的 ZIP 文件绝对路径
+    archive: Option<PathBuf>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -93,7 +126,16 @@ pub(super) fn partial(receipt: FailureReceipt) -> Value {
 fn device_result(device: install::DeviceResult) -> Value {
     let mut row = json!({"instance":device.instance});
     match device.outcome {
-        Ok(receipt) => row["result"] = accepted(receipt),
+        Ok(install) => {
+            let mut result = accepted(install.observed);
+            if let Some(check) = install.verification {
+                if check.skipped {
+                    result["accepted"] = Value::Null;
+                }
+                result["verification"] = json!(check);
+            }
+            row["result"] = result;
+        }
         Err(failure) => {
             row["error"] = json!(failure.error);
             row["message"] = json!(failure.message);
@@ -110,7 +152,7 @@ impl Server {
     /// 将已有 RPK、表盘或 Canopus 包安装到一台或多台设备，逐台核对回执。只安装，不构建或启动设备。
     #[tool(annotations(destructive_hint = true))]
     async fn device_install(&self, Parameters(p): Parameters<Install>) -> CallToolResult {
-        let batch = match install::deploy(&self.host, &p.path, &p.instances).await {
+        let batch = match install::deploy(&self.host, &p.path, &p.instances, p.if_changed).await {
             Ok(batch) => batch,
             Err(e) => return reply(Err(e), "install_failed"),
         };
@@ -140,8 +182,14 @@ impl Server {
 
     /// 列出实例上已安装的快应用、包名和版本。
     #[tool(annotations(read_only_hint = true))]
-    async fn quickapp_list(&self, Parameters(p): Parameters<Instance>) -> CallToolResult {
+    async fn quickapp_list(&self, Parameters(p): Parameters<AppList>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
+            if p.runtime {
+                let state = d.guest_apps().await?;
+                return Ok(
+                    json!({"instance":d.name(),"quickapps":state.apps,"log_error":state.log_error}),
+                );
+            }
             Ok(json!({"instance":d.name(),"quickapps":d.apps().await?}))
         })
         .await
@@ -153,6 +201,52 @@ impl Server {
         self.on_device(&p.instance, |d| async move {
             d.launch(&p.package, &p.page).await?;
             Ok(json!({"instance":d.name(),"package":p.package,"sent":true}))
+        })
+        .await
+    }
+
+    /// 经 Guest Tools 确认前台后正常返回，核对应用任务是否退出。不可强制终止共享进程。
+    #[tool(annotations(destructive_hint = true))]
+    async fn quickapp_stop(&self, Parameters(p): Parameters<Quickapp>) -> CallToolResult {
+        self.on_device(&p.instance, |d| async move {
+            let changed = d.guest_stop_app(&p.package).await?;
+            Ok(json!({"instance":d.name(),"package":p.package,"changed":changed,"stopped":true}))
+        })
+        .await
+    }
+
+    /// 使用 Guest Tools 正常退出后启动，返回实际观察到的任务 ID。
+    /// 已授权开发初始化时，按需为本次启动开启 INFO 日志。
+    #[tool(annotations(destructive_hint = true))]
+    async fn quickapp_restart(&self, Parameters(p): Parameters<Launch>) -> CallToolResult {
+        self.on_device(&p.instance, |d| async move {
+            let pid = d.guest_restart_app(&p.package, &p.page).await?;
+            Ok(json!({"instance":d.name(),"package":p.package,"pid":pid}))
+        })
+        .await
+    }
+
+    /// 使用 Guest Tools 定位应用数据。应用退出后可导出、导入同包名备份或清理数据，保留程序。
+    #[tool(annotations(destructive_hint = true))]
+    async fn quickapp_data(&self, Parameters(p): Parameters<AppData>) -> CallToolResult {
+        self.on_device(&p.instance, |d| async move {
+            let mut reply = json!({"instance":d.name(),"package":p.package});
+            match (p.action, p.archive) {
+                (DataAction::Locate, None) => {
+                    reply["data"] = json!(d.guest_app_data(&p.package).await?)
+                }
+                (DataAction::Clear, None) => {
+                    reply["removed"] = json!(d.guest_clear_data(&p.package).await?)
+                }
+                (DataAction::Export, Some(path)) if path.is_absolute() => {
+                    reply["transfer"] = json!(d.guest_export_data(&p.package, &path).await?)
+                }
+                (DataAction::Import, Some(path)) if path.is_absolute() => {
+                    reply["transfer"] = json!(d.guest_import_data(&p.package, &path).await?)
+                }
+                _ => anyhow::bail!("仅导入或导出时需要 archive 绝对路径"),
+            }
+            Ok(reply)
         })
         .await
     }
@@ -192,6 +286,15 @@ impl Server {
         self.on_device(&p.instance, |d| async move {
             d.uninstall_watchface(&p.id).await?;
             Ok(json!({"instance":d.name(),"id":p.id,"removed":true,"confirmed":true}))
+        })
+        .await
+    }
+
+    /// 通过 Guest Tools 查看表盘携带的 Supervisor 资源、设备节点和持久数据。未激活也可检查，运行目标以 canopus_info 为准。
+    #[tool(annotations(read_only_hint = true))]
+    async fn canopus_status(&self, Parameters(p): Parameters<Instance>) -> CallToolResult {
+        self.on_device(&p.instance, |d| async move {
+            Ok(json!({"instance":d.name(),"environment":d.canopus_environment().await?}))
         })
         .await
     }

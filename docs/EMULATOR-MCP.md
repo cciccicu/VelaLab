@@ -1,6 +1,6 @@
 # VelaLab 模拟器 MCP
 
-模拟器 MCP 提供 26 个工具，用来管理模拟器实例、操作设备和验证运行结果。它与同一台电脑上的 [VelaLab CLI](CLI.md) 共用实例，设备可以从任一端启动。工程源码和配置可直接阅读，构建和工具链管理使用 CLI。
+模拟器 MCP 提供 37 个工具，用来管理模拟器实例、操作设备和验证运行结果。它与同一台电脑上的 [VelaLab CLI](CLI.md) 共用实例，设备可以从任一端启动。工程源码和配置可直接阅读，构建和工具链管理使用 CLI。
 
 通过 stdio 启动 `libexec/velalab-emulator-mcp`，Windows 上使用 `velalab-emulator-mcp.exe`。也可以运行 `velalab-emulator-mcp --http 17867`，连接本机的 `http://127.0.0.1:17867/mcp`。两种方式的服务标识（`serverInfo.name`）均为 `velalab-emulator-mcp`，提供相同的工具。启动和会话说明见[接入 AI](../README.md#接入-ai)。
 
@@ -16,7 +16,7 @@
 {"name":"emulator_create_instance","arguments":{"preset":"n67","instance":"lab9"}}
 ```
 
-新实例处于关机状态。启动时模拟器会自动连接并校时一次。首次配对时用 `device_screenshot` 查看确认按钮位置，再通过 `device_input` 点击。可用 `device_status` 检查蓝牙连接。
+新实例处于关机状态。启动时模拟器会自动连接并校时一次。未授权开发初始化时，首次配对用 `device_screenshot` 查看确认按钮位置，再通过 `device_input` 点击。可用 `device_status` 检查蓝牙连接。
 
 ```json
 {"name":"device_start","arguments":{"instance":"lab9"}}
@@ -58,13 +58,14 @@ velalab build C:/work/demo
 | `emulator_list_instances` | `instances` 列出可读取的实例、运行状态和表盘资源目标。无法读取的实例单独放在 `issues`，每项给出 `instance` 和 `message` |
 | `emulator_create_instance` | 传 `preset` 和新名称 `instance`。固件 `version` 可选。可用 `ota` 指定本地原厂全量固件，省略时使用缓存或按需下载。新实例不预装快应用 |
 | `emulator_delete_instance` | 删除指定的已停机实例及存档。运行中会拒绝 |
-| `device_start`、`device_restart`、`device_stop` | 启动和重启默认等固件就绪，可用 `wait:false` 提前返回。停止和重启可用 `force:true` 处理失联实例 |
+| `device_start`、`device_restart`、`device_stop` | 启动和重启默认等固件就绪，可用 `wait:false` 提前返回。`timeout_seconds` 只限制本次等待，超时后管理进程继续启动和校时。停止和重启可用 `force:true` 处理失联实例 |
 | `device_status` | 查询运行、屏幕、蓝牙和校时状态。排障时传 `diagnostics:true` 获取底层详情 |
-| `device_logs` | 默认取串口、模拟器和蓝牙日志。传 `source:"quickapp"` 读 Console 和异常，`source:"system"` 读系统日志。默认 40 条，`lines` 支持 1 至 500 |
+| `device_faults` | 当前 CPU 状态、本次会话最后一次 QMP 复位 `last_reset` 和 UART 异常，停机后仍可查历史记录 |
+| `device_logs` | 默认取串口、模拟器和蓝牙日志。传 `source:"quickapp"` 读 Console 和异常，`source:"navigation"` 读系统页面与快应用路由事件，`source:"system"` 读系统日志。默认 40 条，`lines` 支持 1 至 500 |
 | `device_sensors` | 读回设备的模拟硬件输入 |
 | `device_set_sensor` | 设置单项硬件输入。单位、范围与机型见[传感器](SENSORS.md) |
 | `device_screenshot` | 返回实时 PNG 图片、保存路径、采集时间和尺寸。轮廓外默认透明，`raw: true` 返回完整画布 |
-| `device_widget_tree` | 按 `text` 子串筛选，可用 `timeout_ms` 等待。分页传 `offset` 和 `limit`，默认从 0 起取 100 项。下一页起点为 `next_offset` |
+| `device_widget_tree` | 按 `text` 子串筛选，可用 `timeout_ms` 等待。`at:[x,y]` 在整页等待条件满足后，按裁剪矩形过滤节点。分页传 `offset` 和 `limit`，默认从 0 起取 100 项。下一页起点为 `next_offset` |
 | `device_input` | 按顺序发送非空的 `actions` 数组。中断时检查 `sent` 和从 0 开始的 `failed_index`，避免重放已发出的输入 |
 | `device_set_time` | 手动设置 `time`，支持 `09:30`、`2026-12-31 23:58:00` 和带偏移的 RFC 3339，按宿主机时区显示 |
 | `device_install` | 传入 `path` 和 `instances`，自动选择快应用、表盘或 Canopus 安装方式 |
@@ -72,6 +73,31 @@ velalab build C:/work/demo
 设备操作传 `instance`，只有安装用复数 `instances`。创建时的 `preset` 用小米代号，例如 `n67`。表盘目标取自 `watchface_target`，例如 `xmb9p`。Canopus 的完整固件目标来自 `canopus_info` 返回的 `target_id`。
 
 两个列表的 `query` 忽略空白和英文大小写。完整代号或表盘目标精确匹配，机型名称按子串查找。例如 `n67` 只选这一预设，`手环 9 Pro` 或 `xmb9p` 能查到包括国际版在内的预设。实例列表也按实例名称查找，`issues` 只按名称筛选。省略时列出全部，无匹配返回空数组。
+
+### 可选的设备端服务
+
+[Guest Tools](GUEST_TOOLS.md) 按实例启用。以下两个调用在新实例上授权首次本机虚拟配对、校时和初始语言设置，并且仅在本次启动打开调试功能。等待式开发启动返回 `guest_preferences`，包含固件实际保存的语言、时区和引导状态。`device_status` 保持独立，不查询设备偏好。
+
+```json
+{"name":"emulator_create_instance","arguments":{"instance":"tools9","preset":"n66","version":"3.1.32","tools":"zh_CN"}}
+```
+
+```json
+{"name":"device_start","arguments":{"instance":"tools9","debug":true}}
+```
+
+| 工具 | 参数与用法 |
+|---|---|
+| `guest_configure` | 已停机的 `instance`，`action` 为 `enable`、`disable` 或 `remove`。`enable` 可另加 `setup:"zh_CN"` 授权初始化。省略时仍手动确认 |
+| `guest_diagnostics` | 查询固件、时钟、设备堆和宿主进程。可加 `tasks:true` 或 `storage:"/data"` |
+| `guest_files` | `path` 用设备绝对路径，返回 `stat`。目录支持 `offset`、`limit` 分页，按 `next_offset` 继续 |
+| `guest_transfer` | `direction` 为 `upload` 或 `download`。`path` 为设备路径，`local` 为服务端绝对路径。只有上传可选 `replace:true` |
+| `guest_edit` | `action` 为 `mkdir`、`move` 或 `remove`，指定 `path`。移动时提供 `to`。不递归删除 |
+| `guest_shell` | `command` 为单行 NSH 命令，需要 `debug:true` 启动。检查文本 `output`，命令错误可能由 NSH 写到这里。持续终端使用 CLI 或 Rust |
+
+`guest_diagnostics` 返回的 `diagnostics.service` 含原生任务 CPU 和栈水位。`stack_in_extension` 依据实际栈地址和长度判断，无法确定时为 `null`。
+
+`device_status` 的 `tools` 为本地配置，`diagnostics:true` 可以在已启用调试的 Tools 实例上取 `tools_gdb`。在线日志使用 `device_logs` 加 `source` 和 `online:true`。可选 `errors_only:true`。下次传回同一 `source` 的 `cursor`，留意 `gap` 和 `truncated`。`device_widget_tree` 的 `revision` 可作为下一次的 `after`，配合正的 `timeout_ms` 等待内容变化。读 `layer`、`properties` 和 `unclipped_bounds` 检查活动层和交互状态。
 
 ### 判断启动状态
 
@@ -100,7 +126,7 @@ velalab build C:/work/demo
 
 截图结果中的 `raw` 表示是否保留完整画布。`path` 指向实例目录的 `screenshot.png`，后续截图会覆盖这个文件。
 
-默认 `timeout_ms` 为 0，读一次，没找到时 `total` 为 0。设置正数时必须提供非空 `text`，匹配后使用该次采样结果分页。到期返回 `widget_timeout`，同时给出 `text` 和 `timeout_ms`。读取失败立即报告，不自动唤醒设备。
+默认 `timeout_ms` 为 0，读一次，没找到时 `total` 为 0。设置正数时需提供非空 `text` 或上次完整树的 `revision` 作为 `after`，也可同时指定。等到内容变化并满足文本条件后使用该次采样结果分页。到期返回 `widget_timeout`，同时给出 `text` 和 `timeout_ms`。单次采样遇到尚在排版或树关系变化可返回 `widget_pending`。显式等待会在剩余时间内继续观察这类转场。无效地址、通信失败、会话更换和熄屏直接报告，不自动唤醒设备。
 
 对刚刚出错的快应用调用 `device_logs`，例如 `{"instance":"band10","source":"quickapp","lines":80}`。响应包含日志文件路径和 `entries`，其中 `time` 是固件时间，`task` 为任务号，`level`、`tag` 在固件未提供时为空。多行异常栈保存在同一条 `message` 中。设备落盘有延迟，停机后仍可查询。详见[日志来源与调试限制](CLI.md#从快应用日志定位错误)。
 
@@ -112,9 +138,14 @@ velalab build C:/work/demo
 |---|---|
 | `quickapp_list`、`quickapp_launch`、`quickapp_uninstall` | 查看 `quickapps` 列表，按 `package` 启动或卸载。启动可指定 `page` |
 | `watchface_list`、`watchface_select`、`watchface_uninstall` | 查看当前表盘，按完整 `id` 切换或卸载 |
+| `quickapp_stop`、`quickapp_restart` | 通过 Guest Tools 核对 `package` 并正常退出。重启可指定 `page`，返回 `pid` |
+| `quickapp_data` | `package` 指定已装包。`action` 默认为 `locate`，也可选 `export`、`import`、`clear`。前两种文件操作使用服务端 ZIP 绝对路径 `archive` |
+| `canopus_status` | Guest Tools 读回 Manager 资源、模块文件及运行节点。无须 Supervisor 已经启动 |
 | `canopus_info`、`canopus_list` | 查询 Supervisor 的目标和安全模式，或列出模块与实际状态 |
 | `canopus_manage` | 传 `id` 和一项 `action`，可选 `enable`、`disable`、`activate`、`rollback`、`cancel_pending` |
 | `canopus_uninstall` | 请求卸载指定 `id` 的模块，并读回结果 |
+
+已启用服务时，给 `quickapp_list` 传 `runtime:true` 获取 PID、最后观测的生命周期和页面。`page_shown` 为当前任务栈顶页面最近的显示或隐藏事件，`null` 表示没有观察到。要确认内容已经绘制，用 `device_widget_tree` 或截图。`device_install` 可传 `if_changed:true` 在线核对 RPK 或表盘。检查 `devices[].result.verification` 的 `files`、`bytes` 和 `skipped`。相同内容跳过时没有新回执，`accepted` 为 `null`。
 
 ## 读取结果
 

@@ -1,4 +1,5 @@
 mod device;
+mod guest;
 mod instances;
 mod outputs;
 mod packages;
@@ -35,7 +36,10 @@ struct Server {
 
 impl Server {
     fn tools() -> ToolRouter<Self> {
-        let mut router = Self::instance_tools() + Self::device_tools() + Self::package_tools();
+        let mut router = Self::instance_tools()
+            + Self::device_tools()
+            + Self::package_tools()
+            + Self::guest_tools();
         for (name, route) in &mut router.map {
             route.attr.output_schema = Some(outputs::schema(name).into());
         }
@@ -81,7 +85,7 @@ impl ServerHandler for Server {
                 Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
                     .with_title("VelaLab 模拟器 MCP"),
             )
-            .with_instructions("用 emulator_list_instances 查找实例，按实例名操作设备。用 CLI 构建后，将服务端可读的产物绝对路径传给 device_install。安装、启动应用和激活模块分别执行。设备开机自动连接并校时一次。首次配对时用 device_screenshot 查看提示，再通过 device_input 确认。")
+            .with_instructions("用 emulator_list_instances 查找实例，按实例名操作设备。用 CLI 构建后，将服务端可读的产物绝对路径传给 device_install。安装、启动应用和激活模块分别执行。设备开机自动连接并校时一次。创建开发实例时可指定 tools 语言以启用 Guest Tools 和首次配对确认，普通实例可通过 device_screenshot 和 device_input 手动确认。用 device_status 检查 Tools 设置。")
     }
 }
 

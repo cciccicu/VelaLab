@@ -33,6 +33,20 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 `emulator presets` 列出预设、默认固件和可选版本，`emulator list` 列出本地实例。以小米手环 10 为例，运行 `.\bin\velalab.exe emulator create o66 band10` 创建名为 `band10` 的开发实例。首次使用会下载对应的全量 OTA，已有本地文件可用 `--ota` 指定。下文的 `band10` 使用固件 3.1.33。各机型的实际画面见[设备图册](docs/DEVICES.md#开发实例的原厂表盘)。
 
+### 可选的 Guest Tools
+
+[按需构建](docs/BUILD.md)后，可以给单台原厂固件实例启用独立的设备端助手。下例创建手环 9，授权首次虚拟配对和开发初始化，在调试启动后查询运行状态。普通实例保持手动确认。
+
+```powershell
+.\bin\velalab.exe emulator create n66@3.1.32 tools9 --tools
+.\bin\velalab.exe device tools9 start --debug
+.\bin\velalab.exe device tools9 tools info 314159
+.\bin\velalab.exe device tools9 tools ls /data
+.\bin\velalab.exe device tools9 tools shell "uname -a"
+```
+
+原生任务随固件启动，不依赖快应用、表盘或 Canopus。见[在线文件、应用数据和调试](docs/GUEST_TOOLS.md)及[逐个固件的实测结果](docs/GUEST_RESULTS.md)。
+
 ### 从表盘源码到设备画面
 
 [Pulse](examples/watchface/pulse/Pulse.fprj) 是一个小米手环 10 的 Lua 表盘工程。每秒，计时器会更新屏幕上的时间、色条和 `TICK` 数字。可直接修改 [main.lua](examples/watchface/pulse/app/lua/main.lua) 观察效果。

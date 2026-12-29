@@ -8,11 +8,12 @@ set -euo pipefail
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'HELP'
-用法：bash scripts/build-linux.sh [--release] 来源
+用法：bash scripts/build-linux.sh [--release] [--guest] 来源
   --qemu-archives 目录  校验并解包固定的五份归档，使用已准备的 AstroBox 模块
   --fetch              从上游获取缺少的固定源码，不重置现有工作树
   --rust-only          只编译 Rust，复用已准备的 AstroBox 模块和 QEMU
   --release            使用 Cargo 的 release 配置（默认 dev）
+  --guest              同时构建原生 Guest Tools（先 rustup target add thumbv7m-none-eabi）
 可用 JOBS 限制并行度，CARGO_TARGET_DIR 指定 Cargo 构建目录。
 VELALAB_QEMU_BUILD_DIR 可指定不含空白和冒号的 QEMU 缓存目录。
 若默认路径含空白或冒号，QEMU 会在独立临时目录构建，产物仍放回工程。
@@ -23,6 +24,11 @@ profile_args=()
 if [[ ${1:-} == --release ]]; then
     profile=release
     profile_args=(--release)
+    shift
+fi
+guest=false
+if [[ ${1:-} == --guest ]]; then
+    guest=true
     shift
 fi
 [[ $(uname -s) == Linux ]] || fail '请在 Linux 上运行。Windows 请使用 build.ps1 和 build-qemu.sh。'
@@ -179,3 +185,7 @@ publish_file 755 "$target/$profile/velalab" bin/velalab
 for program in velalab-emulator velalab-emulator-mcp velalab-watchface; do
     publish_file 755 "$target/$profile/$program" "libexec/$program"
 done
+if "$guest"; then
+    rustc @emulator/guest/build.args -o "$target/$profile/velalab-guest.elf"
+    publish_file 644 "$target/$profile/velalab-guest.elf" libexec/velalab-guest.elf
+fi
