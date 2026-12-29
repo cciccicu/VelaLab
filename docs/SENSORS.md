@@ -1,20 +1,20 @@
 # 模拟传感器和供电
 
-在运行中的实例上执行 `velalab device <实例名> sensor`，查看这台设备可以改变的输入、当前值和采样次数。写入后，QEMU 把新值保持到下次设置或实例重启。固件负责开关传感器、选择量程和采样率、转换坐标、滤波，再把读数发给应用。无需在被调试的应用里加代码。
+在运行中的实例上执行 `velalab device <实例名> hardware`，查看这台设备可以改变的输入、当前值和采样次数。写入后，QEMU 把新值保持到下次设置或实例重启。固件负责开关传感器、选择量程和采样率、转换坐标、滤波，再把读数发给应用。无需在被调试的应用里加代码。
 
 ## 快速示例
 
 以下以小米 Watch S5 46mm 的实例 `s5` 为例。[Motion Lab](../emulator/examples/xring_motion_app/) 通过 `@system.sensor` 订阅加速度。先构建、安装并启动示例，或打开已有传感器页面。
 
 ```powershell
-velalab device s5 sensor
-velalab device s5 sensor acceleration 500 -725 810
-velalab device s5 sensor
+velalab device s5 hardware
+velalab device s5 hardware acceleration 500 -725 810
+velalab device s5 hardware
 velalab device s5 widget-tree
-velalab device s5 sensor acceleration 0 0 1000
+velalab device s5 hardware acceleration 0 0 1000
 ```
 
-设置成功说明模拟硬件接受了输入。再读 `sensor` 可以检查输入和采样次数。某些传感器需要应用先订阅，计数才会增加。等一批新数据到达后，用控件树或截图核对应用是否收到它。
+设置成功说明模拟硬件接受了输入。再读 `hardware` 可以检查输入和采样次数。某些传感器需要应用先订阅，计数才会增加。等一批新数据到达后，用控件树或截图核对应用是否收到它。
 
 ## 机型
 
@@ -31,7 +31,7 @@ velalab device s5 sensor acceleration 0 0 1000
 
 ## 参数
 
-以下是 `velalab device <实例名> sensor` 后的子命令。所有参数按整数传入，三轴按传感器芯片自身的 X、Y、Z 排序。
+以下是 `velalab device <实例名> hardware` 后的子命令。所有参数按整数传入，三轴按传感器芯片自身的 X、Y、Z 排序。
 
 | 子命令示例 | 含义 |
 |---|---|
@@ -51,29 +51,51 @@ velalab device s5 sensor acceleration 0 0 1000
 ## Rust 与模拟器 MCP
 
 ```rust
-use velalab_emulator::SensorInput;
+use velalab_emulator::{HardwareInput, hardware::HardwareValue};
 
 let session = device.session()?;
-session.set_sensor(SensorInput::Acceleration([500, -725, 810])).await?;
-let inputs = session.sensor_inputs().await?;
+session.set_hardware(HardwareInput::Acceleration([500, -725, 810])).await?;
+for reading in session.hardware().await? {
+    if let HardwareValue::Acceleration([x, y, z]) = reading.value {
+        println!("加速度 [{x}, {y}, {z}] mg");
+    }
+}
 ```
 
 连续设置和读取传感器时复用同一个 `Session`。实例停机或重启后，旧会话的操作会报错。要操作新启动的实例，请重新调用 `device.session()?`。
 
-[SensorInput](../emulator/src/sensors.rs) 定义全部输入和单位。`SensorInputs` 区分 BES 与玄戒。BES 的 `readings` 为空时仅接入电量和电源，`magnetic_nt`、`light_adc`、`baro_pa` 为空分别表示未接入磁场、光照或气压，相关计数也为空。`imu_fifo_bytes` 和 `mag_consumed` 分别记录固件从运动传感器 FIFO 读取的字节数和取走的磁场样本数。
+CLI 子命令使用短横线，如 `battery-level`。MCP 的 `type` 使用下划线，如 `battery_level`。
 
-模拟器 MCP 用 `device_sensors` 查询 `{"instance":"s5"}`，返回结果省略未接入的环境传感器字段。用 `device_set_sensor` 提交下列任一对象。参数 `type` 与 CLI 子命令同名，撤去定位信号用 `{"type":"gnss","value":null}`。
+用 `device.model().hardware()` 查看可写项，停机时也可查。运行时 `session.hardware().await?` 返回每项的 `input`、当前 `value` 和 `samples`。Rust 用 [InputSpec](../emulator/src/hardware.rs) 表示写入格式，`HardwareValue` 表示读写值。写入 GNSS 使用 `HardwareInput::Gnss(Some(fix))` 或 `HardwareInput::Gnss(None)`，读回的 `HardwareValue::Gnss` 只提供布尔值 `signal`。
+
+总 IMU 采样次数包含陀螺仪活动，所以加速度的 `samples` 为空。需要芯片级数据时用 `session.raw_hardware().await?`。[RawHardware](../emulator/src/sensors.rs) 区分 BES 与玄戒。BES 的 `readings` 为空时仅接入电量和电源，`magnetic_nt`、`light_adc`、`baro_pa` 为空分别表示未接入磁场、光照或气压，相关计数也为空。`imu_fifo_bytes` 和 `mag_consumed` 分别记录固件从运动传感器 FIFO 读取的字节数和取走的磁场样本数。
+
+模拟器 MCP 使用 `device_hardware`。查询时传 `{"instance":"s5","action":"get"}`。返回的 `hardware` 数组中，每一项都给出可写格式。例如加速度和气压计的读数如下。
 
 ```json
-{"instance":"s5","input":{"type":"acceleration","value":[500,-725,810]}}
+[
+  {"type":"acceleration","input":{"kind":"integer","min":-16000,"max":16000,"unit":"mg","count":3},"value":[500,-725,810],"samples":null},
+  {"type":"barometer","input":{"kind":"object","nullable":false,"fields":[
+    {"name":"pa","min":30000,"max":110000,"unit":"Pa","count":1},
+    {"name":"centi_c","min":-4000,"max":8500,"unit":"0.01 °C","count":1}
+  ]},"value":{"pa":99500,"centi_c":2520},"samples":12}
+]
+```
+
+`kind` 为 `boolean` 时写入 `true` 或 `false`。整数的上下限都包含在内，`count` 为 1 时写单个整数，大于 1 时写固定长度的数组。对象按 `fields` 中的名字提供全部字段，`nullable` 为真时也可给整个值传 `null`。例如 GNSS 读回 `{"signal":true}`，要撤去信号须显式写入 `{"type":"gnss","value":null}`。
+
+设置时提交下列任一对象。参数 `type` 与 CLI 子命令同名。
+
+```json
+{"instance":"s5","action":"set","type":"acceleration","value":[500,-725,810]}
 ```
 
 ```json
-{"instance":"s5","input":{"type":"motion","value":{"mg":[0,0,1000],"mdps":[0,0,0],"nt":[0,30000,-36000]}}}
+{"instance":"s5","action":"set","type":"motion","value":{"mg":[0,0,1000],"mdps":[0,0,0],"nt":[0,30000,-36000]}}
 ```
 
 ```json
-{"instance":"s5","input":{"type":"barometer","value":{"pa":99500,"centi_c":2520}}}
+{"instance":"s5","action":"set","type":"barometer","value":{"pa":99500,"centi_c":2520}}
 ```
 
 ## 手环运动传感器

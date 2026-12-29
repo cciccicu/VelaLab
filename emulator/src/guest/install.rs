@@ -18,7 +18,7 @@ const STOCK_KERNEL: &str = "vela_ap.bin";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
-pub struct GuestSettings {
+pub(crate) struct GuestSettings {
     pub enabled: bool,
     /// Opt into confirmation of first pairing with this instance only and
     /// setting its initial language. Paired devices retain their locale.
@@ -38,13 +38,6 @@ impl GuestSettings {
             );
         }
         Ok(())
-    }
-
-    pub fn development(locale: String) -> Self {
-        Self {
-            enabled: true,
-            setup: Some(locale),
-        }
     }
 }
 
@@ -130,7 +123,7 @@ fn prepare_nor(
 }
 
 impl Device {
-    pub fn guest_settings(&self) -> Result<Option<GuestSettings>> {
+    pub(crate) fn guest_settings(&self) -> Result<Option<GuestSettings>> {
         self.check_identity()?;
         let path = self.path.join(SETTINGS);
         if path.try_exists()? {
@@ -144,36 +137,15 @@ impl Device {
         profile(&self.config.board, &self.config.version)
     }
 
-    pub fn disable_guest(&self) -> Result<()> {
-        let _lifecycle = self.lifecycle_lock()?;
-        let _startup = self.startup_lock()?;
-        if let Some(mut s) = self.guest_settings()? {
-            s.enabled = false;
-            self.stage_guest(Some(s))?;
-        }
-        Ok(())
-    }
-
-    /// None removes the instance installation. Disabling keeps its settings.
-    pub fn configure_guest(&self, settings: Option<GuestSettings>) -> Result<()> {
-        let _lifecycle = self.lifecycle_lock()?;
-        let _startup = self.startup_lock()?;
-        if let Some(s) = &settings {
-            s.validate(&self.config.board, &self.config.version)?;
-        }
-        self.stage_guest(settings)
-    }
-
     pub(crate) fn stage_guest(&self, settings: Option<GuestSettings>) -> Result<()> {
         let path = self.path.join(SETTINGS);
         let enable = settings.as_ref().is_some_and(|s| s.enabled);
-        if !enable && !path.try_exists()? {
-            return Ok(());
+        if enable || path.try_exists()? {
+            self.prepare_guest(
+                settings.as_ref().unwrap_or(&GuestSettings::default()),
+                false,
+            )?;
         }
-        self.prepare_guest(
-            settings.as_ref().unwrap_or(&GuestSettings::default()),
-            false,
-        )?;
         if let Some(settings) = settings {
             write_json(&path, &settings)
         } else {
@@ -280,7 +252,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let worker = Path::new(env!("CARGO_MANIFEST_DIR")).join("../libexec/velalab-emulator");
         let host = crate::Host::new(worker, "unused-qemu", dir.path());
-        host.create("n66", Some("3.1.32"), "test", None, None)
+        host.create("n66", Some("3.1.32"), "test", None, Default::default())
             .await?;
         let d = host.device("test")?;
         let p = d.guest_profile()?;
@@ -293,17 +265,25 @@ mod tests {
         let byte = slot + at + volume.len() - 1;
         nor[byte] ^= 1;
         fs::write(&path, &nor)?;
-        let settings = Some(GuestSettings::development("zh_CN".into()));
-        assert!(d.configure_guest(settings.clone()).is_err());
+        let settings = crate::ConfigUpdate {
+            debug_service: Some(crate::DebugService::Enabled),
+            development_setup: crate::SetupChange::Set(crate::DevelopmentSetup {
+                language: "zh_CN".into(),
+            }),
+        };
+        assert!(d.update_config(settings.clone()).is_err());
         assert!(d.guest_settings()?.is_none());
         assert!(!d.path.join(ROM).exists());
         assert_eq!(fs::read(&path)?, nor);
 
         nor[byte] ^= 1;
         fs::write(&path, &nor)?;
-        d.configure_guest(settings)?;
+        d.update_config(settings)?;
         assert!(fs::read(&path)? != nor);
-        d.configure_guest(None)?;
+        d.update_config(crate::ConfigUpdate {
+            debug_service: Some(crate::DebugService::Removed),
+            ..Default::default()
+        })?;
         assert_eq!(fs::read(path)?, nor);
         Ok(())
     }

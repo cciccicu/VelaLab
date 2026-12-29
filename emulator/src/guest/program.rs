@@ -1,7 +1,7 @@
 //! Read-only deployment evidence. Program files are always written through
 //! the regular paired installer. Neither an archive nor a directory listing
 //! can supply paths to the host file system.
-use super::{Client, Device, GuestError, data::NESTED, files::path_bytes};
+use super::{Client, GuestError, Session, data::NESTED, files::path_bytes};
 use anyhow::{Context, Result, bail, ensure};
 use artifacts::Contents;
 use sha2::{Digest, Sha256};
@@ -75,7 +75,9 @@ impl Program {
                 );
                 (face.id.clone(), false)
             }
-            _ => bail!("内容核对仅支持 RPK 和二进制表盘"),
+            _ => bail!(
+                crate::ErrorCode::InvalidArgument.with_message("内容核对仅支持 RPK 和二进制表盘")
+            ),
         };
         let bytes = files.values().map(|f| f.size).sum();
         Ok(Self {
@@ -90,7 +92,7 @@ impl Program {
         self.files.len()
     }
 
-    pub async fn difference(&self, d: &Device) -> Result<Option<String>> {
+    pub async fn difference(&self, d: &Session) -> Result<Option<String>> {
         let mut client = d.guest().await?;
         let root = if self.rpk {
             let root = client.app_layout(&self.id).await?.program(&self.id)?;

@@ -79,6 +79,7 @@ pub fn remove(kind: &str, version: Option<&str>) -> Result<String> {
 pub struct Report {
     pub kind: String,
     pub custom_build: bool,
+    pub external: bool,
     #[serde(flatten)]
     pub status: ToolchainStatus,
 }
@@ -145,6 +146,7 @@ pub async fn run(
         return Ok(Report {
             kind: kind.to_owned(),
             custom_build: true,
+            external: false,
             status: status(None, None, vec![]),
         });
     }
@@ -219,6 +221,7 @@ pub async fn run(
     Ok(Report {
         kind: kind.to_owned(),
         custom_build: false,
+        external: kind == "easyface" || path.is_some(),
         status,
     })
 }

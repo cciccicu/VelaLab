@@ -5,7 +5,7 @@ use super::{Observation, Path, Result, Session, ensure, fs, json, observe};
 use anyhow::Context;
 use std::{f64::consts::PI, time::Duration};
 use tokio::time::sleep;
-use velalab_emulator::SensorInput;
+use velalab_emulator::HardwareInput;
 
 pub(super) struct Walk {
     cycles: u32,
@@ -59,7 +59,7 @@ impl Walk {
         let mut samples = Vec::new();
         for (tag, active) in [("stationary", false), ("swing", true)] {
             session
-                .set_sensor(SensorInput::Acceleration(resting))
+                .set_hardware(HardwareInput::Acceleration(resting))
                 .await?;
             let start = observe(session).await?;
             let mut last = resting;
@@ -73,7 +73,9 @@ impl Walk {
                     let ms = t - 2000;
                     let axes = self.axes(ms, s4);
                     if axes != last {
-                        session.set_sensor(SensorInput::Acceleration(axes)).await?;
+                        session
+                            .set_hardware(HardwareInput::Acceleration(axes))
+                            .await?;
                         max_gap = max_gap.max(ms - previous);
                         samples.push((ms, axes));
                         last = axes;
@@ -112,7 +114,7 @@ impl Walk {
 async fn take_photo(session: &Session, dir: &Path, name: &str) -> Result<Observation> {
     let current = observe(session).await?;
     if !current.visible {
-        ensure!(session.wake().await?.panel_visible, "读取表盘前未能唤醒");
+        session.wake().await?;
     }
     sleep(Duration::from_millis(520)).await;
     let ready = observe(session).await?;

@@ -1,158 +1,134 @@
 # VelaLab 模拟器 MCP
 
-模拟器 MCP 提供 37 个工具，用来管理模拟器实例、操作设备和验证运行结果。它与同一台电脑上的 [VelaLab CLI](CLI.md) 共用实例，设备可以从任一端启动。工程源码和配置可直接阅读，构建和工具链管理使用 CLI。
+模拟器 MCP 与本机的 [VelaLab CLI](CLI.md) 共用实例。AI 可用 **19 个工具**管理实例、操作一台设备和验证结果。工程构建和工具链管理使用 CLI。
 
-通过 stdio 启动 `libexec/velalab-emulator-mcp`，Windows 上使用 `velalab-emulator-mcp.exe`。也可以运行 `velalab-emulator-mcp --http 17867`，连接本机的 `http://127.0.0.1:17867/mcp`。两种方式的服务标识（`serverInfo.name`）均为 `velalab-emulator-mcp`，提供相同的工具。启动和会话说明见[接入 AI](../README.md#接入-ai)。
+通过 stdio 启动 `libexec/velalab-emulator-mcp`，Windows 上使用 `velalab-emulator-mcp.exe`。也可运行 `velalab-emulator-mcp --http 17867`，连接 `http://127.0.0.1:17867/mcp`。两种方式的 `serverInfo.name` 均为 `velalab-emulator-mcp`，工具及参数相同。接入方法见[接入 AI](../README.md#接入-ai)。
+
+除查机型和列实例外，每次调用传一个实例名 `instance`。同一资源有多个操作时用 `action` 选择，只传该动作需要的参数。下面每行都是一条独立的 `tools/call` 请求的 `params`。
 
 ## 在模拟器上验证快应用
 
-以快应用模板工程 `C:/work/demo` 和小米手环 9 Pro 实例 `lab9` 为例。下面每个 JSON 对象都是一次独立的 `tools/call` 请求的 `params`。
-
-### 选择实例
-
-先用 `emulator_list_instances` 查看已有实例及其 `running` 状态。已有合适的实例时，沿用返回的 `instance`。需要创建新实例时，从 `emulator_list_presets` 选择设备代号作为 `preset`，再为它指定名称。
-
-```json
-{"name":"emulator_create_instance","arguments":{"preset":"n67","instance":"lab9"}}
-```
-
-新实例处于关机状态。启动时模拟器会自动连接并校时一次。未授权开发初始化时，首次配对用 `device_screenshot` 查看确认按钮位置，再通过 `device_input` 点击。可用 `device_status` 检查蓝牙连接。
-
-```json
-{"name":"device_start","arguments":{"instance":"lab9"}}
-```
-
-### 安装与启动
-
-已有 RPK 时可直接安装。需要构建时，在终端运行下面的命令。构建无需启动模拟器。
-
-```powershell
-velalab build C:/work/demo
-```
-
-将 CLI 实际输出的文件路径传给 `device_install.path`。路径由模拟器 MCP 服务端解析，建议传服务端可读取的绝对路径。安装目标 `instances` 填正在运行的实例名称，即使只装一台，也使用数组。
-
-```json
-{"name":"device_install","arguments":{"instances":["lab9"],"path":"C:/work/demo/dist/com.example.demo.debug.1.0.rpk"}}
-```
-
-逐台检查 `devices[].result.confirmed` 和 `devices[].error`。安装不会启动应用。使用返回的 `artifact.package` 启动，也可以从 `quickapp_list` 获取已装应用的包名。
-
-```json
-{"name":"quickapp_launch","arguments":{"instance":"lab9","package":"com.example.demo"}}
-```
-
-### 确认页面
-
-`sent:true` 表示已发送启动请求。可等待模板首页的文字出现，或调用 `device_screenshot` 查看实际画面。
-
-```json
-{"name":"device_widget_tree","arguments":{"instance":"lab9","text":"Hello Vela","timeout_ms":5000}}
-```
-
-## 实例与交互
-
-| 工具 | 用途 |
-|---|---|
-| `emulator_list_presets` | 按可选的 `query` 查小米设备代号、默认及可选固件、屏幕和输入能力。`screen` 是像素宽高，`shape` 是 `pill`、`rounded_rect` 或 `round`，`corner_radius` 是[圆角半径](DEVICES.md#屏幕形状与遮罩)，单位为像素 |
-| `emulator_list_instances` | `instances` 列出可读取的实例、运行状态和表盘资源目标。无法读取的实例单独放在 `issues`，每项给出 `instance` 和 `message` |
-| `emulator_create_instance` | 传 `preset` 和新名称 `instance`。固件 `version` 可选。可用 `ota` 指定本地原厂全量固件，省略时使用缓存或按需下载。新实例不预装快应用 |
-| `emulator_delete_instance` | 删除指定的已停机实例及存档。运行中会拒绝 |
-| `device_start`、`device_restart`、`device_stop` | 启动和重启默认等固件就绪，可用 `wait:false` 提前返回。`timeout_seconds` 只限制本次等待，超时后管理进程继续启动和校时。停止和重启可用 `force:true` 处理失联实例 |
-| `device_status` | 查询运行、屏幕、蓝牙和校时状态。排障时传 `diagnostics:true` 获取底层详情 |
-| `device_faults` | 当前 CPU 状态、本次会话最后一次 QMP 复位 `last_reset` 和 UART 异常，停机后仍可查历史记录 |
-| `device_logs` | 默认取串口、模拟器和蓝牙日志。传 `source:"quickapp"` 读 Console 和异常，`source:"navigation"` 读系统页面与快应用路由事件，`source:"system"` 读系统日志。默认 40 条，`lines` 支持 1 至 500 |
-| `device_sensors` | 读回设备的模拟硬件输入 |
-| `device_set_sensor` | 设置单项硬件输入。单位、范围与机型见[传感器](SENSORS.md) |
-| `device_screenshot` | 返回实时 PNG 图片、保存路径、采集时间和尺寸。轮廓外默认透明，`raw: true` 返回完整画布 |
-| `device_widget_tree` | 按 `text` 子串筛选，可用 `timeout_ms` 等待。`at:[x,y]` 在整页等待条件满足后，按裁剪矩形过滤节点。分页传 `offset` 和 `limit`，默认从 0 起取 100 项。下一页起点为 `next_offset` |
-| `device_input` | 按顺序发送非空的 `actions` 数组。中断时检查 `sent` 和从 0 开始的 `failed_index`，避免重放已发出的输入 |
-| `device_set_time` | 手动设置 `time`，支持 `09:30`、`2026-12-31 23:58:00` 和带偏移的 RFC 3339，按宿主机时区显示 |
-| `device_install` | 传入 `path` 和 `instances`，自动选择快应用、表盘或 Canopus 安装方式 |
-
-设备操作传 `instance`，只有安装用复数 `instances`。创建时的 `preset` 用小米代号，例如 `n67`。表盘目标取自 `watchface_target`，例如 `xmb9p`。Canopus 的完整固件目标来自 `canopus_info` 返回的 `target_id`。
-
-两个列表的 `query` 忽略空白和英文大小写。完整代号或表盘目标精确匹配，机型名称按子串查找。例如 `n67` 只选这一预设，`手环 9 Pro` 或 `xmb9p` 能查到包括国际版在内的预设。实例列表也按实例名称查找，`issues` 只按名称筛选。省略时列出全部，无匹配返回空数组。
-
-### 可选的设备端服务
-
-[Guest Tools](GUEST_TOOLS.md) 按实例启用。以下两个调用在新实例上授权首次本机虚拟配对、校时和初始语言设置，并且仅在本次启动打开调试功能。等待式开发启动返回 `guest_preferences`，包含固件实际保存的语言、时区和引导状态。`device_status` 保持独立，不查询设备偏好。
-
-```json
-{"name":"emulator_create_instance","arguments":{"instance":"tools9","preset":"n66","version":"3.1.32","tools":"zh_CN"}}
-```
-
-```json
-{"name":"device_start","arguments":{"instance":"tools9","debug":true}}
-```
-
-| 工具 | 参数与用法 |
-|---|---|
-| `guest_configure` | 已停机的 `instance`，`action` 为 `enable`、`disable` 或 `remove`。`enable` 可另加 `setup:"zh_CN"` 授权初始化。省略时仍手动确认 |
-| `guest_diagnostics` | 查询固件、时钟、设备堆和宿主进程。可加 `tasks:true` 或 `storage:"/data"` |
-| `guest_files` | `path` 用设备绝对路径，返回 `stat`。目录支持 `offset`、`limit` 分页，按 `next_offset` 继续 |
-| `guest_transfer` | `direction` 为 `upload` 或 `download`。`path` 为设备路径，`local` 为服务端绝对路径。只有上传可选 `replace:true` |
-| `guest_edit` | `action` 为 `mkdir`、`move` 或 `remove`，指定 `path`。移动时提供 `to`。不递归删除 |
-| `guest_shell` | `command` 为单行 NSH 命令，需要 `debug:true` 启动。检查文本 `output`，命令错误可能由 NSH 写到这里。持续终端使用 CLI 或 Rust |
-
-`guest_diagnostics` 返回的 `diagnostics.service` 含原生任务 CPU 和栈水位。`stack_in_extension` 依据实际栈地址和长度判断，无法确定时为 `null`。
-
-`device_status` 的 `tools` 为本地配置，`diagnostics:true` 可以在已启用调试的 Tools 实例上取 `tools_gdb`。在线日志使用 `device_logs` 加 `source` 和 `online:true`。可选 `errors_only:true`。下次传回同一 `source` 的 `cursor`，留意 `gap` 和 `truncated`。`device_widget_tree` 的 `revision` 可作为下一次的 `after`，配合正的 `timeout_ms` 等待内容变化。读 `layer`、`properties` 和 `unclipped_bounds` 检查活动层和交互状态。
-
-### 判断启动状态
-
-`device_start`、`device_restart` 和 `device_status` 返回的 `running` 表示 QEMU 进程是否在运行。`boot.state` 为 `starting`、`ready` 或 `failed`。启动失败时查 `boot.error`。停机或管理进程未返回状态时，`boot` 和 `boot_generation` 为 `null`。
-
-用 `device_status` 加 `diagnostics:true` 查看 `diagnostics.instance_id` 和 `diagnostics.session`。同名重建会更换实例 ID，重新启动会更换会话。同一会话中每次固件复位，`boot_generation` 加 1，旧的 `time_sent` 随之清空。固件就绪后再看 `bluetooth` 和 `clock_error` 判断连接与校时结果。
-
-状态中的 `worker_error` 表示管理进程查询失败，`qmp_error` 表示 QEMU 状态查询失败。两者都包含 `code` 和 `message`。这时 `panel_visible:null` 表示屏幕状态未知。
-
-### 输入和观察
-
-配对按钮的位置以截图为准。下面的示例假设确认按钮位于设备坐标 `(248, 434)`。
-
-```json
-{"name":"device_input","arguments":{"instance":"lab9","actions":[{"type":"tap","x":248,"y":434}]}}
-```
-
-输入类型有 `wake`、`tap`、`swipe`、`button`、`crown`。滑动再传 `to_x`、`to_y`，实体键传 `button`，表冠传带方向的 `steps`。点按、滑动、按键支持 `duration_ms`。遇到需要判断画面变化的步骤时，先重新观察再决定下一次输入。控件坐标 `bounds` 按左、上、右、下排列，每次调用重新采样，节点 ID 仅在当次有效。
-
-`device_screenshot` 和 `device_input` 使用同一套设备像素坐标，左上角为 `(0, 0)`。默认只允许触摸截图中的不透明区域。直线滑动只检查起点和终点，若任一端点越界，该动作不会发送。要操作屏幕轮廓外的画布，在工具参数中设置 `raw`，与 `instance` 同级。该设置仅对本次请求有效，触点仍须落在矩形画布内。
+先查本地实例。如果已有合适的设备，就沿用它的 `instance`。需要新建时先查机型，取 `model` 作为创建参数。以小米手环 9 Pro 为例。
 
 ```jsonl
-{"name":"device_screenshot","arguments":{"instance":"band10","raw":true}}
-{"name":"device_input","arguments":{"instance":"band10","raw":true,"actions":[{"type":"tap","x":0,"y":0}]}}
+{"name":"emulator_instances","arguments":{"action":"list"}}
+{"name":"emulator_models","arguments":{"query":"手环 9 Pro"}}
+{"name":"emulator_instances","arguments":{"action":"create","model":"n67","instance":"lab9"}}
+{"name":"device_lifecycle","arguments":{"instance":"lab9","action":"start"}}
+{"name":"device_status","arguments":{"instance":"lab9"}}
 ```
 
-截图结果中的 `raw` 表示是否保留完整画布。`path` 指向实例目录的 `screenshot.png`，后续截图会覆盖这个文件。
+首次配对可能需要手动确认。用 `device_screenshot` 查看按钮位置，再用 `device_interact` 点击，检查 `device_status` 中的 `bluetooth`。需要开发初始化时，在新实例启动前先[保存配置](#实例与配置)。
 
-默认 `timeout_ms` 为 0，读一次，没找到时 `total` 为 0。设置正数时需提供非空 `text` 或上次完整树的 `revision` 作为 `after`，也可同时指定。等到内容变化并满足文本条件后使用该次采样结果分页。到期返回 `widget_timeout`，同时给出 `text` 和 `timeout_ms`。单次采样遇到尚在排版或树关系变化可返回 `widget_pending`。显式等待会在剩余时间内继续观察这类转场。无效地址、通信失败、会话更换和熄屏直接报告，不自动唤醒设备。
+已有 RPK 时可直接安装。使用模板工程时先运行 `velalab build C:/work/demo`，把实际输出路径传给 `install`。检查安装回执后，用回执的 `package` 或 `list` 查到的包名启动应用。
 
-对刚刚出错的快应用调用 `device_logs`，例如 `{"instance":"band10","source":"quickapp","lines":80}`。响应包含日志文件路径和 `entries`，其中 `time` 是固件时间，`task` 为任务号，`level`、`tag` 在固件未提供时为空。多行异常栈保存在同一条 `message` 中。设备落盘有延迟，停机后仍可查询。详见[日志来源与调试限制](CLI.md#从快应用日志定位错误)。
+```jsonl
+{"name":"device_quickapp","arguments":{"instance":"lab9","action":"install","path":"C:/work/demo/dist/com.example.demo.debug.1.0.rpk"}}
+{"name":"device_quickapp","arguments":{"instance":"lab9","action":"launch","package":"com.example.demo"}}
+{"name":"device_widget_tree","arguments":{"instance":"lab9","text":"Hello Vela","timeout_ms":5000}}
+{"name":"device_screenshot","arguments":{"instance":"lab9"}}
+```
 
-## 已安装的内容
+`launch` 的 `queued:true` 表示启动请求已入队。用控件树等待模板首页文字出现，或查看实际截图。
 
-快应用、表盘和 Canopus 模块统一用 `device_install` 安装。切换表盘、启用或激活模块要单独调用相应工具。
+## 实例与配置
 
-| 工具 | 用途 |
+| 工具 | 参数与效果 |
 |---|---|
-| `quickapp_list`、`quickapp_launch`、`quickapp_uninstall` | 查看 `quickapps` 列表，按 `package` 启动或卸载。启动可指定 `page` |
-| `watchface_list`、`watchface_select`、`watchface_uninstall` | 查看当前表盘，按完整 `id` 切换或卸载 |
-| `quickapp_stop`、`quickapp_restart` | 通过 Guest Tools 核对 `package` 并正常退出。重启可指定 `page`，返回 `pid` |
-| `quickapp_data` | `package` 指定已装包。`action` 默认为 `locate`，也可选 `export`、`import`、`clear`。前两种文件操作使用服务端 ZIP 绝对路径 `archive` |
-| `canopus_status` | Guest Tools 读回 Manager 资源、模块文件及运行节点。无须 Supervisor 已经启动 |
-| `canopus_info`、`canopus_list` | 查询 Supervisor 的目标和安全模式，或列出模块与实际状态 |
-| `canopus_manage` | 传 `id` 和一项 `action`，可选 `enable`、`disable`、`activate`、`rollback`、`cancel_pending` |
-| `canopus_uninstall` | 请求卸载指定 `id` 的模块，并读回结果 |
+| `emulator_models` | 可选 `query`。`models` 包含机型代号 `model`、显示名称 `model_name`、默认与可选固件、屏幕、按键、表冠、模拟硬件 `hardware` 和表盘目标 `watchface_target` |
+| `emulator_instances` | `list` 可按 `query` 查找，返回 `instances`，无法读取的实例列在 `issues`。`create` 传 `instance` 和 `model`，可指定 `version`、本地原厂全量固件 `ota`、初始 `config`，创建后保持关机。`delete` 永久删除已停机实例及全部存档 |
+| `emulator_config` | 关机时直接传需要更改的 `debug_service`、`development_setup`，未传项保持原值，返回保存后的 `config` |
 
-已启用服务时，给 `quickapp_list` 传 `runtime:true` 获取 PID、最后观测的生命周期和页面。`page_shown` 为当前任务栈顶页面最近的显示或隐藏事件，`null` 表示没有观察到。要确认内容已经绘制，用 `device_widget_tree` 或截图。`device_install` 可传 `if_changed:true` 在线核对 RPK 或表盘。检查 `devices[].result.verification` 的 `files`、`bytes` 和 `skipped`。相同内容跳过时没有新回执，`accepted` 为 `null`。
+`query` 忽略空白和英文大小写。完整机型代号或表盘目标精确匹配，机型名称按子串查找。实例列表也按实例名查找，无法读取的实例只按名称筛选。`screen` 是像素宽高，`shape` 为 `pill`、`rounded_rect` 或 `round`，`corner_radius` 是以像素为单位的[圆角半径](DEVICES.md#屏幕形状与遮罩)。
+
+下面的例子在创建时授权首次虚拟配对确认、初始语言和新手引导设置，并启用[设备调试服务](GUEST_TOOLS.md)。已配对设备保留用户选择的语言。等待式开发启动的 `preferences` 记录固件实际保存的语言、时区和引导状态。
+
+```jsonl
+{"name":"emulator_instances","arguments":{"action":"create","instance":"tools9","model":"n66","version":"3.1.32","config":{"debug_service":"enabled","development_setup":{"language":"zh_CN"}}}}
+{"name":"device_lifecycle","arguments":{"instance":"tools9","action":"start","debug":true}}
+```
+
+`debug_service` 为 `enabled` 时启用调试服务，`disabled` 停用并保留设置，`removed` 移除服务并清除其配置。单独设置 `development_setup` 不会自动启用服务，显式传 `null` 取消授权。下面仅取消开发初始化，保留调试服务。
+
+```jsonl
+{"name":"device_lifecycle","arguments":{"instance":"tools9","action":"stop"}}
+{"name":"emulator_config","arguments":{"instance":"tools9","development_setup":null}}
+```
+
+## 启动、状态和日志
+
+| 工具 | 参数与效果 |
+|---|---|
+| `device_lifecycle` | `start`、`restart` 默认等待固件就绪，自动连接并校时一次。`wait:false` 提前返回。仅等待时可选正数 `timeout_seconds`，超时后后台继续启动。`debug:true` 仅本次开放本机调试端口。`stop`、`restart` 可选 `force:true` 处理失联实例 |
+| `device_status` | 只传实例名即可查看运行、屏幕、蓝牙、校时、配置、进程资源、设备诊断和故障摘要。`include` 数组可选 `tasks`、`registers`、`debug_connection`。`storage` 另查一个挂载点，如 `/data` |
+| `device_logs` | 默认取串口、模拟器和蓝牙日志。`source` 可选 `quickapp`（Console、JS 异常及栈）、`navigation`（页面和路由事件）、`system`（系统日志）。`lines` 默认 40，范围 1 至 500。指定分类后可选 `errors_only:true` 或用 `cursor` 续读 |
+| `device_enable_app_events` | 显式请求本次开机的系统 INFO 日志，需授权开发初始化。每次开机首次请求生效，部分固件会覆盖 DEBUG。`requested:false` 表示该固件未配置日志级别控制 |
+
+`running` 表示 QEMU 进程仍在运行。`screen_state` 为 `off`（熄灭）、`always_on`（息屏表盘）、`awake`（已唤醒）或 `null`（未取得状态）。`boot.state` 为 `starting`、`ready` 或 `failed`，失败原因见 `boot.error`。同名重建会更换 `instance_id`，重新启动会更换 `session`。同一次运行中固件每次复位，`boot_generation` 加 1，旧的 `time_sent` 随之清空。`clock_error` 单独记录开机校时错误。
+
+`config` 表示保存的设置，`debug` 表示本次启动是否开放了调试端口。`resources` 包含宿主进程占用、累计 CPU 毫秒数。`diagnostics` 包含设备内核、内存、语言等，需调试服务可用。`faults` 给出复位和固件异常记录，请求 `registers` 后还会尝试读取当前 CPU。当前寄存器与异常发生时的寄存器分开记录。
+
+```jsonl
+{"name":"device_status","arguments":{"instance":"lab9","include":["tasks","registers","debug_connection"],"storage":"/data"}}
+{"name":"device_logs","arguments":{"instance":"lab9","source":"quickapp","lines":80}}
+```
+
+分类日志的 `entries` 按日志写入顺序排列。`time` 为固件时间，`task` 为任务号，`level` 和 `tag` 在固件未提供时为空。多行异常栈保存在同一条 `message` 中。`live:true` 时传回相同 `source` 与上次的 `cursor` 可继续读取。`gap` 表示重启、轮转等造成记录缺口，`truncated` 表示本批记录有截断。`live:false` 表示来自已保存的日志，落盘可能有延迟。读取失败时查看错误。
+
+## 观察与操作
+
+| 工具 | 参数与效果 |
+|---|---|
+| `device_screenshot` | 返回 PNG、采集时间、尺寸和保存路径。默认屏幕轮廓外透明，`raw:true` 返回完整画布。下次截图会覆盖同一实例的 `screenshot.png` |
+| `device_widget_tree` | 按 `text` 子串筛选，或用 `at:[x,y]` 查该点上的控件。`offset` 默认 0，`limit` 默认 100，`next_offset` 为下一页起点。`bounds` 按左、上、右、下排列，节点 ID 仅当次有效 |
+| `device_interact` | 顺序执行非空 `actions` 数组。`type` 支持 `wake`、`tap`、`swipe`、`button`、`crown` 和 `delay`。参数见[连续操作](MCP-DESIGN.md#连续操作) |
+| `device_hardware` | `get` 返回 `hardware` 数组，每项含 `type`、可写格式 `input`、当前读数 `value` 和采样数 `samples`。`set` 必须传 `type` 和 `value`。`accepted:true` 表示硬件已接受，采样和应用处理要分别观察 |
+| `device_set_time` | `time` 支持 `09:30`、`2026-12-31 23:58:00` 和带偏移的 RFC 3339。使用宿主时区，省略小时制。`time_sent` 表示请求已入队，下次开机重新同步宿主时间 |
+
+`device_widget_tree` 的 `timeout_ms` 默认 0，只读一次，无匹配时 `total` 为 0。设置正数时需提供非空 `text` 或将上次完整树的 `revision` 作为 `after`，同时提供时需两者都满足。`at` 在整页条件满足后过滤，不会点击。单次读取遇到转场可能返回 `widget_pending`，显式等待会继续观察，超时返回 `widget_timeout`。
+
+```jsonl
+{"name":"device_interact","arguments":{"instance":"lab9","actions":[{"type":"wake"},{"type":"delay","duration_ms":500},{"type":"tap","x":120,"y":210}]}}
+{"name":"device_hardware","arguments":{"instance":"lab9","action":"get"}}
+{"name":"device_hardware","arguments":{"instance":"lab9","action":"set","type":"acceleration","value":[0,0,1000]}}
+```
+
+坐标使用截图像素，左上角为 `(0,0)`。点按和按键默认按住 100 ms，滑动默认 300 ms，可传 `duration_ms` 调整，范围 1 至 10000 ms。滑动另传 `to_x`、`to_y`，实体键传 `button`，表冠传带方向的 `steps`。`raw:true` 允许操作轮廓外的画布，仍须在矩形范围内。`delay` 仅等待宿主机经过指定毫秒数，需判断页面变化时请分次操作并读取控件树。
+
+`results` 按顺序列出完成的动作。`sent` 只统计确认已发出的输入步骤，等待和已亮屏时无需发送的唤醒均不计入。失败即停止，`failed_index` 是原数组中从零开始的位置。`failed_delivery:not_sent` 表示失败步骤未发送，`unknown` 表示该步骤可能已生效，即使 `sent` 为 0 也应先观察再决定是否重发。等待期间设备重启或复位会中止序列。
+
+开机前可查 `emulator_models` 的 `hardware` 数组，按 `type` 获取与运行时相同的 `input`。例如加速度的 `input` 为 `{"kind":"integer","min":-16000,"max":16000,"unit":"mg","count":3}`，写入三轴整数，每轴独立检查范围。复合输入按 `fields` 提供所有字段，详见[传感器](SENSORS.md#rust-与模拟器-mcp)。
+
+GNSS 只读回 `{"signal":true}` 或 `{"signal":false}`。写入定位信息时给出经纬度、高度、速度和航向。显式传 `"type":"gnss","value":null` 撤去信号，遗漏 `value` 会被拒绝。
+
+## 文件、终端与通信
+
+| 工具 | 参数与效果 |
+|---|---|
+| `device_files` | `path` 为设备绝对路径。`list` 用 `offset`、`limit` 分页，默认从 0 起读 100 项，最多 500 项。`stat` 查属性。`upload`、`download` 传服务端绝对路径 `local`，只有上传可用 `replace:true` 允许覆盖。`mkdir` 新建目录，`move` 指定 `to` 且禁止覆盖，`remove` 只删除单个文件或空目录 |
+| `device_shell` | 向已启用调试服务并用 `debug:true` 启动的设备发送单行 NSH 命令 `command`。检查 `output` 中的命令结果，不从文本推断退出码 |
+| `device_switch_companion` | `target:"astrobox"` 打开本机 AstroBox，返回 `bluetooth:"astrobox"` 表示已交出虚拟蓝牙，需在外部客户端确认连接。外部断开后用 `target:"builtin"` 切回 |
+| `device_interconnect` | 通过当前内置伴侣 `send` 发送消息、`messages` 读取双向记录、`set_peer` 模拟指定包在手机端的状态 |
+
+`send` 传 `package` 和 `text` 或 `base64` 其中一个，`queued` 是本机入队序号。`set_peer` 传 `package` 与 `state`，默认 `connected`，可选 `disconnected` 或 `uninstalled`，只影响本次连接的手机侧状态。`queued_state` 表示通知已入队。`messages` 可按 `package` 筛选，首次省略 `cursor`，续读时原样传回上批的 `cursor` 对象。它包含 `session` 和全局序号 `after`。实例重启后旧游标返回 `session_changed`，超出本次运行的序号返回 `invalid_argument`。`missed` 表示筛选前缺失的条数。消息方向为 `from_device` 或 `to_device`，内容在 `data.text` 或 `data.base64`。
+
+## 应用与资源
+
+| 工具 | 参数与效果 |
+|---|---|
+| `device_quickapp` | `list` 可按 `package` 筛选。`install` 安装 RPK。其余动作均传 `package`。`launch`、`restart` 可选 `page`。`stop` 正常退出，`uninstall` 卸载。`data_info` 查数据目录，`export_data`、`import_data` 传 ZIP 绝对路径 `archive`，`clear_data` 清除数据并保留程序，`removed_entries` 为删除的条目数。导出、导入和清空前先退出应用 |
+| `device_watchface` | `list` 查看已装表盘，`current:null` 表示当前选择未知。`install` 安装表盘。`select`、`uninstall` 使用含前导零的完整 `id` |
+| `device_canopus` | `status` 查询 `environment`、`supervisor` 和 `modules`。构建目标见 `supervisor.target_id`。`install` 安装模块。其余操作传 `id`，支持 `enable`、`disable`、`activate`、`rollback`、`cancel_pending` 和 `uninstall` |
+
+快应用 `list` 的 `apps` 按包名关联登记状态 `registered`、登记版本 `registered_version`、程序文件 `program_present`、程序版本 `program_version`、运行状态 `running`、任务号 `pid` 和近期页面。指定包名时，缺少登记和程序清单也能查到同名任务。`last_state` 和 `page_shown` 来自最近一次观察到的应用状态与页面事件。要确认当前画面，请查看截图或控件树。
+
+`stop` 返回 `outcome`，取值为 `stopped` 或 `already_stopped`。`restart` 需要内置伴侣，成功时返回新任务的 `pid`。两者均需要设备调试服务，可能先唤醒屏幕，确认应用处于前台才发返回手势。中途失败时，`completed` 按顺序列出已完成的步骤，包括 `wake`、`back`、`already_stopped`（原本未运行）、`stopped`（原任务已退出）和 `launch_queued`（启动请求已入队）。启动后未等到新任务会返回 `timeout`。
+
+三个 `install` 均传服务器能读取的 `path`，类型与工具不符会拒绝安装。安装成功后单独启动应用、切换表盘或激活模块。快应用和二进制表盘可选 `if_changed:true` 在线比对文件，`verification` 包含 `files` 和 `bytes`。内容相同时返回 `status:"skipped"`，没有发送安装请求。快应用的 `package` 和 `version` 始终来自目标 RPK。`observed` 为实际读到的登记，可能仍是旧版本，设备未列出时为 `null`。
 
 ## 读取结果
 
-- `tools/list` 为每个工具提供 `outputSchema`，描述成功时的 `structuredContent`。结果同时提供文本，截图另有 PNG 图片块。
-- 工具执行失败时 `isError` 为 `true`，用 `error` 判断错误类型，`message` 用于展示。单台设备操作会带上 `instance`。例如 `{"error":"instance_not_found","instance":"lab9","message":"实例不存在"}`。
-- 遇到 `instance_not_running` 时检查运行状态。`instance_replaced` 表示同名实例已重建，应重新选择目标。`session_changed` 表示复位或重启中断了操作，先查看新画面再决定是否继续输入。
-- `busy` 表示设备正在处理同类操作，`timeout` 表示等待超时，`transport_failed` 表示管理进程通信失败。设备失联时仍可用 `device_logs` 读取日志。
-- 多台安装部分失败时，顶层返回 `install_failed`，所有设备的回执仍保留。失败项的 `error` 和 `message` 给出具体原因，可能同时有 `result`。
-- `sent` 或 `time_sent` 仅表明请求已发出。安装时区分 `accepted`、`confirmed` 和 `reboot_required`。详见[回执与故障](CLI.md#回执与故障)。
-- 设备已接受安装、随后因复位等原因读回失败时，该项返回 `readback_failed`，并保留 `result.accepted:true` 和 `result.confirmed:false`。先查询设备现状再决定下一步。
+- `tools/list` 的 `outputSchema` 描述成功时的 `structuredContent`。结果同时提供文本，截图另有 PNG 图片块。
+- `device_status`、快应用列表和 Canopus 状态的 `issues` 按项目返回 `{code, message}`。例如内置伴侣断开后，`issues.registration.code` 为 `companion_disconnected`。未知字段保留 `null`，例如 `modules:null` 表示无法取得模块列表，空数组表示确认没有模块。
+- 参数解析失败会在 `content` 中指出缺少或不适用的字段。工具执行失败时 `isError` 为 `true`，用 `error` 判断类型，`message` 用于展示。路径格式错误、日志条数越界、硬件输入超出范围等会返回 `invalid_argument`，机型缺少该输入返回 `unsupported`。`instance_replaced` 表示同名实例已经重建，`session_changed` 表示运行会话或固件代次已改变，需重新观察。需要伴侣的操作在断连时报告 `companion_disconnected`。重新连接时调用 `device_switch_companion`，传 `target:"builtin"`。
+- 安装和模块操作用 `status:"accepted"` 表示已接受但尚未确认目标状态，`status:"confirmed"` 表示已确认。模块的 `reboot_required` 单独报告。收到接受回执后读回失败会返回 `readback_failed`，并保留 `accepted:true`、`confirmed:false` 等已知结果。

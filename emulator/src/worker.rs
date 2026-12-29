@@ -1,7 +1,7 @@
 //! One local supervisor per running band. Bluetooth and touch stay independent
 //! of the QMP quit socket and direct host process control.
 use crate::{
-    BootState, Device, Probe, WorkerCode, WorkerError,
+    BootState, Device, ErrorCode, OperationError, Probe,
     inspection::Inspector,
     lifecycle::{Endpoints, Exit, Run, process_time},
     protocol::{Channel, Health, IO_TIMEOUT, LOCAL, Motion, Request, Startup, receive, send},
@@ -46,16 +46,25 @@ impl Service {
     async fn reset_error(&self, generation: u64) -> anyhow::Error {
         let mut rx = self.startup.subscribe();
         let _ = rx.wait_for(|s| s.generation != generation).await;
-        WorkerError::changed().into()
+        OperationError::changed().into()
     }
 
     async fn radio(&self, op: Operation, generation: u64) -> Result<Outcome> {
+        let transfer = matches!(op, Operation::Connect | Operation::OpenAstroBox);
         self.radio
             .run_after(
                 op,
                 async {
                     if self.model.is_xring() {
                         crate::xring::controller_ready(&self.probe).await?;
+                    } else if transfer {
+                        // A new peer can displace the existing one. Only hand back a free port.
+                        let mut endpoint = self.probe.lock().await;
+                        let mut q = endpoint.take().await?;
+                        let devices = q.execute("query-chardev", serde_json::json!({})).await?;
+                        endpoint.release(q);
+                        socket_port(&devices, "bt")
+                            .context("虚拟蓝牙仍被占用，请先在 AstroBox 中断开")?;
                     }
                     Ok(())
                 },
@@ -100,7 +109,7 @@ impl Service {
             self.radio.reset().await;
         }
         if let Err(e) = device.wait_for_firmware(self, logs, generation != 0).await {
-            let error = WorkerError::new(e, WorkerCode::BootFailed);
+            let error = OperationError::new(e, ErrorCode::BootFailed);
             eprintln!("固件启动检查失败，{error}");
             self.update(generation, |s| s.boot = BootState::Failed { error });
             return;
@@ -109,12 +118,12 @@ impl Service {
         if !self.update(generation, |s| s.boot = BootState::Ready) {
             return;
         }
-        let sync = self.radio(Operation::SyncTime(None, self.setup.clone()), generation);
+        let sync = self.radio(Operation::BootSync(self.setup.clone()), generation);
         tokio::pin!(sync);
         let result = if self.setup.is_some() {
             tokio::select! {
                 outcome = &mut sync => outcome,
-                consent = crate::guest::setup::confirm_pairing(device,&self.radio) => {
+                consent = crate::guest::setup::confirm_pairing(device.bind_session(self.session.clone()), &self.radio) => {
                     if let Err(e)=consent {
                         eprintln!("未能提交开发配对确认，可在设备上确认，{e:#}");
                     }
@@ -131,12 +140,14 @@ impl Service {
             };
             Ok(time_sent)
         })
-        .map_err(|e| WorkerError::new(e, WorkerCode::DeviceOperationFailed));
+        .map_err(|e| OperationError::new(e, ErrorCode::DeviceOperationFailed));
         match &result {
-            Ok(time) => eprintln!("已发送开机校时 {time}"),
+            Ok(time) => eprintln!("开机校时已入队 {time}"),
             Err(error) => eprintln!("开机校时失败，{error}"),
         }
-        self.update(generation, |s| s.clock = Some(result));
+        self.update(generation, |s| {
+            s.clock = Some(result.map(|time| s.time_sent = Some(time)));
+        });
     }
 
     async fn wait_ready(&self, io: &mut Channel, request: &Request) -> Result<u64> {
@@ -160,7 +171,7 @@ impl Service {
         };
         ensure!(
             ready.generation == before.generation,
-            WorkerError::changed()
+            OperationError::changed()
         );
         if let BootState::Failed { error } = &ready.boot {
             return Err(error.clone().into());
@@ -211,7 +222,7 @@ impl Service {
         }
         ensure!(
             self.startup.borrow().generation == generation,
-            WorkerError::changed()
+            OperationError::changed()
         );
         Ok(())
     }
@@ -287,7 +298,7 @@ impl Service {
                     .await
                     .context("QMP 按下超时")??;
                 loop {
-                    send(stream, Ok::<(), WorkerError>(())).await?;
+                    send(stream, Ok::<(), OperationError>(())).await?;
                     match receive(stream).await? {
                         Motion::Move(pos) => {
                             timeout(IO_TIMEOUT, monitor.input(screen, Some(pos), None))
@@ -312,16 +323,41 @@ impl Service {
         let (session, req): (String, Request) = timeout(IO_TIMEOUT, receive(io))
             .await
             .context("等待管理请求超时")??;
-        ensure!(session == self.session, WorkerError::changed());
+        ensure!(session == self.session, OperationError::changed());
         let generation = match &req {
+            Request::Radio(op) if op.is_query() => self.startup.borrow().generation,
             Request::WaitBoot | Request::Radio(_) => self.wait_ready(io, &req).await?,
             _ => self.startup.borrow().generation,
         };
+        match &req {
+            Request::Button(_, _, Some(expected))
+            | Request::Crown(_, Some(expected))
+            | Request::Down(_, Some(expected)) => {
+                ensure!(*expected == generation, OperationError::changed());
+            }
+            _ => {}
+        }
         match req {
-            Request::WaitBoot => send(io, Ok::<_, WorkerError>(())).await,
+            Request::InputGeneration => send(io, Ok::<_, OperationError>(generation)).await,
+            Request::WaitBoot => send(io, Ok::<_, OperationError>(())).await,
+            Request::Interconnect {
+                package,
+                after,
+                follow,
+            } => {
+                crate::interconnect::serve(
+                    io,
+                    &self.radio,
+                    &self.session,
+                    package.as_deref(),
+                    after,
+                    follow,
+                )
+                .await
+            }
             Request::Inspect => {
                 let nodes = self.inspect().await?;
-                send(io, Ok::<_, WorkerError>(nodes)).await
+                send(io, Ok::<_, OperationError>(nodes)).await
             }
             Request::Cpu => {
                 let sample = timeout(IO_TIMEOUT, async {
@@ -333,13 +369,13 @@ impl Service {
                 })
                 .await
                 .context("QMP 寄存器查询超时")??;
-                send(io, Ok::<_, WorkerError>(sample)).await
+                send(io, Ok::<_, OperationError>(sample)).await
             }
             Request::Status { timeout_secs } => {
                 let probe = self
                     .probe(timeout_secs)
                     .await
-                    .map_err(|e| WorkerError::new(e, WorkerCode::DeviceOperationFailed));
+                    .map_err(|e| OperationError::new(e, ErrorCode::DeviceOperationFailed));
                 let startup = self.startup.borrow().clone();
                 let bluetooth = if startup.boot == BootState::Ready {
                     self.radio.state()
@@ -351,26 +387,26 @@ impl Service {
                     bluetooth,
                     startup,
                 };
-                send(io, Ok::<_, WorkerError>(health)).await
+                send(io, Ok::<_, OperationError>(health)).await
             }
             Request::Radio(op) => {
                 let result = self.radio(op, generation).await?;
                 if let Outcome::Time { time_sent } = &result {
                     ensure!(
-                        self.update(generation, |s| s.clock = Some(Ok(time_sent.clone()))),
-                        WorkerError::changed()
+                        self.update(generation, |s| s.time_sent = Some(time_sent.clone())),
+                        OperationError::changed()
                     );
-                    eprintln!("已发送手动校时 {time_sent}");
+                    eprintln!("手动校时已入队 {time_sent}");
                 }
-                send(io, Ok::<_, WorkerError>(result)).await
+                send(io, Ok::<_, OperationError>(result)).await
             }
-            Request::Button(key, ms) => {
+            Request::Button(key, ms, _) => {
                 self.button(generation, key, ms).await?;
-                send(io, Ok::<_, WorkerError>(())).await
+                send(io, Ok::<_, OperationError>(())).await
             }
-            Request::Crown(steps) => {
+            Request::Crown(steps, _) => {
                 self.until_reset(generation, self.crown(steps)).await?;
-                send(io, Ok::<_, WorkerError>(())).await
+                send(io, Ok::<_, OperationError>(())).await
             }
             Request::Physical(event) => {
                 let mut endpoint = self.input.try_lock().context("设备正在处理其他输入")?;
@@ -385,11 +421,12 @@ impl Service {
                 )
                 .await
                 .context("设备传感器请求超时")??;
-                send(io, Ok::<_, WorkerError>(result)).await
+                drop(endpoint);
+                send(io, Ok::<_, OperationError>(result)).await
             }
-            Request::Down(pos) => {
+            Request::Down(pos, _) => {
                 self.touch(generation, io, pos).await?;
-                send(io, Ok::<_, WorkerError>(())).await
+                send(io, Ok::<_, OperationError>(())).await
             }
         }
     }
@@ -599,7 +636,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
                 tokio::spawn(async move {
                     let mut io=BufReader::new(stream);
                     if let Err(e)=shared.handle(&mut io).await {
-                        let _=send(&mut io,Err::<(),_>(WorkerError::new(e, WorkerCode::DeviceOperationFailed))).await;
+                        let _=send(&mut io,Err::<(),_>(OperationError::new(e, ErrorCode::DeviceOperationFailed))).await;
                     }
                 });
             }

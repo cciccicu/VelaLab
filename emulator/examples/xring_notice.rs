@@ -69,7 +69,7 @@ async fn observe(client: &Client, path: &Path, stage: &str, marker: &str) -> Res
 
 async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
     let wake_after = view != View::Banner;
-    let addr = &client.session.device().config().mac;
+    let addr = &client.session.device().identity().mac;
     let id = getrandom::u32()?;
     let marker = format!("{id:08X}");
     let title = format!("Test {marker}");

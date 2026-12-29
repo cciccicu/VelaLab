@@ -24,21 +24,21 @@ mkdir -p "$D/motion/src/common"
 
 ```bash
 "$VL" device t1s quickapp list
-"$VL" device t1s install "$D"/out/*.rpk
+"$VL" device t1s quickapp install "$D"/out/*.rpk
 "$VL" device t1s quickapp list
 "$VL" device t1s wake
 "$VL" device t1s quickapp launch org.velalab.motion
-"$VL" device t1s sensor
-"$VL" device t1s sensor acceleration 0 0 1000
+"$VL" device t1s hardware
+"$VL" device t1s hardware acceleration 0 0 1000
 "$VL" device t1s widget-tree
 "$VL" device t1s screenshot flat.png
-"$VL" device t1s sensor acceleration 600 -800 250
+"$VL" device t1s hardware acceleration 600 -800 250
 "$VL" device t1s widget-tree
 "$VL" device t1s screenshot tilted.png
-"$VL" device t1s sensor acceleration 0 0 1000
+"$VL" device t1s hardware acceleration 0 0 1000
 ```
 
-逐组操作。每次输入后需等待固件经过采样、批处理及回调，再观察读数。用 `device t1s sensor` 查看采样计数，用 `widget-tree` 核对页面读数。息屏后用 `wake` 唤醒。应用所在板型和传感器安装方向会影响轴顺序和正负号。Windows 的原厂固件实测见[传感器输入](../../../docs/SENSORS.md)。
+逐组操作。每次输入后需等待固件经过采样、批处理及回调，再观察读数。用 `device t1s hardware` 查看当前硬件输入，用 `widget-tree` 核对页面读数。息屏后用 `wake` 唤醒。应用所在板型和传感器安装方向会影响轴顺序和正负号。Windows 的原厂固件实测见[传感器输入](../../../docs/SENSORS.md)。
 
 
 ### 交互式振动控制器测试

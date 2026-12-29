@@ -1,11 +1,12 @@
-//! Quick-app data only. Never traverse the code directory or the global
-//! installer index. Archives have one explicit package and portable UTF-8
+//! Installed program locations and per-package data. Archives exclude
+//! program files and the global installer index. Use portable UTF-8
 //! names. An archive name never becomes a host path.
-use super::{Client, Device, GuestError, files::path_bytes};
+use super::{Client, GuestError, Session, files::path_bytes};
+use crate::{App, ErrorCode};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs::File,
     io::{self, Read},
     path::Path,
@@ -41,7 +42,10 @@ pub struct GuestDataTransfer {
 
 impl AppLayout {
     pub(super) fn program(self, package: &str) -> Result<String> {
-        ensure!(!package.contains(['/', '\\']), "无效的快应用包名");
+        ensure!(
+            !package.contains(['/', '\\']),
+            ErrorCode::InvalidArgument.with_message("无效的快应用包名")
+        );
         let dir = format!("{}/app/{package}", self.0);
         path_bytes(&dir)?;
         Ok(dir)
@@ -81,26 +85,85 @@ impl Client {
         Ok(true)
     }
 
-    pub(super) async fn app_layout(&mut self, package: &str) -> Result<AppLayout> {
-        NESTED.program(package)?;
-        let mut found = None;
+    async fn program_dirs(&mut self, filter: Option<&str>) -> Result<Vec<(AppLayout, String)>> {
+        if let Some(package) = filter {
+            NESTED.program(package)?;
+        }
+        let mut dirs = Vec::new();
         for layout in [NESTED, FLAT] {
-            if layout == NESTED && !self.has_directory("/data", "quickapp").await? {
-                continue;
-            }
-            if self.has_directory(layout.0, "app").await?
-                && self
-                    .has_directory(&format!("{}/app", layout.0), package)
-                    .await?
-            {
-                ensure!(
-                    found.is_none(),
-                    "{package} 有多个程序目录，无法确定数据位置"
-                );
-                found = Some(layout);
+            let root = format!("{}/app", layout.0);
+            let entries = match self.list(&root).await {
+                Ok(entries) => entries,
+                Err(e) if matches!(e.downcast_ref::<GuestError>(), Some(GuestError(-2))) => {
+                    continue;
+                }
+                Err(e) => return Err(e.context(root)),
+            };
+            for item in entries {
+                if item.kind == 4 && filter.is_none_or(|p| p == item.name) {
+                    dirs.push((layout, item.name));
+                }
             }
         }
-        found.with_context(|| format!("未找到 {package} 的程序目录"))
+        Ok(dirs)
+    }
+
+    // Content verification compares the manifest as a file, even if damaged.
+    pub(super) async fn app_layout(&mut self, package: &str) -> Result<AppLayout> {
+        match self.program_dirs(Some(package)).await?.as_slice() {
+            [(layout, _)] => Ok(*layout),
+            [] => bail!("未找到 {package} 的程序目录"),
+            _ => bail!("{package} 有多个程序目录，无法核对"),
+        }
+    }
+
+    // A root can contain empty directories (e.g. app/app on Watch S5).
+    // Use the guest manifest for identity, not the phone's installed list.
+    pub(super) async fn app_manifests(
+        &mut self,
+        filter: Option<&str>,
+    ) -> Result<Vec<(AppLayout, App)>> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Manifest {
+            package: String,
+            name: String,
+            version_code: i64,
+        }
+        let mut found = BTreeMap::new();
+        for (layout, package) in self.program_dirs(filter).await? {
+            let path = format!("{}/manifest.json", layout.program(&package)?);
+            let mut bytes = Vec::new();
+            match self.download(&path, &mut bytes).await {
+                Ok(_) => (),
+                Err(e) if matches!(e.downcast_ref::<GuestError>(), Some(GuestError(-2))) => {
+                    continue;
+                }
+                Err(e) => return Err(e.context(path)),
+            }
+            let manifest: Manifest =
+                serde_json::from_slice(&bytes).with_context(|| path.clone())?;
+            ensure!(manifest.package == package, "{path} 与程序目录包名不符");
+            let app = App {
+                package: manifest.package,
+                name: manifest.name,
+                version: manifest.version_code,
+            };
+            ensure!(
+                found.insert(package, (layout, app)).is_none(),
+                "{path} 有多个程序目录，无法确定数据位置"
+            );
+        }
+        Ok(found.into_values().collect())
+    }
+
+    pub(super) async fn installed_app(&mut self, package: &str) -> Result<(AppLayout, App)> {
+        self.app_manifests(Some(package))
+            .await?
+            .pop()
+            .with_context(|| {
+                ErrorCode::PathNotFound.with_message(format!("未找到快应用 {package} 的程序清单"))
+            })
     }
 
     async fn data_areas(&mut self, layout: AppLayout, package: &str) -> Result<Vec<Entry>> {
@@ -133,7 +196,7 @@ impl Client {
     async fn require_idle(&mut self, package: &str) -> Result<()> {
         ensure!(
             self.app_pid(package).await?.is_none(),
-            "{package} 正在运行，请先退出以免读写不一致"
+            ErrorCode::Busy.with_message(format!("{package} 正在运行，请先退出以免读写不一致"))
         );
         Ok(())
     }
@@ -166,16 +229,14 @@ impl Client {
     }
 }
 
-impl Device {
+impl Session {
     async fn data_client(&self, package: &str) -> Result<(Client, AppLayout)> {
-        NESTED.program(package)?;
-        self.installed(package).await?;
         let mut c = self.guest().await?;
-        let layout = c.app_layout(package).await?;
+        let (layout, _) = c.installed_app(package).await?;
         Ok((c, layout))
     }
 
-    pub async fn guest_app_data(&self, package: &str) -> Result<GuestAppData> {
+    pub async fn app_data(&self, package: &str) -> Result<GuestAppData> {
         let (mut c, layout) = self.data_client(package).await?;
         Ok(GuestAppData {
             package: package.to_owned(),
@@ -190,13 +251,14 @@ impl Device {
         })
     }
 
-    pub async fn guest_export_data(
-        &self,
-        package: &str,
-        output: &Path,
-    ) -> Result<GuestDataTransfer> {
+    pub async fn export_app_data(&self, package: &str, output: &Path) -> Result<GuestDataTransfer> {
+        let _guard = self.lock_app(package)?;
         let output = std::path::absolute(output)?;
-        ensure!(!output.try_exists()?, "导出路径已存在 {}", output.display());
+        ensure!(
+            !output.try_exists()?,
+            ErrorCode::PathAlreadyExists
+                .with_message(format!("导出路径已存在 {}", output.display()))
+        );
         let mut tmp = NamedTempFile::new_in(output.parent().context("导出路径无效")?)?;
         let (mut c, layout) = self.data_client(package).await?;
         let entries = c.data_tree(layout, package).await?;
@@ -226,9 +288,22 @@ impl Device {
         Ok(stats)
     }
 
-    pub async fn guest_clear_data(&self, package: &str) -> Result<usize> {
+    pub async fn clear_app_data(&self, package: &str) -> Result<usize> {
+        let _guard = self.lock_app(package)?;
         let (mut c, layout) = self.data_client(package).await?;
         let files = c.data_tree(layout, package).await?;
+        // Directory traversal already opened each directory. Resolve every
+        // file too, before deleting siblings of a truncated readdir name.
+        for entry in files.iter().filter(|entry| !entry.dir) {
+            let path = layout.remote(package, &entry.name)?;
+            ensure!(
+                c.stat(&path)
+                    .await
+                    .with_context(|| format!("无法核对设备目录项 {path}"))?
+                    .regular(),
+                "不是普通文件 {path}"
+            );
+        }
         c.require_idle(package).await?;
         for entry in files.iter().rev() {
             let path = layout.remote(package, &entry.name)?;
@@ -239,22 +314,31 @@ impl Device {
         Ok(files.len())
     }
 
-    pub async fn guest_import_data(
+    pub async fn import_app_data(
         &self,
         package: &str,
         archive: &Path,
     ) -> Result<GuestDataTransfer> {
-        let available = self.guest_storage("/data").await?.available_bytes;
+        let _guard = self.lock_app(package)?;
+        let (mut c, layout) = self.data_client(package).await?;
+        let available = c.storage("/data").await?.available_bytes;
+        let boot = c.boot.clone();
+        drop(c); // Release the guest channel while unpacking on the host.
         let path = archive.to_path_buf();
         let pkg = package.to_owned();
         let (tmp, entries) =
-            tokio::task::spawn_blocking(move || unpack(&pkg, &path, available)).await??;
-        let (mut c, layout) = self.data_client(package).await?;
-        let existing = c.data_tree(layout, package).await?;
-        ensure!(
-            existing.iter().all(|e| e.dir),
-            "应用已有数据，请先导出并明确清理后再导入"
-        );
+            tokio::task::spawn_blocking(move || unpack(layout, &pkg, &path, available)).await??;
+        let mut c = self.guest().await?;
+        ensure!(c.boot == boot, crate::OperationError::changed());
+        let mut existing = HashSet::new();
+        for entry in c.data_tree(layout, package).await? {
+            ensure!(entry.dir, "应用已有数据，请先导出并明确清理后再导入");
+            if matches!(entries.get(&entry.name), Some(Some(_))) {
+                return Err(GuestError(-17))
+                    .with_context(|| format!("备份文件与设备目录重名 {}", entry.name));
+            }
+            existing.insert(entry.name);
+        }
         let mut stats = GuestDataTransfer::default();
         c.require_idle(package).await?;
         for (name, file) in entries {
@@ -276,7 +360,7 @@ impl Device {
                         c.mkdir(&format!("{base}/{name}")).await?;
                     }
                 }
-                if !existing.iter().any(|v| v.name == name) {
+                if !existing.contains(&name) {
                     c.mkdir(&dest)
                         .await
                         .with_context(|| format!("创建 {dest} 失败，之前的写入已生效"))?;
@@ -291,7 +375,12 @@ impl Device {
 // Validate the whole package and CRCs before the first VFS mutation.
 // Index-only temporary files also avoid path aliasing on Windows.
 type Contents = BTreeMap<String, Option<(usize, u32)>>;
-fn unpack(package: &str, path: &Path, mut available: u64) -> Result<(TempDir, Contents)> {
+fn unpack(
+    layout: AppLayout,
+    package: &str,
+    path: &Path,
+    mut available: u64,
+) -> Result<(TempDir, Contents)> {
     let mut zip = ZipArchive::new(File::open(path)?)?;
     let tmp = tempfile::tempdir()?;
     let mut files = Contents::new();
@@ -301,8 +390,7 @@ fn unpack(package: &str, path: &Path, mut available: u64) -> Result<(TempDir, Co
             .strip_prefix(&format!("{package}/"))
             .context("备份包名不匹配")?;
         let name = name.strip_suffix('/').unwrap_or(name).to_owned();
-        // The longest supported root bounds paths in both layouts.
-        NESTED.remote(package, &name)?;
+        layout.remote(package, &name)?;
         let mode = f.unix_mode().unwrap_or(0) & 0xf000;
         let file = if f.is_dir() {
             ensure!(
@@ -380,11 +468,11 @@ mod tests {
         zip.write_all(b"\0\xff\x81")?;
         zip.finish()?;
         drop(zip);
-        let (staging, entries) = unpack("demo.a", tmp.path(), 3)?;
+        let (staging, entries) = unpack(NESTED, "demo.a", tmp.path(), 3)?;
         assert_eq!(entries.len(), 2);
         assert_eq!(std::fs::read(staging.path().join("1"))?, b"\0\xff\x81");
-        assert!(unpack("demo.b", tmp.path(), 3).is_err());
-        let no_space = unpack("demo.a", tmp.path(), 2).unwrap_err();
+        assert!(unpack(NESTED, "demo.b", tmp.path(), 3).is_err());
+        let no_space = unpack(NESTED, "demo.a", tmp.path(), 2).unwrap_err();
         assert_eq!(no_space.downcast_ref::<GuestError>().unwrap().0, -28);
         for name in [
             "demo.a/app/main",
@@ -397,7 +485,7 @@ mod tests {
             zip.start_file(name, opt)?;
             zip.finish()?;
             drop(zip);
-            assert!(unpack("demo.a", tmp.path(), 3).is_err());
+            assert!(unpack(NESTED, "demo.a", tmp.path(), 3).is_err());
         }
         Ok(())
     }

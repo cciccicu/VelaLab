@@ -3,6 +3,8 @@
 // One virtual HCI host per running emulator. No desktop or physical adapters.
 include!(concat!(env!("OUT_DIR"), "/bluetooth.rs"));
 
+mod astrobox;
+pub mod interconnect;
 mod modules;
 mod receipt;
 mod watchfaces;
@@ -18,7 +20,10 @@ use corelib::{
         self, DeviceKind,
         xiaomi::{
             SendError,
-            components::{install::InstallSystem, resource::ResourceSystem},
+            components::{
+                install::InstallSystem,
+                resource::{ResourceComponent, ResourceSystem},
+            },
             packet::{dispatcher, mass::MassDataType},
             r#type::ConnectType,
         },
@@ -45,6 +50,15 @@ use tokio::{
 pub enum Operation {
     Connect,
     Disconnect,
+    OpenAstroBox,
+    SetPeer {
+        package: String,
+        state: interconnect::PeerState,
+    },
+    SendMessage {
+        package: String,
+        data: Vec<u8>,
+    },
     Apps,
     Uninstall {
         package: String,
@@ -58,8 +72,9 @@ pub enum Operation {
         package: String,
         page: String,
     },
-    /// None samples the host clock only after the connection is ready.
-    SyncTime(Option<DateTime<FixedOffset>>, Option<String>),
+    /// Open the link, then sample the host clock and apply the first-pair locale.
+    BootSync(Option<String>),
+    SetTime(DateTime<FixedOffset>),
     Watchfaces,
     InstallWatchface {
         path: PathBuf,
@@ -101,6 +116,11 @@ pub struct App {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
+    AstroBoxOpened,
+    PeerStateQueued,
+    MessageQueued {
+        id: u64,
+    },
     Connection {
         connected: bool,
     },
@@ -114,9 +134,7 @@ pub enum Outcome {
         installed_package: String,
         observed_app: Option<App>,
     },
-    Launch {
-        launch_sent: String,
-    },
+    LaunchQueued,
     Time {
         time_sent: String,
     },
@@ -152,15 +170,36 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
+    /// The external client owns the virtual radio. Its connection is not observable here.
+    #[serde(rename = "astrobox")]
+    AstroBox,
     Disconnected,
     Connecting,
     Connected,
     Lost,
 }
 
+#[derive(Debug)]
+pub struct CompanionDisconnected(&'static str);
+
+impl std::fmt::Display for CompanionDisconnected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for CompanionDisconnected {}
+
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
 
 impl Operation {
+    pub fn is_query(&self) -> bool {
+        matches!(
+            self,
+            Self::Apps | Self::Watchfaces | Self::CanopusInfo | Self::CanopusModules
+        )
+    }
+
     pub fn timeout(&self) -> Duration {
         match self {
             Self::Uninstall { .. } => Duration::from_secs(45),
@@ -200,6 +239,14 @@ impl log::Log for BridgeLog {
     fn flush(&self) {}
 }
 
+fn development_key(dir: &Path) -> Result<String> {
+    let data: Value = serde_json::from_slice(&fs::read(dir.join("companion.json"))?)?;
+    Ok(data["authkey"]
+        .as_str()
+        .context("Missing development pair")?
+        .to_owned())
+}
+
 async fn connect(
     session: Arc<Session>,
     addr: &str,
@@ -207,12 +254,7 @@ async fn connect(
     state: watch::Sender<State>,
 ) -> Result<()> {
     let id = codec::parse_bdaddr(addr).context("Invalid emulator Bluetooth address")?;
-    let auth = dir.join("companion.json");
-    let data: Value = serde_json::from_slice(&fs::read(auth)?)?;
-    let key = data["authkey"]
-        .as_str()
-        .context("Missing development pair")?
-        .to_owned();
+    let key = development_key(dir)?;
     let radio = session.clone();
     tokio::task::spawn_blocking(move || {
         radio.add_device(id);
@@ -267,6 +309,12 @@ async fn connect(
 async fn apps(addr: String) -> Result<Vec<App>> {
     let rx = ecs::with_rt_mut(move |rt| {
         rt.with_device_mut(&addr, |world, entity| {
+            // Explicit refreshes and installation readbacks replace the SDK's
+            // fingerprint list. A failed readback must not leave a stale entry.
+            world
+                .get_mut::<ResourceComponent>(entity)?
+                .quick_apps
+                .clear();
             world
                 .get_mut::<ResourceSystem>(entity)
                 .map(|mut sys| sys.request_quick_app_list())
@@ -286,6 +334,30 @@ async fn apps(addr: String) -> Result<Vec<App>> {
             version: a.version_code.into(),
         })
         .collect())
+}
+
+// The upstream component is scoped to this connection and is also the
+// source of the fingerprint used by launch, status and message packets.
+async fn require_app(addr: &str, package: &str) -> Result<()> {
+    let owner = addr.to_owned();
+    let target = package.to_owned();
+    let cached = ecs::with_rt_mut(move |rt| {
+        rt.with_device_mut(&owner, |world, entity| {
+            world
+                .get::<ResourceComponent>(entity)
+                .map(|c| c.quick_apps.iter().any(|a| a.package_name == target))
+        })
+        .flatten()
+    })
+    .await
+    .context("没有快应用列表服务")?;
+    if !cached {
+        ensure!(
+            observed_app(apps(addr.to_owned()).await?, package)?.is_some(),
+            "未安装快应用 {package}"
+        );
+    }
+    Ok(())
 }
 
 async fn install_app(addr: String, data: Vec<u8>, package: String) -> Result<()> {
@@ -383,10 +455,24 @@ fn tz_must_name_an_installed_zone() {
     }
 }
 
-async fn execute(addr: String, op: Operation, progress: &mut Progress) -> Result<Outcome> {
+async fn execute(
+    addr: String,
+    op: Operation,
+    progress: &mut Progress,
+    messages: &watch::Sender<interconnect::History>,
+) -> Result<Outcome> {
     match op {
         Operation::Connect => Ok(Outcome::Connection { connected: true }),
-        Operation::Disconnect => unreachable!("disconnect is handled by the session owner"),
+        Operation::Disconnect | Operation::OpenAstroBox => {
+            unreachable!("handled by the session owner")
+        }
+        Operation::SetPeer { package, state } => {
+            interconnect::set_peer(addr, package, state).await?;
+            Ok(Outcome::PeerStateQueued)
+        }
+        Operation::SendMessage { package, data } => Ok(Outcome::MessageQueued {
+            id: interconnect::send(addr, package, data, messages).await?,
+        }),
         Operation::Apps => Ok(Outcome::Apps {
             apps: apps(addr).await?,
         }),
@@ -477,63 +563,62 @@ async fn execute(addr: String, op: Operation, progress: &mut Progress) -> Result
             })
         }
         Operation::Launch { package, page } => {
-            let list = apps(addr.clone()).await?;
-            if !list.iter().any(|a| a.package == package) {
-                bail!("Package not installed: {package}");
-            }
-            device::thirdparty_app::launch(addr, package.clone(), page).await?;
+            require_app(&addr, &package).await?;
+            device::thirdparty_app::launch(addr, package, page).await?;
             // The launch command is queued and has no guest acknowledgement.
-            Ok(Outcome::Launch {
-                launch_sent: package,
-            })
+            Ok(Outcome::LaunchQueued)
         }
-        Operation::SyncTime(time, locale) => {
-            // Firmware persists this ID and loads its zone database at boot.
-            // A synthetic "GMT+08:00" makes n67 display UTC after restarting.
-            let id = host_zone()?;
-            let now = time.map_or_else(Local::now, |instant| instant.with_timezone(&Local));
-            let offset = now.offset().local_minus_utc();
-            ensure!(offset % 900 == 0, "设备时区偏移必须是 15 分钟的整数倍");
-            ensure!((1..=9999).contains(&now.year()), "年份超出范围");
-            ensure!(now.timestamp_subsec_millis() < 1000, "设备不支持闰秒");
-            let props = TimeSyncProps {
-                date: Date {
-                    year: now.year() as u32,
-                    month: now.month(),
-                    day: now.day(),
-                },
-                time: Time {
-                    hour: now.hour(),
-                    minute: now.minute(),
-                    second: now.second(),
-                    millisecond: now.timestamp_subsec_millis(),
-                },
-                // The Xiaomi clock message uses 15-minute units. Send a fixed
-                // offset for this instant, which already includes any DST.
-                timezone: TimeZone {
-                    offset: offset / 900,
-                    dst_offset: 0,
-                    id,
-                },
-                is_12_hour_format: false,
-            };
-            device::sync::sync_time(addr.clone(), props).await?;
-            if let Some(locale) = locale {
-                device::sync::set_language(addr, locale.clone())
-                    .await
-                    .context("发送设备语言设置")?;
-                log::info!(target:"emubt","已发送语言设置 {locale}");
-            }
-            Ok(Outcome::Time {
-                time_sent: now.to_rfc3339_opts(SecondsFormat::Millis, false),
-            })
-        }
+        Operation::BootSync(locale) => sync_time(addr, Local::now(), locale).await,
+        Operation::SetTime(time) => sync_time(addr, time.with_timezone(&Local), None).await,
     }
+}
+
+async fn sync_time(addr: String, now: DateTime<Local>, locale: Option<String>) -> Result<Outcome> {
+    // Firmware persists this ID and loads its zone database at boot.
+    // A synthetic "GMT+08:00" makes n67 display UTC after restarting.
+    let id = host_zone()?;
+    let offset = now.offset().local_minus_utc();
+    ensure!(offset % 900 == 0, "设备时区偏移必须是 15 分钟的整数倍");
+    ensure!((1..=9999).contains(&now.year()), "年份超出范围");
+    ensure!(now.timestamp_subsec_millis() < 1000, "设备不支持闰秒");
+    let props = TimeSyncProps {
+        date: Date {
+            year: now.year() as u32,
+            month: now.month(),
+            day: now.day(),
+        },
+        time: Time {
+            hour: now.hour(),
+            minute: now.minute(),
+            second: now.second(),
+            millisecond: now.timestamp_subsec_millis(),
+        },
+        // The Xiaomi clock message uses 15-minute units. Send a fixed
+        // offset for this instant, which already includes any DST.
+        timezone: TimeZone {
+            offset: offset / 900,
+            dst_offset: 0,
+            id,
+        },
+        is_12_hour_format: None,
+    };
+    device::sync::sync_time(addr.clone(), props)
+        .await
+        .context("校时请求入队失败")?;
+    let time_sent = now.to_rfc3339_opts(SecondsFormat::Millis, false);
+    if let Some(locale) = locale {
+        device::sync::set_language(addr, locale.clone())
+            .await
+            .with_context(|| format!("校时 {time_sent} 已入队，语言设置 {locale} 入队失败"))?;
+        log::info!(target:"emubt","语言设置已入队 {locale}");
+    }
+    Ok(Outcome::Time { time_sent })
 }
 
 /// One per emulator process. The SDK runtime is process-global, the SPP
 /// connection persists until the user disconnects or this emulator exits.
 pub struct Radio {
+    messages: watch::Sender<interconnect::History>,
     addr: String,
     dir: PathBuf,
     port: u16,
@@ -548,6 +633,7 @@ impl Radio {
         log::set_max_level(log::LevelFilter::Info);
         ecs::init_runtime_default();
         Ok(Self {
+            messages: interconnect::listen(addr.clone()),
             addr,
             dir,
             port,
@@ -559,6 +645,10 @@ impl Radio {
 
     pub fn state(&self) -> State {
         *self.state.borrow()
+    }
+
+    pub fn messages(&self) -> watch::Receiver<interconnect::History> {
+        self.messages.subscribe()
     }
 
     async fn clear(&self, link: &mut Option<Arc<Session>>) {
@@ -578,7 +668,9 @@ impl Radio {
     /// Invalidate the transport and SDK session after a firmware reset.
     pub async fn reset(&self) {
         let mut link = self.link.lock().await;
-        self.clear(&mut link).await;
+        if self.state() != State::AstroBox {
+            self.clear(&mut link).await;
+        }
     }
 
     pub async fn run(&self, op: Operation) -> Result<Outcome> {
@@ -594,7 +686,11 @@ impl Radio {
         op: &mut Operation,
         controller_ready: impl Future<Output = Result<()>>,
     ) -> Result<()> {
-        if matches!(op, Operation::Disconnect) {
+        ensure!(
+            self.state() != State::AstroBox || matches!(op, Operation::Connect),
+            CompanionDisconnected("蓝牙已交给 AstroBox，请先断开外部连接再切回内置伴侣")
+        );
+        if matches!(op, Operation::Disconnect | Operation::OpenAstroBox) {
             if let Some(s) = link.as_ref().cloned() {
                 let result = timeout(
                     op.timeout(),
@@ -604,11 +700,23 @@ impl Radio {
                 self.clear(link).await;
                 result.context("断开蓝牙超时")??;
             }
+            if matches!(op, Operation::OpenAstroBox) {
+                controller_ready.await?;
+                let key = development_key(&self.dir)?;
+                let (addr, port) = (self.addr.clone(), self.port);
+                tokio::task::spawn_blocking(move || astrobox::open(port, &addr, &key)).await??;
+                self.state.send_replace(State::AstroBox);
+            }
+            return Ok(());
+        }
+        if !matches!(op, Operation::Connect | Operation::BootSync(_)) {
+            ensure!(
+                self.state() == State::Connected && link.is_some(),
+                CompanionDisconnected("内置伴侣未连接")
+            );
             return Ok(());
         }
         if self.state() == State::Lost {
-            // Only a new request starts another connection. Never replay an
-            // operation interrupted by a link failure.
             self.clear(link).await;
         }
         if link.is_none() {
@@ -617,7 +725,7 @@ impl Radio {
                 .map_err(|e| anyhow!("虚拟蓝牙: {e}"))?;
             // The requested language is an onboarding default. A returning
             // device still needs a clock sync, but owns its current locale.
-            if let Operation::SyncTime(_, locale @ Some(_)) = op
+            if let Operation::BootSync(locale @ Some(_)) = op
                 && session.paired(codec::parse_bdaddr(&self.addr).context("无效的模拟器蓝牙地址")?)
             {
                 *locale = None;
@@ -660,12 +768,14 @@ impl Radio {
             error = &mut interrupted => return Err(error),
             result = self.prepare_link(&mut link, &mut op, controller_ready) => result?,
         }
-        if matches!(op, Operation::Disconnect) {
-            return Ok(Outcome::Connection { connected: false });
+        match op {
+            Operation::Disconnect => return Ok(Outcome::Connection { connected: false }),
+            Operation::OpenAstroBox => return Ok(Outcome::AstroBoxOpened),
+            _ => {}
         }
         let mut state = self.state.subscribe();
         if *state.borrow_and_update() != State::Connected {
-            bail!("SPP 已断开");
+            bail!(CompanionDisconnected("SPP 已断开"));
         }
         let mut progress = Progress::default();
         let limit = op.timeout();
@@ -673,8 +783,8 @@ impl Radio {
         let result = tokio::select! {
             biased;
             error = &mut interrupted => Err(error),
-            _ = state.changed() => Err(anyhow!("执行期间蓝牙已断开")),
-            result = timeout(limit, execute(self.addr.clone(), op, &mut progress)) => match result {
+            _ = state.changed() => Err(CompanionDisconnected("执行期间蓝牙已断开").into()),
+            result = timeout(limit, execute(self.addr.clone(), op, &mut progress, &self.messages)) => match result {
                 Ok(r) => r,
                 Err(e) => Err(anyhow::Error::new(e).context(format!("蓝牙操作超时（{} 秒），请核对设备状态", limit.as_secs()))),
             }
@@ -737,5 +847,51 @@ impl Radio {
                 .link
                 .is_some_and(|a| a.eq_ignore_ascii_case(&self.addr))
             && !session.paired(id)
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn astrobox_keeps_control_across_reset_and_busy_reconnect() {
+    let radio = Radio {
+        messages: watch::channel(interconnect::History::default()).0,
+        addr: String::new(),
+        dir: PathBuf::new(),
+        port: 0,
+        state: watch::channel(State::AstroBox).0,
+        link: Mutex::new(None),
+        connecting: Default::default(),
+    };
+    radio.reset().await;
+    for op in [Operation::Apps, Operation::BootSync(None)] {
+        let err = radio.run(op).await.unwrap_err();
+        assert!(err.is::<CompanionDisconnected>());
+        assert!(err.to_string().contains("AstroBox"));
+    }
+    let busy = async { bail!("controller busy") };
+    let err = radio
+        .run_after(Operation::Connect, busy, std::future::pending())
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "controller busy");
+    assert_eq!(radio.state(), State::AstroBox);
+
+    radio.state.send_replace(State::Disconnected);
+    for op in [
+        Operation::Watchfaces,
+        Operation::SetTime(Local::now().fixed_offset()),
+        Operation::InstallWatchface {
+            path: PathBuf::new(),
+        },
+    ] {
+        let err = radio
+            .run_after(
+                op,
+                async { panic!("unexpected reconnect") },
+                std::future::pending(),
+            )
+            .await
+            .unwrap_err();
+        assert!(err.is::<CompanionDisconnected>());
     }
 }

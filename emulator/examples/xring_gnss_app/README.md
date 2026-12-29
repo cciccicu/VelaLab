@@ -15,7 +15,7 @@ velalab init quickapp --id org.velalab.gnss
 Pop-Location
 Copy-Item -LiteralPath emulator/examples/xring_gnss_app/src -Destination $project.FullName -Recurse -Force
 velalab build $project.FullName
-velalab device devs install (Get-ChildItem "$project/dist/*.rpk").FullName
+velalab device devs quickapp install (Get-ChildItem "$project/dist/*.rpk").FullName
 velalab device devs quickapp launch org.velalab.gnss
 ```
 
@@ -32,7 +32,7 @@ mkdir -p "$D/fix/src/common"
 )
 "$VL" build "$D/fix" --output "$D/out"
 "$VL" device devs quickapp list
-"$VL" device devs install "$D"/out/*.rpk
+"$VL" device devs quickapp install "$D"/out/*.rpk
 "$VL" device devs quickapp list
 "$VL" device devs wake
 "$VL" device devs quickapp launch org.velalab.gnss
@@ -44,25 +44,25 @@ mkdir -p "$D/fix/src/common"
 
 ## 对照步骤
 
-点击 `Start`，确认 `Waiting` 后在 45 秒内执行下列命令。等待用的是宿主时间。若主机运行缓慢，可用 `sensor` 查看定位采样计数。
+点击 `Start`，确认 `Waiting` 后在 45 秒内执行下列命令。等待用的是宿主时间。若主机运行缓慢，可用 `hardware` 查看定位采样计数。
 
 ```bash
-"$VL" device devs sensor gnss 12345670 -141234560 567 200 600
+"$VL" device devs hardware gnss 12345670 -141234560 567 200 600
 sleep 4
-"$VL" device devs sensor
-"$VL" device devs sensor gnss -23456780 130987650 -365 347 2150
+"$VL" device devs hardware
+"$VL" device devs hardware gnss -23456780 130987650 -365 347 2150
 sleep 4
-"$VL" device devs sensor
-"$VL" device devs sensor gnss-off
+"$VL" device devs hardware
+"$VL" device devs hardware gnss-off
 sleep 4
-"$VL" device devs sensor
+"$VL" device devs hardware
 ```
 
-点击 `Stop`，稍候可通过 Rust 的 `XringDiagnostics::gnss_powered` 检查接收器是否关机。测试单次定位时，在单独一次开机后提交第二组输入，点 `Once`，看完结果后执行 `sensor gnss-off`。输入会在本次 QEMU 会话内保持，直到再次更改。它不强制接收器开机。各项单位见[传感器参数](../../../docs/SENSORS.md#参数)。
+点击 `Stop`，稍候可通过 Rust 的 `XringDiagnostics::gnss_powered` 检查接收器是否关机。测试单次定位时，在单独一次开机后提交第二组输入，点 `Once`，看完结果后执行 `hardware gnss-off`。输入会在本次 QEMU 会话内保持，直到再次更改。它不强制接收器开机。各项单位见[传感器参数](../../../docs/SENSORS.md#参数)。
 
 ## Windows 实测 · 2026-12-28
 
-在两次独立开机中分别验证了订阅和单次定位。用 `device devs logs --source quickapp` 可以查看原厂运行时打印的回调内容。`sensor` 的定位采样次数只表示接收器生成的有效样本数。
+在两次独立开机中分别验证了订阅和单次定位。用 `device devs logs --source quickapp` 可以查看原厂运行时打印的回调内容。`hardware` 的定位采样次数只表示接收器生成的有效样本数。
 
 | 首组输入，连续订阅 | 第二组输入，单次定位 |
 |---|---|

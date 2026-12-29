@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::{sleep, timeout};
-use velalab_emulator::SensorInput;
+use velalab_emulator::HardwareInput;
 use velalab_emulator::{Host, Session};
 
 const PRE_MS: u64 = 2000;
@@ -106,7 +106,9 @@ async fn cycle(session: &Session, dir: &Path, hold: u64, enabled: bool) -> Resul
         ensure!(o.key_edges == before.key_edges, "实验期间收到按键");
         let value = input(t, hold, s4);
         if last != Some(value) {
-            session.set_sensor(SensorInput::Acceleration(value)).await?;
+            session
+                .set_hardware(HardwareInput::Acceleration(value))
+                .await?;
             inputs.push((t, value));
             last = Some(value);
         }
@@ -221,7 +223,7 @@ async fn main() -> Result<()> {
     .await;
     if device.status().await?.session.as_deref() == Some(session.id()) {
         session
-            .set_sensor(SensorInput::Acceleration(original))
+            .set_hardware(HardwareInput::Acceleration(original))
             .await?;
     }
     result.context("手腕运动实验超时")?

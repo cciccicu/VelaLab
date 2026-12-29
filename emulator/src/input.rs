@@ -1,12 +1,12 @@
 use crate::{
-    Button, Model, Session, WakeMethod, WorkerError,
+    Button, ErrorCode, InputDelivery, Model, OperationError, Session, WakeMethod,
     lifecycle::Run,
     protocol::{self, Channel, Motion, PRESS_TIMEOUT, REQUEST_TIMEOUT, Request},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use tokio::io::AsyncBufReadExt;
-use tokio::time::{Duration, Instant, sleep, sleep_until, timeout};
+use tokio::time::{Duration, Instant, sleep, sleep_until, timeout, timeout_at};
 
 // The hub reports signed optical motion. Pace wheel detents so that
 // a normal rotation can be consumed without saturating the accumulator.
@@ -16,13 +16,16 @@ pub(super) fn crown_duration(steps: i16) -> Result<Duration> {
     let count = steps.unsigned_abs();
     ensure!(
         (1..=64).contains(&count),
-        "表冠旋转步数须为 -64 到 -1 或 1 到 64"
+        ErrorCode::InvalidArgument.with_message("表冠旋转步数须为 -64 到 -1 或 1 到 64")
     );
     Ok(CROWN_INTERVAL * u32::from(count - 1))
 }
 
 pub(super) fn validate_canvas([w, h]: [u16; 2], [x, y]: [u16; 2]) -> Result<()> {
-    ensure!(x < w && y < h, "触摸点 ({x}, {y}) 超出画布 {w}×{h}");
+    ensure!(
+        x < w && y < h,
+        ErrorCode::InvalidArgument.with_message(format!("触摸点 ({x}, {y}) 超出画布 {w}×{h}"))
+    );
     Ok(())
 }
 
@@ -32,9 +35,11 @@ fn validate(model: &Model, raw: bool, [x, y]: [u16; 2]) -> Result<()> {
         let span = model.visible_span(y);
         ensure!(
             span.contains(&x),
-            "触摸点 ({x}, {y}) 超出屏幕可视区域，该行可见的 x 坐标为 {} 到 {}",
-            span.start,
-            span.end - 1
+            ErrorCode::InvalidArgument.with_message(format!(
+                "触摸点 ({x}, {y}) 超出屏幕可视区域，该行可见的 x 坐标为 {} 到 {}",
+                span.start,
+                span.end - 1
+            ))
         );
     }
     Ok(())
@@ -56,7 +61,7 @@ impl Touch {
         let send = tokio::select! {
             biased;
             ready = io.fill_buf() => {
-                ready.map_err(WorkerError::transport)?;
+                ready.map_err(OperationError::transport).context(Unconfirmed)?;
                 false
             }
             _ = wait => true,
@@ -73,7 +78,9 @@ impl Touch {
             protocol::response::<()>(&mut io).await
         })
         .await
-        .context("等待触摸响应超时，操作结果未知")??;
+        .context("等待触摸响应超时")
+        .and_then(|r| r)
+        .context(Unconfirmed)?;
         self.io = Some(io);
         Ok(())
     }
@@ -91,26 +98,108 @@ pub struct Wake {
     pub taps: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button: Option<Button>,
-    pub panel_visible: bool,
+}
+
+impl Wake {
+    pub fn sent(&self) -> bool {
+        self.taps > 0 || self.button.is_some()
+    }
+}
+
+#[derive(Debug)]
+struct Unconfirmed;
+impl std::fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("输入已开始，结果未知")
+    }
+}
+
+/// Classify a failed input without guessing whether a timed-out press reached the panel.
+pub(crate) fn input_delivery(error: &anyhow::Error) -> InputDelivery {
+    if error.is::<Unconfirmed>() {
+        InputDelivery::Unknown
+    } else {
+        InputDelivery::NotSent
+    }
+}
+
+// Connect before marking delivery uncertain. A worker can explicitly reject a
+// busy request. Losing the response after a write is never grounds to resend it.
+async fn submit(
+    run: &Run,
+    request: Request,
+    limit: Duration,
+    message: &'static str,
+) -> Result<Channel> {
+    let deadline = Instant::now() + limit;
+    let mut io = timeout_at(deadline, protocol::connect(run))
+        .await
+        .context("连接设备管理进程超时")??;
+    let result = timeout_at(deadline, async {
+        protocol::send(&mut io, (&run.session, request)).await?;
+        protocol::response::<()>(&mut io).await
+    })
+    .await
+    .context(message)
+    .and_then(|r| r);
+    match result {
+        Ok(()) => Ok(io),
+        Err(e)
+            if e.downcast_ref::<OperationError>()
+                .is_some_and(|e| e.code == ErrorCode::Busy) =>
+        {
+            Err(e)
+        }
+        Err(e) => Err(e.context(Unconfirmed)),
+    }
 }
 
 impl Session {
+    async fn input_generation(&self) -> Result<u64> {
+        timeout(
+            REQUEST_TIMEOUT,
+            protocol::request(&self.active()?, Request::InputGeneration),
+        )
+        .await
+        .context("读取设备复位代次超时")?
+    }
+
+    /// Pin a multi-step interaction to one firmware boot. Ordinary window
+    /// input remains usable after a reset within the same worker session.
+    pub(crate) async fn bind_input_sequence(mut self) -> Result<Self> {
+        if self.input_generation.is_none() {
+            self.input_generation = Some(self.input_generation().await?);
+        }
+        Ok(self)
+    }
+
+    pub(crate) async fn check_input_sequence(&self) -> Result<()> {
+        if let Some(expected) = self.input_generation {
+            ensure!(
+                self.input_generation().await? == expected,
+                OperationError::changed()
+            );
+        }
+        Ok(())
+    }
+
     pub async fn touch_down(&self, pos: [u16; 2]) -> Result<Touch> {
         validate(self.model(), self.raw_screen, pos)?;
         self.press(&self.active()?, pos).await
     }
     async fn press(&self, run: &Run, pos: [u16; 2]) -> Result<Touch> {
-        timeout(PRESS_TIMEOUT, async {
-            let mut io = protocol::open(run, Request::Down(pos)).await?;
-            protocol::response::<()>(&mut io).await?;
-            Ok(Touch {
-                io: Some(io),
-                model: self.model(),
-                raw: self.raw_screen,
-            })
+        let io = submit(
+            run,
+            Request::Down(pos, self.input_generation),
+            PRESS_TIMEOUT,
+            "等待按下响应超时",
+        )
+        .await?;
+        Ok(Touch {
+            io: Some(io),
+            model: self.model(),
+            raw: self.raw_screen,
         })
-        .await
-        .context("等待按下响应超时，操作结果未知")?
     }
     pub async fn tap(&self, pos: [u16; 2], duration_ms: u32) -> Result<()> {
         self.swipe(pos, pos, duration_ms).await
@@ -118,7 +207,7 @@ impl Session {
     pub async fn swipe(&self, start: [u16; 2], end: [u16; 2], duration_ms: u32) -> Result<()> {
         ensure!(
             (1..=10000).contains(&duration_ms),
-            "按压或滑动时长须在 1 到 10000 ms 之间"
+            ErrorCode::InvalidArgument.with_message("按压或滑动时长须在 1 到 10000 ms 之间")
         );
         // The panel is convex. Only the two requested endpoints matter;
         // rounding intermediate coordinates can cross the mask by one pixel.
@@ -146,68 +235,85 @@ impl Session {
     pub async fn button(&self, button: Button, duration_ms: u32) -> Result<()> {
         ensure!(
             self.model().buttons.contains(&button),
-            "{} 没有此实体键",
-            self.model().name
+            ErrorCode::Unsupported.with_message(format!("{} 没有此实体键", self.model().name))
         );
         ensure!(
             (1..=10000).contains(&duration_ms),
-            "按键时长须在 1 到 10000 ms 之间"
+            ErrorCode::InvalidArgument.with_message("按键时长须在 1 到 10000 ms 之间")
         );
-        Self::send_button(&self.active()?, button, duration_ms).await
+        self.send_button(&self.active()?, button, duration_ms).await
     }
-    async fn send_button(run: &Run, button: Button, duration_ms: u32) -> Result<()> {
-        timeout(
+    async fn send_button(&self, run: &Run, button: Button, duration_ms: u32) -> Result<()> {
+        submit(
+            run,
+            Request::Button(button, duration_ms, self.input_generation),
             PRESS_TIMEOUT + Duration::from_millis(duration_ms.into()),
-            protocol::request(run, Request::Button(button, duration_ms)),
+            "等待按键响应超时",
         )
-        .await
-        .context("等待按键响应超时，操作结果未知")?
+        .await?;
+        Ok(())
     }
     /// Rotate the crown. A positive value scrolls downwards in a list.
     /// The firmware decides whether the current screen accepts rotation.
     pub async fn crown(&self, steps: i16) -> Result<()> {
-        ensure!(self.model().crown, "{} 未接入旋转表冠", self.model().name);
+        ensure!(
+            self.model().crown,
+            ErrorCode::Unsupported.with_message(format!("{} 未接入旋转表冠", self.model().name))
+        );
         let duration = crown_duration(steps)?;
         let run = self.active()?;
-        timeout(
+        submit(
+            &run,
+            Request::Crown(steps, self.input_generation),
             REQUEST_TIMEOUT + duration,
-            protocol::request(&run, Request::Crown(steps)),
+            "等待表冠输入响应超时",
         )
-        .await
-        .context("等待表冠输入响应超时")?
+        .await?;
+        Ok(())
     }
 
+    /// Success confirms the active panel. An already awake device receives no input.
     pub async fn wake(&self) -> Result<Wake> {
-        // The worker checks this session on every input and status request.
-        let run = self.active()?;
-        let state = self.device.probe(&run).await?;
+        let session = self.clone().bind_input_sequence().await?;
+        let run = session.active()?;
+        let state = session.device.probe(&run).await?;
         let mut result = Wake {
             taps: 0,
             button: None,
-            panel_visible: state.panel_visible,
         };
-        if !state.panel_awake() {
-            match self.model().wake {
-                WakeMethod::Tap => result.taps = 1,
-                WakeMethod::DoubleTap => result.taps = 2,
-                WakeMethod::Home => {
-                    Self::send_button(&run, Button::Home, 100).await?;
-                    result.button = Some(Button::Home);
-                }
+        if state.screen_state() == crate::ScreenState::Awake {
+            session.check_input_sequence().await?;
+            return Ok(result);
+        }
+        match self.model().wake {
+            WakeMethod::Tap => result.taps = 1,
+            WakeMethod::DoubleTap => result.taps = 2,
+            WakeMethod::Home => {
+                session.send_button(&run, Button::Home, 100).await?;
+                result.button = Some(Button::Home);
             }
-            for i in 0..result.taps {
-                if i != 0 {
-                    sleep(Duration::from_millis(100)).await;
-                }
-                let mut touch = self.press(&run, self.model().screen.map(|v| v / 2)).await?;
-                touch
-                    .send(Motion::Up, sleep(Duration::from_millis(80)))
-                    .await?;
+        }
+        for i in 0..result.taps {
+            if i != 0 {
+                sleep(Duration::from_millis(100)).await;
             }
-            if let Some(display) = state.xring {
-                result.panel_visible = self.device.wait_xring_panel(&run, display.frames).await?;
-                return Ok(result);
-            }
+            let press = session
+                .press(&run, self.model().screen.map(|v| v / 2))
+                .await;
+            let mut touch = match press {
+                Err(e) if i > 0 && !e.is::<Unconfirmed>() => return Err(e.context(Unconfirmed)),
+                result => result?,
+            };
+            touch
+                .send(Motion::Up, sleep(Duration::from_millis(80)))
+                .await?;
+        }
+        if let Some(display) = state.xring {
+            self.device
+                .wait_xring_panel(&run, display.frames)
+                .await
+                .context(Unconfirmed)?;
+        } else {
             // A wake gesture is sent exactly once. Observe the LCDC's
             // display-on state; a sleeping TCG guest may need considerably
             // more time than an idle device. A static GRAM image can be
@@ -216,16 +322,18 @@ impl Session {
                 loop {
                     let probe = self.device.probe(&run).await?;
                     ensure!(probe.qmp == "running", "QEMU 当前状态为 {}", probe.qmp);
-                    if probe.panel_visible {
+                    if probe.screen_state() == crate::ScreenState::Awake {
                         return Ok::<(), anyhow::Error>(());
                     }
                     sleep(Duration::from_millis(50)).await;
                 }
             })
             .await
-            .with_context(|| format!("{} 唤醒后 3 秒内屏幕未点亮", self.device.name))??;
-            result.panel_visible = true;
+            .with_context(|| format!("{} 唤醒后 3 秒内屏幕未点亮", self.device.name))
+            .and_then(|r| r)
+            .context(Unconfirmed)?;
         }
+        session.check_input_sequence().await.context(Unconfirmed)?;
         Ok(result)
     }
 }

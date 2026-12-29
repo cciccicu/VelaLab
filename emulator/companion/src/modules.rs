@@ -9,6 +9,7 @@ use std::{collections::HashSet, path::PathBuf, sync::Arc};
 /// CQD1 reports the running Supervisor, not the module ABI or the SDK
 /// target pack revision. Keep those independent even when numbers coincide.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 pub struct CanopusInfo {
     pub target_id: Option<String>,
     pub framework_revision: u32,
@@ -26,6 +27,7 @@ pub struct CanopusInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 pub struct Module {
     pub id: String,
     pub slot: u32,
@@ -451,7 +453,7 @@ fn diagnostic(code: i32) -> &'static str {
         -103..=-102 | -108..=-107 => "无法读取或验证安装收据",
         -104 => "模块文件验证失败",
         -105 => "与已安装或待切换的模块版本码重复，请提升 version_code 后重新构建",
-        -109 => "设备拒绝降级，请查询已安装版本，回退到已有版本可用 rollback_module",
+        -109 => "设备拒绝降级，请检查已安装版本或回滚到上一个版本",
         -110 => "移动暂存文件失败",
         -111 => "包中没有匹配此固件的产物",
         _ => "请检查 Supervisor 状态与设备日志",
@@ -522,7 +524,7 @@ fn validate_rollback(row: &Module, cancel_pending: bool) -> Result<()> {
     let pending = row.flags & UPDATE_PENDING != 0;
     ensure!(
         !pending || cancel_pending,
-        "模块 {} 有待生效的版本切换。如要取消切换，请使用 --cancel-pending，未发送回滚",
+        "模块 {} 有待生效的版本切换，需先取消切换，未发送回滚",
         row.id
     );
     ensure!(

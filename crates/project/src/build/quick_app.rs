@@ -21,7 +21,7 @@ pub(super) async fn build(request: &BuildRequest) -> Result<Artifact> {
         Some(spec) => {
             ensure!(
                 request.toolchain.path.is_none() && request.toolchain.version.is_none(),
-                "build.{} 已指定自定义命令，不能同时指定 --path 或 --version",
+                "build.{} 已指定自定义命令，不能同时指定 --tool-path 或 --tool-version",
                 request.profile
             );
             run_custom(project, spec).await?
@@ -86,7 +86,7 @@ async fn run_custom(project: &Project, spec: &CustomBuild) -> Result<PathBuf> {
 
     cmd.env("VELALAB_ENTRY", &project.entry);
     let before = packages(root, artifact.as_deref())?;
-    let output = process::run(cmd, "自定义构建", 900).await?;
+    let output = process::run_build(cmd, "自定义构建", 900).await?;
     let mut changed = packages(root, artifact.as_deref())?
         .into_iter()
         .filter(|(path, stamp)| before.get(path) != Some(stamp));
@@ -150,12 +150,11 @@ mod tests {
         let command = CustomBuild::Command("echo unchanged".into());
         let project = crate::init::init(
             dir.path(),
-            ProjectKind::QuickApp,
-            Some("org.example.test"),
-            None,
-            None,
-            None,
-            None,
+            crate::init::InitOptions::QuickApp {
+                package: Some("org.example.test".into()),
+                toolkit_version: None,
+                toolkit_path: None,
+            },
         )
         .unwrap();
         let error = run_custom(&project, &command).await.unwrap_err();

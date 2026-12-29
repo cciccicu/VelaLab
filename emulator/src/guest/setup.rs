@@ -2,12 +2,12 @@
 //! GuestSettings. A development instance has exactly one virtual peer.
 use super::GuestPreferences;
 use super::profile::Pairing;
-use crate::{Device, Frame, screen::Viewer};
+use crate::{Frame, Session, screen::Viewer};
 use anyhow::{Context, Result, ensure};
 use companion::Radio;
 use tokio::time::{Duration, Instant, sleep};
 
-impl Device {
+impl Session {
     /// Only a waiting start joins the native service. Neither polling the
     /// host status nor stopping QEMU ever acquires this channel.
     pub(crate) async fn guest_started(
@@ -51,7 +51,7 @@ impl Device {
             drop(client);
             sleep(Duration::from_millis(300)).await;
             client = self.guest().await?;
-            ensure!(client.boot == boot, "初始化期间设备已重启");
+            ensure!(client.boot == boot, crate::OperationError::changed());
         }
     }
 }
@@ -96,18 +96,18 @@ fn confirmation_ms(wall: Duration, delta: u32) -> Result<u32> {
     Ok((wall.as_millis() * 120 / u128::from(delta)).clamp(200, 1200) as u32)
 }
 
-pub(crate) async fn confirm_pairing(d: &Device, radio: &Radio) -> Result<()> {
+pub(crate) async fn confirm_pairing(session: Session, radio: &Radio) -> Result<()> {
     if !radio.first_pair_attempt().await? {
         return Ok(());
     }
-    let pairing = d
+    let pairing = session
+        .device
         .guest_profile()?
         .pairing
         .context("当前固件尚未验证自动配对确认")?;
     // The worker cancels this stream on reset or when the bounded pairing
     // operation ends. A cold display may take longer than a screenshot.
-    let session = d.session()?;
-    let mut viewer = Viewer::open(session.active()?.endpoints.vnc, d.model, false).await?;
+    let mut viewer = Viewer::open(session.active()?.endpoints.vnc, session.model(), false).await?;
     loop {
         let frame = viewer.next().await?;
         if let Some(pos) = confirmation(&frame, pairing)
@@ -117,15 +117,15 @@ pub(crate) async fn confirm_pairing(d: &Device, radio: &Radio) -> Result<()> {
             // measure the rate of the current VM and check it still has
             // the same prompt and local peer just before pressing.
             drop(viewer);
-            let before = d.guest_info(0).await?;
+            let before = session.guest_info(0).await?;
             let start = Instant::now();
             sleep(Duration::from_millis(200)).await;
-            let after = d.guest_info(1).await?;
+            let after = session.guest_info(1).await?;
             let delta = after.virtual_ms.wrapping_sub(before.virtual_ms);
             let duration = confirmation_ms(start.elapsed(), delta)?;
             ensure!(
                 before.service_start_ms == after.service_start_ms,
-                crate::WorkerError::changed()
+                crate::OperationError::changed()
             );
             ensure!(
                 confirmation(&session.frame().await?, pairing) == Some(pos)

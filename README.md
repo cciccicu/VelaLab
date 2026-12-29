@@ -22,6 +22,8 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 4. **通过真实画面判断结果。** 截图来自虚拟屏幕，坐标按设备实际像素解释。输入已发出与页面已发生预期变化要分开报告。`device <实例名> widget-tree` 可从宿主读取当前页面的控件树，调试无需向快应用注入代码。
 5. **故障可诊断、可恢复。** 即使固件卡死，宿主仍能查看日志、诊断和停止指定实例，其他设备继续运行。默认保留现场，由调用者决定是否重启。
 
+**[Rust 公共 API、CLI 和模拟器 MCP 已冻结](docs/DESIGN.md#接口冻结)。** 开发和审查时遵循[底层设计原则](docs/DESIGN.md)，保持操作前提、副作用和回执含义不变。
+
 ## 从哪里开始
 
 首次使用先按[构建与创建实例](docs/BUILD.md)准备程序。以下命令在项目根目录的 PowerShell 中执行。Linux 下使用 `./bin/velalab` 和对应的文件路径。
@@ -38,11 +40,11 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 [按需构建](docs/BUILD.md)后，可以给单台原厂固件实例启用独立的设备端助手。下例创建手环 9，授权首次虚拟配对和开发初始化，在调试启动后查询运行状态。普通实例保持手动确认。
 
 ```powershell
-.\bin\velalab.exe emulator create n66@3.1.32 tools9 --tools
+.\bin\velalab.exe emulator create n66@3.1.32 tools9 --debug-service enabled --setup zh_CN
 .\bin\velalab.exe device tools9 start --debug
-.\bin\velalab.exe device tools9 tools info 314159
-.\bin\velalab.exe device tools9 tools ls /data
-.\bin\velalab.exe device tools9 tools shell "uname -a"
+.\bin\velalab.exe device tools9 status --challenge 314159
+.\bin\velalab.exe device tools9 files ls /data
+.\bin\velalab.exe device tools9 shell "uname -a"
 ```
 
 原生任务随固件启动，不依赖快应用、表盘或 Canopus。见[在线文件、应用数据和调试](docs/GUEST_TOOLS.md)及[逐个固件的实测结果](docs/GUEST_RESULTS.md)。
@@ -60,7 +62,7 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 ```powershell
 .\bin\velalab.exe device band10 start
-.\bin\velalab.exe device band10 install .local\pulse\Pulse.face
+.\bin\velalab.exe device band10 watchface install .local\pulse\Pulse.face
 .\bin\velalab.exe device band10 watchface list
 ```
 
@@ -80,9 +82,9 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 | 工程入口 | 构建选择 | 设备端确认 |
 |---|---|---|
 | 快应用 `src/manifest.json` | 默认使用共享 AIoT Toolkit，发布包加 `--release`。新建工程无需 npm，支持[显式自定义命令](docs/CLI.md#快应用工程) | 安装 RPK 后查 `device band10 quickapp list`，再用 `device band10 quickapp launch <包名>` 启动 |
-| 原生模块 `Canopus.toml` | 从 `targets canopus` 中选择固件目标，用 `build --target <目标>` 编译 | 先查 `device band10 canopus info` 核对 Supervisor 的固件目标，再安装和激活 |
+| 原生模块 `Canopus.toml` | 从 `targets canopus` 中选择固件目标，用 `build --target <目标>` 编译 | 先查 `device band10 canopus status` 核对 Supervisor 的固件目标，再安装和激活 |
 
-把 `bin/` 加入 PATH 后，在准备好的目录执行 `velalab init quickapp`、`velalab init watchface` 或 `velalab init canopus`，工程文件直接写入当前目录。Canopus 模板需要先准备 SDK。`velalab toolchain check` 报告缺少的工具，`velalab toolchain install` 按需安装。`velalab build` 在当前目录识别工程。多台设备可用 `velalab device band10,band11 install <文件>` 安装同一产物。参见 [Canopus 原生开发指南](docs/CANOPUS.md)、[快应用示例](examples/quickapp/pulsepad/)和[工程与部署接口](docs/CLI.md)。
+把 `bin/` 加入 PATH 后，在准备好的目录执行 `velalab init quickapp`、`velalab init watchface` 或 `velalab init canopus`，工程文件直接写入当前目录。Canopus 模板需要先准备 SDK。`velalab toolchain check` 报告缺少的工具，`velalab toolchain install` 按需安装。`velalab build` 在当前目录识别工程。多台设备可用 `velalab device band10,band11 quickapp install <文件.rpk>` 安装同一产物。参见 [Canopus 原生开发指南](docs/CANOPUS.md)、[快应用示例](examples/quickapp/pulsepad/)和[工程与部署接口](docs/CLI.md)。
 
 ### 屏幕、按键与应用
 
@@ -100,6 +102,8 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 同一实例的 CLI 和模拟器 MCP 共用一条虚拟蓝牙连接，由模拟器自动管理。每次开机自动校时一次，之后可以用 `.\bin\velalab.exe device lab9 set-time '2026-12-11 09:00'` 测试指定时间的表盘或应用。设备按宿主机时区显示，重连保留手动时间，下次开机重新同步。
 
+用 `device lab9 interconnect messages --follow` 观察快应用双向消息。需要和 AstroBox 插件联调时，用 `device lab9 companion astrobox` 打开本机 Mirage Connect，外部断开后用 `device lab9 companion builtin` 切回。详见[调试 Interconnect](docs/CLI.md#调试-interconnect)。
+
 ### 诊断和恢复
 
 ```powershell
@@ -107,11 +111,11 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 .\bin\velalab.exe device lab9 logs -n 12
 .\bin\velalab.exe device lab9 logs --source quickapp -n 40
 .\bin\velalab.exe device lab9 logs --source system -n 20
-.\bin\velalab.exe device lab9 sensor
+.\bin\velalab.exe device lab9 hardware
 .\bin\velalab.exe device lab9 screenshot .local\screen.png
 ```
 
-调试快应用时，`logs --source quickapp` 和模拟器 MCP 的 `device_logs` 能从固件保存的日志中读取 Console 和异常栈。系统日志用 `--source system`，开机串口和宿主输出则省略 `--source`。调试原厂系统可按需[开启 GDB 和 NSH 串口](docs/CLI.md#调试固件)。支持的[传感器和供电输入](docs/SENSORS.md)随设备而异。
+调试快应用时，`logs --source quickapp` 和模拟器 MCP 的 `device_logs` 在调试服务运行时读取实时 Console 和异常栈，未启用服务或停机后读取保存的记录。系统日志用 `--source system`，开机串口和宿主输出则省略 `--source`。调试原厂系统可按需[开启 GDB 和 NSH 串口](docs/CLI.md#调试固件)。支持的[传感器和供电输入](docs/SENSORS.md)随设备而异。
 
 `status` 显示运行状态、屏幕、蓝牙和最近一次校时结果，设备无响应时会提示。截图只读取实时画面。运行日志和退出原因在 `instances\实例名\runs\会话号`。决定强制恢复时执行 `.\bin\velalab.exe device lab9 restart --force`，或用 `device lab9 stop --force` 仅结束进程。模拟器不会自动重启或抹除存档。
 
@@ -121,7 +125,7 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 也支持 stdio。客户端的命令填 `libexec\velalab-emulator-mcp.exe` 的绝对路径，无需参数。部分 Windows 客户端在结束 stdio 会话时会结束它创建的整个进程树。需要跨会话保留运行中设备时，使用上面的独立 HTTP 服务，或先从 CLI 启动实例。
 
-通过模拟器 MCP 调用 `emulator_list_presets` 查看设备代号和可选固件，再将 `{"preset":"o66","version":"3.1.33","instance":"band10"}` 传给 `emulator_create_instance`。省略 `version` 时使用默认固件。用 `device_start` 启动实例，`device_screenshot` 直接返回 PNG 和元数据。路径由服务端解释，建议使用绝对路径。完整参数和调用示例见 [模拟器 MCP 工具目录](docs/EMULATOR-MCP.md)。
+通过 `emulator_models` 查看设备代号和可选固件，再将 `{"action":"create","model":"o66","version":"3.1.33","instance":"band10"}` 传给 `emulator_instances`。省略 `version` 时使用默认固件。调用 `device_lifecycle` 并指定 `action="start"` 启动实例。`device_screenshot` 直接返回 PNG 和元数据。路径由服务端解释，建议使用绝对路径。完整示例见 [模拟器 MCP 工具目录](docs/EMULATOR-MCP.md)。
 
 ## 代码目录
 

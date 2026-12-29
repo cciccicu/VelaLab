@@ -1,86 +1,29 @@
 //! Local client ↔ supervisor protocol. One request per connection except
 //! for a touch, which owns its connection until release or cancellation.
-use crate::{Probe, lifecycle::Run};
+use crate::{OperationError, Probe, lifecycle::Run};
 use anyhow::{Context, Result, ensure};
 use companion::{Operation, State};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{net::Ipv4Addr, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     net::TcpStream,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WorkerCode {
-    Busy,
-    Timeout,
-    WidgetPending,
-    SessionChanged,
-    BootFailed,
-    Transport,
-    DeviceOperationFailed,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorkerError {
-    pub code: WorkerCode,
-    pub message: String,
-}
-
-impl std::fmt::Display for WorkerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.message.fmt(f)
-    }
-}
-impl std::error::Error for WorkerError {}
-
-impl WorkerError {
-    pub(crate) fn new(error: anyhow::Error, default: WorkerCode) -> Self {
-        let code = if let Some(e) = error.downcast_ref::<Self>() {
-            e.code
-        } else if error.is::<tokio::sync::TryLockError>() {
-            WorkerCode::Busy
-        } else if error.is::<tokio::time::error::Elapsed>()
-            || error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut)
-        {
-            WorkerCode::Timeout
-        } else {
-            default
-        };
-        Self {
-            code,
-            message: format!("{error:#}"),
-        }
-    }
-
-    pub(crate) fn changed() -> Self {
-        Self {
-            code: WorkerCode::SessionChanged,
-            message: "设备已复位或重启，原操作已中断".into(),
-        }
-    }
-
-    pub(crate) fn transport(error: impl Into<anyhow::Error>) -> Self {
-        Self::new(error.into(), WorkerCode::Transport)
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum BootState {
     Starting,
     Ready,
-    Failed { error: WorkerError },
+    Failed { error: OperationError },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Startup {
     pub generation: u64,
     pub boot: BootState,
-    pub clock: Option<Result<String, WorkerError>>,
+    pub clock: Option<Result<(), OperationError>>,
+    pub time_sent: Option<String>,
 }
 
 impl Startup {
@@ -89,6 +32,7 @@ impl Startup {
             generation,
             boot: BootState::Starting,
             clock: None,
+            time_sent: None,
         }
     }
 }
@@ -103,15 +47,23 @@ pub(crate) type Channel = BufReader<TcpStream>;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Request {
-    Status { timeout_secs: u8 },
+    Status {
+        timeout_secs: u8,
+    },
     Cpu,
     WaitBoot,
     Inspect,
+    Interconnect {
+        package: Option<String>,
+        after: u64,
+        follow: bool,
+    },
     Radio(Operation),
-    Button(crate::Button, u32),
-    Crown(i16),
+    InputGeneration,
+    Button(crate::Button, u32, Option<u64>),
+    Crown(i16, Option<u64>),
     Physical(crate::sensors::Physical),
-    Down([u16; 2]),
+    Down([u16; 2], Option<u64>),
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Motion {
@@ -123,16 +75,16 @@ pub(crate) enum Motion {
 pub(crate) struct Health {
     pub bluetooth: State,
     pub startup: Startup,
-    pub probe: Result<Probe, WorkerError>,
+    pub probe: Result<Probe, OperationError>,
 }
 
 pub(crate) async fn send(io: &mut Channel, value: impl Serialize) -> Result<()> {
-    let mut line = serde_json::to_vec(&value).map_err(WorkerError::transport)?;
+    let mut line = serde_json::to_vec(&value).map_err(OperationError::transport)?;
     line.push(b'\n');
     io.get_mut()
         .write_all(&line)
         .await
-        .map_err(WorkerError::transport)?;
+        .map_err(OperationError::transport)?;
     Ok(())
 }
 
@@ -143,19 +95,36 @@ pub(crate) async fn receive<T: DeserializeOwned>(io: &mut Channel) -> Result<T> 
 }
 
 pub(crate) async fn response<T: DeserializeOwned>(io: &mut Channel) -> Result<T> {
-    receive::<Result<T, WorkerError>>(io)
+    next_response(&mut io.lines()).await
+}
+
+pub(crate) async fn next_response<T: DeserializeOwned>(
+    lines: &mut Lines<impl AsyncBufRead + Unpin>,
+) -> Result<T> {
+    let line = lines
+        .next_line()
         .await
-        .map_err(WorkerError::transport)?
+        .map_err(OperationError::transport)?
+        .context("管理连接已关闭")
+        .map_err(OperationError::transport)?;
+    serde_json::from_str::<Result<T, OperationError>>(&line)
+        .map_err(OperationError::transport)?
         .map_err(anyhow::Error::new)
 }
 
-pub(crate) async fn open(run: &Run, req: Request) -> Result<Channel> {
+pub(crate) async fn connect(run: &Run) -> Result<Channel> {
     let stream = TcpStream::connect((LOCAL, run.endpoints.service))
         .await
-        .map_err(WorkerError::transport)
+        .map_err(OperationError::transport)
         .context("管理进程无响应")?;
-    stream.set_nodelay(true).map_err(WorkerError::transport)?;
-    let mut io = BufReader::new(stream);
+    stream
+        .set_nodelay(true)
+        .map_err(OperationError::transport)?;
+    Ok(BufReader::new(stream))
+}
+
+pub(crate) async fn open(run: &Run, req: Request) -> Result<Channel> {
+    let mut io = connect(run).await?;
     send(&mut io, (&run.session, req)).await?;
     Ok(io)
 }

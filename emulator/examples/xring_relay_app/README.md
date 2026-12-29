@@ -23,7 +23,7 @@ cargo build --locked -p velalab-emulator --example xring_relay
 
 ```bash
 "$VL" device devs quickapp list
-"$VL" device devs install "$D"/out/*.rpk
+"$VL" device devs quickapp install "$D"/out/*.rpk
 "$VL" device devs quickapp list
 "$CARGO_TARGET_DIR/debug/examples/xring_relay" devs "$D/roundtrip"
 "$VL" device devs status

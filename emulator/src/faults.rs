@@ -45,7 +45,7 @@ pub struct FaultReport {
     pub session: String,
     pub last_reset: Option<Reset>,
     pub live: Option<CpuSample>,
-    pub live_error: Option<String>,
+    pub live_error: Option<crate::OperationError>,
     pub uart: VecDeque<FirmwareFault>,
 }
 

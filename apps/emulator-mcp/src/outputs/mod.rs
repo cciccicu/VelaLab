@@ -1,7 +1,24 @@
 //! Successful structuredContent advertised by tools/list. Images stay in content.
 mod packages;
 
+use schemars::{JsonSchema, generate::SchemaSettings};
 use serde_json::{Map, Value, json};
+
+// These schemas are placed below the tool's root. Local $defs would leave
+// dangling references, so embed their (nonrecursive) field types inline.
+fn typed<T: JsonSchema>() -> Value {
+    let mut generator = SchemaSettings::draft2020_12()
+        .for_serialize()
+        .with(|settings| settings.inline_subschemas = true)
+        .into_generator();
+    json!(generator.subschema_for::<T>())
+}
+
+fn variants(common: &[(&str, Value)], choices: impl IntoIterator<Item = Value>) -> Value {
+    let mut schema = object(common, &[]);
+    schema["oneOf"] = Value::Array(choices.into_iter().collect());
+    schema
+}
 
 fn object(required: &[(&str, Value)], optional: &[(&str, Value)]) -> Value {
     let properties: Map<_, _> = required
@@ -34,10 +51,10 @@ fn dimensions(size: usize) -> Value {
     json!({"type":"array","items":integer(),"minItems":size,"maxItems":size})
 }
 
-fn preset() -> Value {
+fn model() -> Value {
     object(
         &[
-            ("preset", string()),
+            ("model_name", string()),
             ("model", string()),
             ("default_version", string()),
             ("versions", array(string())),
@@ -49,6 +66,7 @@ fn preset() -> Value {
             ("corner_radius", integer()),
             ("buttons", array(string())),
             ("crown", boolean()),
+            ("hardware", array(typed::<emulator::HardwareCapability>())),
             ("watchface_target", string()),
             ("experimental", boolean()),
         ],
@@ -59,7 +77,7 @@ fn preset() -> Value {
 fn instance_fields() -> Vec<(&'static str, Value)> {
     vec![
         ("instance", string()),
-        ("preset", string()),
+        ("model_name", string()),
         ("model", string()),
         ("version", string()),
         ("screen", dimensions(2)),
@@ -70,21 +88,24 @@ fn instance_fields() -> Vec<(&'static str, Value)> {
 
 fn status(started: bool) -> Value {
     let mut fields = instance_fields();
-    let error = object(&[("code", string()), ("message", string())], &[]);
+    let error = typed::<emulator::OperationError>();
     let boot = object(
         &[("state", json!({"enum":["starting","ready","failed"]}))],
         &[("error", error.clone())],
     );
     fields.extend([
+        ("instance_id",string()),
+        ("session",nullable(string())),
+        ("debug",boolean()),
         ("boot", nullable(boot)),
         ("boot_generation", nullable(integer())),
         (
             "bluetooth",
             nullable(
-                json!({"type":"string","enum":["disconnected","connecting","connected","lost"]}),
+                json!({"type":"string","enum":["disconnected","connecting","connected","lost","astrobox"]}),
             ),
         ),
-        ("panel_visible", nullable(boolean())),
+        ("screen_state", nullable(typed::<emulator::ScreenState>())),
         ("qmp", nullable(string())),
         ("time_sent", nullable(string())),
     ]);
@@ -103,19 +124,34 @@ fn status(started: bool) -> Value {
         ("exit", exit),
     ];
     if started {
-        optional.push((
-            "guest_preferences",
-            json!(schemars::schema_for!(emulator::guest::GuestPreferences)),
-        ));
+        optional.push(("preferences", typed::<emulator::guest::GuestPreferences>()));
     } else {
-        optional.extend([
-            ("diagnostics", json!({"type":"object"})),
+        fields.extend([
+            ("config", nullable(typed::<emulator::DeviceConfig>())),
+            ("resources", nullable(typed::<emulator::HostResources>())),
             (
-                "tools",
-                nullable(json!(schemars::schema_for!(emulator::guest::GuestSettings))),
+                "diagnostics",
+                nullable(typed::<emulator::guest::GuestDiagnostics>()),
             ),
-            ("tools_error", string()),
-            ("tools_gdb", string()),
+            ("faults", nullable(typed::<emulator::faults::FaultReport>())),
+            (
+                "issues",
+                typed::<std::collections::BTreeMap<String, emulator::OperationError>>(),
+            ),
+        ]);
+        optional.extend([
+            ("tasks", nullable(typed::<emulator::guest::GuestTasks>())),
+            (
+                "storage",
+                nullable(typed::<emulator::guest::GuestStorage>()),
+            ),
+            (
+                "debug_connection",
+                nullable(object(
+                    &[("gdb", integer()), ("uart", integer())],
+                    &[("gdb_script", string())],
+                )),
+            ),
         ]);
     }
     object(&fields, &optional)
@@ -130,10 +166,7 @@ fn widget() -> Value {
             ("text", nullable(string())),
             ("bounds", dimensions(4)),
             ("unclipped_bounds", nullable(dimensions(4))),
-            (
-                "properties",
-                array(json!(schemars::schema_for!(emulator::WidgetProperty))),
-            ),
+            ("properties", array(typed::<emulator::WidgetProperty>())),
             ("visible", nullable(boolean())),
         ],
         &[],
@@ -143,30 +176,40 @@ fn widget() -> Value {
 fn device(name: &str) -> Option<Value> {
     let mut fields = vec![("instance", string())];
     match name {
-        "emulator_list_presets" => return Some(object(&[("presets", array(preset()))], &[])),
-        "emulator_list_instances" => {
-            let issue = object(&[("instance", string()), ("message", string())], &[]);
-            return Some(object(
-                &[
-                    ("instances", array(object(&instance_fields(), &[]))),
-                    ("issues", array(issue)),
-                ],
+        "emulator_models" => return Some(object(&[("models", array(model()))], &[])),
+        "emulator_instances" => {
+            let issue = typed::<emulator::DeviceIssue>();
+            return Some(variants(
                 &[],
+                [
+                    object(
+                        &[
+                            ("instances", array(object(&instance_fields(), &[]))),
+                            ("issues", array(issue)),
+                        ],
+                        &[],
+                    ),
+                    object(&instance_fields(), &[]),
+                    object(&[("instance", string()), ("deleted", boolean())], &[]),
+                ],
             ));
         }
-        "emulator_create_instance" => return Some(object(&instance_fields(), &[])),
-        "emulator_delete_instance" => fields.push(("deleted", boolean())),
-        "device_start" | "device_restart" => return Some(status(true)),
-        "device_status" => return Some(status(false)),
-        "device_faults" => {
-            return Some(json!(schemars::schema_for!(emulator::faults::FaultReport)));
+        "emulator_config" => fields.push(("config", typed::<emulator::DeviceConfig>())),
+        "device_lifecycle" => {
+            return Some(variants(
+                &fields,
+                [
+                    status(true),
+                    object(&[("stopped", boolean()), ("reason", string())], &[]),
+                ],
+            ));
         }
-        "device_stop" => fields.extend([("stopped", boolean()), ("reason", string())]),
+        "device_status" => return Some(status(false)),
         "device_logs" => {
             let entry = object(
                 &[
                     ("time", string()),
-                    ("task", json!({"type":"integer"})),
+                    ("task", integer()),
                     ("level", nullable(string())),
                     ("core", string()),
                     ("tag", nullable(string())),
@@ -174,29 +217,36 @@ fn device(name: &str) -> Option<Value> {
                 ],
                 &[],
             );
-            let mut schema = object(
+            return Some(variants(
                 &fields,
-                &[
-                    ("firmware", string()),
-                    ("emulator", string()),
-                    ("bluetooth", string()),
-                    ("source", json!(schemars::schema_for!(emulator::LogSource))),
-                    ("path", string()),
-                    ("entries", array(entry)),
-                    (
-                        "cursor",
-                        json!(schemars::schema_for!(emulator::guest::GuestLogCursor)),
+                [
+                    object(
+                        &[
+                            ("firmware", string()),
+                            ("emulator", string()),
+                            ("bluetooth", string()),
+                        ],
+                        &[],
                     ),
-                    ("gap", boolean()),
-                    ("truncated", boolean()),
+                    object(
+                        &[
+                            ("source", typed::<emulator::LogSource>()),
+                            ("path", string()),
+                            ("live", boolean()),
+                            ("entries", array(entry)),
+                            (
+                                "cursor",
+                                nullable(typed::<emulator::guest::GuestLogCursor>()),
+                            ),
+                            ("gap", boolean()),
+                            ("truncated", boolean()),
+                        ],
+                        &[],
+                    ),
                 ],
-            );
-            schema["oneOf"] = json!([
-                {"required":["firmware","emulator","bluetooth"]},
-                {"required":["source","path","entries"]}
-            ]);
-            return Some(schema);
+            ));
         }
+        "device_enable_app_events" => fields.push(("requested", boolean())),
         "device_screenshot" => fields.extend([
             ("path", string()),
             ("screen", dimensions(2)),
@@ -215,40 +265,63 @@ fn device(name: &str) -> Option<Value> {
             ("next_offset", nullable(integer())),
             ("nodes", array(widget())),
         ]),
-        "device_input" => {
-            let step = object(
-                &[(
-                    "type",
-                    json!({"type":"string","enum":["wake","tap","swipe","button","crown"]}),
-                )],
-                &[("panel_visible", boolean())],
-            );
-            fields.extend([("sent", integer()), ("results", array(step))]);
+        "device_interact" => fields.extend([
+            ("sent", integer()),
+            ("results", array(typed::<emulator::InputStep>())),
+        ]),
+        "device_hardware" => {
+            return Some(variants(
+                &fields,
+                [
+                    object(
+                        &[("hardware", array(typed::<emulator::HardwareReading>()))],
+                        &[],
+                    ),
+                    object(&[("accepted", boolean())], &[]),
+                ],
+            ));
         }
         "device_set_time" => fields.push(("time_sent", string())),
-        "guest_configure" => fields.push((
-            "tools",
-            nullable(json!(schemars::schema_for!(emulator::guest::GuestSettings))),
+        "device_switch_companion" => fields.push((
+            "bluetooth",
+            json!({"type":"string","enum":["astrobox","connected"]}),
         )),
-        "guest_diagnostics" => {
-            return Some(json!(schemars::schema_for!(crate::guest::DiagnosticsReply)));
+        "device_interconnect" => {
+            return Some(variants(
+                &fields,
+                [
+                    object(&[("session", string()), ("queued", integer())], &[]),
+                    object(
+                        &[
+                            ("session", string()),
+                            ("package", string()),
+                            ("queued_state", typed::<emulator::interconnect::PeerState>()),
+                        ],
+                        &[],
+                    ),
+                    typed::<emulator::interconnect::Batch>(),
+                ],
+            ));
         }
-        "guest_files" => return Some(json!(schemars::schema_for!(crate::guest::FilesReply))),
-        "guest_transfer" => fields.extend([
-            ("path", string()),
-            ("local", string()),
-            ("bytes", integer()),
-        ]),
-        "guest_edit" => fields.extend([
-            ("path", string()),
-            ("to", nullable(string())),
-            ("applied", boolean()),
-        ]),
-        "guest_shell" => fields.push(("output", string())),
-        "device_sensors" => {
-            return Some(json!(schemars::schema_for!(crate::device::SensorReply)));
+        "device_files" => {
+            fields.push(("path", string()));
+            return Some(variants(
+                &fields,
+                [
+                    object(&[("stat", typed::<emulator::guest::GuestStat>())], &[]),
+                    object(
+                        &[
+                            ("entries", array(typed::<emulator::guest::GuestEntry>())),
+                            ("next_offset", nullable(integer())),
+                        ],
+                        &[],
+                    ),
+                    object(&[("local", string()), ("bytes", integer())], &[]),
+                    object(&[("applied", boolean())], &[("to", string())]),
+                ],
+            ));
         }
-        "device_set_sensor" => fields.push(("accepted", boolean())),
+        "device_shell" => fields.push(("output", string())),
         _ => return None,
     }
     Some(object(&fields, &[]))

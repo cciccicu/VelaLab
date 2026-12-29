@@ -27,7 +27,7 @@ async fn status_ms(d: &Device, pid: Pid) -> Result<f64> {
     Ok(start.elapsed().as_secs_f64() * 1000.)
 }
 
-async fn transfer(d: &Device, pid: Pid, sys: &mut System) -> Result<Value> {
+async fn transfer(d: &velalab_emulator::Session, pid: Pid, sys: &mut System) -> Result<Value> {
     let mut data = vec![0; 2 * 1024 * 1024 + 17];
     getrandom::fill(&mut data)?;
     let root = tempfile::tempdir()?;
@@ -38,9 +38,9 @@ async fn transfer(d: &Device, pid: Pid, sys: &mut System) -> Result<Value> {
     let cpu = usage(sys, pid)?.0;
     let t = Instant::now();
     let io = async {
-        d.guest_put(&input, &path, false).await?;
+        d.files().put(&input, &path, false).await?;
         let write = t.elapsed();
-        d.guest_get(&path, &output).await?;
+        d.files().get(&path, &output).await?;
         Ok::<_, anyhow::Error>((write, t.elapsed() - write))
     };
     tokio::pin!(io);
@@ -50,7 +50,7 @@ async fn transfer(d: &Device, pid: Pid, sys: &mut System) -> Result<Value> {
             done = &mut io => break done?,
             sample = async {
                 sleep(Duration::from_millis(100)).await;
-                status_ms(d,pid).await
+                status_ms(d.device(),pid).await
             } => status.push(sample?),
         }
     };
@@ -61,7 +61,7 @@ async fn transfer(d: &Device, pid: Pid, sys: &mut System) -> Result<Value> {
         "传输期间设备重启"
     );
     ensure!(fs::read(&output)? == data, "回读不一致，保留 {path}");
-    d.guest_remove(&path).await?;
+    d.files().remove(&path).await?;
     Ok(
         json!({"bytes_each_way":data.len(),"put_ms":put.as_millis(),"get_ms":get.as_millis(),
         "cpu_ms":after-cpu, "rss_bytes":rss, "virtual_ms":end.virtual_ms.wrapping_sub(start.virtual_ms),
@@ -75,7 +75,7 @@ async fn main() -> Result<()> {
         .nth(1)
         .context("用法 guest_bench 运行中的实例名")?;
     let d = Host::at_root(&env::current_dir()?)?.device(&instance)?;
-    let enabled = d.guest_settings()?.is_some_and(|g| g.enabled);
+    let enabled = d.config()?.debug_service == velalab_emulator::DebugService::Enabled;
     let before = d.status().await?;
     let pid = Pid::from_u32(before.device.pid.context("实例未运行")?);
     let mut sys = System::new()?;
@@ -93,10 +93,11 @@ async fn main() -> Result<()> {
     for _ in 0..10 {
         status.push(status_ms(&d, pid).await?);
     }
-    let mut row = json!({"target":format!("{}@{}",d.config().board,d.config().version),
+    let mut row = json!({"target":format!("{}@{}",d.identity().board,d.identity().version),
         "session":before.session,"pid":pid.as_u32(),"enabled":enabled,
         "panel":[before.probe.context("未取得屏幕状态")?.panel_visible,after.probe.context("未取得屏幕状态")?.panel_visible],
         "idle":{"wall_ms":wall.as_millis(),"qemu_cpu_ms":cpu1-cpu,"rss_bytes":[rss,rss1],"status_ms":status}});
+    let d = d.session()?;
     if enabled {
         let mut echo = vec![];
         for _ in 0..11 {
@@ -106,11 +107,11 @@ async fn main() -> Result<()> {
             echo.push(t.elapsed().as_secs_f64() * 1000.);
         }
         row["echo_ms"] = json!(echo);
-        row["initial"] = json!(d.guest_diagnostics().await?);
+        row["initial"] = json!(d.diagnostics().await?);
         row["transfer"] = transfer(&d, pid, &mut sys).await?;
-        row["after"] = json!(d.guest_diagnostics().await?);
+        row["after"] = json!(d.diagnostics().await?);
         row["task"] = json!(
-            d.guest_tasks()
+            d.tasks()
                 .await?
                 .entries
                 .into_iter()
@@ -120,7 +121,8 @@ async fn main() -> Result<()> {
     } else {
         let error = d.guest_info(0).await.unwrap_err();
         ensure!(
-            velalab_emulator::operation_error(&error, "unknown").0 == "guest_disabled",
+            velalab_emulator::OperationError::classify(&error).code
+                == velalab_emulator::ErrorCode::GuestDisabled,
             "{error:#}"
         );
     }

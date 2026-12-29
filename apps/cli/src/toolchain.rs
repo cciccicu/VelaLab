@@ -8,25 +8,44 @@ pub enum Toolchain {
     /// 查看 VelaLab 管理的工具版本
     List,
     /// 检查工程或指定类型的开发环境
-    Check(Selection),
+    Check {
+        /// quickapp、canopus、watchface 或 easyface，可加 @版本
+        tool: Option<String>,
+        /// 使用外部工具
+        #[arg(long)]
+        tool_path: Option<PathBuf>,
+        #[command(flatten)]
+        selection: Selection,
+    },
     /// 安装所需工具，省略类型时读取当前工程
-    Install(Selection),
+    Install {
+        /// quickapp、canopus 或内置的 watchface，可加 @版本
+        tool: Option<String>,
+        /// 使用已有 Canopus SDK 安装编译环境
+        #[arg(long)]
+        tool_path: Option<PathBuf>,
+        #[command(flatten)]
+        selection: Selection,
+    },
     /// 更新受管工具，保留其他版本
-    Update(Selection),
-    /// 移除一个受管 Toolkit 或 Canopus SDK，多个版本时请指定版本
-    Remove { tool: String },
+    Update {
+        /// quickapp 或 canopus，可加 @版本
+        tool: Option<String>,
+        #[command(flatten)]
+        selection: Selection,
+    },
+    /// 移除一个受管工具，多个版本时请指定版本
+    Remove {
+        /// quickapp 或 canopus，可加 @版本
+        tool: String,
+    },
 }
 
 #[derive(Args)]
 pub struct Selection {
-    /// quickapp、canopus、watchface 或 easyface，可加 @版本
-    tool: Option<String>,
     /// 指定工程目录或入口
     #[arg(long)]
     project: Option<PathBuf>,
-    /// 选择已有工具的路径
-    #[arg(long)]
-    path: Option<PathBuf>,
     /// 无工程时选择 Canopus 编译语言，默认 c
     #[arg(long, value_parser=["c","rust"],conflicts_with="project")]
     language: Option<String>,
@@ -69,8 +88,13 @@ fn remove(value: &str) -> Result<()> {
 }
 
 impl Selection {
-    async fn run(self, operation: Operation) -> Result<()> {
-        let (kind, version) = match self.tool.as_deref() {
+    async fn run(
+        self,
+        operation: Operation,
+        tool: Option<String>,
+        path: Option<PathBuf>,
+    ) -> Result<()> {
+        let (kind, version) = match tool.as_deref() {
             Some(tool) => {
                 let (kind, version) = parse_tool(tool)?;
                 (Some(kind), version)
@@ -85,7 +109,7 @@ impl Selection {
             project,
             kind,
             version,
-            self.path.as_deref(),
+            path.as_deref(),
             self.language.as_deref(),
         )
         .await?;
@@ -99,7 +123,17 @@ impl Selection {
             version.push('+');
             version.extend(commit.chars().take(7));
         }
-        println!("{} {version}  已就绪", report.kind);
+        let source = if report.kind == "watchface" {
+            "内置"
+        } else if report.external {
+            "外部"
+        } else {
+            "受管"
+        };
+        println!("{} {version}  {source}  已就绪", report.kind);
+        if let Some(path) = report.status.path {
+            println!("工具路径  {}", path.display());
+        }
         Ok(())
     }
 }
@@ -108,9 +142,17 @@ impl Toolchain {
     pub async fn run(self) -> Result<()> {
         match self {
             Self::List => list(),
-            Self::Check(args) => args.run(Operation::Check).await,
-            Self::Install(args) => args.run(Operation::Install).await,
-            Self::Update(args) => args.run(Operation::Update).await,
+            Self::Check {
+                tool,
+                selection,
+                tool_path,
+            } => selection.run(Operation::Check, tool, tool_path).await,
+            Self::Install {
+                tool,
+                selection,
+                tool_path,
+            } => selection.run(Operation::Install, tool, tool_path).await,
+            Self::Update { tool, selection } => selection.run(Operation::Update, tool, None).await,
             Self::Remove { tool } => remove(&tool),
         }
     }

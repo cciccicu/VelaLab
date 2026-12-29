@@ -5,75 +5,91 @@ use serde_json::json;
 #[test]
 fn tools_expose_typed_inputs_defaults_and_outputs() {
     let tools = Server::tools().list_all();
+    let readonly = [
+        "emulator_models",
+        "device_status",
+        "device_logs",
+        "device_screenshot",
+        "device_widget_tree",
+    ];
+    let actions = [
+        ("emulator_instances", 3),
+        ("device_lifecycle", 3),
+        ("device_quickapp", 10),
+        ("device_watchface", 4),
+        ("device_canopus", 8),
+        ("device_files", 7),
+        ("device_interconnect", 3),
+        ("device_hardware", 2),
+    ];
+    assert_eq!(tools.len(), 19);
     for tool in &tools {
         let output = tool.output_schema.as_ref().unwrap();
         assert_eq!(output["type"], "object", "{}", tool.name);
-        assert!(
-            !output["properties"].as_object().unwrap().is_empty(),
+        assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
+        assert_eq!(
+            tool.annotations.as_ref().unwrap().read_only_hint == Some(true),
+            readonly.contains(&tool.name.as_ref()),
             "{}",
             tool.name
         );
+        if tool.name.starts_with("device_") || tool.name == "emulator_config" {
+            assert_eq!(
+                tool.input_schema["properties"]["instance"]["type"], "string",
+                "{}",
+                tool.name
+            );
+        }
     }
     let tool = |name: &str| tools.iter().find(|t| t.name == name).unwrap();
     let schema = |name: &str| &tool(name).input_schema;
+    for (name, n) in actions {
+        let options = schema(name)["oneOf"].as_array().unwrap();
+        assert_eq!(options.len(), n, "{name}");
+        for option in options {
+            assert!(
+                option["properties"]["action"]["const"].is_string(),
+                "{name} {option}"
+            );
+        }
+    }
     assert_eq!(
-        schema("device_start")["properties"]["wait"]["default"],
-        true
-    );
-    assert_eq!(
-        schema("device_install")["properties"]["instances"]["minItems"],
-        1
-    );
-    assert_eq!(
-        schema("emulator_create_instance")["properties"]["preset"]["type"],
-        "string"
-    );
-    assert_eq!(
-        schema("device_input")["properties"]["actions"]["minItems"],
+        schema("device_interact")["properties"]["actions"]["minItems"],
         1
     );
     assert_eq!(
         schema("device_widget_tree")["properties"]["timeout_ms"]["default"],
         0
     );
-    for name in ["emulator_list_presets", "emulator_list_instances"] {
-        assert!(schema(name)["properties"]["query"].is_object());
-    }
     assert_eq!(schema("device_status")["additionalProperties"], false);
-    for (name, field) in [
-        ("device_start", "debug"),
-        ("device_restart", "debug"),
-        ("device_logs", "online"),
-        ("device_install", "if_changed"),
-        ("guest_transfer", "replace"),
-        ("guest_diagnostics", "tasks"),
-        ("quickapp_list", "runtime"),
-    ] {
-        assert_eq!(
-            schema(name)["properties"][field]["default"],
-            false,
-            "{name}"
+    for field in ["debug_service", "development_setup"] {
+        assert!(
+            schema("emulator_config")["properties"][field]
+                .get("default")
+                .is_none()
         );
     }
-    assert_eq!(schema("guest_files")["properties"]["limit"]["default"], 100);
-    for name in ["guest_files", "guest_diagnostics", "device_faults"] {
-        assert_eq!(
-            tool(name).annotations.as_ref().unwrap().read_only_hint,
-            Some(true)
-        );
-    }
+    assert_eq!(
+        schema("device_interconnect")["oneOf"][1]["not"]["required"],
+        json!(["text", "base64"])
+    );
+    assert_eq!(
+        schema("device_lifecycle")["oneOf"][0]["properties"]["wait"]["default"],
+        true
+    );
+    assert_eq!(
+        schema("device_files")["oneOf"][0]["properties"]["limit"]["default"],
+        100
+    );
     for name in [
-        "guest_configure",
-        "guest_transfer",
-        "guest_edit",
-        "guest_shell",
-        "quickapp_data",
-        "quickapp_stop",
-        "quickapp_restart",
-        "emulator_delete_instance",
-        "quickapp_uninstall",
-        "watchface_uninstall",
-        "canopus_uninstall",
+        "emulator_instances",
+        "emulator_config",
+        "device_lifecycle",
+        "device_files",
+        "device_shell",
+        "device_quickapp",
+        "device_watchface",
+        "device_canopus",
     ] {
         assert_eq!(
             tool(name).annotations.as_ref().unwrap().destructive_hint,
@@ -81,14 +97,6 @@ fn tools_expose_typed_inputs_defaults_and_outputs() {
             "{name}"
         );
     }
-    assert_eq!(
-        tool("device_status")
-            .annotations
-            .as_ref()
-            .unwrap()
-            .read_only_hint,
-        Some(true)
-    );
 }
 
 #[test]
@@ -104,7 +112,10 @@ fn guest_errno_is_preserved_through_context() {
         (-5, "guest_error"),
     ] {
         let error = anyhow::Error::new(emulator::guest::GuestError(errno)).context("/data/demo");
-        let status = error_response(error, "device_operation_failed");
+        let status = error_response(
+            emulator::install::Failure::from(error).into(),
+            "device_operation_failed",
+        );
         assert_eq!(status["error"], code);
         assert!(status["message"].as_str().unwrap().contains("/data/demo"));
     }
@@ -118,7 +129,10 @@ fn structured_ack_survives_error_context_and_is_never_guessed() {
         reason: "缺少模块列表".into(),
     })
     .context("dev1");
-    let status = error_response(error, "device_operation_failed");
+    let status = error_response(
+        emulator::install::Failure::from(error).into(),
+        "device_operation_failed",
+    );
     assert_eq!(status["accepted"], true);
     assert_eq!(status["confirmed"], false);
     assert_eq!(status["reboot_required"], true);

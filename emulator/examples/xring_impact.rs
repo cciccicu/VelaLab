@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{env, path::PathBuf, time::Duration};
 use tokio::time::{sleep, timeout};
-use velalab_emulator::{Host, SensorInput, Session, WidgetTree, XringDiagnostics};
+use velalab_emulator::{HardwareInput, Host, Session, WidgetTree, XringDiagnostics};
 
 const REST: [i16; 3] = [0, 0, 1000];
 
@@ -61,7 +61,9 @@ async fn play(session: &Session, peak: i16) -> Result<Value> {
         } else {
             REST
         };
-        session.set_sensor(SensorInput::Acceleration(axes)).await?;
+        session
+            .set_hardware(HardwareInput::Acceleration(axes))
+            .await?;
         events.push(json!({
             "scheduled_ms": at, "observed_ms": stamp.virtual_ms - start.virtual_ms,
             "imu_samples": stamp.imu_samples, "acceleration_mg": axes
@@ -96,7 +98,9 @@ async fn main() -> Result<()> {
     let [l, t, r, b] = text(&menu, "开始游戏")?;
     let original = sample(&session).await?.acceleration_mg;
     let result = timeout(Duration::from_secs(45), async {
-        session.set_sensor(SensorInput::Acceleration(REST)).await?;
+        session
+            .set_hardware(HardwareInput::Acceleration(REST))
+            .await?;
         session
             .tap([((l + r) / 2).try_into()?, ((t + b) / 2).try_into()?], 180)
             .await?;
@@ -105,7 +109,7 @@ async fn main() -> Result<()> {
     .await;
     if device.status().await?.session.as_deref() == Some(session.id()) {
         session
-            .set_sensor(SensorInput::Acceleration(original))
+            .set_hardware(HardwareInput::Acceleration(original))
             .await
             .context("恢复原加速度输入")?;
     }

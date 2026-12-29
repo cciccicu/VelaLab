@@ -1,18 +1,12 @@
 use anyhow::{Result, ensure};
-use clap::{Args, ValueEnum};
+use clap::{Args, Subcommand};
 use std::path::{Path, PathBuf};
 use velalab_project::{
     ProjectKind,
     build::{self, BuildOptions},
-    detect_projects, init,
+    detect_projects,
+    init::{InitOptions, init},
 };
-
-#[derive(Clone, Copy, ValueEnum)]
-enum Kind {
-    Quickapp,
-    Watchface,
-    Canopus,
-}
 
 fn label(kind: ProjectKind) -> &'static str {
     match kind {
@@ -22,48 +16,73 @@ fn label(kind: ProjectKind) -> &'static str {
     }
 }
 
-#[derive(Args)]
-pub struct Init {
-    kind: Kind,
-    /// 快应用包名、数字表盘 ID 或模块 ID
-    #[arg(long)]
-    id: Option<String>,
-    /// Canopus 模板
-    #[arg(long, value_parser=["c","rust","c-ui","rust-ui"])]
-    template: Option<String>,
-    /// 表盘目标（默认 xmb10）或 Canopus 固件目标
-    #[arg(long)]
-    target: Option<String>,
-    #[command(flatten)]
-    sdk: Sdk,
+#[derive(Subcommand)]
+pub enum Init {
+    /// 创建快应用工程
+    Quickapp {
+        /// 快应用包名
+        #[arg(long)]
+        id: Option<String>,
+        #[command(flatten)]
+        sdk: Sdk,
+    },
+    /// 创建表盘工程
+    Watchface {
+        /// 数字表盘 ID
+        #[arg(long)]
+        id: Option<String>,
+        /// 表盘目标，默认 xmb10
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// 创建 Canopus 模块工程
+    Canopus {
+        /// 模块 ID
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, value_parser=["c","rust","c-ui","rust-ui"])]
+        template: Option<String>,
+        /// 固件目标
+        #[arg(long)]
+        target: Option<String>,
+        #[command(flatten)]
+        sdk: Sdk,
+    },
 }
 
 #[derive(Args)]
-struct Sdk {
+pub struct Sdk {
     /// 已有工具的路径
-    #[arg(long)]
+    #[arg(long = "tool-path", value_name = "PATH")]
     path: Option<PathBuf>,
     /// 指定工具版本
-    #[arg(long)]
+    #[arg(long = "tool-version", value_name = "VERSION")]
     version: Option<String>,
 }
 
 impl Init {
     pub fn run(self) -> Result<()> {
-        let kind = match self.kind {
-            Kind::Quickapp => ProjectKind::QuickApp,
-            Kind::Watchface => ProjectKind::Watchface,
-            Kind::Canopus => ProjectKind::Canopus,
+        let options = match self {
+            Self::Quickapp { id, sdk } => InitOptions::QuickApp {
+                package: id,
+                toolkit_version: sdk.version,
+                toolkit_path: sdk.path,
+            },
+            Self::Watchface { id, target } => InitOptions::Watchface { id, target },
+            Self::Canopus {
+                id,
+                template,
+                target,
+                sdk,
+            } => InitOptions::Canopus {
+                id,
+                template,
+                target,
+                sdk_version: sdk.version,
+                sdk_path: sdk.path,
+            },
         };
-        let p = init::init(
-            Path::new("."),
-            kind,
-            self.id.as_deref(),
-            self.template.as_deref(),
-            self.target.as_deref(),
-            self.sdk.version.as_deref(),
-            self.sdk.path.as_deref(),
-        )?;
+        let p = init(Path::new("."), options)?;
         println!("已初始化{}工程  {}", label(p.kind), p.entry.display());
         Ok(())
     }
@@ -98,10 +117,10 @@ impl Build {
         let request = BuildOptions {
             release: self.release,
             target: self.target,
-            compiler: self.compiler,
-            id: self.id,
-            output: self.output,
-            version: self.sdk.version,
+            watchface_compiler: self.compiler,
+            watchface_id: self.id,
+            output_dir: self.output,
+            tool_version: self.sdk.version,
             tool_path: self.sdk.path,
         }
         .resolve(self.project)

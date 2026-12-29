@@ -1,6 +1,7 @@
 //! Paths are absolute NuttX paths. Never open, mount or copy a live disk
 //! image. The firmware decides permissions, names and mount semantics.
-use super::{Client, Device, GuestError, wire::*, word};
+use super::{Client, GuestError, Session, wire::*, word};
+use crate::ErrorCode;
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::{
@@ -34,13 +35,17 @@ impl GuestStat {
     }
 }
 
+const MAX_PATH_BYTES: usize = 255;
+
 pub(super) fn path_bytes(path: &str) -> Result<Vec<u8>> {
-    ensure!(path.len() < 256, GuestError(-36));
-    let rest = path.strip_prefix('/').context("设备路径须以 / 开头")?;
+    ensure!(path.len() <= MAX_PATH_BYTES, GuestError(-36));
+    let rest = path
+        .strip_prefix('/')
+        .with_context(|| ErrorCode::InvalidArgument.with_message("设备路径须以 / 开头"))?;
     ensure!(
         !path.chars().any(char::is_control)
             && (rest.is_empty() || rest.split('/').all(|part| !matches!(part, "" | "." | ".."))),
-        "设备路径不能含空段、点路径或控制字符"
+        ErrorCode::InvalidArgument.with_message("设备路径不能含空段、点路径或控制字符")
     );
     let mut bytes = path.as_bytes().to_vec();
     bytes.push(0);
@@ -95,6 +100,16 @@ impl Client {
                 .await?;
             decode_directory(&page, &mut entries)?;
             if self.reply_arg == 0 {
+                // Some firmware truncates readdir names. A collision would
+                // make backup or recursive deletion target the wrong file.
+                let mut seen = std::collections::HashSet::new();
+                for item in &entries {
+                    ensure!(
+                        seen.insert(&item.name),
+                        "设备目录 {path} 返回重复名称 {}，固件可能截断了文件名",
+                        item.name
+                    );
+                }
                 return Ok(entries);
             }
             ensure!(
@@ -166,7 +181,15 @@ impl Client {
         ensure!(self.stat(directory).await?.directory(), GuestError(-20));
         // Create an exclusive sibling on the destination filesystem. An
         // uncertain disconnect never causes a replay or destination removal.
-        let stage = format!("{parent}/.vlt-{:016x}", getrandom::u64()?);
+        // A validated destination leaves at least one byte for its sibling.
+        // Keep the random end even when the usual prefix no longer fits.
+        let room = MAX_PATH_BYTES - parent.len() - 1;
+        let mut stage = format!(".vlt-{:016x}", getrandom::u64()?);
+        stage.drain(..stage.len().saturating_sub(room));
+        if stage.eq_ignore_ascii_case(name) {
+            stage.replace_range(..1, "_");
+        }
+        let stage = format!("{parent}/{stage}");
         let mut payload = path_bytes(&stage)?;
         let prefix = payload.len();
         payload.resize(CAPACITY - HEADER, 0);
@@ -240,38 +263,53 @@ impl Client {
     }
 }
 
-impl Device {
-    pub async fn guest_stat(&self, path: &str) -> Result<GuestStat> {
-        self.guest().await?.stat(path).await
+pub struct Files<'a>(&'a Session);
+
+impl Session {
+    pub fn files(&self) -> Files<'_> {
+        Files(self)
     }
-    pub async fn guest_list(&self, path: &str) -> Result<Vec<GuestEntry>> {
-        self.guest().await?.list(path).await
+}
+impl Files<'_> {
+    pub async fn stat(&self, path: &str) -> Result<GuestStat> {
+        self.0.guest().await?.stat(path).await
     }
-    pub async fn guest_mkdir(&self, path: &str) -> Result<()> {
-        self.guest().await?.mkdir(path).await
+    pub async fn list(&self, path: &str) -> Result<Vec<GuestEntry>> {
+        self.0.guest().await?.list(path).await
     }
-    pub async fn guest_rename(&self, src: &str, dest: &str) -> Result<()> {
-        self.guest().await?.rename(src, dest, false).await
+    pub async fn mkdir(&self, path: &str) -> Result<()> {
+        self.0.guest().await?.mkdir(path).await
     }
-    pub async fn guest_remove(&self, path: &str) -> Result<()> {
-        self.guest().await?.remove(path).await
+    pub async fn rename(&self, src: &str, dest: &str) -> Result<()> {
+        self.0.guest().await?.rename(src, dest, false).await
+    }
+    pub async fn remove(&self, path: &str) -> Result<()> {
+        self.0.guest().await?.remove(path).await
     }
 
-    pub async fn guest_get(&self, path: &str, output: &Path) -> Result<u64> {
+    pub async fn get(&self, path: &str, output: &Path) -> Result<u64> {
         let output = std::path::absolute(output)?;
-        ensure!(!output.try_exists()?, "本地目标已存在 {}", output.display());
+        ensure!(
+            !output.try_exists()?,
+            ErrorCode::PathAlreadyExists
+                .with_message(format!("本地目标已存在 {}", output.display()))
+        );
         let mut temp = tempfile::NamedTempFile::new_in(output.parent().context("本地目标无效")?)?;
-        let size = self.guest().await?.download(path, &mut temp).await?;
+        let size = self.0.guest().await?.download(path, &mut temp).await?;
         temp.persist_noclobber(output)?;
         Ok(size)
     }
 
-    pub async fn guest_put(&self, input: &Path, dest: &str, replace: bool) -> Result<u64> {
+    pub async fn put(&self, input: &Path, dest: &str, replace: bool) -> Result<u64> {
         let file = File::open(input).with_context(|| input.display().to_string())?;
         let meta = file.metadata()?;
-        ensure!(meta.is_file(), "仅支持上传普通文件");
+        ensure!(
+            meta.is_file(),
+            ErrorCode::InvalidArgument.with_message("仅支持上传普通文件")
+        );
         let size = u32::try_from(meta.len()).context("上传文件超过 32 位偏移范围")?;
-        self.guest()
+        self.0
+            .guest()
             .await?
             .upload(file, size, dest, replace)
             .await?;

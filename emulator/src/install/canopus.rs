@@ -2,8 +2,9 @@
 //! also work with a missing or inactive Supervisor. Only the paired Canopus
 //! protocol can confirm its running target, modules and safe mode.
 use crate::{
-    Device,
+    CanopusInfo, Module, Session,
     guest::{GuestEntry, GuestError},
+    overview::observe,
 };
 use anyhow::Result;
 use serde::Serialize;
@@ -54,20 +55,46 @@ fn targets(entries: Vec<GuestEntry>) -> Vec<String> {
     out
 }
 
-impl Device {
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+pub struct CanopusStatus {
+    pub environment: Option<CanopusEnvironment>,
+    pub supervisor: Option<CanopusInfo>,
+    pub modules: Option<Vec<Module>>,
+    pub issues: BTreeMap<String, crate::OperationError>,
+}
+
+impl Session {
+    pub async fn canopus_status(&self) -> Result<CanopusStatus> {
+        let mut issues = BTreeMap::new();
+        let environment = observe(&mut issues, "environment", self.canopus_environment().await);
+        let supervisor = observe(&mut issues, "supervisor", self.canopus_info().await);
+        let modules = observe(&mut issues, "modules", self.canopus_modules().await);
+        self.active()?;
+        Ok(CanopusStatus {
+            environment,
+            supervisor,
+            modules,
+            issues,
+        })
+    }
+
     pub async fn canopus_environment(&self) -> Result<CanopusEnvironment> {
-        let session = self.session()?;
         let market = super::WATCHFACE_MARKET;
         let mut installers = BTreeMap::new();
-        for face in optional(self.guest_list(market).await)?.unwrap_or_default() {
+        for face in optional(self.files().list(market).await)?.unwrap_or_default() {
             if face.kind == 4 && face.name.bytes().all(|b| b.is_ascii_digit()) {
-                let images = targets(self.guest_list(&format!("{market}/{}", face.name)).await?);
+                let images = targets(
+                    self.files()
+                        .list(&format!("{market}/{}", face.name))
+                        .await?,
+                );
                 if !images.is_empty() {
                     installers.insert(face.name, images);
                 }
             }
         }
-        let data = optional(self.guest_list(DATA).await)?;
+        let data = optional(self.files().list(DATA).await)?;
         let mut registry_bytes = None;
         let mut inbox = Vec::new();
         let mut module_data = Vec::new();
@@ -75,12 +102,17 @@ impl Device {
         for entry in data.iter().flatten() {
             match (entry.kind, entry.name.as_str()) {
                 (8, "registry.bin") => {
-                    registry_bytes =
-                        Some(self.guest_stat(&format!("{DATA}/registry.bin")).await?.size)
+                    registry_bytes = Some(
+                        self.files()
+                            .stat(&format!("{DATA}/registry.bin"))
+                            .await?
+                            .size,
+                    )
                 }
                 (4, "inbox") => {
                     inbox = self
-                        .guest_list(&format!("{DATA}/inbox"))
+                        .files()
+                        .list(&format!("{DATA}/inbox"))
                         .await?
                         .into_iter()
                         .map(|e| e.name)
@@ -103,8 +135,8 @@ impl Device {
         }
         module_data.sort();
         resources.sort();
-        let device_node = optional(self.guest_stat("/dev/canopus").await)?.is_some();
-        session.active()?;
+        let device_node = optional(self.files().stat("/dev/canopus").await)?.is_some();
+        self.active()?;
         Ok(CanopusEnvironment {
             installers,
             device_node,

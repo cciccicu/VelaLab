@@ -12,10 +12,10 @@ use velalab_watchface::TargetCapabilities;
 pub struct BuildOptions {
     pub release: bool,
     pub target: Option<String>,
-    pub compiler: Option<String>,
-    pub id: Option<String>,
-    pub output: Option<PathBuf>,
-    pub version: Option<String>,
+    pub watchface_compiler: Option<String>,
+    pub watchface_id: Option<String>,
+    pub output_dir: Option<PathBuf>,
+    pub tool_version: Option<String>,
     pub tool_path: Option<PathBuf>,
 }
 
@@ -25,11 +25,12 @@ impl BuildOptions {
         let kind = project.kind;
         let config = project.config.as_ref();
         ensure!(
-            kind == ProjectKind::Watchface || (self.id.is_none() && self.compiler.is_none()),
+            kind == ProjectKind::Watchface
+                || (self.watchface_id.is_none() && self.watchface_compiler.is_none()),
             "id 和 compiler 仅适用于表盘构建"
         );
         let mut target = self.target;
-        let mut watchface_id = self.id;
+        let mut watchface_id = self.watchface_id;
         let provider = match kind {
             ProjectKind::QuickApp => "aiot",
             ProjectKind::Canopus => {
@@ -40,13 +41,13 @@ impl BuildOptions {
                 watchface_id = watchface_id.or_else(|| config.and_then(|c| c.id.clone()));
                 ensure!(watchface_id.is_some(), SelectionError::MissingWatchfaceId);
                 target = target.or_else(|| config.and_then(|c| c.target.clone()));
-                self.compiler.as_deref().unwrap_or("rust")
+                self.watchface_compiler.as_deref().unwrap_or("rust")
             }
         };
         let toolchain = ToolchainRequest {
             project,
             provider: provider.into(),
-            version: self.version,
+            version: self.tool_version,
             path: self.tool_path,
         };
         if kind == ProjectKind::Canopus && target.is_none() {
@@ -68,7 +69,7 @@ impl BuildOptions {
             toolchain,
             profile: profile.into(),
             target,
-            output_dir: self.output,
+            output_dir: self.output_dir,
             watchface_id,
         })
     }

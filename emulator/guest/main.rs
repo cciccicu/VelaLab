@@ -75,7 +75,7 @@ fn velalab_dispatch(
     state: &mut Service,
 ) -> Result<usize, i32> {
     if packet.op == Op::AppEvents as u32 {
-        // Defer to the first managed app launch. Some products establish
+        // Wait for an explicit request. Some products establish
         // their logging defaults *after* rcS. Preserve subsequent NSH edits.
         if fw.flags & SETUP == 0 {
             return Err(1);

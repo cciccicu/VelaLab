@@ -1,5 +1,5 @@
 //! Device identity and firmware selection. Each board owns its entire preset.
-use crate::Config;
+use crate::InstanceIdentity;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -282,7 +282,7 @@ impl Model {
         self.platform == Platform::Xring
     }
 
-    pub fn from_config(config: &Config) -> Result<&'static Self> {
+    pub fn from_identity(config: &InstanceIdentity) -> Result<&'static Self> {
         let selected = Self::select(&config.board, Some(&config.version))?;
         ensure!(
             selected.model.product == config.product,
@@ -343,8 +343,8 @@ impl Model {
 }
 
 impl Selection {
-    pub(crate) fn config(&self, firmware: String, mac: String) -> Config {
-        Config {
+    pub(crate) fn config(&self, firmware: String, mac: String) -> InstanceIdentity {
+        InstanceIdentity {
             instance_id: uuid::Uuid::new_v4(),
             board: self.model.board.into(),
             product: self.model.product.into(),

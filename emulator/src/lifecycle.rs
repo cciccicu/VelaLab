@@ -1,6 +1,6 @@
 use crate::{
-    BluetoothState, BootState, Device, Session, Subscription, WorkerCode, WorkerError, format_time,
-    model::BootGate, protocol, qmp, read_json, timestamp, worker,
+    BluetoothState, BootState, Device, ErrorCode, OperationError, Session, Subscription,
+    format_time, model::BootGate, protocol, qmp, read_json, timestamp, worker,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,6 @@ use std::{
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::{
     process::Command,
-    sync::watch,
     time::{Instant, sleep, timeout},
 };
 
@@ -94,8 +93,9 @@ pub(crate) fn process_time(pid: u32) -> Result<Option<u64>> {
 pub struct DeviceInfo {
     pub instance_id: uuid::Uuid,
     pub instance: String,
-    pub model: &'static str,
-    pub board: String,
+    /// Model identifier used at creation, e.g. n66.
+    pub model: String,
+    pub model_name: &'static str,
     pub version: String,
     pub screen: [u16; 2],
     pub pid: Option<u32>,
@@ -110,10 +110,25 @@ pub struct Probe {
     pub xring: Option<crate::XringDiagnostics>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenState {
+    Off,
+    AlwaysOn,
+    Awake,
+}
+
 impl Probe {
-    pub(crate) fn panel_awake(&self) -> bool {
-        // XRING can still display the always-on face while idle.
-        self.panel_visible && !self.xring.as_ref().is_some_and(|d| d.panel_idle)
+    /// XRING can display an always-on face without an interactive page.
+    pub fn screen_state(&self) -> ScreenState {
+        if !self.panel_visible {
+            ScreenState::Off
+        } else if self.xring.as_ref().is_some_and(|d| d.panel_idle) {
+            ScreenState::AlwaysOn
+        } else {
+            ScreenState::Awake
+        }
     }
 }
 
@@ -150,8 +165,8 @@ impl BootProgress {
         let radio = p.bt_page_scan;
         // XRING can open page scan just before its display goes idle. Only
         // report a ready device once the active dial and radio coincide.
-        if let Some(hw) = &p.xring {
-            if hw.panel_idle || !p.panel_visible {
+        if p.xring.is_some() {
+            if p.screen_state() != ScreenState::Awake {
                 *self = Self::default();
                 return Wait("固件点亮屏幕");
             }
@@ -283,17 +298,18 @@ pub struct Status {
     /// Counts guest resets during this worker session.
     pub boot_generation: Option<u64>,
     pub bluetooth: Option<BluetoothState>,
-    /// Last clock message sent this boot, not a readback from the guest.
+    /// Last clock message queued this boot. The guest has no acknowledgement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time_sent: Option<String>,
+    /// Failure of the boot-time synchronization, independent of manual changes.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub clock_error: Option<WorkerError>,
+    pub clock_error: Option<OperationError>,
     #[serde(flatten)]
     pub probe: Option<Probe>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub qmp_error: Option<WorkerError>,
+    pub qmp_error: Option<OperationError>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub worker_error: Option<WorkerError>,
+    pub worker_error: Option<OperationError>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit: Option<Exit>,
 }
@@ -388,33 +404,33 @@ impl Device {
         );
         Ok(Some(run))
     }
-    pub(super) fn running(&self) -> Result<Option<u32>> {
+    pub(super) fn active_run(&self) -> Result<Option<Run>> {
         if let Some(run) = self.current()?
             && run.alive()?
         {
-            return Ok(Some(run.pid));
+            return Ok(Some(run));
         }
         Ok(None)
     }
+    pub(super) fn running(&self) -> Result<Option<u32>> {
+        Ok(self.active_run()?.map(|run| run.pid))
+    }
     pub(super) fn active(&self) -> Result<Run> {
-        if let Some(run) = self.current()?
-            && run.alive()?
-        {
-            return Ok(run);
-        }
-        Err(crate::InstanceError::NotRunning).context(self.name.clone())
+        self.active_run()?
+            .ok_or(crate::InstanceError::NotRunning)
+            .with_context(|| self.name.clone())
     }
     pub(super) fn active_in(&self, session: &str) -> Result<Run> {
         let run = self.active()?;
-        ensure!(run.session == session, WorkerError::changed());
+        ensure!(run.session == session, OperationError::changed());
         Ok(run)
     }
     pub(super) fn info(&self, pid: Option<u32>) -> DeviceInfo {
         DeviceInfo {
             instance_id: self.config.instance_id,
             instance: self.name.clone(),
-            model: self.model.name,
-            board: self.config.board.clone(),
+            model: self.config.board.clone(),
+            model_name: self.model.name,
             version: self.config.version.clone(),
             screen: self.model.screen,
             pid,
@@ -432,6 +448,10 @@ impl Device {
     /// The most recent session's UART tail (128 KiB) survives a stop.
     /// A live sample is independent of Guest Tools, pairing and GDB.
     pub async fn faults(&self) -> Result<crate::faults::FaultReport> {
+        self.fault_report(true).await
+    }
+
+    pub(crate) async fn fault_report(&self, registers: bool) -> Result<crate::faults::FaultReport> {
         let run = self.current()?.context("实例尚未启动过")?;
         let reset = self.logs_dir(&run.session).join("last-reset.json");
         let mut report = crate::faults::FaultReport {
@@ -442,7 +462,7 @@ impl Device {
             live_error: None,
             uart: crate::faults::uart_faults(&self.uart_tail(&run, usize::MAX)?),
         };
-        if run.alive()? {
+        if registers && run.alive()? {
             match timeout(
                 protocol::REQUEST_TIMEOUT,
                 protocol::request(&run, protocol::Request::Cpu),
@@ -450,14 +470,19 @@ impl Device {
             .await
             {
                 Ok(Ok(sample)) => report.live = Some(sample),
-                Ok(Err(e)) => report.live_error = Some(format!("{e:#}")),
-                Err(_) => report.live_error = Some("读取 CPU 现场超时".into()),
+                Ok(Err(e)) => report.live_error = Some(OperationError::classify(&e)),
+                Err(_) => {
+                    report.live_error = Some(OperationError {
+                        code: ErrorCode::Timeout,
+                        message: "读取 CPU 现场超时".into(),
+                    })
+                }
             }
         }
         Ok(report)
     }
     pub fn logs(&self, lines: usize) -> Result<Logs> {
-        ensure!((1..=500).contains(&lines), "日志行数应在 1 到 500 之间");
+        crate::console::validate_lines(lines)?;
         let run = self.current()?.context("实例尚未启动过")?;
         let path = self.logs_dir(&run.session);
         Ok(Logs {
@@ -517,7 +542,7 @@ impl Device {
         };
         ensure!(
             session.is_none_or(|id| id == run.session),
-            WorkerError::changed()
+            OperationError::changed()
         );
         let dir = self.logs_dir(&run.session);
         s.session = Some(run.session.clone());
@@ -531,17 +556,14 @@ impl Device {
                     s.bluetooth = Some(h.bluetooth);
                     s.boot = Some(h.startup.boot);
                     s.boot_generation = Some(h.startup.generation);
-                    match h.startup.clock {
-                        Some(Ok(time)) => s.time_sent = Some(time),
-                        Some(Err(error)) => s.clock_error = Some(error),
-                        None => {}
-                    }
+                    s.time_sent = h.startup.time_sent;
+                    s.clock_error = h.startup.clock.and_then(Result::err);
                     match h.probe {
                         Ok(p) => s.probe = Some(p),
                         Err(e) => s.qmp_error = Some(e),
                     }
                 }
-                Err(e) => s.worker_error = Some(WorkerError::new(e, WorkerCode::Transport)),
+                Err(e) => s.worker_error = Some(OperationError::new(e, ErrorCode::TransportFailed)),
             }
         } else {
             ensure!(session.is_none(), crate::InstanceError::NotRunning);
@@ -566,39 +588,14 @@ impl Device {
     }
 
     /// Observe state across restarts. A hung guest appears as Status::qmp_error.
+    /// XRING activity counters refresh in place without waking idle observers.
     pub async fn subscribe_status(&self) -> Result<Subscription<Status>> {
         self.watch_status(None).await
     }
-    async fn watch_status(&self, session: Option<String>) -> Result<Subscription<Status>> {
-        let (tx, rx) = watch::channel(Ok(self.status_for(session.as_deref()).await?));
-        let d = self.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _=tx.closed()=>break,
-                    _=sleep(Duration::from_millis(500))=>{}
-                }
-                let next = d
-                    .status_for(session.as_deref())
-                    .await
-                    .map_err(std::sync::Arc::new);
-                let terminal = next.is_err();
-                tx.send_if_modified(|v| {
-                    if matches!((&*v, &next), (Ok(a), Ok(b)) if a == b) {
-                        false
-                    } else {
-                        *v = next;
-                        true
-                    }
-                });
-                if terminal {
-                    break;
-                }
-            }
-        });
-        Ok(rx)
-    }
 }
+
+mod status;
+pub(crate) use status::StatusStreams;
 
 impl Session {
     /// Read only this run. Use Device::status for the last exit or a later run.
@@ -730,8 +727,7 @@ impl Device {
     pub(super) fn boot_wait_limit(&self, sync: bool) -> Duration {
         let mut limit = Duration::from_secs(self.model.boot_seconds);
         if sync {
-            limit +=
-                companion::CONNECT_TIMEOUT + companion::Operation::SyncTime(None, None).timeout();
+            limit += companion::CONNECT_TIMEOUT + companion::Operation::BootSync(None).timeout();
             if self.model.is_xring() {
                 limit += crate::xring::CONTROLLER_TIMEOUT;
             }
@@ -812,7 +808,8 @@ impl Device {
             timeout(limit, async {
                 protocol::request::<()>(&run, protocol::Request::WaitBoot).await?;
                 if run.endpoints.guest.is_some() {
-                    self.guest_started(setup, limit)
+                    self.bind_session(run.session.clone())
+                        .guest_started(setup, limit)
                         .await
                         .context("固件已启动，Guest Tools 就绪检查失败")
                 } else {
@@ -932,8 +929,13 @@ mod tests {
         assert_eq!(progress.step(gate, &p), CheckPage);
         progress.page_observed("new screen".into(), None);
         assert_eq!(progress.step(gate, &p), Ready);
+        assert_eq!(p.screen_state(), ScreenState::Awake);
         p.xring.as_mut().unwrap().panel_idle = true;
+        assert_eq!(p.screen_state(), ScreenState::AlwaysOn);
         assert_eq!(progress.step(gate, &p), Wait("固件点亮屏幕"));
+        p.panel_visible = false;
+        assert_eq!(p.screen_state(), ScreenState::Off);
+        p.panel_visible = true;
         p.xring.as_mut().unwrap().panel_idle = false;
         assert_eq!(progress.step(gate, &p), CheckPage);
     }
@@ -1094,21 +1096,51 @@ mod tests {
         let device = test_device(&host, "band")?;
         publish_run(&device, "1")?;
         let window = device.session()?;
+        let list = device.subscribe_status().await?;
+        let old = window.subscribe_status().await?;
+        assert!(old.same_channel(&window.subscribe_status().await?));
         // Same device and PID, only the published run changes. Every old
         // operation must fail before trying to reach any worker endpoint.
         publish_run(&device, "2")?;
-        assert_eq!(device.session()?.id(), "2");
+        let new = device.session()?.subscribe_status().await?;
+        assert_eq!(new.borrow().as_ref().unwrap().session.as_deref(), Some("2"));
+        assert_eq!(
+            list.borrow().as_ref().unwrap().session.as_deref(),
+            Some("2")
+        );
+        assert!(old.borrow().is_err());
         assert_eq!(window.id(), "1");
         for error in [
+            device
+                .session()?
+                .interconnect_messages(
+                    None,
+                    Some(&crate::interconnect::Cursor {
+                        session: window.id().into(),
+                        after: 1,
+                    }),
+                )
+                .await
+                .unwrap_err(),
             window.subscribe_frames().await.unwrap_err(),
             window.subscribe_status().await.unwrap_err(),
             window.inspect().await.unwrap_err(),
             window.tap([100, 250], 80).await.unwrap_err(),
-            window.sensor_inputs().await.unwrap_err(),
+            window.raw_hardware().await.unwrap_err(),
+            window.files().list("/data").await.unwrap_err(),
+            window.registered_apps().await.unwrap_err(),
+            window.shell("date").await.unwrap_err(),
+            window.tasks().await.unwrap_err(),
+            window.enable_app_events().await.unwrap_err(),
+            window.gdb_script().unwrap_err(),
+            window
+                .read_log(crate::LogSource::System, 10, false, None)
+                .await
+                .unwrap_err(),
         ] {
             assert_eq!(
-                crate::operation_error(&error, "unexpected").0,
-                "session_changed"
+                crate::OperationError::classify(&error).code,
+                crate::ErrorCode::SessionChanged
             );
         }
         Ok(())

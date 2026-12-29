@@ -16,10 +16,11 @@ use std::{
     time::Instant,
 };
 use velalab_emulator::{
-    Device, Host, LogSource, MODELS, Session, StartOptions, guest::GuestSettings,
+    ConfigUpdate, DebugService, DevelopmentSetup, Device, Host, LogSource, MODELS, Session,
+    SetupChange, StartOptions,
 };
 
-async fn transfer(d: &Device, out: &Path) -> Result<usize> {
+async fn transfer(d: &Session, out: &Path) -> Result<usize> {
     let mut payload = vec![0; 32785];
     getrandom::fill(&mut payload)?;
     let input = out.join("input");
@@ -28,20 +29,21 @@ async fn transfer(d: &Device, out: &Path) -> Result<usize> {
     let dir = "/data/vlcheck";
     let path = "/data/vlcheck/中文 1.bin";
     let dest = "/data/vlcheck/result";
-    d.guest_mkdir(dir).await?;
-    d.guest_put(&input, path, false).await?;
-    ensure!(d.guest_stat(path).await?.size == payload.len() as u64);
+    d.files().mkdir(dir).await?;
+    d.files().put(&input, path, false).await?;
+    ensure!(d.files().stat(path).await?.size == payload.len() as u64);
     ensure!(
-        d.guest_list(dir)
+        d.files()
+            .list(dir)
             .await?
             .iter()
             .any(|e| e.name == "中文 1.bin")
     );
-    d.guest_rename(path, dest).await?;
-    d.guest_get(dest, &output).await?;
+    d.files().rename(path, dest).await?;
+    d.files().get(dest, &output).await?;
     ensure!(fs::read(output)? == payload, "文件读回不一致");
-    d.guest_remove(dest).await?;
-    d.guest_remove(dir).await?;
+    d.files().remove(dest).await?;
+    d.files().remove(dir).await?;
     Ok(payload.len())
 }
 
@@ -51,7 +53,7 @@ async fn reboot(d: &Device, out: &Path, previous: &str) -> Result<Value> {
     let input = out.join("input");
     let output = out.join("after-reboot");
     let file = "/data/vlcheck-reboot";
-    d.guest_put(&input, file, false).await?;
+    d.session()?.files().put(&input, file, false).await?;
     let started = d
         .restart(
             false,
@@ -70,11 +72,12 @@ async fn reboot(d: &Device, out: &Path, previous: &str) -> Result<Value> {
         "调试或校时意外开启"
     );
     let nonce = getrandom::u32()?;
+    let d = d.session()?;
     let info = d.guest_info(nonce).await?;
     ensure!(info.echo == nonce, "重启后响应不匹配");
-    d.guest_get(file, &output).await?;
+    d.files().get(file, &output).await?;
     ensure!(fs::read(output)? == fs::read(input)?, "重启后文件不一致");
-    d.guest_remove(file).await?;
+    d.files().remove(file).await?;
     Ok(json!({"session": session, "info": info}))
 }
 
@@ -90,7 +93,7 @@ fn observe<T: Serialize>(row: &mut Value, key: &str, result: Result<T>) {
 // Wake at most once and wait for a non-black frame on this subscription.
 // Its actual contents must still be checked against the expected app.
 async fn capture(session: &Session, path: &Path) -> Result<bool> {
-    ensure!(session.wake().await?.panel_visible, "屏幕未点亮");
+    session.wake().await?;
     let mut frames = session.subscribe_frames().await?;
     let frame = tokio::time::timeout(
         std::time::Duration::from_secs(3),
@@ -114,12 +117,19 @@ async fn capture(session: &Session, path: &Path) -> Result<bool> {
 // These checks deliberately use only public Rust APIs. An unsupported app
 // launch must not prevent checking the uninstall or the final guest nonce.
 async fn application(session: &Session, rpk: &Path, out: &Path, row: &mut Value) -> Result<()> {
-    let d = session.device();
-    let installed = d.install(rpk, true).await?;
-    let velalab_emulator::install::Receipt::QuickApp {
-        app: Some(app),
-        confirmed: true,
-    } = installed.observed
+    let d = session;
+    let installed = d
+        .install_resource(velalab_emulator::install::ResourceKind::QuickApp, rpk, true)
+        .await?;
+    use velalab_emulator::install::{InstallDetails, InstallStatus};
+    ensure!(
+        installed.status != InstallStatus::Accepted,
+        "未确认安装版本"
+    );
+    let InstallDetails::QuickApp {
+        observed: Some(app),
+        ..
+    } = installed.details
     else {
         anyhow::bail!("设备未确认安装的快应用");
     };
@@ -127,15 +137,17 @@ async fn application(session: &Session, rpk: &Path, out: &Path, row: &mut Value)
     row["package"] = json!(package);
     row["install"] = json!(installed.verification);
     let same = d
-        .install(rpk, true)
-        .await?
-        .verification
-        .context("缺少部署核对结果")?;
-    ensure!(same.skipped, "相同包发生了重复写入");
-    row["skipped"] = json!(same);
-    observe(row, "data", d.guest_app_data(package).await);
+        .install_resource(velalab_emulator::install::ResourceKind::QuickApp, rpk, true)
+        .await?;
+    ensure!(
+        same.status == InstallStatus::Skipped,
+        "相同包发生了重复写入"
+    );
+    row["skipped"] = json!(same.verification);
+    observe(row, "data", d.app_data(package).await);
     let runtime = async {
-        let pid = d.guest_restart_app(package, "").await?;
+        row["app_events_requested"] = json!(d.enable_app_events().await?);
+        let pid = d.restart_app(package, None).await?;
         row["pid"] = json!(pid);
         // A PID precedes presentation. Account for slow TCG targets in
         // guest time, with a separate wall-clock bound on the observation.
@@ -159,23 +171,26 @@ async fn application(session: &Session, rpk: &Path, out: &Path, row: &mut Value)
         row["sample_ms"] = json!(start.elapsed().as_millis());
         observe(row, "screen", capture(session, &out.join("app.png")).await);
         observe(row, "nodes", session.inspect().await.map(|t| t.nodes.len()));
-        let apps = d.guest_apps().await?;
+        let apps = d.quickapps(Some(package)).await?;
         row["state"] = json!(apps);
         ensure!(
             apps.apps
                 .iter()
-                .any(|a| a.app.package == *package && a.pid == Some(pid)),
+                .any(|a| a.package == *package && a.pid == Some(pid)),
             "快应用任务未持续运行"
         );
-        let next = d.guest_restart_app(package, "").await?;
+        let next = d.restart_app(package, None).await?;
         ensure!(next != pid, "任务号未更换");
         row["restart"] = json!(next);
-        ensure!(d.guest_stop_app(package).await?, "应用自行退出");
+        ensure!(
+            d.stop_app(package).await? == velalab_emulator::StopOutcome::Stopped,
+            "应用自行退出"
+        );
         Ok(true)
     }
     .await;
     if runtime.is_err()
-        && let Ok(log) = d.guest_log(LogSource::Quickapp, 256, false, None).await
+        && let Ok(log) = d.read_log(LogSource::Quickapp, 256, false, None).await
     {
         fs::write(out.join("app-log.json"), serde_json::to_vec(&log)?)?;
     }
@@ -187,9 +202,12 @@ async fn application(session: &Session, rpk: &Path, out: &Path, row: &mut Value)
         "stop"
     };
     observe(row, phase, runtime);
-    d.uninstall(package).await?;
+    d.uninstall_app(package).await?;
     ensure!(
-        !d.apps().await?.iter().any(|app| app.package == *package),
+        !d.registered_apps()
+            .await?
+            .iter()
+            .any(|app| app.package == *package),
         "卸载后应用仍在列表"
     );
     row["uninstalled"] = json!(true);
@@ -240,6 +258,7 @@ async fn check(
         );
     }
     let session = d.session()?;
+    let d = &session;
     let nonce = getrandom::u32()?;
     let t = Instant::now();
     let info = d.guest_info(nonce).await?;
@@ -249,24 +268,24 @@ async fn check(
     );
     row["roundtrip_ms"] = json!(t.elapsed().as_millis());
     row["info"] = json!(info);
-    observe(row, "diag", d.guest_diagnostics().await);
+    observe(row, "diag", d.diagnostics().await);
     observe(
         row,
         "task",
-        d.guest_tasks().await.and_then(|r| {
+        d.tasks().await.and_then(|r| {
             r.entries
                 .into_iter()
                 .find(|p| p.name == "velalab")
                 .context("未找到服务任务")
         }),
     );
-    observe(row, "storage", d.guest_storage("/data").await);
+    observe(row, "storage", d.storage("/data").await);
     observe(row, "bytes", transfer(d, out).await);
     let cmd = format!("echo {nonce}");
     observe(
         row,
         "nsh",
-        d.guest_command(&cmd).await.and_then(|data| {
+        d.shell(&cmd).await.and_then(|data| {
             ensure!(
                 std::str::from_utf8(&data)?.trim() == nonce.to_string(),
                 "NSH 回显不匹配"
@@ -278,7 +297,7 @@ async fn check(
     observe(
         row,
         "clock",
-        d.guest_command("timedatectl")
+        d.shell("timedatectl")
             .await
             .and_then(|b| String::from_utf8(b).context("时区读回编码无效")),
     );
@@ -287,11 +306,11 @@ async fn check(
     observe(
         row,
         "local_date",
-        d.guest_command("date")
+        d.shell("date")
             .await
             .and_then(|b| String::from_utf8(b).context("本地时间编码无效")),
     );
-    observe(row, "settled", d.guest_diagnostics().await.map(|s| json!({
+    observe(row, "settled", d.diagnostics().await.map(|s| json!({
         "host_ms":s.host_time_ms, "rtc_ms":s.info.realtime_ms, "virtual_ms":s.info.virtual_ms,
         "locale":s.preferences.locale, "tutorial":s.preferences.tutorial, "setup_errno":s.preferences.setup_errno,
         "time_zone":s.preferences.time_zone, "time_zone_offset":s.preferences.time_zone_offset,
@@ -323,9 +342,9 @@ async fn check(
     observe(
         extra,
         "log",
-        d.guest_log(LogSource::System, 20, false, None)
+        d.read_log(LogSource::System, 20, false, None)
             .await
-            .map(|l| json!({"path":l.cursor.path(), "lines": l.entries.len()})),
+            .map(|l| json!({"path":l.path, "lines": l.entries.len()})),
     );
     if paired {
         observe(
@@ -338,7 +357,11 @@ async fn check(
                 })
             }),
         );
-        observe(extra, "apps", d.apps().await.map(|apps| apps.len()));
+        observe(
+            extra,
+            "apps",
+            d.registered_apps().await.map(|apps| apps.len()),
+        );
         if let Some(rpk) = rpk
             && extra["apps"].is_number()
         {
@@ -411,10 +434,16 @@ async fn main() -> Result<()> {
                 Some(version),
                 &name,
                 None,
-                Some(GuestSettings {
-                    enabled: true,
-                    setup: (!unpaired).then(|| "zh_CN".into()),
-                }),
+                ConfigUpdate {
+                    debug_service: Some(DebugService::Enabled),
+                    development_setup: if unpaired {
+                        SetupChange::Keep
+                    } else {
+                        SetupChange::Set(DevelopmentSetup {
+                            language: "zh_CN".into(),
+                        })
+                    },
+                },
             )
             .await
         {
@@ -441,7 +470,15 @@ async fn main() -> Result<()> {
         }
         observe(&mut row, "stopped", d.stop(false).await.map(|_| true));
         if unpaired && row["errors"] == json!({}) {
-            observe(&mut row, "removed", d.configure_guest(None).map(|_| true));
+            observe(
+                &mut row,
+                "removed",
+                d.update_config(ConfigUpdate {
+                    debug_service: Some(DebugService::Removed),
+                    ..Default::default()
+                })
+                .map(|_| true),
+            );
         }
         if row["errors"] == json!({}) {
             d.delete()?;
@@ -469,7 +506,12 @@ async fn probe(d: &Device, row: &mut Value, key: &str) {
             row["errors"]["reset"] = json!("运行中出现非预期复位");
         }
         if report.live.is_none() {
-            row["errors"]["cpu"] = json!(report.live_error.as_deref().unwrap_or("已停止"));
+            row["errors"]["cpu"] = json!(
+                report
+                    .live_error
+                    .as_ref()
+                    .map_or("已停止", |error| error.message.as_str())
+            );
         }
     }
     observe(row, key, evidence);

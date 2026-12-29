@@ -18,6 +18,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Action {
     /// 在当前目录初始化工程
+    #[command(subcommand)]
     Init(project::Init),
     /// 构建一个工程，默认使用当前目录
     Build(project::Build),
@@ -34,6 +35,7 @@ enum Action {
     #[command(subcommand)]
     Emulator(instances::Emulator),
     /// 操作指定实例，安装时可用逗号分隔多个名称
+    #[command(mut_subcommands = device_help)]
     Device {
         name: String,
         #[command(subcommand)]
@@ -41,11 +43,28 @@ enum Action {
     },
 }
 
+// clap only carries required positional arguments into the immediate child's usage.
+// Preserve the instance name when a resource command builds its own subcommands.
+fn device_help(command: clap::Command) -> clap::Command {
+    command.defer(|mut resource| {
+        if let Some((parent, name)) = resource.get_bin_name().and_then(|n| n.rsplit_once(' ')) {
+            resource.set_bin_name(format!("{parent} <NAME> {name}"));
+        }
+        resource
+    })
+}
+
 impl Action {
     async fn run(self) -> Result<()> {
         match self {
             Self::Init(args) => args.run(),
-            Self::Build(args) => args.run().await,
+            Self::Build(args) => tokio::select! {
+                signal = tokio::signal::ctrl_c() => {
+                    signal?;
+                    anyhow::bail!("构建已取消")
+                }
+                result = args.run() => result,
+            },
             Self::Targets(args) => args.run().await,
             Self::Inspect(args) => args.run(),
             Self::Unpack(args) => args.run(),

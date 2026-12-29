@@ -1,11 +1,13 @@
 mod device;
-mod guest;
+mod files;
 mod instances;
+mod interaction;
+mod interconnect;
 mod outputs;
 mod packages;
 
 use clap::Parser;
-use emulator::{Host, local_host};
+use emulator::{Device, Host, local_host};
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::router::tool::ToolRouter,
@@ -18,7 +20,18 @@ use rmcp::{
         },
     },
 };
+use schemars::JsonSchema;
+use serde::Deserialize;
 use serde_json::{Value, json};
+
+/// Keep the instance separate from the action-specific arguments on the wire.
+#[derive(Deserialize, JsonSchema)]
+#[schemars(extend("unevaluatedProperties" = false))]
+struct DeviceAction<T> {
+    instance: String,
+    #[serde(flatten)]
+    action: T,
+}
 
 #[derive(Parser)]
 #[command(version, about = "VelaLab 模拟器 MCP 服务，默认使用 stdio")]
@@ -35,11 +48,37 @@ struct Server {
 }
 
 impl Server {
+    async fn on_device<F: Future<Output = anyhow::Result<Value>>>(
+        &self,
+        name: &str,
+        operation: impl FnOnce(Device) -> F,
+    ) -> CallToolResult {
+        let result = match self.host.device(name) {
+            Ok(device) => operation(device).await,
+            Err(e) => Err(e),
+        };
+        device_reply(name, result, "device_operation_failed")
+    }
+
+    async fn on_session<F: Future<Output = anyhow::Result<Value>>>(
+        &self,
+        name: &str,
+        operation: impl FnOnce(emulator::Session) -> F,
+    ) -> CallToolResult {
+        self.on_device(
+            name,
+            |device| async move { operation(device.session()?).await },
+        )
+        .await
+    }
+
     fn tools() -> ToolRouter<Self> {
         let mut router = Self::instance_tools()
             + Self::device_tools()
+            + Self::interconnect_tools()
             + Self::package_tools()
-            + Self::guest_tools();
+            + Self::interaction_tools()
+            + Self::file_tools();
         for (name, route) in &mut router.map {
             route.attr.output_schema = Some(outputs::schema(name).into());
         }
@@ -47,16 +86,34 @@ impl Server {
     }
 }
 
-// Preserve a received acknowledgement when a later readback fails.
-fn error_response(error: anyhow::Error, default_code: &'static str) -> Value {
-    let failure = emulator::install::Failure::from_error(error, default_code);
-    let mut body = failure
-        .receipt
-        .map(packages::partial)
-        .unwrap_or_else(|| json!({}));
-    body["error"] = json!(failure.error);
-    body["message"] = json!(failure.message);
+fn error_body(
+    mut body: Value,
+    error: emulator::OperationError,
+    default_code: &'static str,
+) -> Value {
+    body["error"] = if error.code == emulator::ErrorCode::DeviceOperationFailed {
+        json!(default_code)
+    } else {
+        json!(error.code)
+    };
+    body["message"] = json!(error.message);
     body
+}
+
+fn error_response(error: anyhow::Error, default_code: &'static str) -> Value {
+    let issue = emulator::OperationError::classify(&error);
+    let body = if let Some(app) = error.downcast_ref::<emulator::AppActionError>() {
+        json!({"completed":app.completed})
+    } else if let Some(failure) = error.downcast_ref::<emulator::install::Failure>() {
+        failure
+            .receipt
+            .as_ref()
+            .map(packages::partial)
+            .unwrap_or_default()
+    } else {
+        Value::Null
+    };
+    error_body(body, issue, default_code)
 }
 
 fn reply(result: anyhow::Result<Value>, code: &'static str) -> CallToolResult {
@@ -68,7 +125,10 @@ fn reply(result: anyhow::Result<Value>, code: &'static str) -> CallToolResult {
 
 fn device_reply(name: &str, result: anyhow::Result<Value>, code: &'static str) -> CallToolResult {
     match result {
-        Ok(value) => CallToolResult::structured(value),
+        Ok(mut value) => {
+            value["instance"] = json!(name);
+            CallToolResult::structured(value)
+        }
         Err(error) => {
             let mut body = error_response(error, code);
             body["instance"] = json!(name);
@@ -85,7 +145,7 @@ impl ServerHandler for Server {
                 Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
                     .with_title("VelaLab 模拟器 MCP"),
             )
-            .with_instructions("用 emulator_list_instances 查找实例，按实例名操作设备。用 CLI 构建后，将服务端可读的产物绝对路径传给 device_install。安装、启动应用和激活模块分别执行。设备开机自动连接并校时一次。创建开发实例时可指定 tools 语言以启用 Guest Tools 和首次配对确认，普通实例可通过 device_screenshot 和 device_input 手动确认。用 device_status 检查 Tools 设置。")
+            .with_instructions("用 emulator_instances 的 list 查找实例，按 instance 操作单台设备。用 emulator_models 查询机型代号，emulator_config 保存关机配置，device_lifecycle 开关机，device_status 查状态。用 CLI 构建后，把服务端可读路径传给 device_quickapp、device_watchface 或 device_canopus 的 install。启动应用、切换表盘和激活模块需单独执行。用 device_screenshot、device_widget_tree 观察，device_interact 操作。")
     }
 }
 

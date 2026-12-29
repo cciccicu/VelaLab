@@ -6,86 +6,103 @@ use std::{
     fs,
     hash::{BuildHasher, RandomState},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 use walkdir::WalkDir;
 
+#[derive(Debug, Clone)]
+pub enum InitOptions {
+    QuickApp {
+        package: Option<String>,
+        toolkit_version: Option<String>,
+        toolkit_path: Option<PathBuf>,
+    },
+    Watchface {
+        id: Option<String>,
+        target: Option<String>,
+    },
+    Canopus {
+        id: Option<String>,
+        template: Option<String>,
+        target: Option<String>,
+        sdk_version: Option<String>,
+        sdk_path: Option<PathBuf>,
+    },
+}
+
 /// The caller chooses the working directory. IDs are metadata, never paths.
-pub fn init(
-    root: &Path,
-    kind: ProjectKind,
-    id: Option<&str>,
-    template: Option<&str>,
-    target: Option<&str>,
-    version: Option<&str>,
-    path: Option<&Path>,
-) -> Result<Project> {
+pub fn init(root: &Path, options: InitOptions) -> Result<Project> {
     let root = absolute(root)?;
     let name = root
         .file_name()
         .and_then(|n| n.to_str())
         .context("需要有效的工程目录名称")?;
     ensure!(root.is_dir(), "请在现有目录中初始化工程");
-    ensure!(
-        kind == ProjectKind::Canopus || template.is_none(),
-        "模板参数仅适用于 Canopus"
-    );
-    ensure!(
-        kind != ProjectKind::Watchface || (version.is_none() && path.is_none()),
-        "表盘初始化无需指定工具版本或路径"
-    );
-    ensure!(
-        kind != ProjectKind::QuickApp || target.is_none(),
-        "快应用初始化无需指定编译目标"
-    );
     let _lock = writer(&root)?;
     let staging = tempfile::tempdir_in(&root)?;
     let source = staging.path().join("project");
     let slug = name.to_ascii_lowercase().replace(['-', ' '], "_");
-    let mut config = json!({"type": kind});
-    let entry = match kind {
-        ProjectKind::QuickApp => {
+    let (entry, config) = match options {
+        InitOptions::QuickApp {
+            package,
+            toolkit_version,
+            toolkit_path,
+        } => {
             let default = format!("com.example.{slug}");
-            quickapp(&source, name, id.unwrap_or(&default))?;
-            if let Some(version) = version {
+            quickapp(&source, name, package.as_deref().unwrap_or(&default))?;
+            let mut config = json!({"type": ProjectKind::QuickApp});
+            if let Some(version) = toolkit_version {
                 config["toolkit"] = json!(version);
             }
-            if let Some(path) = path {
+            if let Some(path) = toolkit_path {
                 config["toolkitPath"] = serde_json::to_value(path)?;
             }
-            "src/manifest.json"
+            ("src/manifest.json", config)
         }
-        ProjectKind::Watchface => {
-            let (id, target) = watchface(&source, name, id, target.unwrap_or("xmb10"))?;
-            config["id"] = json!(id);
-            config["target"] = json!(target);
-            "watchface.fprj"
+        InitOptions::Watchface { id, target } => {
+            let (id, target) = watchface(
+                &source,
+                name,
+                id.as_deref(),
+                target.as_deref().unwrap_or("xmb10"),
+            )?;
+            (
+                "watchface.fprj",
+                json!({"type": ProjectKind::Watchface, "id": id, "target": target}),
+            )
         }
-        ProjectKind::Canopus => {
-            let id = id.unwrap_or(&slug);
+        InitOptions::Canopus {
+            id,
+            template,
+            target,
+            sdk_version,
+            sdk_path,
+        } => {
+            let id = id.as_deref().unwrap_or(&slug);
             ensure!(
                 artifacts::valid_module_id(id),
                 "请指定有效的模块 ID，须匹配 ^[a-z][a-z0-9_]{{0,15}}$"
             );
-            let sdk = path.map(|p| root.join(p));
+            let sdk = sdk_path.as_ref().map(|p| root.join(p));
             velalab_canopus::create(
                 id,
                 &source,
-                template.unwrap_or("c"),
-                target,
-                version,
+                template.as_deref().unwrap_or("c"),
+                target.as_deref(),
+                sdk_version.as_deref(),
                 sdk.as_deref(),
             )?;
+            let mut config = json!({"type": ProjectKind::Canopus});
             if let Some(target) = target {
                 config["target"] = json!(target);
             }
-            if let Some(version) = version {
+            if let Some(version) = sdk_version {
                 config["sdk"] = json!(version);
             }
-            if let Some(path) = path {
+            if let Some(path) = sdk_path {
                 config["sdkPath"] = serde_json::to_value(path)?;
             }
-            "Canopus.toml"
+            ("Canopus.toml", config)
         }
     };
     fs::write(

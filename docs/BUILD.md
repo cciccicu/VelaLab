@@ -134,13 +134,13 @@ $ota = '.local\firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 ### 新实例的快应用
 
-新实例不预装快应用。系统设置、运动、健康等原生功能保留。需要的快应用可用 `velalab device 实例名 install 文件.rpk` 单独安装，重启后保留。
+新实例不预装快应用。系统设置、运动、健康等原生功能保留。需要的快应用可用 `velalab device 实例名 quickapp install 文件.rpk` 单独安装，重启后保留。
 
 创建时在新实例的用户数据中写入当前固件的快应用扫描版本。固件不会把内置 RPK 当作升级内容重新安装。原始 OTA、只读资源分区和已有实例的数据保持不变。
 
 ### 首次连接
 
-固件就绪后模拟器自动连接虚拟蓝牙。普通实例的 `start` 无需等到配对完成即可返回。在首次使用的实例上，查看截图，核对 AstroBox 的配对请求并点勾。若创建时使用 `--tools`，或开机前执行了 `tools enable --setup`，则已授权本实例的开发初始化。此时管理进程会确认识别到的首次虚拟配对框。默认的 `start` 还会核对原生应答，在校时后读回固件保存的语言和时区。仅首次虚拟配对时发送初始语言，之后开机保留设备上的语言设置。单独执行 `tools enable` 会保留手动确认，启动时只增加原生应答检查。
+固件就绪后模拟器自动连接虚拟蓝牙。普通实例的 `start` 无需等到配对完成即可返回。在首次使用的实例上，查看截图，核对 AstroBox 的配对请求并点勾。若创建时或停机后用 `emulator config <实例名>` 指定了 `--debug-service enabled --setup zh_CN`，则已授权本实例的开发初始化。此时管理进程会确认识别到的首次虚拟配对框。默认的 `start` 还会核对原生应答，在校时后读回固件保存的语言和时区。仅首次虚拟配对时发送初始语言，之后开机保留设备上的语言设置。新实例只传 `--debug-service enabled` 时保留手动确认。停用后再启用会保留之前的初始化设置，可用 `--clear-setup` 取消授权。
 
 ```powershell
 .\bin\velalab.exe device dev10 wake
@@ -168,3 +168,4 @@ $ota = '.local\firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 - [伴侣代码](../emulator/companion/src/lib.rs) 基于 AstralSight Studios / AstroBox 开发团队的 [Bluetooth 示例](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/examples/emulator.rs)，使用 [AGPL-3.0](../emulator/companion/LICENSE)。[构建脚本](../scripts/build.ps1) 固定了 [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core/tree/2e47df1f3f553c08c37d440d99748e13ade24d82)、[Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/tree/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597)、[Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb/tree/03a92010056dd41af114f6f46fd612104b27bd7b) 和 [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack/tree/baa814b3d90454c127008a85ac307acf92b4914f)。
 - [Core 补丁](../third_party/astrobox/headless.patch) 让桌面 RPC 随未使用的网络栈一起关闭。[时区补丁](../third_party/astrobox/time.patch) 将两项偏移改成 protobuf 的 `sint32`，以 15 分钟为单位。对照 [Gadgetbridge 的 TimeZone 定义](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/branch/master/GBProtobufGenerator/src/main/proto/xiaomi/wear_common.proto) 后，在两款设备均实测修复了东八区慢四小时的问题。
 - [Canopus 通信补丁](../third_party/astrobox/canopus.patch) 锁定待安装目标并保留 CPC2 原始回执。模块开发步骤见 [Canopus](CANOPUS.md)。
+- [同步补丁](../third_party/astrobox/sync.patch) 使校时可以省略小时制，并返回校时和语言设置的入队错误。[Interconnect 补丁](../third_party/astrobox/interconnect.patch) 按连接和包名保存模拟的手机端状态。

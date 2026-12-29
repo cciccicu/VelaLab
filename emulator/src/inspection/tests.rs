@@ -11,17 +11,20 @@ use std::sync::Arc;
 
 #[test]
 fn pending_layout_survives_the_worker_boundary() -> Result<()> {
-    use crate::{WorkerCode, WorkerError, operation_error};
+    use crate::{ErrorCode, OperationError};
     let e = super::pending("活动页面仍为空或正在排版");
-    let wire = WorkerError::new(anyhow::Error::new(e), WorkerCode::DeviceOperationFailed);
-    let decoded: WorkerError = serde_json::from_slice(&serde_json::to_vec(&wire)?)?;
+    let wire = OperationError::new(anyhow::Error::new(e), ErrorCode::DeviceOperationFailed);
+    let decoded: OperationError = serde_json::from_slice(&serde_json::to_vec(&wire)?)?;
     let e = anyhow::Error::new(decoded).context("读取控件树失败");
-    assert_eq!(operation_error(&e, "other").0, "widget_pending");
-    let failed = WorkerError::new(
-        anyhow::anyhow!("活动页面仍为空或正在排版"),
-        WorkerCode::DeviceOperationFailed,
+    assert_eq!(
+        crate::OperationError::classify(&e).code,
+        crate::ErrorCode::WidgetPending
     );
-    assert_eq!(failed.code, WorkerCode::DeviceOperationFailed);
+    let failed = OperationError::new(
+        anyhow::anyhow!("活动页面仍为空或正在排版"),
+        ErrorCode::DeviceOperationFailed,
+    );
+    assert_eq!(failed.code, ErrorCode::DeviceOperationFailed);
     Ok(())
 }
 
@@ -499,12 +502,15 @@ fn do_not_walk_while_the_active_screen_needs_layout() -> Result<()> {
     img.write(ACTIVE + 48, &[0]);
     let changing = img.sparse(&first).err().unwrap();
     assert_eq!(
-        crate::operation_error(&changing, "invalid").0,
-        "widget_pending"
+        crate::OperationError::classify(&changing).code,
+        crate::ErrorCode::WidgetPending
     );
     img.write(CHILD + 4, &[0xffff_fffc]);
     let invalid = img.sparse(&first).err().unwrap();
-    assert_eq!(crate::operation_error(&invalid, "invalid").0, "invalid");
+    assert_eq!(
+        crate::OperationError::classify(&invalid).code,
+        crate::ErrorCode::DeviceOperationFailed
+    );
     assert!(invalid.to_string().contains("父地址无效"));
     img.write(CHILD + 4, &[ACTIVE]);
     assert!(first.agrees(&img.sparse(&first)?));
@@ -540,8 +546,8 @@ fn page_change_collects_sibling_addresses_without_hiding_damage() -> Result<()> 
     assert_eq!(img.sparse(&sample)?.nodes.len(), 4);
     // Preserve the reason a sparse observation was incomplete over RPC.
     let pending = miss.context(super::pending("控件树观测范围仍在变化"));
-    let wire = crate::WorkerError::new(pending, crate::WorkerCode::DeviceOperationFailed);
-    assert_eq!(wire.code, crate::WorkerCode::WidgetPending);
+    let wire = crate::OperationError::new(pending, crate::ErrorCode::DeviceOperationFailed);
+    assert_eq!(wire.code, crate::ErrorCode::WidgetPending);
     assert!(wire.message.contains("控件已移动到新的内存页"));
 
     // Structural errors still win over legitimate earlier misses.

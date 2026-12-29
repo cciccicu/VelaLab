@@ -8,7 +8,7 @@ description = "Headless Xiaomi wearable emulator host"
 
 [features]
 # JSON schemas for the emulator MCP.
-api = ["dep:schemars"]
+api = ["dep:schemars", "companion/api"]
 
 [dependencies]
 artifacts.workspace = true

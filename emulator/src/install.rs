@@ -1,12 +1,12 @@
 //! Install existing artifacts on one or more devices. Building and launching are separate.
 mod canopus;
 mod device;
-pub use canopus::CanopusEnvironment;
+pub use canopus::{CanopusEnvironment, CanopusStatus};
 pub(crate) const WATCHFACE_MARKET: &str = "/data/app/watchface/market";
-use crate::{App, Deployment, Device, Host, Watchface, guest::Program};
+use crate::{App, Deployment, Host, Session, Watchface, guest::Program};
 use anyhow::{Context, Result, ensure};
 use artifacts::{Contents, Inspection, RpkInfo, inspect_bytes};
-pub use companion::{ModuleFailure, ReadbackFailure};
+pub use companion::{ModuleAck, ModuleError, ModuleFailure, ReadbackFailure};
 use serde::Serialize;
 use std::{
     collections::HashSet,
@@ -14,21 +14,61 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A positive acknowledgement is not necessarily a confirmed installation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceKind {
+    QuickApp,
+    Watchface,
+    Canopus,
+}
+
+impl ResourceKind {
+    fn of(contents: &Contents) -> Self {
+        match contents {
+            Contents::QuickApp(_) => Self::QuickApp,
+            Contents::Watchface(_) => Self::Watchface,
+            Contents::Canopus(_) => Self::Canopus,
+        }
+    }
+}
+
+/// Skipped has no acknowledgement. Accepted alone does not confirm the installed version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum InstallStatus {
+    Skipped,
+    Accepted,
+    Confirmed,
+}
+
+impl InstallStatus {
+    pub fn from_ack(confirmed: bool) -> Self {
+        if confirmed {
+            Self::Confirmed
+        } else {
+            Self::Accepted
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
-pub enum Receipt {
-    QuickApp { app: Option<App>, confirmed: bool },
+pub enum InstallDetails {
+    /// Package and version come from the RPK. Only observed comes from the device.
+    QuickApp {
+        package: String,
+        version: i64,
+        observed: Option<App>,
+    },
     Watchface(Watchface),
     Canopus(Deployment),
 }
 
-impl Receipt {
-    pub fn confirmed(&self) -> bool {
-        match self {
-            Self::QuickApp { confirmed, .. } => *confirmed,
-            // The worker rejects mismatches. An ID alone cannot distinguish versions.
-            Self::Watchface(face) => face.version_code.is_some(),
-            Self::Canopus(module) => module.confirmed,
+impl InstallDetails {
+    fn app(info: &RpkInfo, observed: Option<App>) -> Self {
+        Self::QuickApp {
+            package: info.package.clone(),
+            version: info.version_code,
+            observed,
         }
     }
 
@@ -49,42 +89,61 @@ pub enum FailureReceipt {
 
 #[derive(Debug, Serialize)]
 pub struct Failure {
-    pub error: &'static str,
-    pub message: String,
+    pub cause: crate::OperationError,
     pub receipt: Option<FailureReceipt>,
 }
 
-impl Failure {
-    pub fn from_error(error: anyhow::Error, default_code: &'static str) -> Self {
-        let (code, message) = crate::operation_error(&error, default_code);
-        let receipt = match error.downcast::<ReadbackFailure>() {
+impl FailureReceipt {
+    fn from_error(error: anyhow::Error) -> Option<Self> {
+        match error.downcast::<ReadbackFailure>() {
             Ok(ack) => Some(FailureReceipt::Readback(ack)),
             Err(error) => error
                 .downcast::<ModuleFailure>()
                 .ok()
                 .map(FailureReceipt::Rejected),
-        };
-        Self {
-            error: code,
-            message,
-            receipt,
         }
     }
 }
 
-/// In comparison mode an unchanged package has an observation, but no
-/// installation was requested and hence there is no new acknowledgement.
+impl From<anyhow::Error> for Failure {
+    fn from(error: anyhow::Error) -> Self {
+        Self {
+            cause: crate::OperationError::classify(&error),
+            receipt: FailureReceipt::from_error(error),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.cause.fmt(f)
+    }
+}
+
+impl std::error::Error for Failure {}
+
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 pub struct VerifiedFiles {
     pub files: usize,
     pub bytes: u64,
-    pub skipped: bool,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Installation {
-    pub observed: Receipt,
+    pub status: InstallStatus,
+    pub details: InstallDetails,
     pub verification: Option<VerifiedFiles>,
+}
+
+impl Installation {
+    fn acknowledged(details: InstallDetails, confirmed: bool) -> Self {
+        Self {
+            status: InstallStatus::from_ack(confirmed),
+            details,
+            verification: None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -100,14 +159,17 @@ pub struct Batch {
     pub failed: usize,
 }
 
-fn app_receipt(info: &RpkInfo, installed: Option<App>) -> Receipt {
+fn app_receipt(info: &RpkInfo, installed: Option<App>) -> Installation {
     let confirmed = installed
         .as_ref()
         .is_some_and(|app| app.package == info.package && app.version == info.version_code);
-    Receipt::QuickApp {
-        app: installed,
-        confirmed,
-    }
+    Installation::acknowledged(InstallDetails::app(info, installed), confirmed)
+}
+
+fn face_receipt(face: Watchface) -> Installation {
+    // The worker rejects mismatches. An ID alone cannot distinguish versions.
+    let confirmed = face.version_code.is_some();
+    Installation::acknowledged(InstallDetails::Watchface(face), confirmed)
 }
 
 // A new build may replace the original path while the first device is online.
@@ -119,11 +181,17 @@ struct Prepared {
     program: Option<Program>,
 }
 
-fn snapshot(path: &Path, if_changed: bool) -> Result<Prepared> {
+fn snapshot(kind: ResourceKind, path: &Path, if_changed: bool) -> Result<Prepared> {
     let path =
         dunce::canonicalize(path).with_context(|| format!("找不到部署产物 {}", path.display()))?;
     let data = artifacts::read_file(&path)?;
     let artifact = inspect_bytes(path, &data, None)?;
+    let actual = ResourceKind::of(&artifact.contents);
+    ensure!(
+        actual == kind,
+        crate::ErrorCode::InvalidArgument
+            .with_message(format!("产物类型不匹配，要求 {kind:?}，实际 {actual:?}"))
+    );
     let storage = tempfile::tempdir().context("无法创建部署暂存目录")?;
     let file = storage
         .path()
@@ -140,39 +208,45 @@ fn snapshot(path: &Path, if_changed: bool) -> Result<Prepared> {
     })
 }
 
-async fn prepare(path: &Path, if_changed: bool) -> Result<Prepared> {
+async fn prepare(kind: ResourceKind, path: &Path, if_changed: bool) -> Result<Prepared> {
     let path = path.to_owned();
-    tokio::task::spawn_blocking(move || snapshot(&path, if_changed)).await?
+    tokio::task::spawn_blocking(move || snapshot(kind, &path, if_changed)).await?
 }
 
-impl Device {
-    /// Install on the instance opened by this handle, even across asynchronous UI work.
-    pub async fn install(&self, path: &Path, if_changed: bool) -> Result<Installation> {
-        prepare(path, if_changed).await?.install(self).await
+impl Session {
+    /// Install only in the session captured before preparing the package.
+    pub async fn install_resource(
+        &self,
+        kind: ResourceKind,
+        path: &Path,
+        if_changed: bool,
+    ) -> Result<Installation, Failure> {
+        prepare(kind, path, if_changed)
+            .await?
+            .install(self)
+            .await
+            .map_err(Failure::from)
     }
 }
 
 impl Prepared {
-    async fn install(&self, d: &Device) -> Result<Installation> {
+    async fn install(&self, session: &Session) -> Result<Installation> {
         let contents = &self.artifact.contents;
-        let Some(program) = &self.program else {
-            return Ok(Installation {
-                observed: deploy_one(d, contents, &self.file).await?,
-                verification: None,
-            });
+        let _guard = match contents {
+            Contents::QuickApp(info) => Some(session.lock_app(&info.package)?),
+            _ => None,
         };
-        // Validate the link before sending even a first install. Preserve the
-        // normal phone-side identity and version checks on every deployment.
-        let session = d.active()?.session;
-        d.guest_info(getrandom::u32()?).await?;
+        let Some(program) = &self.program else {
+            return deploy_one(session, contents, &self.file).await;
+        };
         let existing = match contents {
-            Contents::QuickApp(info) => d
-                .apps()
+            Contents::QuickApp(info) => session
+                .registered_apps()
                 .await?
                 .into_iter()
                 .find(|a| a.package == info.package && a.version == info.version_code)
-                .map(|a| app_receipt(info, Some(a))),
-            Contents::Watchface(info) => d
+                .map(|a| InstallDetails::app(info, Some(a))),
+            Contents::Watchface(info) => session
                 .watchfaces()
                 .await?
                 .into_iter()
@@ -181,39 +255,32 @@ impl Prepared {
                         && f.version_code
                             .is_none_or(|v| Some(v) == info.version_code.map(u64::from))
                 })
-                .map(Receipt::Watchface),
+                .map(InstallDetails::Watchface),
             Contents::Canopus(_) => unreachable!("rejected during preparation"),
         };
-        let verified = |observed, skipped| Installation {
-            observed,
-            verification: Some(VerifiedFiles {
-                files: program.count(),
-                bytes: program.bytes,
-                skipped,
-            }),
-        };
-        if let Some(row) = existing
-            && program.difference(d).await?.is_none()
-        {
-            ensure!(
-                session == d.active()?.session,
-                crate::WorkerError::changed()
-            );
-            return Ok(verified(row, true));
+        let verification = Some(VerifiedFiles {
+            files: program.count(),
+            bytes: program.bytes,
+        });
+        if let Some(details) = existing {
+            if program.difference(session).await?.is_none() {
+                session.active()?;
+                return Ok(Installation {
+                    status: InstallStatus::Skipped,
+                    details,
+                    verification,
+                });
+            }
+        } else {
+            // A first installation must also have a working file verification channel.
+            session.guest_info(getrandom::u32()?).await?;
         }
-        ensure!(
-            session == d.active()?.session,
-            crate::WorkerError::changed()
-        );
-        let receipt = deploy_one(d, contents, &self.file).await?;
+        let mut receipt = deploy_one(session, contents, &self.file).await?;
         let check = async {
-            if let Some(different) = program.difference(d).await? {
+            if let Some(different) = program.difference(session).await? {
                 anyhow::bail!("设备程序文件不一致 {different}");
             }
-            ensure!(
-                session == d.active()?.session,
-                crate::WorkerError::changed()
-            );
+            session.active()?;
             Ok(())
         };
         check.await.map_err(|e: anyhow::Error| ReadbackFailure {
@@ -221,20 +288,21 @@ impl Prepared {
             reboot_required: None,
             reason: format!("{e:#}"),
         })?;
-        Ok(verified(receipt, false))
+        receipt.verification = verification;
+        Ok(receipt)
     }
 }
 
-async fn deploy_one(device: &Device, contents: &Contents, path: &Path) -> Result<Receipt> {
+async fn deploy_one(session: &Session, contents: &Contents, path: &Path) -> Result<Installation> {
     match contents {
         Contents::QuickApp(info) => {
-            let installed = device
+            let installed = session
                 .install_app_and_read_back(path, &info.package, info.version_code)
                 .await?;
             Ok(app_receipt(info, installed))
         }
         Contents::Watchface(expected) => {
-            let face = device.install_watchface(path).await?;
+            let face = session.install_watchface(path, &expected.id).await?;
             ensure!(
                 face.id == expected.id
                     && face
@@ -242,20 +310,25 @@ async fn deploy_one(device: &Device, contents: &Contents, path: &Path) -> Result
                         .is_none_or(|v| Some(v) == expected.version_code.map(u64::from)),
                 "读回表盘的 ID 或版本与部署产物不一致"
             );
-            Ok(Receipt::Watchface(face))
+            Ok(face_receipt(face))
         }
         Contents::Canopus(expected) => {
-            let result = device.install_module(path).await?;
+            let result = session.install_module(path, &expected.module_id).await?;
             result.validate_package(expected)?;
-            Ok(Receipt::Canopus(result))
+            let confirmed = result.confirmed;
+            Ok(Installation::acknowledged(
+                InstallDetails::Canopus(result),
+                confirmed,
+            ))
         }
     }
 }
 
 /// One outcome per distinct instance, in caller order. A failed or unpaired
 /// device does not prevent an independent device from receiving the package.
-pub async fn deploy(
+pub async fn deploy_resource(
     host: &Host,
+    kind: ResourceKind,
     path: &Path,
     instances: &[String],
     if_changed: bool,
@@ -270,18 +343,21 @@ pub async fn deploy(
         ensure!(names.insert(name), "重复的部署目标 {name}");
         let device = host.device(name);
         if let Ok(d) = &device {
-            ensure!(ids.insert(d.config().instance_id), "重复的部署目标 {name}");
+            ensure!(
+                ids.insert(d.identity().instance_id),
+                "重复的部署目标 {name}"
+            );
         }
-        targets.push((name, device));
+        targets.push((name, device.and_then(|d| d.session())));
     }
-    let prepared = prepare(path, if_changed).await?;
+    let prepared = prepare(kind, path, if_changed).await?;
     let mut devices = Vec::with_capacity(targets.len());
-    for (name, device) in targets {
-        let outcome = match device {
-            Ok(device) => prepared.install(&device).await,
+    for (name, session) in targets {
+        let outcome = match session {
+            Ok(session) => prepared.install(&session).await,
             Err(error) => Err(error),
         }
-        .map_err(|e| Failure::from_error(e, "install_failed"));
+        .map_err(Failure::from);
         devices.push(DeviceResult {
             instance: name.clone(),
             outcome,
@@ -329,9 +405,16 @@ mod tests {
             })
         };
         for row in [None, app("dev.other", 7), app("dev.sample", 6)] {
-            assert!(!app_receipt(&info, row).confirmed());
+            let receipt = app_receipt(&info, row);
+            assert_eq!(receipt.status, InstallStatus::Accepted);
+            assert!(
+                matches!(receipt.details, InstallDetails::QuickApp {package, version: 7, ..} if package == "dev.sample")
+            );
         }
-        assert!(app_receipt(&info, app("dev.sample", 7)).confirmed());
+        assert_eq!(
+            app_receipt(&info, app("dev.sample", 7)).status,
+            InstallStatus::Confirmed
+        );
         for value in [-1_i64, 4_294_967_296] {
             let manifest = json!({"package":"demo","versionCode":value}).to_string();
             assert!(rpk(&zip(&[("manifest.json", &manifest), ENTRY])).is_err());
@@ -346,31 +429,33 @@ mod tests {
             current: None,
             version_code: None,
         };
-        let response = Receipt::Watchface(face.clone());
-        assert!(!response.confirmed());
-        assert!(matches!(response, Receipt::Watchface(f)
+        let response = face_receipt(face.clone());
+        assert_eq!(response.status, InstallStatus::Accepted);
+        assert!(matches!(response.details, InstallDetails::Watchface(f)
             if f.current.is_none() && f.id == "0007" && f.version_code.is_none()));
-        let response = Receipt::Watchface(crate::Watchface {
+        let response = face_receipt(crate::Watchface {
             version_code: Some(10),
             ..face
         });
-        assert!(response.confirmed());
-        assert!(matches!(response, Receipt::Watchface(f) if f.version_code == Some(10)));
+        assert_eq!(response.status, InstallStatus::Confirmed);
+        assert!(
+            matches!(response.details, InstallDetails::Watchface(f) if f.version_code == Some(10))
+        );
     }
 
     #[test]
     fn negative_module_reply_stays_distinct_from_lost_contact() {
         let error = anyhow::Error::new(ModuleFailure {
             id: "demo".into(),
-            result: companion::ModuleError::Failed,
+            result: ModuleError::Failed,
             supervisor: None,
             observed: None,
         })
         .context("device");
-        let result = Failure::from_error(error, "install_failed");
-        assert_eq!(result.error, "module_failed");
+        let result = Failure::from(error);
+        assert_eq!(result.cause.code, crate::ErrorCode::ModuleFailed);
         assert!(matches!(result.receipt, Some(FailureReceipt::Rejected(f))
-            if f.result == companion::ModuleError::Failed && f.supervisor.is_none()));
+            if f.result == ModuleError::Failed && f.supervisor.is_none()));
     }
 
     #[test]
@@ -416,7 +501,8 @@ mod tests {
         let original = temp.path().join("artifact.bin");
         let data = zip(&[MANIFEST, ENTRY]);
         fs::write(&original, &data).unwrap();
-        let prepared = snapshot(&original, true).unwrap();
+        assert!(snapshot(ResourceKind::Watchface, &original, false).is_err());
+        let prepared = snapshot(ResourceKind::QuickApp, &original, true).unwrap();
         let file = prepared.file.clone();
         let info = &prepared.artifact;
         assert_eq!(prepared.program.as_ref().unwrap().count(), 2);
@@ -434,15 +520,31 @@ mod tests {
         let file = temp.path().join("file.rpk");
         fs::write(&file, zip(&[MANIFEST, ENTRY])).unwrap();
         let host = Host::new("unused", "unused", temp.path());
-        assert!(deploy(&host, &file, &[], false).await.is_err());
         assert!(
-            deploy(&host, &file, &["x".into(), "x".into()], false)
+            deploy_resource(&host, ResourceKind::QuickApp, &file, &[], false)
                 .await
                 .is_err()
         );
-        let batch = deploy(&host, &file, &["z".into(), "a".into()], false)
+        assert!(
+            deploy_resource(
+                &host,
+                ResourceKind::QuickApp,
+                &file,
+                &["x".into(), "x".into()],
+                false
+            )
             .await
-            .unwrap();
+            .is_err()
+        );
+        let batch = deploy_resource(
+            &host,
+            ResourceKind::QuickApp,
+            &file,
+            &["z".into(), "a".into()],
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(batch.failed, 2);
         assert_eq!(batch.devices[0].instance, "z");
         assert_eq!(batch.devices[1].instance, "a");
@@ -451,7 +553,7 @@ mod tests {
                 .devices
                 .iter()
                 .all(|d| matches!(&d.outcome, Err(f)
-                    if f.error == "instance_not_found" && !f.message.is_empty() && f.receipt.is_none()))
+                    if f.cause.code == crate::ErrorCode::InstanceNotFound && !f.cause.message.is_empty() && f.receipt.is_none()))
         );
         assert_eq!(serde_json::to_value(batch).unwrap()["failed"], 2);
     }

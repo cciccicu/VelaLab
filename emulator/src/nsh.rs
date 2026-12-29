@@ -1,5 +1,5 @@
 //! A single UART exchange. Never send a command based on an old log prompt.
-use crate::Device;
+use crate::Session;
 use anyhow::{Context, Result, ensure};
 use std::{
     net::Ipv4Addr,
@@ -35,9 +35,9 @@ async fn prompt(stream: &mut TcpStream) -> Result<String> {
     }
 }
 
-impl Device {
+impl Session {
     /// Wait for a live prompt, send once, and return the actual serial transcript.
-    pub async fn nsh(&self, command: &str) -> Result<String> {
+    pub async fn serial_shell(&self, command: &str) -> Result<String> {
         ensure!(
             !command.trim().is_empty() && !command.contains(['\r', '\n', '\0']),
             "请输入一行 NSH 命令"
@@ -46,7 +46,7 @@ impl Device {
         let ports = run
             .endpoints
             .debug
-            .context("本次启动未启用调试，请在启动时加 --debug")?;
+            .ok_or_else(crate::OperationError::debug_required)?;
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, ports.uart))
             .await
             .context("连接设备串口失败")?;
@@ -55,6 +55,7 @@ impl Device {
         // A CR queued before NSH starts would elicit a second prompt, which
         // could otherwise be mistaken for completion of the user's command.
         if self
+            .device
             .uart_tail(&run, 500)?
             .lines()
             .any(|line| line.starts_with("ap> ") || line.starts_with("nsh> "))

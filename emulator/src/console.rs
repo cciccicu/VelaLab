@@ -1,9 +1,9 @@
-//! Read the firmware's own saved log, independently of the serial port or guest services.
+//! Firmware log selection and parsing for live and saved records.
 mod exfat;
 mod nand;
 pub(crate) mod navigation;
 
-use crate::{Device, Storage};
+use crate::{Device, Storage, guest::GuestLogCursor};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,11 +25,15 @@ pub enum LogSource {
 }
 
 #[derive(Debug, Serialize)]
-pub struct FirmwareLog {
-    pub instance: String,
-    pub source: LogSource,
+pub struct LogBatch {
     pub path: String,
+    pub live: bool,
     pub entries: VecDeque<LogEntry>,
+    pub cursor: Option<GuestLogCursor>,
+    /// Rotation, a new boot or a previous position outside the live window.
+    pub gap: bool,
+    /// The read window or requested number of entries limited the result.
+    pub truncated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,15 +77,43 @@ fn read_at(file: &mut File, pos: u64, buf: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn validate_lines(lines: usize) -> Result<()> {
+    ensure!(
+        (1..=500).contains(&lines),
+        crate::ErrorCode::InvalidArgument.with_message("日志条数应在 1 到 500 之间")
+    );
+    Ok(())
+}
+
 impl Device {
-    /// Snapshot in file order. A device clock adjustment can move timestamps backwards.
-    pub fn firmware_log(
+    /// Continuations always require a live reader. A failed live read must
+    /// never appear to succeed by returning an older snapshot.
+    pub async fn read_log(
         &self,
         source: LogSource,
         lines: usize,
         errors_only: bool,
-    ) -> Result<FirmwareLog> {
-        ensure!((1..=500).contains(&lines), "日志条数应在 1 到 500 之间");
+        previous: Option<&GuestLogCursor>,
+    ) -> Result<LogBatch> {
+        if let Some(run) = self.active_run()?
+            && run.endpoints.guest.is_some()
+        {
+            return self
+                .bind_session(run.session)
+                .read_log(source, lines, errors_only, previous)
+                .await;
+        }
+        validate_lines(lines)?;
+        ensure!(
+            previous.is_none(),
+            crate::ErrorCode::SessionChanged.with_message("续读日志需要运行中的设备和调试服务")
+        );
+        let device = self.clone();
+        tokio::task::spawn_blocking(move || device.saved_log(source, lines, errors_only)).await?
+    }
+
+    /// Snapshot in file order. A device clock adjustment can move timestamps backwards.
+    fn saved_log(&self, source: LogSource, lines: usize, errors_only: bool) -> Result<LogBatch> {
         self.check_identity()?;
         let emmc = |base, partition, folder, name| {
             let path = format!("{partition}:/{folder}/{name}");
@@ -113,12 +145,18 @@ impl Device {
             }
             Storage::Emmc { .. } => emmc(0, "userlog", "offlinelog", "tmp.log")?,
         };
-        let entries = parse(&data, source, lines, errors_only)?;
-        Ok(FirmwareLog {
-            instance: self.name.clone(),
-            source,
+        let mut entries = parse(&data, source, lines + 1, errors_only)?;
+        let truncated = entries.len() > lines;
+        if truncated {
+            entries.pop_front();
+        }
+        Ok(LogBatch {
             path,
+            live: false,
             entries,
+            cursor: None,
+            gap: false,
+            truncated,
         })
     }
 }
@@ -182,9 +220,24 @@ pub(crate) fn parse(
     limit: usize,
     errors_only: bool,
 ) -> Result<VecDeque<LogEntry>> {
+    Ok(parse_from(data, source, limit, errors_only, 0)?.0)
+}
+
+/// The live reader replays the last record as context. Emit it only if
+/// another line extended it. Return its byte length for the next read.
+pub(crate) fn parse_from(
+    data: &[u8],
+    source: LogSource,
+    limit: usize,
+    errors_only: bool,
+    replay: usize,
+) -> Result<(VecDeque<LogEntry>, usize)> {
     let mut entries = VecDeque::<LogEntry>::new();
     let mut recognized = false;
     let mut current: Option<LogEntry> = None;
+    let mut offset = 0;
+    let mut last_header = 0;
+    let mut changed = false;
     // A continuation line can identify an exception in an INFO entry.
     // Filter complete entries before applying the requested tail length.
     let mut finish = |entry: Option<LogEntry>| {
@@ -195,7 +248,12 @@ pub(crate) fn parse(
             entries.push_back(entry);
         }
     };
-    for line in String::from_utf8_lossy(data).lines() {
+    // Count original bytes even when a damaged UTF-8 sequence is replaced.
+    for bytes in data.split_inclusive(|&b| b == b'\n') {
+        let start = offset;
+        offset += bytes.len();
+        let text = String::from_utf8_lossy(bytes);
+        let line = text.trim_end_matches(['\r', '\n']);
         if let Some(entry) = header(line) {
             recognized = true;
             if let Some(error) = current.as_mut()
@@ -210,9 +268,14 @@ pub(crate) fn parse(
             {
                 error.message.push('\n');
                 error.message.push_str(frame);
+                changed |= start >= replay;
                 continue;
             }
-            finish(current.take());
+            if changed {
+                finish(current.take());
+            }
+            last_header = start;
+            changed = start >= replay;
             let keep = match source {
                 LogSource::System => true,
                 LogSource::Quickapp => {
@@ -227,9 +290,12 @@ pub(crate) fn parse(
             // A JS backtrace can have several unprefixed lines.
             entry.message.push('\n');
             entry.message.push_str(line);
+            changed |= start >= replay;
         }
     }
-    finish(current);
+    if changed {
+        finish(current);
+    }
     ensure!(recognized || data.is_empty(), "未识别出固件日志格式");
-    Ok(entries)
+    Ok((entries, data.len() - last_header))
 }

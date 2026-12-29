@@ -2,8 +2,11 @@
 //! destructive kernel log to discover whether it supports multiple readers.
 //! Saved files can rotate in place. Validate the previous overlap before
 //! accepting new records from a file or a moving RAM buffer.
-use super::{Client, Device, GuestError, Op, files::path_bytes};
-use crate::{LogEntry, LogSource, console};
+use super::{Client, GuestError, Op, Session, files::path_bytes};
+use crate::{
+    LogEntry, LogSource,
+    console::{self, LogBatch},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -27,21 +30,17 @@ pub struct GuestLogCursor {
     path: String,
     offset: u32,
     anchor: String,
+    // Re-read the last record from the device; don't put log text in a cursor.
+    tail: u32,
 }
 
 #[derive(Debug, Serialize)]
-pub struct GuestLog {
+pub(super) struct GuestLog {
     pub cursor: GuestLogCursor,
     pub entries: VecDeque<LogEntry>,
     /// Rotation, a new boot or data lost because the reader fell behind.
     pub gap: bool,
     pub truncated: bool,
-}
-
-impl GuestLogCursor {
-    pub fn path(&self) -> &str {
-        &self.path
-    }
 }
 
 fn anchor(buf: &[u8]) -> String {
@@ -113,7 +112,7 @@ impl Client {
         previous: Option<&GuestLogCursor>,
     ) -> Result<GuestLog> {
         if matches!(
-            self.device.guest_profile()?.log.reader,
+            self.session.device.guest_profile()?.log.reader,
             super::profile::LogReader::Ring
         ) {
             let data = self.kmsg().await?;
@@ -122,23 +121,27 @@ impl Client {
         let (path, end) = self.active_log(previous).await?;
         let boot = self.boot.clone();
         let candidate = previous.filter(|c| {
-            c.boot == boot && c.path == path && c.offset <= end && end - c.offset <= WINDOW
+            c.boot == boot
+                && c.path == path
+                && c.offset <= end
+                && end - c.offset <= WINDOW
+                && c.tail <= c.offset.min(WINDOW)
         });
         let start = candidate.map_or_else(
             || end.saturating_sub(WINDOW),
-            |c| c.offset.saturating_sub(OVERLAP),
+            |c| c.offset.saturating_sub(OVERLAP.max(c.tail)),
         );
         let data = self.log_range(path, start, end).await?;
         if let Some(c) = candidate {
             let n = (c.offset - start) as usize;
             if anchor(&data[..n]) == c.anchor {
-                return lines(path, &boot, source, start, n, &data, false);
+                return lines(path, &boot, source, start, Some((n, c)), &data, false);
             }
             let start = end.saturating_sub(WINDOW);
             let data = self.log_range(path, start, end).await?;
-            return lines(path, &boot, source, start, 0, &data, true);
+            return lines(path, &boot, source, start, None, &data, true);
         }
-        lines(path, &boot, source, start, 0, &data, previous.is_some())
+        lines(path, &boot, source, start, None, &data, previous.is_some())
     }
 }
 
@@ -150,24 +153,26 @@ fn ring_lines(
 ) -> Result<GuestLog> {
     let end = memchr::memrchr(b'\n', data).map_or(0, |n| n + 1);
     let data = &data[..end];
-    let mut skip = Some(0);
-    if let Some(c) = previous {
-        if c.boot != boot || c.path != SOURCE {
-            skip = None;
-        } else if c.anchor != anchor(&[]) {
-            skip = memchr::memrchr_iter(b'\n', data)
-                .map(|n| n + 1)
-                .find(|&n| anchor(&data[..n]) == c.anchor);
-        }
-    }
+    let resume = previous
+        .filter(|c| c.boot == boot && c.path == SOURCE)
+        .and_then(|c| {
+            let skip = if c.anchor == anchor(&[]) {
+                0
+            } else {
+                memchr::memrchr_iter(b'\n', data)
+                    .map(|n| n + 1)
+                    .find(|&n| anchor(&data[..n]) == c.anchor)?
+            };
+            (skip >= c.tail as usize).then_some((skip, c))
+        });
     lines(
         SOURCE,
         boot,
         source,
         0,
-        skip.unwrap_or(0),
+        resume,
         data,
-        skip.is_none(),
+        previous.is_some() && resume.is_none(),
     )
 }
 
@@ -176,17 +181,18 @@ fn lines(
     boot: &str,
     source: LogSource,
     start: u32,
-    skip: usize,
+    resume: Option<(usize, &GuestLogCursor)>,
     data: &[u8],
     gap: bool,
 ) -> Result<GuestLog> {
+    let (skip, replay) = resume.map_or((0, 0), |(n, c)| (n, c.tail as usize));
     let end = memchr::memrchr(b'\n', data).map_or(skip, |n| n + 1);
     ensure!(
         end >= skip && (end > skip || data.len() - skip < WINDOW as usize),
         "日志单行过长或续读位置无效"
     );
-    let body = &data[skip..end];
-    let entries = console::parse(body, source, usize::MAX, false)
+    let body = &data[skip - replay..end];
+    let (entries, tail) = console::parse_from(body, source, usize::MAX, false, replay)
         .with_context(|| format!("解析日志 {path}"))?;
     Ok(GuestLog {
         cursor: GuestLogCursor {
@@ -194,24 +200,25 @@ fn lines(
             path: path.into(),
             offset: start + end as u32,
             anchor: anchor(&data[..end]),
+            tail: tail as u32,
         },
         entries,
         gap,
-        truncated: false,
+        truncated: start > 0 && skip == 0,
     })
 }
 
-impl Device {
+impl Session {
     /// One bounded batch. The caller chooses when to sample again. The
     /// cursor does not keep the channel, task or instance alive.
-    pub async fn guest_log(
+    pub async fn read_log(
         &self,
         source: LogSource,
         lines: usize,
         errors_only: bool,
         previous: Option<&GuestLogCursor>,
-    ) -> Result<GuestLog> {
-        ensure!((1..=500).contains(&lines), "日志条数应在 1 到 500 之间");
+    ) -> Result<LogBatch> {
+        console::validate_lines(lines)?;
         let mut client = if previous.is_some() {
             self.resume_stream().await?
         } else {
@@ -225,7 +232,14 @@ impl Device {
             batch.truncated = true;
             batch.entries.drain(..batch.entries.len() - lines);
         }
-        Ok(batch)
+        Ok(LogBatch {
+            path: batch.cursor.path.clone(),
+            live: true,
+            entries: batch.entries,
+            cursor: Some(batch.cursor),
+            gap: batch.gap,
+            truncated: batch.truncated,
+        })
     }
 }
 
@@ -252,6 +266,19 @@ mod tests {
         assert!(!second.gap);
         let same = ring_lines("id", LogSource::System, &b, Some(&second.cursor))?;
         assert!(same.entries.is_empty() && !same.gap);
+        b.extend_from_slice(b"[12/28 17:55:30] [40] [INFO] [ap] [quickapp] console\n");
+        let info = ring_lines("id", LogSource::Quickapp, &b, Some(&same.cursor))?;
+        assert!(!info.entries[0].is_error());
+        b.extend_from_slice(b"Uncaught Error: example\n");
+        let error = ring_lines("id", LogSource::Quickapp, &b, Some(&info.cursor))?;
+        assert!(error.entries[0].is_error());
+        assert_eq!(error.entries[0].message, "console\nUncaught Error: example");
+        b.extend_from_slice(b"[12/28 17:55:31] [40] [INFO] [ap] [other] event\n");
+        let mixed = ring_lines("id", LogSource::Quickapp, &b, Some(&info.cursor))?;
+        assert_eq!(mixed.entries.len(), 1);
+        assert_eq!(mixed.entries[0].message, error.entries[0].message);
+        let next = ring_lines("id", LogSource::Quickapp, &b, Some(&error.cursor))?;
+        assert!(next.entries.is_empty());
         Ok(())
     }
 
@@ -296,7 +323,8 @@ mod tests {
     #[test]
     fn saved_cursor_checks_absolute_offset_and_overlap() -> Result<()> {
         let mut data = b"[12/28 17:55:28] [54] [INFO] [ap] [qapp] one\npartial".to_vec();
-        let batch = lines("log", "id", LogSource::System, 8192, 0, &data, false)?;
+        let batch = lines("log", "id", LogSource::System, 8192, None, &data, false)?;
+        assert!(batch.truncated && !batch.gap);
         let end = data.len() - b"partial".len();
         assert_eq!(batch.cursor.offset, 8192 + end as u32);
         assert_eq!(anchor(&data[..end]), batch.cursor.anchor);

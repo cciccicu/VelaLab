@@ -1,4 +1,4 @@
-//! A test-only worker on loopback exercises Device::radio framing, not firmware,
+//! A test-only worker on loopback exercises Session::radio framing, not firmware,
 //! pairing, HCI or a claim that a real guest accepted any command.
 use super::*;
 use crate::{Host, MODELS, lifecycle::process_time, protocol, write_json};
@@ -67,7 +67,7 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
         }),
     )?;
     let device = Host::new("unused", "unused", dir.path()).device("transport")?;
-    assert!(device.watchfaces().await.is_err());
+    assert!(device.session().is_err());
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let pid = std::process::id();
     write_json(
@@ -77,11 +77,12 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
             "endpoints":{"control":0, "service":listener.local_addr()?.port(), "vnc":0}
         }),
     )?;
+    let device = device.session()?;
     let resource = path.join("file with space");
     fs::write(&resource, b"worker framing test")?;
     let expected = resource.clone();
     let worker = tokio::spawn(async move {
-        for index in 0..16 {
+        for index in 0..17 {
             let mut channel = BufReader::new(listener.accept().await?.0);
             let mut line = String::new();
             channel.read_line(&mut line).await?;
@@ -186,7 +187,10 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
                         },
                     })
                 }
-                (14, Operation::SetWatchface { id }) if id == "00123" => {
+                (14, Operation::SetWatchface { id })
+                | (16, Operation::UninstallWatchface { id })
+                    if id == "00123" =>
+                {
                     Ok(Outcome::ReadbackFailed {
                         readback_failed: ReadbackFailure {
                             id,
@@ -208,7 +212,10 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
 
     tokio::time::timeout(Duration::from_secs(10), async {
         assert_eq!(device.watchfaces().await?[0].current, None);
-        assert_eq!(device.install_watchface(&resource).await?.id, "00123");
+        assert_eq!(
+            device.install_watchface(&resource, "00123").await?.id,
+            "00123"
+        );
         device.set_watchface("00123").await?;
         device.uninstall_watchface("00123").await?;
         let info = device.canopus_info().await?;
@@ -217,7 +224,7 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
         let modules = device.canopus_modules().await?;
         assert_eq!(modules[0].enabled, None);
         assert!(modules[0].update_pending && modules[0].activation_error == -20);
-        let install = device.install_module(&resource).await?;
+        let install = device.install_module(&resource, "sample").await?;
         assert!(!install.confirmed && install.reboot_required == Some(true));
         assert!(device.set_module_enabled("sample", true).await?.confirmed);
         assert!(
@@ -238,12 +245,16 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
             .unwrap();
         assert_eq!(old.version, 6);
         let err = device.set_module_enabled("sample", true).await.unwrap_err();
-        let partial = err.downcast_ref::<ReadbackFailure>().unwrap();
+        let Some(crate::install::FailureReceipt::Readback(partial)) = &err.receipt else {
+            panic!("missing readback receipt")
+        };
         assert_eq!(partial.id, "sample");
         assert_eq!(partial.reboot_required, Some(true));
         assert!(format!("{err:#}").contains("test: query interrupted"));
         let err = device.set_watchface("00123").await.unwrap_err();
-        let partial = err.downcast_ref::<ReadbackFailure>().unwrap();
+        let Some(crate::install::FailureReceipt::Readback(partial)) = &err.receipt else {
+            panic!("missing readback receipt")
+        };
         assert_eq!(partial.id, "00123");
         assert_eq!(partial.reboot_required, None);
         assert!(
@@ -252,6 +263,12 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
                 .await
                 .is_err()
         );
+        let err = device.uninstall_watchface("00123").await.unwrap_err();
+        let Some(crate::install::FailureReceipt::Readback(partial)) = &err.receipt else {
+            panic!("missing readback receipt")
+        };
+        assert_eq!(partial.id, "00123");
+        assert_eq!(err.cause.code, crate::ErrorCode::ReadbackFailed);
         worker.await??;
         Ok::<_, anyhow::Error>(())
     })

@@ -1,10 +1,9 @@
 //! Scheduled samples from the live VFS. A PID can disappear between
 //! enumeration and reading its reports. Keep that distinct from a link error.
-use super::{Client, Device, GuestError, GuestInfo, Op, files::path_bytes, word};
+use super::{Client, GuestError, GuestInfo, Op, Session, files::path_bytes, word};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::time::Duration;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
@@ -79,10 +78,6 @@ pub struct GuestDiagnostics {
     pub service: GuestUsage,
     pub heaps: Vec<GuestHeap>,
     pub host_time_ms: i64,
-    pub qemu_pid: u32,
-    pub qemu_rss_bytes: u64,
-    /// Cumulative CPU time of the host process across all its threads.
-    pub qemu_cpu_ms: u64,
 }
 
 fn line(text: &str) -> Result<String> {
@@ -280,7 +275,7 @@ impl Client {
     }
 
     pub(super) async fn tasks(&mut self) -> Result<GuestTasks> {
-        let ram = self.device.guest_profile()?.layout.ram;
+        let ram = self.session.device.guest_profile()?.layout.ram;
         let ids = self.pids().await?;
         let mut entries = Vec::with_capacity(ids.len());
         let mut missing = Vec::new();
@@ -306,13 +301,12 @@ impl Client {
     }
 }
 
-impl Device {
-    pub async fn guest_tasks(&self) -> Result<GuestTasks> {
+impl Session {
+    pub async fn tasks(&self) -> Result<GuestTasks> {
         self.guest().await?.tasks().await
     }
 
-    pub async fn guest_diagnostics(&self) -> Result<GuestDiagnostics> {
-        let run = self.active()?;
+    pub async fn diagnostics(&self) -> Result<GuestDiagnostics> {
         let (mut client, hello) = self.greeting(getrandom::u32()?, super::SLOT_WAIT).await?;
         let host_time_ms = chrono::Utc::now().timestamp_millis();
         // /proc/self is evaluated in the native service, not a shell.
@@ -330,34 +324,19 @@ impl Device {
             .try_into()
             .unwrap();
         let preferences = client.preferences(Duration::from_secs(12)).await?;
-        let pid = Pid::from_u32(run.pid);
-        let mut sys = System::new()?;
-        sys.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
-            true,
-            ProcessRefreshKind::nothing().with_cpu().with_memory(),
-        );
-        let process = sys.process(pid).context("QEMU 已退出")?;
-        self.active_in(&run.session)?;
-        ensure!(
-            process.start_time() == run.created as u64,
-            crate::WorkerError::changed()
-        );
+        self.active()?;
         Ok(GuestDiagnostics {
             preferences,
             info: self.info_from_reply(&hello)?,
             kernel: line(&version?)?,
             cpu_load: optional(&cpu)?.map(line).transpose()?,
-            service: GuestUsage::parse(&load, &stack, self.guest_profile()?.layout.ram)?,
+            service: GuestUsage::parse(&load, &stack, self.device.guest_profile()?.layout.ram)?,
             heaps: heaps(&mem?)?,
             host_time_ms,
-            qemu_pid: run.pid,
-            qemu_rss_bytes: process.memory(),
-            qemu_cpu_ms: process.accumulated_cpu_time(),
         })
     }
 
-    pub async fn guest_storage(&self, path: &str) -> Result<GuestStorage> {
+    pub async fn storage(&self, path: &str) -> Result<GuestStorage> {
         self.guest().await?.storage(path).await
     }
 }

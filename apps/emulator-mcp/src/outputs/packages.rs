@@ -1,22 +1,6 @@
-use super::{array, boolean, integer, nullable, object, string};
+use super::{array, boolean, integer, nullable, object, string, typed, variants};
+use emulator::install::{InstallStatus, VerifiedFiles};
 use serde_json::{Value, json};
-
-fn quickapp() -> Value {
-    object(
-        &[
-            ("name", string()),
-            ("package", string()),
-            ("version", integer()),
-        ],
-        &[
-            ("pid", nullable(integer())),
-            ("last_state", nullable(string())),
-            ("last_transition", nullable(string())),
-            ("pages", array(string())),
-            ("page_shown", nullable(boolean())),
-        ],
-    )
-}
 
 fn watchface() -> Value {
     object(
@@ -30,34 +14,16 @@ fn watchface() -> Value {
     )
 }
 
-fn module() -> Value {
-    object(
-        &[
-            ("id", string()),
-            ("slot", integer()),
-            ("version", integer()),
-            ("state", integer()),
-            ("state_name", string()),
-            ("enabled", nullable(boolean())),
-            ("lifecycle_class", integer()),
-            ("flags", integer()),
-            ("has_previous", boolean()),
-            ("update_pending", boolean()),
-            ("activation_error", integer()),
-        ],
-        &[],
-    )
-}
-
 fn deployment() -> Value {
     object(
         &[
-            ("instance", string()),
             ("id", string()),
-            ("accepted", boolean()),
-            ("confirmed", boolean()),
+            (
+                "status",
+                json!({"type":"string","enum":["accepted","confirmed"]}),
+            ),
             ("reboot_required", nullable(boolean())),
-            ("observed", nullable(module())),
+            ("observed", nullable(typed::<emulator::Module>())),
             (
                 "result",
                 json!({"type":"string","enum":["accepted","queued","running","completed","reboot_required"]}),
@@ -67,127 +33,94 @@ fn deployment() -> Value {
     )
 }
 
-fn install() -> Value {
-    let artifact = json!({"oneOf":[
-        object(&[
-            ("kind", json!({"type":"string","const":"quickapp"})),
-            ("path", string()), ("package", string()), ("version_code", integer()),
-        ], &[]),
-        object(&[
-            ("kind", json!({"type":"string","enum":["watchface","canopus"]})),
-            ("path", string()), ("id", string()), ("version_code", nullable(integer())),
-        ], &[]),
-    ]});
-    // A readback failure can still carry a partial receipt alongside the error.
-    let mut receipt = object(
-        &[("accepted", nullable(boolean())), ("confirmed", boolean())],
-        &[
-            (
-                "verification",
-                object(
-                    &[
-                        ("skipped", boolean()),
-                        ("files", integer()),
-                        ("bytes", integer()),
-                    ],
-                    &[],
-                ),
-            ),
-            ("app", nullable(quickapp())),
-            ("watchface", watchface()),
-            ("id", string()),
-            ("reboot_required", nullable(boolean())),
-            ("observed", nullable(module())),
-            ("result", string()),
-            ("requested_version", integer()),
-            ("target_id", string()),
-        ],
-    );
-    receipt["oneOf"] = json!([
-        {"required":["app"]}, {"required":["watchface"]}, {"required":["id","reboot_required"]}
-    ]);
-    let mut device = object(
-        &[("instance", string())],
-        &[
-            ("result", receipt),
-            ("error", string()),
-            ("message", string()),
-        ],
-    );
-    device["anyOf"] = json!([{"required":["result"]}, {"required":["error","message"]}]);
-    object(
-        &[
-            ("artifact", artifact),
-            ("devices", array(device)),
-            ("failed", integer()),
-        ],
-        &[],
-    )
+fn install(mut fields: Vec<(&str, Value)>) -> Value {
+    fields.push(("status", typed::<InstallStatus>()));
+    object(&fields, &[("verification", typed::<VerifiedFiles>())])
 }
 
 pub(super) fn schema(name: &str) -> Option<Value> {
-    let mut fields = vec![("instance", string())];
-    match name {
-        "device_install" => return Some(install()),
-        "quickapp_list" => {
-            fields.push(("quickapps", array(quickapp())));
-            return Some(object(&fields, &[("log_error", nullable(string()))]));
-        }
-        "quickapp_stop" => fields.extend([
-            ("package", string()),
-            ("changed", boolean()),
-            ("stopped", boolean()),
-        ]),
-        "quickapp_restart" => fields.extend([("package", string()), ("pid", integer())]),
-        "quickapp_data" => {
-            fields.push(("package", string()));
-            return Some(object(
-                &fields,
+    let common = [("instance", string())];
+    Some(match name {
+        "device_quickapp" => {
+            let app = object(
                 &[
-                    (
-                        "data",
-                        json!(schemars::schema_for!(emulator::guest::GuestAppData)),
+                    ("name", string()),
+                    ("package", string()),
+                    ("version", integer()),
+                ],
+                &[],
+            );
+            variants(
+                &common,
+                [
+                    typed::<emulator::QuickApps>(),
+                    install(vec![
+                        ("package", string()),
+                        ("version", integer()),
+                        ("observed", nullable(app)),
+                    ]),
+                    object(&[("package", string()), ("queued", boolean())], &[]),
+                    object(
+                        &[
+                            ("package", string()),
+                            ("outcome", typed::<emulator::StopOutcome>()),
+                        ],
+                        &[],
                     ),
-                    ("removed", integer()),
-                    (
-                        "transfer",
-                        json!(schemars::schema_for!(emulator::guest::GuestDataTransfer)),
+                    object(&[("package", string()), ("pid", integer())], &[]),
+                    object(
+                        &[
+                            ("package", string()),
+                            ("removed", boolean()),
+                            ("confirmed", boolean()),
+                        ],
+                        &[],
+                    ),
+                    object(
+                        &[
+                            ("package", string()),
+                            ("data", typed::<emulator::guest::GuestAppData>()),
+                        ],
+                        &[],
+                    ),
+                    object(
+                        &[
+                            ("package", string()),
+                            ("transfer", typed::<emulator::guest::GuestDataTransfer>()),
+                        ],
+                        &[],
+                    ),
+                    object(
+                        &[("package", string()), ("removed_entries", integer())],
+                        &[],
                     ),
                 ],
-            ));
+            )
         }
-        "quickapp_launch" => fields.extend([("package", string()), ("sent", boolean())]),
-        "quickapp_uninstall" => fields.extend([
-            ("package", string()),
-            ("removed", boolean()),
-            ("confirmed", boolean()),
-        ]),
-        "watchface_list" => fields.push(("watchfaces", array(watchface()))),
-        "watchface_select" => fields.extend([
-            ("id", string()),
-            ("current", boolean()),
-            ("confirmed", boolean()),
-        ]),
-        "watchface_uninstall" => fields.extend([
-            ("id", string()),
-            ("removed", boolean()),
-            ("confirmed", boolean()),
-        ]),
-        "canopus_status" => fields.push((
-            "environment",
-            json!(schemars::schema_for!(emulator::install::CanopusEnvironment)),
-        )),
-        "canopus_info" => fields.extend([
-            ("target_id", nullable(string())),
-            ("framework_revision", integer()),
-            ("module_count", integer()),
-            ("safe_mode", boolean()),
-            ("safe_mode_reason", integer()),
-            ("error_code", integer()),
-        ]),
-        "canopus_list" => fields.push(("modules", array(module()))),
-        "canopus_manage" | "canopus_uninstall" => return Some(deployment()),
+        "device_watchface" => variants(
+            &common,
+            [
+                object(&[("watchfaces", array(watchface()))], &[]),
+                install(vec![("watchface", watchface())]),
+                object(
+                    &[
+                        ("id", string()),
+                        ("current", boolean()),
+                        ("confirmed", boolean()),
+                    ],
+                    &[],
+                ),
+                object(
+                    &[
+                        ("id", string()),
+                        ("removed", boolean()),
+                        ("confirmed", boolean()),
+                    ],
+                    &[],
+                ),
+            ],
+        ),
+        "device_canopus" => variants(&common, [typed::<emulator::CanopusStatus>(), deployment()]),
         _ => return None,
-    }
-    Some(object(&fields, &[]))
+    })
 }

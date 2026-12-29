@@ -41,6 +41,7 @@ class Builder extends VelaUxBuilder {
 
 async function build() {
   let rpk
+  adapter.useWorkspace(load)
   const builder = new Builder({
     onBuildSuccess({ info }) { rpk = info?.rpk },
     onBuildError(error) { throw error },

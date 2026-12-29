@@ -17,7 +17,7 @@ fn record(phase: &str, s: &Sample) {
     let d = &s.xring;
     println!(
         "{}@{} {} {phase} 亮屏={} 供电={} 时间={}ms 按键边沿={} 帧={} 显示错误={} AP={} IMU={} FIFO={} NFC 边沿={} NFC 就绪={}",
-        s.device.board,
+        s.device.model,
         s.device.version,
         s.session,
         s.panel_visible,
@@ -41,7 +41,7 @@ fn exercise(var: &str, board: &str, screen: [u32; 2]) -> Result<()> {
     let run = (|| -> Result<()> {
         let boot = lab.start()?;
         ensure!(
-            boot.device.board == board && boot.panel_visible,
+            boot.device.model == board && boot.panel_visible,
             "{board} 未到达活动页"
         );
         record("start", &boot);

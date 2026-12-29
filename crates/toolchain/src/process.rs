@@ -10,7 +10,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    process::Command,
+    process::{Child, Command},
     time::timeout,
 };
 
@@ -111,15 +111,54 @@ impl Output {
     }
 }
 
-pub async fn run(mut command: Command, stage: &str, seconds: u64) -> Result<Output> {
+fn spawn(mut command: Command, stage: &str) -> Result<(Child, String)> {
     let path = command
         .as_std()
         .get_program()
         .to_string_lossy()
         .into_owned();
-    let mut child = command
+    let child = command
         .spawn()
         .with_context(|| format!("{stage} 无法启动 {path}"))?;
+    Ok((child, path))
+}
+
+pub async fn run(command: Command, stage: &str, seconds: u64) -> Result<Output> {
+    let (child, path) = spawn(command, stage)?;
+    wait(child, &path, stage, seconds).await
+}
+
+#[cfg(unix)]
+struct BuildGroup(rustix::process::Pid);
+
+#[cfg(unix)]
+impl Drop for BuildGroup {
+    fn drop(&mut self) {
+        use rustix::process::{Signal, kill_process_group};
+        let _ = kill_process_group(self.0, Signal::KILL);
+    }
+}
+
+/// A build shell or Node can spawn additional writers. Keep them in the
+/// build's lifetime, even if the caller drops the future while draining pipes.
+pub async fn run_build(command: Command, stage: &str, seconds: u64) -> Result<Output> {
+    #[cfg(unix)]
+    let command = {
+        let mut cmd = command;
+        cmd.process_group(0);
+        cmd
+    };
+    #[cfg(windows)]
+    let job = super::windows::BuildJob::new().context("创建构建作业")?;
+    let (child, path) = spawn(command, stage)?;
+    #[cfg(windows)]
+    job.attach(&child).context("将构建进程加入作业")?;
+    #[cfg(unix)]
+    let _group = BuildGroup(rustix::process::Pid::from_raw(child.id().unwrap() as i32).unwrap());
+    wait(child, &path, stage, seconds).await
+}
+
+async fn wait(mut child: Child, path: &str, stage: &str, seconds: u64) -> Result<Output> {
     // A caller can redirect machine-readable stdout to a staging file,
     // preserving complete large JSON documents outside the diagnostic tail.
     let stdout = child.stdout.take();

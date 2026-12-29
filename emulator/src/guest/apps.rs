@@ -1,23 +1,35 @@
-//! The paired phone owns the installation list and launches. The scheduler
-//! owns liveness. Last observed lifecycle and routes are optional log data.
-use super::{Client, Device, GuestLog, GuestLogCursor, Op};
+//! Guest manifests describe local programs. The scheduler owns liveness.
+//! Last observed lifecycle and routes are optional log data.
+use super::{Client, GuestLog, GuestLogCursor, Op, Session};
 use crate::console::navigation::{PageEvent, page_event, transition};
-use crate::{App, LogEntry, LogSource, Session};
+use crate::{App, ErrorCode, LogEntry, LogSource};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::time::Duration;
 use tokio::time::{Instant, sleep};
 
-#[derive(Debug, Serialize)]
-pub struct GuestApps {
-    pub apps: Vec<GuestApp>,
-    pub log_error: Option<String>,
-}
+use crate::overview::observe;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Serialize)]
-pub struct GuestApp {
-    #[serde(flatten)]
-    pub app: App,
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+pub struct QuickApps {
+    pub apps: Vec<QuickApp>,
+    pub issues: BTreeMap<String, crate::OperationError>,
+}
+
+#[derive(Default, Debug, Serialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+pub struct QuickApp {
+    pub package: String,
+    pub name: Option<String>,
+    /// Version from the program manifest on the device.
+    pub program_version: Option<i64>,
+    /// Version listed by the companion, independently of the program manifest.
+    pub registered_version: Option<i64>,
+    pub registered: Option<bool>,
+    pub program_present: Option<bool>,
+    pub running: Option<bool>,
     /// Full cmdline match, including when the firmware suppresses INFO logs.
     pub pid: Option<u32>,
     pub last_state: Option<String>,
@@ -27,6 +39,76 @@ pub struct GuestApp {
     /// The last show/hide event for this PID and the top route. Not proof
     /// that the panel is on, nor that the first frame has been presented.
     pub page_shown: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StopOutcome {
+    Stopped,
+    AlreadyStopped,
+}
+
+/// Steps confirmed before a stop or restart failed, in execution order.
+#[derive(Debug, Serialize)]
+pub struct AppActionError {
+    pub completed: Vec<AppStep>,
+    pub cause: crate::OperationError,
+}
+
+impl std::error::Error for AppActionError {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppStep {
+    Wake,
+    Back,
+    AlreadyStopped,
+    Stopped,
+    LaunchQueued,
+}
+
+impl std::fmt::Display for AppActionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, step) in self.completed.iter().enumerate() {
+            if i > 0 {
+                f.write_str("，")?;
+            }
+            f.write_str(match step {
+                AppStep::Wake => "已唤醒屏幕",
+                AppStep::Back => "已发送返回手势",
+                AppStep::AlreadyStopped => "应用原本未运行",
+                AppStep::Stopped => "已确认原任务退出",
+                AppStep::LaunchQueued => "启动请求已入队",
+            })?;
+        }
+        if !self.completed.is_empty() {
+            f.write_str("，")?;
+        }
+        self.cause.fmt(f)
+    }
+}
+
+#[derive(Default)]
+struct AppProgress {
+    completed: Vec<AppStep>,
+}
+
+impl AppProgress {
+    async fn wake(&mut self, session: &Session) -> Result<bool> {
+        let sent = session.wake().await?.sent();
+        if sent {
+            self.completed.push(AppStep::Wake);
+        }
+        Ok(sent)
+    }
+
+    fn finish<T>(self, result: Result<T>) -> Result<T, AppActionError> {
+        result.map_err(|error| AppActionError {
+            completed: self.completed,
+            cause: crate::OperationError::classify(&error),
+        })
+    }
 }
 
 fn pid_for(tasks: &[(u32, String)], package: &str) -> Result<Option<u32>> {
@@ -48,7 +130,7 @@ impl Client {
     }
 }
 
-impl GuestApp {
+impl QuickApp {
     fn ready_for_back(&self) -> bool {
         self.pid.is_some()
             && self.last_state.as_deref() == Some("foreground")
@@ -57,18 +139,17 @@ impl GuestApp {
 
     fn new(app: App, pid: Option<u32>) -> Self {
         Self {
-            app,
+            package: app.package,
+            name: Some(app.name),
             pid,
-            last_state: None,
-            last_transition: None,
-            pages: Vec::new(),
-            page_shown: None,
+            running: Some(pid.is_some()),
+            ..Self::default()
         }
     }
 
     fn observe(&mut self, entry: &LogEntry) {
         if let Some((package, state)) = transition(entry)
-            && package == self.app.package
+            && package == self.package
         {
             if matches!(state, "launching" | "stopped") {
                 self.pages.clear();
@@ -117,7 +198,7 @@ impl GuestApp {
 
 // The firmware can publish onShow while the start animation is still
 // consuming touches. Sample the device clock over a continuous foreground
-// interval. Device::swipe takes wall milliseconds, including under -icount.
+// interval. Session::swipe takes wall milliseconds, including under -icount.
 #[derive(Default)]
 struct Presentation {
     shown: Option<(u32, Instant)>,
@@ -159,58 +240,154 @@ impl Presentation {
     }
 }
 
-impl Device {
-    pub(super) async fn installed(&self, package: &str) -> Result<App> {
-        self.apps()
-            .await?
-            .into_iter()
-            .find(|a| a.package == package)
-            .with_context(|| format!("快应用未安装 {package}"))
+impl Session {
+    // Coordinate writers across CLI, MCP and Desktop, scoped to this run
+    // and package. The firmware can still start tasks independently.
+    pub(crate) fn lock_app(&self, package: &str) -> Result<std::fs::File> {
+        use sha2::{Digest, Sha256};
+        self.active()?;
+        let key = hex::encode(Sha256::digest(package.as_bytes()));
+        let file = self.run_lock_file(&format!("app-{key}.lock"))?;
+        match file.try_lock() {
+            Ok(()) => (),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(crate::ErrorCode::Busy
+                    .with_message(format!("快应用 {package} 正在执行另一项操作"))
+                    .into());
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+        Ok(file)
     }
 
-    pub async fn guest_apps(&self) -> Result<GuestApps> {
-        let installed = self.apps().await?;
-        let mut client = self.guest().await?;
-        let tasks = client.processes().await?;
-        let mut apps = Vec::new();
-        for app in installed {
-            let pid = pid_for(&tasks, &app.package)?;
-            apps.push(GuestApp::new(app, pid));
+    /// Join companion registration, on-device programs and live evidence by package.
+    /// A missing observation is unknown, never an empty inventory or a stopped app.
+    pub async fn quickapps(&self, package: Option<&str>) -> Result<QuickApps> {
+        let mut issues = BTreeMap::new();
+        let mut apps = BTreeMap::new();
+        let registered = observe(&mut issues, "registration", self.registered_apps().await);
+        if let Some(list) = &registered {
+            for a in list
+                .iter()
+                .filter(|a| package.is_none_or(|p| p == a.package))
+            {
+                apps.insert(
+                    a.package.clone(),
+                    QuickApp {
+                        package: a.package.clone(),
+                        name: Some(a.name.clone()),
+                        registered_version: Some(a.version),
+                        registered: Some(true),
+                        ..Default::default()
+                    },
+                );
+            }
         }
-        let log_error = match client.log(LogSource::Quickapp, None).await {
-            Ok(batch) => {
-                for entry in &batch.entries {
-                    for a in &mut apps {
-                        a.observe(entry);
+        if let Some(mut client) = observe(&mut issues, "guest", self.guest().await) {
+            // An explicit package is also a scheduler lookup. The manifest and
+            // companion may both be unavailable while its task is running.
+            if let Some(package) = package {
+                apps.entry(package.to_owned()).or_insert_with(|| QuickApp {
+                    package: package.to_owned(),
+                    ..Default::default()
+                });
+            }
+            if let Some(programs) =
+                observe(&mut issues, "programs", client.app_manifests(package).await)
+            {
+                for (_, a) in programs {
+                    let row = apps.entry(a.package.clone()).or_default();
+                    row.package = a.package;
+                    row.name = Some(a.name);
+                    row.program_version = Some(a.version);
+                    row.program_present = Some(true);
+                }
+                for row in apps.values_mut() {
+                    row.program_present.get_or_insert(false);
+                }
+            }
+            if let Some(tasks) = observe(&mut issues, "tasks", client.processes().await) {
+                for row in apps.values_mut() {
+                    if let Some(pid) =
+                        observe(&mut issues, &row.package, pid_for(&tasks, &row.package))
+                    {
+                        row.pid = pid;
+                        row.running = Some(pid.is_some());
                     }
                 }
-                None
             }
-            Err(e) => Some(format!("{e:#}")),
-        };
-        Ok(GuestApps { apps, log_error })
+            if let Some(package) = package
+                && apps.get(package).is_some_and(|row| {
+                    row.registered != Some(true)
+                        && row.program_present != Some(true)
+                        && row.pid.is_none()
+                })
+            {
+                apps.remove(package);
+            }
+            if !apps.is_empty()
+                && let Some(batch) = observe(
+                    &mut issues,
+                    "logs",
+                    client.log(LogSource::Quickapp, None).await,
+                )
+            {
+                for entry in &batch.entries {
+                    for row in apps.values_mut() {
+                        row.observe(entry);
+                    }
+                }
+            }
+        }
+        if registered.is_some() {
+            for row in apps.values_mut() {
+                row.registered.get_or_insert(false);
+            }
+        }
+        self.active()?;
+        Ok(QuickApps {
+            apps: apps.into_values().collect(),
+            issues,
+        })
     }
 
     /// A quick app is a thread inside miwear. Never signal the process.
+    /// May wake the screen before foreground evidence is available.
     /// Dispatch normal Back only while the named task is observed in front.
     /// A second Back needs positive proof that the first popped a route.
-    pub async fn guest_stop_app(&self, package: &str) -> Result<bool> {
-        self.stop_app_in(&self.session()?, package).await
+    pub async fn stop_app(&self, package: &str) -> Result<StopOutcome, AppActionError> {
+        let mut progress = AppProgress::default();
+        let result = async {
+            let _guard = self.lock_app(package)?;
+            let mut client = self.guest().await?;
+            let (_, app) = client.installed_app(package).await?;
+            self.stop_app_in(client, app, &mut progress).await
+        }
+        .await;
+        progress.finish(result)
     }
 
-    async fn stop_app_in(&self, session: &Session, package: &str) -> Result<bool> {
-        let app = self.installed(package).await?;
-        let mut client = self.guest().await?;
-        let Some(pid) = client.app_pid(package).await? else {
-            return Ok(false);
+    async fn stop_app_in(
+        &self,
+        mut client: Client,
+        app: App,
+        progress: &mut AppProgress,
+    ) -> Result<StopOutcome> {
+        let Some(pid) = client.app_pid(&app.package).await? else {
+            return Ok(StopOutcome::AlreadyStopped);
         };
         let boot = client.boot.clone();
-        let buffered = self.guest_profile()?.log.reader.sync_entry().is_some();
+        let buffered = self
+            .device
+            .guest_profile()?
+            .log
+            .reader
+            .sync_entry()
+            .is_some();
         let mut page = Presentation::new(client.virtual_ms, buffered);
         drop(client);
-        let mut tracked = GuestApp::new(app, Some(pid));
-        let initial = session.wake().await?;
-        let mut wake_available = initial.taps == 0 && initial.button.is_none();
+        let mut tracked = QuickApp::new(app, Some(pid));
+        let mut wake_available = !progress.wake(self).await?;
         let [w, h] = self.model().screen;
         let mut cursor: Option<GuestLogCursor> = None;
         let mut sent: Option<Vec<String>> = None;
@@ -221,9 +398,9 @@ impl Device {
         let mut steps = 0u8;
         loop {
             let mut client = self.guest().await?;
-            ensure!(client.boot == boot, "设备已重启，退出操作中止");
-            match client.app_pid(package).await? {
-                None => return Ok(true),
+            ensure!(client.boot == boot, crate::OperationError::changed());
+            match client.app_pid(&tracked.package).await? {
+                None => return Ok(StopOutcome::Stopped),
                 Some(v) => ensure!(v == pid, "快应用任务已更换，退出操作中止"),
             }
             page.publish(&mut client).await?;
@@ -261,9 +438,10 @@ impl Device {
             // per page, then require fresh foreground evidence. Never
             // repeat a gesture just because a deadline expired.
             if sent.is_none() && (wake_available || swipe.is_some()) {
-                let awake = self.probe(&session.active()?).await?.panel_awake();
+                let awake = self.device.probe(&self.active()?).await?.screen_state()
+                    == crate::ScreenState::Awake;
                 if !awake && wake_available {
-                    session.wake().await?;
+                    progress.wake(self).await?;
                     wake_available = false;
                     tracked.last_state = None;
                     tracked.page_shown = None;
@@ -271,51 +449,94 @@ impl Device {
                     deadline = Instant::now() + PRESENTATION;
                 } else if awake && let Some(duration) = swipe {
                     ensure!(steps < 16, "页面层次过深，退出操作中止");
-                    steps += 1;
-                    session
-                        .swipe([w / 32, h / 2], [w - w / 32 - 1, h / 2], duration)
+                    self.swipe([w / 32, h / 2], [w - w / 32 - 1, h / 2], duration)
                         .await?;
+                    steps += 1;
+                    progress.completed.push(AppStep::Back);
                     sent = Some(tracked.pages.clone());
                     page = Presentation::new(now, buffered);
                     deadline = Instant::now() + Duration::from_secs(15);
                 }
             }
             if Instant::now() >= deadline {
-                if steps == 0 {
-                    bail!("未确认 {package} 位于前台且页面已显示，未发送返回操作");
-                }
-                bail!("应用仍在运行，可能拦截了返回操作或没有报告页面变化");
+                let message = if steps == 0 {
+                    format!(
+                        "未确认 {} 位于前台且页面已显示，未发送返回操作",
+                        tracked.package
+                    )
+                } else {
+                    "应用仍在运行，可能拦截了返回操作或没有报告页面变化".to_owned()
+                };
+                bail!(ErrorCode::Timeout.with_message(message));
             }
             sleep(Duration::from_millis(160)).await;
         }
     }
 
+    /// Explicit, once-per-boot INFO request. False means the profile has
+    /// no log-level control. The device retains later manual changes.
+    pub async fn enable_app_events(&self) -> Result<bool> {
+        self.active()?;
+        if self.device.guest_profile()?.log.enable_info.is_none() {
+            return Ok(false);
+        }
+        ensure!(
+            self.device
+                .guest_settings()?
+                .is_some_and(|s| s.setup.is_some()),
+            "调整系统日志需要先授权 Guest Tools 开发初始化"
+        );
+        self.guest().await?.exchange(Op::AppEvents, 0, &[]).await?;
+        Ok(true)
+    }
+
     /// Launch once through the companion, then wait for positive scheduler
     /// evidence. A queued radio operation alone is not a start confirmation.
-    pub async fn guest_restart_app(&self, package: &str, page: &str) -> Result<u32> {
-        let session = self.session()?;
-        self.stop_app_in(&session, package).await?;
-        // Waking with Home *after* an app task appears races the display
-        // transition. An already awake watch interprets that as Exit.
-        session.wake().await?;
-        if self.guest_profile()?.log.enable_info.is_some()
-            && self.guest_settings()?.is_some_and(|s| s.setup.is_some())
-        {
-            self.guest().await?.exchange(Op::AppEvents, 0, &[]).await?;
-        }
-        self.launch_in(&session.active()?, package, page).await?;
-        let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
-            session.active()?;
-            if let Some(pid) = self.guest().await?.app_pid(package).await? {
-                return Ok(pid);
+    /// May wake the screen. A missing page selects the default launch page.
+    pub async fn restart_app(
+        &self,
+        package: &str,
+        page: Option<&str>,
+    ) -> Result<u32, AppActionError> {
+        let mut progress = AppProgress::default();
+        let result: Result<u32> = async {
+            let _guard = self.lock_app(package)?;
+            // Restart needs the phone. Check that it can launch the app before
+            // closing a running task, especially when AstroBox owns the link.
+            self.check_launch_support()?;
+            let app = self
+                .registered_apps()
+                .await?
+                .into_iter()
+                .find(|a| a.package == package)
+                .with_context(|| format!("伴侣未列出快应用 {package}"))?;
+            let stopped = self
+                .stop_app_in(self.guest().await?, app, &mut progress)
+                .await?;
+            progress.completed.push(match stopped {
+                StopOutcome::Stopped => AppStep::Stopped,
+                StopOutcome::AlreadyStopped => AppStep::AlreadyStopped,
+            });
+            // Waking with Home *after* an app task appears races the display
+            // transition. An already awake watch interprets that as Exit.
+            progress.wake(self).await?;
+            self.launch_in(package, page).await?;
+            progress.completed.push(AppStep::LaunchQueued);
+            let deadline = Instant::now() + Duration::from_secs(8);
+            loop {
+                self.active()?;
+                if let Some(pid) = self.guest().await?.app_pid(package).await? {
+                    return Ok(pid);
+                }
+                ensure!(
+                    Instant::now() < deadline,
+                    ErrorCode::Timeout.with_message(format!("8 秒内未观察到 {package} 的新任务"))
+                );
+                sleep(Duration::from_millis(160)).await;
             }
-            ensure!(
-                Instant::now() < deadline,
-                "已请求启动 {package}，未观察到对应任务"
-            );
-            sleep(Duration::from_millis(160)).await;
         }
+        .await;
+        progress.finish(result)
     }
 }
 
@@ -354,7 +575,7 @@ mod tests {
     }
     #[test]
     fn page_navigator_requires_the_visible_parent() -> Result<()> {
-        let mut app = GuestApp::new(
+        let mut app = QuickApp::new(
             App {
                 package: "demo".into(),
                 name: "Demo".into(),
@@ -383,7 +604,7 @@ mod tests {
 
     #[test]
     fn missing_create_requires_a_foreground_page_event_for_the_live_pid() -> Result<()> {
-        let mut app = GuestApp::new(
+        let mut app = QuickApp::new(
             App {
                 package: "demo.pad".into(),
                 name: "sample".into(),
@@ -421,7 +642,7 @@ mod tests {
 [12/28 10:21:34] [88] [INFO] [ap] [quickapp] new Page pages/wrong
 [12/28 10:21:34] [99] [INFO] [ap] [quickapp] new Page pages/next
 [12/28 10:21:34] [99] [INFO] [ap] [quickapp] page pages/next's onDestroyed is called";
-        let mut app = GuestApp::new(
+        let mut app = QuickApp::new(
             App {
                 package: "demo.pad".into(),
                 name: "sample".into(),

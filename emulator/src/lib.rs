@@ -1,45 +1,60 @@
 //! VelaLab headless emulator control API.
+//! Open a [Device] through [Host]. Bind a [Session] once per running window.
+
+mod config;
 mod console;
-pub use console::{FirmwareLog, LogEntry, LogSource};
 mod development;
+mod error;
 pub mod faults;
 mod firmware;
 pub mod guest;
+pub mod hardware;
 mod host;
-pub use host::local_host;
 mod input;
 mod inspection;
 pub mod install;
+mod interaction;
+pub mod interconnect;
 mod lifecycle;
 mod model;
 mod nsh;
+mod overview;
 mod protocol;
 mod provision;
-pub use protocol::{BootState, WorkerCode, WorkerError};
 mod qmp;
+mod radio;
 mod screen;
 mod sensors;
 mod worker;
 mod xring;
-pub use sensors::{GnssFix, MotionReadings, SensorInput, SensorInputs};
-pub use xring::Diagnostics as XringDiagnostics;
 
 pub use companion::{App, CanopusInfo, Deployment, Module, State as BluetoothState, Watchface};
+pub use config::{ConfigUpdate, DebugService, DevelopmentSetup, DeviceConfig, SetupChange};
+pub use console::{LogBatch, LogEntry, LogSource};
+pub use error::{ErrorCode, InstanceError, OperationError};
+pub use guest::{AppActionError, AppStep, QuickApp, QuickApps, StopOutcome};
+pub use hardware::{GnssFix, HardwareCapability, HardwareInput, HardwareReading};
+pub use host::{DeviceIssue, local_host};
 pub use input::{Touch, Wake};
 pub use inspection::{WidgetLayer, WidgetNode, WidgetProperty, WidgetTree};
+pub use install::CanopusStatus;
+pub use interaction::{InputAction, InputDelivery, InputStep, InteractionError};
 pub use lifecycle::{
-    DebugPorts, DeviceInfo, Exit, Logs, Probe, StartOptions, Started, Status, Stopped,
+    DebugPorts, DeviceInfo, Exit, Logs, Probe, ScreenState, StartOptions, Started, Status, Stopped,
 };
 pub use model::{
     Button, Firmware, MODELS, Model, Platform, QuickAppNote, ScreenShape, Storage, WakeMethod,
 };
+pub use overview::{HostResources, Overview, OverviewOptions};
+pub use protocol::BootState;
 pub use screen::{Frame, Screenshot};
+pub use sensors::{MotionReadings, RawHardware};
+pub use xring::Diagnostics as XringDiagnostics;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use chrono::{
     DateTime, FixedOffset, Local, NaiveDateTime, NaiveTime, SecondsFormat, TimeZone, Utc,
 };
-use companion::{Operation, Outcome};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs,
@@ -47,10 +62,10 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use tokio::{sync::watch, time::timeout};
+use tokio::sync::watch;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Config {
+pub struct InstanceIdentity {
     pub instance_id: uuid::Uuid,
     pub board: String,
     pub product: String,
@@ -77,13 +92,18 @@ pub fn parse_time(value: &str) -> Result<DateTime<FixedOffset>> {
                 .find_map(|fmt| NaiveTime::parse_from_str(value, fmt).ok())
                 .map(|time| Local::now().date_naive().and_time(time))
         })
-        .context(
-            "时间格式无效，例如 09:30、\"2026-12-01 09:30:00\" 或 2026-12-01T09:30:00+08:00",
-        )?;
+        .with_context(|| {
+            ErrorCode::InvalidArgument.with_message(
+                "时间格式无效，例如 09:30、\"2026-12-01 09:30:00\" 或 2026-12-01T09:30:00+08:00",
+            )
+        })?;
     let time = Local
         .from_local_datetime(&local)
         .single()
-        .context("该本地时间不存在或有歧义，请指定带时区的 RFC 3339 时间")?;
+        .with_context(|| {
+            ErrorCode::InvalidArgument
+                .with_message("该本地时间不存在或有歧义，请指定带时区的 RFC 3339 时间")
+        })?;
     Ok(time.fixed_offset())
 }
 
@@ -124,15 +144,16 @@ pub struct Host {
     instances: PathBuf,
     executable: PathBuf,
     qemu: PathBuf,
+    status_streams: lifecycle::StatusStreams,
 }
 
-/// Persistent instance. Use a [Session] for display and user input.
+/// Persistent instance. Use a [Session] for operations on a running system.
 #[derive(Clone, Debug)]
 pub struct Device {
     host: Host,
     path: PathBuf,
     name: String,
-    config: Config,
+    config: InstanceIdentity,
     model: &'static Model,
 }
 
@@ -143,6 +164,7 @@ pub struct Session {
     device: Device,
     id: String,
     raw_screen: bool,
+    input_generation: Option<u64>,
 }
 
 impl Session {
@@ -171,272 +193,28 @@ impl Session {
     }
 }
 
-/// A lifecycle failure that callers can handle without parsing diagnostics.
-#[derive(Debug)]
-pub enum InstanceError {
-    InvalidName,
-    NotFound,
-    AlreadyExists,
-    Replaced,
-    NotRunning,
-    Running(u32),
-    QuickAppUnavailable(&'static str, QuickAppNote),
-}
-
-impl std::fmt::Display for InstanceError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidName => f.write_str(
-                "实例名需以字母或数字开头，只能含字母、数字、下划线和短横线，最长 48 字符",
-            ),
-            Self::NotFound => f.write_str("实例不存在"),
-            Self::AlreadyExists => f.write_str("实例已存在"),
-            Self::Replaced => f.write_str("同名实例已重建，请重新打开"),
-            Self::NotRunning => f.write_str("实例未运行"),
-            Self::Running(pid) => write!(f, "实例正在运行，PID {pid}"),
-            Self::QuickAppUnavailable(board, note) => write!(f, "{board} {note}"),
-        }
-    }
-}
-
-impl std::error::Error for InstanceError {}
-
-/// Shared by single operations and individual outcomes in a deployment batch.
-pub fn operation_error(
-    error: &anyhow::Error,
-    default_code: &'static str,
-) -> (&'static str, String) {
-    if let Some(reason) = error.downcast_ref::<InstanceError>() {
-        let code = match reason {
-            InstanceError::InvalidName => "invalid_instance_name",
-            InstanceError::NotFound => "instance_not_found",
-            InstanceError::AlreadyExists => "instance_already_exists",
-            InstanceError::Replaced => "instance_replaced",
-            InstanceError::NotRunning => "instance_not_running",
-            InstanceError::Running(_) => "instance_running",
-            InstanceError::QuickAppUnavailable(..) => "quickapp_unavailable",
-        };
-        return (code, reason.to_string());
-    }
-    let code = if let Some(failure) = error.downcast_ref::<WorkerError>() {
-        match failure.code {
-            WorkerCode::Busy => "busy",
-            WorkerCode::Timeout => "timeout",
-            WorkerCode::WidgetPending => "widget_pending",
-            WorkerCode::SessionChanged => "session_changed",
-            WorkerCode::BootFailed => "boot_failed",
-            WorkerCode::Transport => "transport_failed",
-            WorkerCode::DeviceOperationFailed => default_code,
-        }
-    } else if let Some(guest::GuestError(errno)) = error.downcast_ref::<guest::GuestError>() {
-        match errno {
-            -2 => "path_not_found",
-            -1 | -13 | -30 => "permission_denied",
-            -16 => "busy",
-            -17 => "path_already_exists",
-            -28 => "no_space",
-            -38 => "unsupported",
-            _ => "guest_error",
-        }
-    } else if let Some(link) = error.downcast_ref::<guest::LinkError>() {
-        match link {
-            guest::LinkError::Disabled => "guest_disabled",
-            guest::LinkError::Protocol => "guest_protocol",
-            _ => "transport_failed",
-        }
-    } else if error.is::<tokio::sync::TryLockError>() || error.is::<std::fs::TryLockError>() {
-        "busy"
-    } else if error.is::<install::ReadbackFailure>() {
-        "readback_failed"
-    } else if error.is::<install::ModuleFailure>() {
-        "module_failed"
-    } else if error.is::<tokio::time::error::Elapsed>() {
-        "timeout"
-    } else if let Some(io) = error.downcast_ref::<std::io::Error>() {
-        match io.kind() {
-            std::io::ErrorKind::NotFound => "path_not_found",
-            std::io::ErrorKind::PermissionDenied => "permission_denied",
-            std::io::ErrorKind::AlreadyExists => "path_already_exists",
-            std::io::ErrorKind::TimedOut => "timeout",
-            _ => default_code,
-        }
-    } else {
-        default_code
-    };
-    (code, format!("{error:#}"))
-}
-
-#[derive(Debug, Serialize)]
-pub struct DeviceIssue {
-    pub instance: String,
-    pub message: String,
-}
-
-impl Host {
-    pub fn new(
-        executable: impl Into<PathBuf>,
-        qemu: impl Into<PathBuf>,
-        instances: impl Into<PathBuf>,
-    ) -> Self {
-        Self {
-            executable: executable.into(),
-            qemu: qemu.into(),
-            instances: instances.into(),
-        }
-    }
-
-    fn path(&self, name: &str) -> Result<PathBuf> {
-        ensure!(
-            (1..=48).contains(&name.len())
-                && name.as_bytes()[0].is_ascii_alphanumeric()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-            InstanceError::InvalidName
-        );
-        Ok(self.instances.join(name))
-    }
-
-    pub fn device(&self, name: &str) -> Result<Device> {
-        let path = self.path(name)?;
-        let config: Config = read_json(&path.join("device.json")).map_err(|e| {
-            if e.downcast_ref::<std::io::Error>()
-                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
-            {
-                anyhow::Error::new(InstanceError::NotFound).context(name.to_owned())
-            } else {
-                e
-            }
-        })?;
-        let model = Model::from_config(&config)?;
-        Ok(Device {
-            host: self.clone(),
-            name: name.to_owned(),
-            path,
-            config,
-            model,
-        })
-    }
-
-    /// A broken instance never hides the other devices in the directory.
-    pub fn devices(&self) -> Result<Vec<Result<DeviceInfo, DeviceIssue>>> {
-        let mut list = Vec::new();
-        if !self.instances.try_exists()? {
-            return Ok(list);
-        }
-        for entry in fs::read_dir(&self.instances)? {
-            let entry = entry?;
-            if !entry.file_type()?.is_dir() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
-                continue;
-            }
-            let info = self.device(&name).and_then(|d| Ok(d.info(d.running()?)));
-            list.push(info.map_err(|error| DeviceIssue {
-                instance: name,
-                message: format!("{error:#}"),
-            }));
-        }
-        fn name(row: &Result<DeviceInfo, DeviceIssue>) -> &str {
-            match row {
-                Ok(info) => &info.instance,
-                Err(issue) => &issue.instance,
-            }
-        }
-        list.sort_by(|a, b| name(a).cmp(name(b)));
-        Ok(list)
-    }
-
-    #[doc(hidden)]
-    pub async fn run_worker(
-        &self,
-        name: &str,
-        instance_id: uuid::Uuid,
-        session: &str,
-        debug: bool,
-    ) -> Result<()> {
-        ensure!(
-            !session.is_empty() && session.bytes().all(|b| b.is_ascii_digit() || b == b'-'),
-            "运行编号无效"
-        );
-        let d = self.device(name)?;
-        ensure!(d.config.instance_id == instance_id, InstanceError::Replaced);
-        worker::run(d, session, debug).await
-    }
-}
-
 impl Device {
     /// Attach to this run. After a restart the caller must attach again.
     pub fn session(&self) -> Result<Session> {
-        Ok(Session {
+        Ok(self.bind_session(self.active()?.session))
+    }
+
+    fn bind_session(&self, id: String) -> Session {
+        Session {
             device: self.clone(),
-            id: self.active()?.session,
+            id,
             raw_screen: false,
-        })
+            input_generation: None,
+        }
     }
 
     pub fn model(&self) -> &'static Model {
         self.model
     }
-    pub fn name(&self) -> &str {
+    pub fn instance(&self) -> &str {
         &self.name
     }
-    pub fn config(&self) -> &Config {
+    pub fn identity(&self) -> &InstanceIdentity {
         &self.config
-    }
-
-    async fn radio(&self, run: &lifecycle::Run, op: Operation) -> Result<Outcome> {
-        let limit = op.timeout() + self.boot_wait_limit(true);
-        match (self.model.quick_app_note, &op) {
-            (
-                Some(note @ QuickAppNote::NoService(v)),
-                Operation::Apps
-                | Operation::Uninstall { .. }
-                | Operation::DeployApp { .. }
-                | Operation::Launch { .. },
-            )
-            | (Some(note @ QuickAppNote::LaunchCrash(v)), Operation::Launch { .. })
-                if self.config.version == v =>
-            {
-                return Err(InstanceError::QuickAppUnavailable(self.model.board, note).into());
-            }
-            _ => {}
-        }
-        timeout(limit, protocol::request(run, protocol::Request::Radio(op)))
-            .await
-            .context("等待蓝牙管理进程超时")?
-    }
-
-    pub async fn apps(&self) -> Result<Vec<App>> {
-        let Outcome::Apps { apps } = self.radio(&self.active()?, Operation::Apps).await? else {
-            anyhow::bail!("应用列表响应无效")
-        };
-        Ok(apps)
-    }
-    pub async fn launch(&self, package: &str, page: &str) -> Result<()> {
-        self.launch_in(&self.active()?, package, page).await
-    }
-    async fn launch_in(&self, run: &lifecycle::Run, package: &str, page: &str) -> Result<()> {
-        self.radio(
-            run,
-            Operation::Launch {
-                package: package.to_owned(),
-                page: page.to_owned(),
-            },
-        )
-        .await?;
-        Ok(())
-    }
-    /// Set an instant while keeping the same host time zone as boot synchronization.
-    pub async fn set_time(&self, time: DateTime<FixedOffset>) -> Result<String> {
-        let Outcome::Time { time_sent } = self
-            .radio(&self.active()?, Operation::SyncTime(Some(time), None))
-            .await?
-        else {
-            anyhow::bail!("校时响应无效")
-        };
-        Ok(time_sent)
     }
 }

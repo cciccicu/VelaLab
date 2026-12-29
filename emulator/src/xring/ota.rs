@@ -1,7 +1,7 @@
 //! The XRING ZIP has no BES ota.json. Read a bounded set of named images,
 //! never execute ota.sh or unpack arbitrary entry paths.
 use crate::{
-    Config, Model, Storage,
+    InstanceIdentity, Model, Storage,
     provision::{emmc, manifest, read_entry},
     write_json,
 };
@@ -168,7 +168,7 @@ pub(crate) fn import(
     firmware: String,
     selected: crate::model::Selection,
     data: &BTreeMap<&str, Vec<u8>>,
-) -> Result<Config> {
+) -> Result<InstanceIdentity> {
     let model = selected.model;
     let Storage::XringEmmc { gib } = model.storage else {
         anyhow::bail!("{} 需要 eMMC", model.board);

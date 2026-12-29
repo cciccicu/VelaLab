@@ -25,7 +25,7 @@ bin/velalab build examples/watchface/journal/Journal.fprj \
 bin/velalab inspect output/host/Journal.face
 ```
 
-新建工程时，在准备好的目录中执行 `velalab init watchface --target xmb11`。它会生成动态时钟模板和预览图，将目标和表盘 ID 写入 `velalab.json`。省略目标时默认使用 `xmb10`。之后在该目录运行 `velalab build` 即可，`--target` 和 `--id` 可临时覆盖默认值。Windows 上可给 `build` 传入 `--compiler easyface --path <Compiler.exe路径>`，用于支持 EasyFace 的 `.fprj` 工程。
+新建工程时，在准备好的目录中执行 `velalab init watchface --target xmb11`。它会生成动态时钟模板和预览图，将目标和表盘 ID 写入 `velalab.json`。省略目标时默认使用 `xmb10`。之后在该目录运行 `velalab build` 即可，`--target` 和 `--id` 可临时覆盖默认值。Windows 上可给 `build` 传入 `--compiler easyface --tool-path <Compiler.exe路径>`，用于支持 EasyFace 的 `.fprj` 工程。
 
 在 Windows 上可使用 `target\release\velalab-watchface.exe` 或构建脚本生成的 `libexec\velalab-watchface.exe`。设置过 `CARGO_TARGET_DIR` 时相应调整路径。解包目录需要是新目录。查看 `manifest.json` 可定位预览、页面、控件、资源编号、帧和文件偏移。解包不还原原始工程。`inspect` 检查结构，不能代替设备安装和动态验证。
 

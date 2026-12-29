@@ -7,7 +7,7 @@
 | [手环 9 Pro 国际版](screens/n67gl-face.png) `n67gl@2.1.59` | 查询、安装和卸载快应用，操作设备，读取日志与控件树 | 启动快应用会导致固件重启，模拟器拒绝发送启动命令 |
 | [Watch S3 国际版](screens/n62w-face.png) `n62w@2.6.0` | 操作设备、管理表盘，读取日志与控件树 | 快应用服务无响应，查询、安装、卸载和启动均直接报错 |
 
-`velalab emulator presets` 标出受限的固件。模拟器 MCP 的 `emulator_list_presets` 返回 `quick_app_note`。调用受限操作会收到 `quickapp_unavailable`。模拟器不会替换固件或自动重启实例。通过手表界面执行的操作仍由原厂固件处理。
+`velalab emulator presets` 标出受限的固件。模拟器 MCP 的 `emulator_models` 返回 `quick_app_note`。调用受限操作会收到 `quickapp_unavailable`。模拟器不会替换固件或自动重启实例。通过手表界面执行的操作仍由原厂固件处理。
 
 ## 手环 9 Pro 国际版
 

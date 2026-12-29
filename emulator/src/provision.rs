@@ -4,7 +4,7 @@ pub(super) mod manifest;
 pub(crate) mod nand;
 mod nor;
 
-use crate::{Config, Storage, development::Binding, model::Selection, write_json};
+use crate::{InstanceIdentity, Storage, development::Binding, model::Selection, write_json};
 use anyhow::{Context, Result, bail, ensure};
 use memchr::memmem::{find, find_iter};
 use std::{
@@ -21,7 +21,10 @@ const MAX_IMAGE: u64 = 64 << 20;
 // expanded files before allocating, not just when writing YAFFS pages.
 const MAX_NAND: u64 = 512 << 20;
 
-pub(super) fn create(dest: &Path, prepare: impl FnOnce(&Path) -> Result<Config>) -> Result<Config> {
+pub(super) fn create(
+    dest: &Path,
+    prepare: impl FnOnce(&Path) -> Result<InstanceIdentity>,
+) -> Result<InstanceIdentity> {
     if dest.try_exists()? {
         return Err(crate::InstanceError::AlreadyExists)
             .with_context(|| dest.display().to_string());
@@ -82,7 +85,7 @@ fn initial_data(selected: Selection, binding: &Binding) -> Result<BTreeMap<&'sta
     Ok(files)
 }
 
-pub(super) fn from_ota(dir: &Path, source: &Path, selected: Selection) -> Result<Config> {
+pub(super) fn from_ota(dir: &Path, source: &Path, selected: Selection) -> Result<InstanceIdentity> {
     let binding = Binding::generate()?;
     let mut file = File::open(source).with_context(|| source.display().to_string())?;
     let mut magic = [0u8; 4];
@@ -175,7 +178,7 @@ fn archive(
     firmware: String,
     binding: &Binding,
     selected: Selection,
-) -> Result<Config> {
+) -> Result<InstanceIdentity> {
     // zip 0.6 looks entries up in a name map, which collapses duplicates.
     ensure!(
         zip.file_names().count() == zip.len(),
@@ -253,7 +256,7 @@ fn indexed(
     firmware: String,
     binding: &Binding,
     selected: Selection,
-) -> Result<Config> {
+) -> Result<InstanceIdentity> {
     const AP_PATH: &str = "/data/ota/app/vela_ap.bin";
     const SENSOR_PATH: &str = "/data/ota/sensorhub/vela_sensor.bin";
     const SENSOR: &str = "vela_sensor.bin";

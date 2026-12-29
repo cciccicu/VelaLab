@@ -10,6 +10,15 @@ function inside(parent, file) {
   return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
 }
 
+// FileLane clears UxConfig.output before and after building. Both it and
+// the compiler must use our private directory, never ../.temp_<project>.
+function useWorkspace(load) {
+  const { UxConfig } = load('@aiot-toolkit/aiotpack')
+  Object.defineProperty(UxConfig.prototype, 'output', {
+    value: path.relative(process.cwd(), path.join(__dirname, 'work'))
+  })
+}
+
 function useManagedJsc(CommonUtil, toolkit) {
   // The Windows JSC cannot open a non-ASCII absolute argument. Use cwd.
   function compileJsc(cwd) {
@@ -87,4 +96,4 @@ function configure(load, root, src, config, managedToolkit) {
   if (managedToolkit && config.enableJsc === true) useManagedJsc(CommonUtil, managedToolkit)
 }
 
-module.exports = { configure, inside }
+module.exports = { configure, inside, useWorkspace }

@@ -18,9 +18,9 @@ impl Client {
         let host = Host::new(env::current_exe()?, "qemu-system-arm", &root);
         let device = host.device(name)?;
         let session = device.session()?;
-        let port = device.xring_hci_port().await?;
+        let port = session.xring_hci_port().await?;
         let radio = Radio::new(
-            device.config().mac.clone(),
+            device.identity().mac.clone(),
             root.join(name).join("companion"),
             port,
         )?;

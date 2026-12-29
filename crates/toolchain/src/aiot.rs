@@ -101,7 +101,10 @@ pub async fn build(
     let toolkit = resolve(version, path)?;
     ensure!(toolkit.ready, "{}", toolkit.missing.join("；"));
     let node = process::find("node").context("未在 PATH 找到 Node.js")?;
-    let temp = tempfile::tempdir()?;
+    // FileLane joins its workspace to the project path. Keep both on the
+    // same volume, with the workspace outside the source tree it traverses.
+    let parent = root.parent().context("快应用工程需要独立的项目目录")?;
+    let temp = tempfile::tempdir_in(parent)?;
     let script = temp.path().join("builder.cjs");
     std::fs::write(&script, include_str!("aiot/builder.cjs"))?;
     std::fs::write(
@@ -118,7 +121,7 @@ pub async fn build(
         } else {
             "managed"
         });
-    let output = process::run(cmd, "VelaUxBuilder 构建", 900).await?;
+    let output = process::run_build(cmd, "VelaUxBuilder 构建", 900).await?;
     let result = std::fs::read_to_string(temp.path().join("rpk"))
         .with_context(|| format!("未收到构建成功事件\n{}", output.diagnostic()))?;
     Ok(PathBuf::from(result))

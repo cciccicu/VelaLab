@@ -4,6 +4,8 @@
 
 [使用说明](GUEST_TOOLS.md) · [适配说明](../emulator/guest/README.md) · [模拟器原有验证](RESULTS.md)
 
+> 这份报告记录的是当时的测试结果。现场举例保留了旧版 CLI 和 MCP 名称、回执及耗时。下文的复现命令已按新版接口更新，尚未据此重测。当前用法见[命令行](CLI.md)和[模拟器 MCP](EMULATOR-MCP.md)。
+
 [Windows 合入复测](#windows-合入复测) · [手环 9 的执行证据](#手环-9-的执行证据) · [故障隔离](#独立性与故障隔离) · [开发者操作](#开发者操作) · [异常记录](#本轮发现的异常) · [内存与响应](#内存与响应) · [复现](#复现)
 
 ## 覆盖范围
@@ -277,11 +279,11 @@ len magic id op status arg
 
 开发初始化矩阵中，从固件 `/proc/self` 取的 33 份服务栈水位范围为 1,388 到 1,720 B，中位数 1,540 B。单独枚举任务时的中位数是 1,560 B。两条路径均确认 33 个任务可用栈的起止地址全部在扩展 RAM 内。
 
-复现时使用已配对的空闲实例。打开组使用 `tools enable`，关闭组改用 `tools disable`。每轮都从停机开始，先编译示例。
+复现时使用已配对的空闲实例。启用组使用 `--debug-service enabled`，停用组改用 `--debug-service disabled`。每轮都从停机开始，先编译示例。
 
 ```bash
 cargo build --release --locked -p velalab-emulator --example guest_bench
-./bin/velalab device test9 tools enable
+./bin/velalab emulator config test9 --debug-service enabled
 ./bin/velalab device test9 start
 ./bin/velalab device test9 quickapp list
 sleep 16
@@ -356,16 +358,15 @@ rustup target add thumbv7m-none-eabi
 bash scripts/build-linux.sh --release --guest --fetch
 v=./bin/velalab
 "$v" emulator create n66@3.1.32 test9
-"$v" device test9 tools enable
+"$v" emulator config test9 --debug-service enabled
 "$v" device test9 start --debug
-"$v" device test9 tools info 723410
-"$v" device test9 tools diag
+"$v" device test9 status --challenge 723410 --details
 "$v" device test9 screenshot
 bash scripts/test-guest-terminal.sh test9 --transfer
 bash scripts/test-guest-tools.sh test9 --restart
-"$v" device test9 tools info 723411
+"$v" device test9 status --challenge 723411
 "$v" device test9 stop
-"$v" device test9 tools remove
+"$v" emulator config test9 --debug-service removed
 "$v" emulator delete test9
 ```
 

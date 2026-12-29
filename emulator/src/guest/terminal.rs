@@ -1,7 +1,7 @@
 //! Native NSH I/O on debug boots. A line is never replayed after a
 //! timeout. Never keep a mailbox lock while an IDE processes a frame.
 use super::{
-    Client, Device, Op,
+    Client, Op, Session,
     wire::{CAPACITY, HEADER},
 };
 use anyhow::{Context, Result, ensure};
@@ -10,7 +10,7 @@ use tokio::time::{sleep, timeout};
 
 pub struct GuestTerminal {
     pub pid: u32,
-    device: Device,
+    session: Session,
     boot: String,
     id: u32,
     closed: bool,
@@ -26,8 +26,8 @@ pub struct TerminalFrame {
 impl GuestTerminal {
     async fn client(&self) -> Result<Client> {
         ensure!(!self.closed, "NSH 终端已关闭");
-        let client = self.device.resume_stream().await?;
-        ensure!(client.boot == self.boot, "NSH 终端所属实例已重启");
+        let client = self.session.resume_stream().await?;
+        ensure!(client.boot == self.boot, crate::OperationError::changed());
         Ok(client)
     }
 
@@ -60,20 +60,20 @@ impl GuestTerminal {
     }
 }
 
-impl Device {
+impl Session {
     async fn start_shell(&self, args: &[u8]) -> Result<GuestTerminal> {
         let run = self.active()?;
         ensure!(
             run.endpoints.debug.is_some(),
-            "NSH 终端仅在 --debug 启动时可用"
+            crate::OperationError::debug_required()
         );
         let mut client = self.guest().await?;
-        self.active_in(&run.session)?;
+        self.active()?;
         let id = getrandom::u32()?;
         client.exchange(Op::ShellOpen, id, args).await?;
         Ok(GuestTerminal {
             pid: client.reply_arg,
-            device: self.clone(),
+            session: self.clone(),
             boot: client.boot,
             id,
             closed: false,
@@ -81,18 +81,18 @@ impl Device {
     }
 
     /// The same guest task and working directory survive across lines.
-    pub async fn guest_terminal(&self) -> Result<GuestTerminal> {
+    pub async fn terminal(&self) -> Result<GuestTerminal> {
         self.start_shell(&[]).await
     }
 
     /// Capture stdout and stderr from the firmware's sh -c. EOF does not
-    /// carry a POSIX exit code. Long-running jobs belong in guest_terminal.
-    pub async fn guest_command(&self, command: &str) -> Result<Vec<u8>> {
+    /// carry a POSIX exit code. Long-running jobs belong in terminal.
+    pub async fn shell(&self, command: &str) -> Result<Vec<u8>> {
         ensure!(
             !command.trim().is_empty()
                 && !command.contains(['\0', '\r', '\n'])
                 && command.len() <= 1024,
-            "请输入一行 NSH 命令，最多 1024 字节"
+            crate::ErrorCode::InvalidArgument.with_message("请输入一行 NSH 命令，最多 1024 字节")
         );
         let mut args = command.as_bytes().to_vec();
         args.push(0);

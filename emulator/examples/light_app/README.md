@@ -6,16 +6,16 @@
 
 ## 运行
 
-准备 AIoT Toolkit 2.0.5 和一个已配对的 Watch S5 46mm 实例。以下在仓库根目录运行，示例实例名为 `s5`。使用本机已有工具时，可给 `build` 加上 `--path` 指定 `aiot.cmd` 路径。
+准备 AIoT Toolkit 2.0.5 和一个已配对的 Watch S5 46mm 实例。以下在仓库根目录运行，示例实例名为 `s5`。使用本机已有工具时，可给 `build` 加上 `--tool-path` 指定 `aiot.cmd` 路径。
 
 ```powershell
 velalab build emulator/examples/light_app --output .local/light-lab
-velalab device s5 install .local/light-lab/org.velalab.light.debug.1.1.rpk
+velalab device s5 quickapp install .local/light-lab/org.velalab.light.debug.1.1.rpk
 velalab device s5 wake
 velalab device s5 quickapp launch org.velalab.light
-velalab device s5 sensor light 2048 128
+velalab device s5 hardware light 2048 128
 velalab device s5 widget-tree
-velalab device s5 sensor light 22000 1500
+velalab device s5 hardware light 22000 1500
 velalab device s5 widget-tree
 ```
 

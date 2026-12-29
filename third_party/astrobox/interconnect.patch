@@ -1,0 +1,111 @@
+diff --git a/src/device/thirdparty_app.rs b/src/device/thirdparty_app.rs
+index 728b18f..0eec89b 100644
+--- a/src/device/thirdparty_app.rs
++++ b/src/device/thirdparty_app.rs
+@@ -1,4 +1,5 @@
+ use anyhow::bail;
++pub use pb::xiaomi::protocol::phone_app_status::Status as PhoneAppStatus;
+ 
+ use crate::{
+     anyhow_site,
+@@ -42,6 +43,15 @@ pub async fn send_message(
+     }
+ }
+ 
++pub async fn set_xiaomi_phone_status(
++    addr: String,
++    package_name: String,
++    status: PhoneAppStatus,
++) -> anyhow::Result<()> {
++    let info = xiaomi_app_info(&addr, &package_name).await?;
++    with_xiaomi_thirdparty_app_system(addr, move |sys| sys.sync_status(&info, status)).await
++}
++
+ pub async fn launch(addr: String, package_name: String, page: String) -> anyhow::Result<()> {
+     match device_kind(&addr).await? {
+         DeviceKind::Xiaomi => {
+diff --git a/src/device/xiaomi/components/thirdparty_app.rs b/src/device/xiaomi/components/thirdparty_app.rs
+index 362fb80..53ad837 100644
+--- a/src/device/xiaomi/components/thirdparty_app.rs
++++ b/src/device/xiaomi/components/thirdparty_app.rs
+@@ -1,4 +1,5 @@
+ use pb::xiaomi::protocol::{self, WearPacket};
++use std::collections::HashMap;
+ 
+ use crate::{
+     device::xiaomi::system::{L2PbExt, register_xiaomi_system_ext_on_l2packet},
+@@ -16,6 +17,7 @@ pub struct AppInfo {
+ #[derive(Component)]
+ pub struct ThirdpartyAppSystem {
+     owner_id: String,
++    phone_status: HashMap<String, protocol::phone_app_status::Status>,
+ }
+ 
+ impl Default for ThirdpartyAppSystem {
+@@ -27,12 +29,21 @@ impl Default for ThirdpartyAppSystem {
+ impl ThirdpartyAppSystem {
+     pub fn new(owner_id: String) -> Self {
+         register_xiaomi_system_ext_on_l2packet::<Self>();
+-        Self { owner_id }
++        Self {
++            owner_id,
++            phone_status: HashMap::new(),
++        }
+     }
+ 
+     /// Send a third-party app command without waiting for a device ACK.  The
+     /// transport enqueue result is still returned to the caller.
+     pub fn send_phone_message(&mut self, app: &AppInfo, payload: Vec<u8>) -> anyhow::Result<()> {
++        use protocol::phone_app_status::Status;
++        match self.phone_status(&app.package_name) {
++            Status::Connected => {}
++            Status::Disconnected => anyhow::bail!("{} 手机端已断开", app.package_name),
++            Status::Uninstalled => anyhow::bail!("{} 手机端未安装", app.package_name),
++        }
+         let packet = build_thirdparty_app_msg_content(app, payload);
+         self.enqueue_request(packet)
+     }
+@@ -57,28 +68,28 @@ impl ThirdpartyAppSystem {
+         status: protocol::phone_app_status::Status,
+     ) -> anyhow::Result<()> {
+         let packet = build_thirdparty_app_sync_status(to_basic_info(app), status);
+-        self.enqueue_request(packet)
++        self.enqueue_request(packet)?;
++        self.phone_status.insert(app.package_name.clone(), status);
++        Ok(())
+     }
+ 
+     fn enqueue_request(&mut self, packet: protocol::WearPacket) -> anyhow::Result<()> {
+         self.try_enqueue_pb_request(packet, "ThirdpartyAppSystem::enqueue_request")
+     }
+ 
+-    fn handle_basic_info(&mut self, basic_info: protocol::BasicInfo) {
+-        // 快应用打开 Interconnect 连接时手环会来问一次。宿主这边一律答「已连接」：插件可能
+-        // 还没登记，消息会先在 pluginsystem 里暂存，插件登记后补投并再主动推一次状态。
+-        log::info!(
+-            "[ThirdpartyAppSystem] {} asks whether the phone side of {} is running; answering connected",
+-            self.owner_id,
+-            basic_info.package_name
+-        );
+-        let info_for_sync = basic_info.clone();
++    fn phone_status(&self, package: &str) -> protocol::phone_app_status::Status {
++        // The emulator's built-in receiver runs for the lifetime of this link.
++        self.phone_status
++            .get(package)
++            .copied()
++            .unwrap_or(protocol::phone_app_status::Status::Connected)
++    }
+ 
+-        if let Err(err) = self.enqueue_request(build_thirdparty_app_sync_status(
+-            info_for_sync,
+-            protocol::phone_app_status::Status::Connected,
+-        )) {
+-            log::warn!("[ThirdpartyAppSystem] failed to enqueue sync status: {err:#}");
++    fn handle_basic_info(&mut self, basic_info: protocol::BasicInfo) {
++        let status = self.phone_status(&basic_info.package_name);
++        if let Err(err) = self.enqueue_request(build_thirdparty_app_sync_status(basic_info, status))
++        {
++            log::warn!(target: "emubt", "Failed to enqueue Interconnect status: {err:#}");
+         }
+     }
+ 

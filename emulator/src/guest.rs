@@ -3,17 +3,18 @@
 #[path = "../guest/abi.rs"]
 mod abi;
 mod apps;
-pub use apps::{GuestApp, GuestApps};
+pub use apps::{AppActionError, AppStep, QuickApp, QuickApps, StopOutcome};
 mod data;
 pub use data::{GuestAppData, GuestDataTransfer};
 mod files;
-pub use files::{GuestEntry, GuestStat};
+pub use files::{Files, GuestEntry, GuestStat};
 mod diagnostics;
 pub use diagnostics::{
     GuestDiagnostics, GuestHeap, GuestPreferences, GuestStorage, GuestTask, GuestTasks, GuestUsage,
 };
 mod logs;
-pub use logs::{GuestLog, GuestLogCursor};
+use logs::GuestLog;
+pub use logs::GuestLogCursor;
 mod image;
 mod install;
 mod profile;
@@ -26,9 +27,9 @@ mod terminal;
 pub use terminal::{GuestTerminal, TerminalFrame};
 #[path = "../guest/wire.rs"]
 mod wire;
-use crate::Device;
+use crate::{Device, Session};
 use anyhow::{Context, Result, ensure};
-pub use install::GuestSettings;
+pub(crate) use install::GuestSettings;
 pub(crate) use install::ROM;
 use serde::Serialize;
 use std::{fs::File, net::Ipv4Addr, time::Duration};
@@ -52,7 +53,7 @@ pub(crate) enum LinkError {
 impl std::fmt::Display for LinkError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Disabled => "Guest Tools 未启用，请关机后执行 tools enable",
+            Self::Disabled => "本次运行未启用调试服务",
             Self::Connect => "无法连接 Guest Tools",
             Self::Disconnected => "Guest Tools 通信中断，操作结果未知",
             Self::Protocol => "Guest Tools 响应头无效，操作结果未知",
@@ -64,13 +65,13 @@ impl std::error::Error for LinkError {}
 #[test]
 fn link_failures_keep_their_machine_codes() {
     for (kind, code) in [
-        (LinkError::Disabled, "guest_disabled"),
-        (LinkError::Connect, "transport_failed"),
-        (LinkError::Disconnected, "transport_failed"),
-        (LinkError::Protocol, "guest_protocol"),
+        (LinkError::Disabled, crate::ErrorCode::GuestDisabled),
+        (LinkError::Connect, crate::ErrorCode::TransportFailed),
+        (LinkError::Disconnected, crate::ErrorCode::TransportFailed),
+        (LinkError::Protocol, crate::ErrorCode::GuestProtocol),
     ] {
         let error = anyhow::Error::new(kind).context("guest");
-        assert_eq!(crate::operation_error(&error, "other").0, code);
+        assert_eq!(crate::OperationError::classify(&error).code, code);
     }
 }
 
@@ -82,7 +83,7 @@ struct Connection {
 
 struct Client {
     link: Option<Connection>,
-    device: Device,
+    session: Session,
     boot: String,
     /// Virtual clock at the greeting, for timing actions on slow TCG guests.
     virtual_ms: u32,
@@ -126,8 +127,8 @@ impl Client {
             Err(std::fs::TryLockError::WouldBlock) => (),
         }
         drop(self.link.take());
-        let peer = self.device.resume_stream().await?;
-        ensure!(peer.boot == self.boot, "传输期间设备已重启");
+        let peer = self.session.resume_stream().await?;
+        ensure!(peer.boot == self.boot, crate::OperationError::changed());
         *self = peer;
         Ok(())
     }
@@ -196,22 +197,22 @@ impl Client {
     }
 }
 
-impl Device {
+impl Session {
+    fn run_lock_file(&self, name: &str) -> Result<File> {
+        Ok(File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.device.logs_dir(self.id()).join(name))?)
+    }
+
     // Check the live target and version before any file operation.
     async fn greeting(&self, challenge: u32, queue: Duration) -> Result<(Client, Vec<u8>)> {
         let run = self.active()?;
         let port = run.endpoints.guest.context(LinkError::Disabled)?;
-        let dir = self.logs_dir(&run.session);
-        let open = |name: &str| {
-            File::options()
-                .read(true)
-                .write(true)
-                .create(true)
-                .truncate(false)
-                .open(dir.join(name))
-        };
-        let next = open("guest-next.lock")?;
-        let slot = open("guest.lock")?;
+        let next = self.run_lock_file("guest-next.lock")?;
+        let slot = self.run_lock_file("guest.lock")?;
         // One mailbox per run, including across separate CLI processes.
         // Wait for local ownership only. Never retry an exchange.
         let limit = Instant::now() + queue;
@@ -223,14 +224,14 @@ impl Device {
             .context("连接 Guest Tools 超时")?
             .context(LinkError::Connect)?;
         stream.set_nodelay(true)?;
-        self.active_in(&run.session)?;
+        self.active()?;
         let mut client = Client {
             link: Some(Connection {
                 stream,
                 _slot: slot,
                 next,
             }),
-            device: self.clone(),
+            session: self.clone(),
             boot: run.session,
             virtual_ms: 0,
             since: Instant::now(),
@@ -243,7 +244,7 @@ impl Device {
                 && word(&b, 0) == challenge
                 && word(&b, 1) == VERSION
                 && word(&b, 10) == ABI_TAG
-                && word(&b, 2) == self.guest_profile()?.id(),
+                && word(&b, 2) == self.device.guest_profile()?.id(),
             "Guest Tools 版本、固件或回显不符"
         );
         // QMP system_reset preserves the QEMU session and virtual clock,
@@ -277,7 +278,10 @@ impl Device {
         let rtc_ns = word(b, 9);
         ensure!(ns < 1_000_000_000 && rtc_ns < 1_000_000_000, "设备时间无效");
         Ok(GuestInfo {
-            target: format!("{}@{}", self.config.board, self.config.version),
+            target: format!(
+                "{}@{}",
+                self.device.config.board, self.device.config.version
+            ),
             version: word(b, 1),
             echo: word(b, 0),
             requests: word(b, 3),

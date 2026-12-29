@@ -3442,14 +3442,18 @@ name = "velalab-companion"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "corelib",
+ "form_urlencoded",
  "iana-time-zone",
  "log",
+ "schemars",
  "serde",
  "serde_json",
  "tokio",
  "velalab-artifacts",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3498,7 +3502,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "velalab-artifacts",
  "velalab-emulator",
 ]
 
@@ -3541,6 +3544,7 @@ dependencies = [
  "anyhow",
  "dunce",
  "node-semver",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

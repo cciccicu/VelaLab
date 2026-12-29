@@ -1,5 +1,54 @@
-//! Read VERSIONINFO without executing a closed compiler just to ask for its version.
+//! Windows process and executable helpers.
 use std::path::Path;
+
+#[cfg(windows)]
+pub(super) struct BuildJob(std::os::windows::io::OwnedHandle);
+
+#[cfg(windows)]
+impl BuildJob {
+    pub fn new() -> std::io::Result<Self> {
+        use std::{os::windows::io::FromRawHandle, ptr};
+        use windows_sys::Win32::System::JobObjects::{
+            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+
+        // SAFETY: create an unnamed, non-inheritable job. Its single owned
+        // handle lives through wait(), so dropping the future closes the job.
+        unsafe {
+            let raw = CreateJobObjectW(ptr::null(), ptr::null());
+            if raw.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let job = Self(std::os::windows::io::OwnedHandle::from_raw_handle(raw));
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if SetInformationJobObject(
+                raw,
+                JobObjectExtendedLimitInformation,
+                ptr::from_ref(&limits).cast(),
+                size_of_val(&limits) as u32,
+            ) == 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(job)
+        }
+    }
+
+    pub fn attach(&self, child: &tokio::process::Child) -> std::io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+
+        let process = child.raw_handle().unwrap();
+        // SAFETY: the job and newly spawned child both own their handles.
+        if unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), process) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
 
 #[cfg(not(windows))]
 pub(super) fn file_version(_: &Path) -> Option<String> {

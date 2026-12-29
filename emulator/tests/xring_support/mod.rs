@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 use velalab_emulator::{
-    BluetoothState, Device, DeviceInfo, Host, WidgetTree, WorkerCode, WorkerError, XringDiagnostics,
+    BluetoothState, Device, DeviceInfo, ErrorCode, Host, OperationError, WidgetTree,
+    XringDiagnostics,
 };
 
 pub(super) struct Lab {
@@ -123,7 +124,7 @@ impl Lab {
                     let left = buttons[0].bounds;
                     let right = buttons[1].bounds;
                     let [x1, y1, x2, y2] = right;
-                    let known = match (status.device.board.as_str(), status.device.version.as_str())
+                    let known = match (status.device.model.as_str(), status.device.version.as_str())
                     {
                         ("o65m", "3.110.078") => {
                             tree.screen == [432, 514]
@@ -166,8 +167,8 @@ impl Lab {
             match self.rt.block_on(session.inspect()) {
                 Err(e)
                     if Instant::now() < until
-                        && e.downcast_ref::<WorkerError>()
-                            .is_some_and(|w| w.code == WorkerCode::WidgetPending) =>
+                        && e.downcast_ref::<OperationError>()
+                            .is_some_and(|w| w.code == ErrorCode::WidgetPending) =>
                 {
                     thread::sleep(Duration::from_millis(300));
                 }

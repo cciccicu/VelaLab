@@ -8,7 +8,7 @@ mod transport;
 mod tree;
 
 use crate::{
-    Device, Model, Session, WorkerCode, WorkerError, lifecycle, protocol, qmp, screen::Viewer,
+    Device, ErrorCode, Model, OperationError, Session, lifecycle, protocol, qmp, screen::Viewer,
 };
 use anyhow::{Context, Result, ensure};
 use display::{Layout, Locator};
@@ -124,9 +124,9 @@ pub(super) fn sample_timeout(model: &Model) -> Duration {
 
 // The display is valid, but the transition has not produced a stable page.
 // Only an explicit wait may keep observing this condition.
-fn pending(message: &str) -> WorkerError {
-    WorkerError {
-        code: WorkerCode::WidgetPending,
+fn pending(message: &str) -> OperationError {
+    OperationError {
+        code: ErrorCode::WidgetPending,
         message: message.into(),
     }
 }
@@ -176,8 +176,8 @@ impl Session {
                     }
                 }
                 Err(e)
-                    if e.downcast_ref::<WorkerError>()
-                        .is_some_and(|w| w.code == WorkerCode::WidgetPending) => {}
+                    if e.downcast_ref::<OperationError>()
+                        .is_some_and(|w| w.code == ErrorCode::WidgetPending) => {}
                 Err(e) => return Err(e),
             }
             tokio::time::sleep(Duration::from_millis(150)).await;
@@ -241,12 +241,11 @@ async fn check_panel(q: &mut qmp::Socket, model: &Model) -> Result<crate::Probe>
     let p = q.probe(model).await?;
     ensure!(p.qmp == "running", "QEMU 当前状态为 {}", p.qmp);
     ensure!(p.last_frame.is_some(), "固件尚未输出首帧");
-    ensure!(p.panel_visible, "屏幕未点亮，请先唤醒后再观察");
-    ensure!(
-        !p.xring.as_ref().is_some_and(|d| d.panel_idle),
-        "息屏表盘不提供活动控件树，请先唤醒后再观察"
-    );
-    Ok(p)
+    match p.screen_state() {
+        crate::ScreenState::Off => anyhow::bail!("屏幕未点亮，请先唤醒后再观察"),
+        crate::ScreenState::AlwaysOn => anyhow::bail!("息屏表盘不提供活动控件树，请先唤醒后再观察"),
+        crate::ScreenState::Awake => Ok(p),
+    }
 }
 
 impl Inspector {
@@ -266,8 +265,8 @@ impl Inspector {
         // the next sample. Keep the queue inside the client's 2 s margin.
         let mut state = timeout(Duration::from_millis(750), self.state.lock())
             .await
-            .map_err(|_| WorkerError {
-                code: protocol::WorkerCode::Busy,
+            .map_err(|_| OperationError {
+                code: crate::ErrorCode::Busy,
                 message: "该实例正在读取控件树".into(),
             })?;
         timeout(

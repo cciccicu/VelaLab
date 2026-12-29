@@ -11,7 +11,7 @@ use tokio::{
     sync::broadcast::Receiver,
     time::{sleep, timeout},
 };
-use velalab_emulator::{SensorInput, Session, XringDiagnostics};
+use velalab_emulator::{HardwareInput, Session, XringDiagnostics};
 use xring_client::Client;
 
 const APP: &str = "org.velalab.relay";
@@ -58,7 +58,7 @@ fn check_reply(reply: &Value, ticket: &str, pa: u32, previous: u64) -> Result<u6
 }
 
 async fn measure(session: &Session, radio: &Radio, path: &Path) -> Result<Value> {
-    let addr = &session.device().config().mac;
+    let addr = &session.device().identity().mac;
     let Outcome::Apps { apps } = radio.run(Operation::Apps).await? else {
         anyhow::bail!("应用列表响应类型异常");
     };
@@ -77,7 +77,7 @@ async fn measure(session: &Session, radio: &Radio, path: &Path) -> Result<Value>
     for pa in [101325, 95500, 101325] {
         let start = snapshot(session).await?;
         session
-            .set_sensor(SensorInput::Barometer { pa, centi_c: 2500 })
+            .set_hardware(HardwareInput::Barometer { pa, centi_c: 2500 })
             .await?;
         // The S4 applies an eight-sample moving average. Wait for a full
         // window plus an in-flight transfer and one publication interval.
@@ -165,7 +165,7 @@ async fn main() -> Result<()> {
         let d = snapshot(session).await?;
         if d.baro_pa != Some(pressure) || d.baro_centi_c != Some(temperature) {
             session
-                .set_sensor(SensorInput::Barometer {
+                .set_hardware(HardwareInput::Barometer {
                     pa: pressure,
                     centi_c: temperature,
                 })

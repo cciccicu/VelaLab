@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
+use emulator::{ConfigUpdate, DebugService, DevelopmentSetup, DeviceConfig, SetupChange};
 use emulator::{MODELS, QuickAppNote, ScreenShape, local_host};
 use std::path::PathBuf;
 
@@ -18,12 +19,66 @@ pub enum Emulator {
         /// 指定本地原厂全量固件
         #[arg(long)]
         ota: Option<PathBuf>,
-        /// 启用 Guest Tools，允许首次虚拟配对确认，跳过新手教程并同步语言（默认 zh_CN）
-        #[arg(long,num_args=0..=1,default_missing_value="zh_CN",value_name="LOCALE")]
-        tools: Option<String>,
+        #[command(flatten)]
+        config: Settings,
+    },
+    /// 查看实例配置。停机后可修改，未指定的设置保持原值
+    Config {
+        name: String,
+        #[command(flatten)]
+        config: Settings,
+        /// 清除开发初始化授权
+        #[arg(long, conflicts_with = "setup")]
+        clear_setup: bool,
     },
     /// 删除已停止的实例和它的全部存档
     Delete { name: String },
+}
+
+#[derive(Args)]
+pub struct Settings {
+    /// 启用、停用或移除设备调试服务。停用保留配置
+    #[arg(long, value_parser=["enabled","disabled","removed"])]
+    debug_service: Option<String>,
+    /// 授权自动确认首次虚拟配对、跳过教程并同步语言，如 zh_CN
+    #[arg(long, value_name = "LOCALE")]
+    setup: Option<String>,
+}
+
+impl Settings {
+    fn update(self, clear_setup: bool) -> ConfigUpdate {
+        ConfigUpdate {
+            debug_service: self.debug_service.map(|state| match state.as_str() {
+                "enabled" => DebugService::Enabled,
+                "disabled" => DebugService::Disabled,
+                "removed" => DebugService::Removed,
+                _ => unreachable!(),
+            }),
+            development_setup: if clear_setup {
+                SetupChange::Clear
+            } else if let Some(language) = self.setup {
+                SetupChange::Set(DevelopmentSetup { language })
+            } else {
+                SetupChange::Keep
+            },
+        }
+    }
+}
+
+pub fn print_config(config: DeviceConfig) {
+    let service = match config.debug_service {
+        DebugService::Enabled => "已启用",
+        DebugService::Disabled => "已停用",
+        DebugService::Removed => "未安装",
+    };
+    println!("调试服务配置  {service}");
+    match config.development_setup {
+        Some(setup) => println!(
+            "开发初始化  自动确认首次虚拟配对，跳过教程，语言 {}",
+            setup.language
+        ),
+        None => println!("开发初始化  未授权"),
+    }
 }
 
 pub(super) fn resolve_board(preset: &str) -> Option<&'static str> {
@@ -121,14 +176,14 @@ impl Emulator {
                                     "—".into(),
                                     "—".into(),
                                     "—".into(),
-                                    format!("无法读取  {}", issue.message),
+                                    format!("无法读取  {}", issue.error),
                                 ];
                             }
                         };
                         vec![
                             d.instance,
-                            d.board,
-                            d.model.into(),
+                            d.model,
+                            d.model_name.into(),
                             d.version,
                             if d.pid.is_some() {
                                 "运行中"
@@ -144,15 +199,28 @@ impl Emulator {
                 preset,
                 name,
                 ota,
-                tools,
+                config,
             } => {
                 let (board, version) = parse_preset(&preset)?;
                 let host = local_host()?;
-                let settings = tools.map(emulator::guest::GuestSettings::development);
+                let settings = config.update(false);
                 let cfg = host
                     .create(board, version, &name, ota.as_deref(), settings)
                     .await?;
                 println!("已创建 {name}  {board}  固件 {}", cfg.version);
+            }
+            Self::Config {
+                name,
+                config,
+                clear_setup,
+            } => {
+                let d = local_host()?.device(&name)?;
+                if !clear_setup && config.debug_service.is_none() && config.setup.is_none() {
+                    print_config(d.config()?);
+                } else {
+                    print_config(d.update_config(config.update(clear_setup))?);
+                    println!("配置已保存，下次开机生效");
+                }
             }
             Self::Delete { name } => {
                 local_host()?.device(&name)?.delete()?;

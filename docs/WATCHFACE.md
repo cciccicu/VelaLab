@@ -8,7 +8,7 @@ Windows x64 下用 VelaLab 的 [Rust 编译器](../compilers/watchface/README.md
 
 ```powershell
 velalab build project/ws3/wfDef.json --target xmws3 --id 921335671 --output out
-velalab device s3 install out/wfDef.face
+velalab device s3 watchface install out/wfDef.face
 velalab device s3 watchface list
 velalab device s3 wake
 velalab device s3 screenshot out/roulette.png

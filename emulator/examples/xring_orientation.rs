@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::{sleep, timeout};
-use velalab_emulator::SensorInput;
+use velalab_emulator::HardwareInput;
 use velalab_emulator::{Host, Session, XringDiagnostics};
 
 type Vector = [f64; 3];
@@ -114,7 +114,7 @@ async fn run(session: &Session, out: &Path, changed: &mut bool) -> Result<()> {
         let (mg, mdps, nt) = inputs(ms as f64 / 1000.0, board == "o62m");
         *changed = true;
         session
-            .set_sensor(SensorInput::Motion { mg, mdps, nt })
+            .set_hardware(HardwareInput::Motion { mg, mdps, nt })
             .await?;
         let photo = captures.next_if(|n| ms >= *n * 1000_u64);
         if let Some(n) = photo {
@@ -171,7 +171,7 @@ async fn main() -> Result<()> {
     .await;
     if changed && device.status().await?.session.as_deref() == Some(session.id()) {
         session
-            .set_sensor(SensorInput::Motion {
+            .set_hardware(HardwareInput::Motion {
                 mg: original.acceleration_mg,
                 mdps: original.angular_rate_mdps,
                 nt: original.magnetic_nt,

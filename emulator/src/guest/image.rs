@@ -42,17 +42,20 @@ pub(super) fn code(d: &Device) -> Result<(PathBuf, Vec<u8>)> {
     Ok((path, rom))
 }
 
-impl Device {
+impl crate::Session {
     /// A debugger command file, not an attach. No guest response required.
     /// vl-header reads only RAM. MMIO reads would claim pending commands.
-    pub fn guest_gdb(&self) -> Result<String> {
+    pub fn gdb_script(&self) -> Result<String> {
         let run = self.active()?;
-        let debug = run.endpoints.debug.context("GDB 仅在 --debug 启动时可用")?;
+        let debug = run
+            .endpoints
+            .debug
+            .ok_or_else(crate::OperationError::debug_required)?;
         run.endpoints.guest.context(super::LinkError::Disabled)?;
-        let profile = self.guest_profile()?;
-        let (elf, code) = code(self)?;
-        let image = fs::read(self.path.join(super::ROM))?;
-        self.active_in(&run.session)?;
+        let profile = self.device.guest_profile()?;
+        let (elf, code) = code(&self.device)?;
+        let image = fs::read(self.device.path.join(super::ROM))?;
+        self.active()?;
         ensure!(
             image.len() == ROM_SIZE && image.starts_with(&code),
             "运行中的 Guest Tools 与调试符号不匹配"

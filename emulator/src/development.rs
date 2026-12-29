@@ -4,7 +4,7 @@
 //! Only the explicit guest option extends the stock startup volume.
 mod unqlite;
 
-use crate::{Config, Host, Model, firmware, provision, write_json};
+use crate::{Host, InstanceIdentity, Model, firmware, provision, write_json};
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, fs, path::Path};
 use unqlite::database;
@@ -18,9 +18,10 @@ impl Host {
         version: Option<&str>,
         name: &str,
         ota: Option<&Path>,
-        guest: Option<crate::guest::GuestSettings>,
-    ) -> Result<Config> {
+        config: crate::ConfigUpdate,
+    ) -> Result<InstanceIdentity> {
         let selected = Model::select(board, version)?;
+        let guest = config.apply(None)?;
         let dest = self.path(name)?;
         if let Some(s) = &guest {
             s.validate(board, selected.firmware.version)?;
@@ -201,17 +202,23 @@ mod tests {
         let original = b"PK\x03\x04incomplete";
         fs::write(&ota, original)?;
         assert!(
-            host.create("o66", None, "broken", Some(&ota), None)
+            host.create("o66", None, "broken", Some(&ota), Default::default())
                 .await
                 .is_err()
         );
         assert!(
-            host.create("o66", None, "bad-name", Some(dir.path()), None)
-                .await
-                .is_err()
+            host.create(
+                "o66",
+                None,
+                "bad-name",
+                Some(dir.path()),
+                Default::default()
+            )
+            .await
+            .is_err()
         );
         assert!(
-            host.create("o66", None, "../outside", Some(&ota), None)
+            host.create("o66", None, "../outside", Some(&ota), Default::default())
                 .await
                 .is_err()
         );

@@ -1,34 +1,34 @@
+use super::{Install, Target};
 use anyhow::Result;
 use clap::Subcommand;
-use emulator::{Device, guest::GuestDataTransfer};
+use emulator::{guest::GuestDataTransfer, install::ResourceKind};
 use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// 查看已安装的快应用
-    List,
+    /// 安装 RPK
+    Install(Install),
+    /// 查看快应用的安装登记、程序、任务和最近页面
+    List { package: Option<String> },
     /// 查看数据位置或备份、还原、清理（需 Guest Tools）
     Data {
         package: String,
         #[command(subcommand)]
         action: Option<AppData>,
     },
-    /// 用 Guest Tools 核对安装列表、运行任务和最近的页面
-    Status { package: Option<String> },
-    /// 向已确认的前台应用发送返回，确认任务退出
+    /// 通过调试服务确认应用在前台后发送返回并等待退出，可能唤醒屏幕
     Stop { package: String },
-    /// 正常退出后通过已配对的设备服务启动，核对新任务
-    /// 授权开发初始化后，按需为本次启动开启 INFO 日志
+    /// 通过调试服务正常退出，再由内置伴侣启动并核对新任务，可能唤醒屏幕
     Restart {
         package: String,
-        #[arg(long, default_value = "")]
-        page: String,
+        #[arg(long)]
+        page: Option<String>,
     },
     /// 按包名启动，可指定页面
     Launch {
         package: String,
-        #[arg(long, default_value = "")]
-        page: String,
+        #[arg(long)]
+        page: Option<String>,
     },
     /// 按包名卸载
     Remove { package: String },
@@ -45,19 +45,73 @@ pub enum AppData {
 }
 
 impl Command {
-    pub(super) async fn run(self, d: &Device) -> Result<()> {
+    pub(super) async fn run(self, target: Target<'_>) -> Result<()> {
         match self {
-            Self::List => crate::table(
-                &["包名", "名称", "版本"],
-                d.apps()
+            Self::Install(args) => {
+                target
+                    .install(ResourceKind::QuickApp, args.file, args.if_changed)
                     .await?
+            }
+            Self::List { package } => {
+                let snapshot = target.session()?.quickapps(package.as_deref()).await?;
+                let incomplete = !snapshot.issues.is_empty();
+                super::issues(snapshot.issues);
+                if incomplete && snapshot.apps.is_empty() {
+                    println!("没有读到匹配的应用记录，清单可能不完整");
+                    return Ok(());
+                }
+                let rows = snapshot
+                    .apps
                     .into_iter()
-                    .map(|a| vec![a.package, a.name, a.version.to_string()])
-                    .collect(),
-            ),
+                    .map(|a| {
+                        let version = |present, version: Option<i64>| match version {
+                            Some(v) => v.to_string(),
+                            None if present == Some(false) => "无".into(),
+                            None => "未知".into(),
+                        };
+                        let state = match a.running {
+                            None => "未知",
+                            Some(false) => "已停止",
+                            Some(true) => "运行中",
+                        };
+                        vec![
+                            a.package,
+                            a.name.unwrap_or_default(),
+                            version(a.program_present, a.program_version),
+                            version(a.registered, a.registered_version),
+                            a.pid.map_or_else(|| "-".into(), |v| v.to_string()),
+                            state.into(),
+                            a.last_state.unwrap_or_default(),
+                            a.pages.join(" → "),
+                            match a.page_shown {
+                                Some(true) => "显示",
+                                Some(false) => "隐藏",
+                                None => "-",
+                            }
+                            .into(),
+                            a.last_transition.unwrap_or_default(),
+                        ]
+                    })
+                    .collect();
+                crate::table(
+                    &[
+                        "包名",
+                        "名称",
+                        "程序版本",
+                        "登记版本",
+                        "PID",
+                        "任务",
+                        "最近状态",
+                        "最近页面",
+                        "事件",
+                        "最近状态时间",
+                    ],
+                    rows,
+                );
+            }
             Self::Data { package, action } => match action {
                 None => {
-                    let data = d.guest_app_data(&package).await?;
+                    let data = target.session()?.app_data(&package).await?;
                     println!("程序  {}", data.program);
                     if let Some(pid) = data.pid {
                         println!("运行中  PID {pid}");
@@ -70,91 +124,46 @@ impl Command {
                     }
                 }
                 Some(AppData::Clear) => {
-                    let n = d.guest_clear_data(&package).await?;
+                    let n = target.session()?.clear_app_data(&package).await?;
                     println!("已清理 {package} 的 {n} 个文件和目录");
                 }
                 Some(AppData::Export { archive }) => report(
                     "导出",
                     &package,
-                    d.guest_export_data(&package, &archive).await?,
+                    target
+                        .session()?
+                        .export_app_data(&package, &archive)
+                        .await?,
                 ),
                 Some(AppData::Import { archive }) => report(
                     "导入",
                     &package,
-                    d.guest_import_data(&package, &archive).await?,
+                    target
+                        .session()?
+                        .import_app_data(&package, &archive)
+                        .await?,
                 ),
             },
-            Self::Status { package } => {
-                let snapshot = d.guest_apps().await?;
-                if let Some(e) = snapshot.log_error {
-                    eprintln!("未能读取生命周期日志  {e}");
-                }
-                let mut rows = Vec::new();
-                for a in snapshot.apps {
-                    if package.as_ref().is_some_and(|p| p != &a.app.package) {
-                        continue;
-                    }
-                    let state = if a.pid.is_none() {
-                        "已停止"
-                    } else {
-                        match a.last_state.as_deref() {
-                            Some("foreground") => "前台",
-                            Some("background") => "后台",
-                            Some("stopped") | None => "运行中",
-                            Some(s) => s,
-                        }
-                    };
-                    rows.push(vec![
-                        a.app.package,
-                        a.app.version.to_string(),
-                        a.pid.map(|p| p.to_string()).unwrap_or_else(|| "-".into()),
-                        state.into(),
-                        a.pages.join(" → "),
-                        match a.page_shown {
-                            Some(true) => "显示",
-                            Some(false) => "隐藏",
-                            None => "-",
-                        }
-                        .into(),
-                        a.last_transition.unwrap_or_default(),
-                    ]);
-                }
-                if let Some(requested) = package
-                    && rows.is_empty()
-                {
-                    println!("未安装  {requested}");
-                } else {
-                    crate::table(
-                        &[
-                            "包名",
-                            "版本",
-                            "PID",
-                            "状态",
-                            "页面",
-                            "页面事件",
-                            "最近状态时间",
-                        ],
-                        rows,
-                    );
-                }
-            }
-            Self::Stop { package } => {
-                if d.guest_stop_app(&package).await? {
-                    println!("已退出 {package}");
-                } else {
-                    println!("{package} 未在运行");
-                }
-            }
+            Self::Stop { package } => match target.session()?.stop_app(&package).await? {
+                emulator::StopOutcome::Stopped => println!("已退出 {package}"),
+                emulator::StopOutcome::AlreadyStopped => println!("{package} 未在运行"),
+            },
             Self::Restart { package, page } => {
-                let pid = d.guest_restart_app(&package, &page).await?;
+                let pid = target
+                    .session()?
+                    .restart_app(&package, page.as_deref())
+                    .await?;
                 println!("已启动 {package}  PID {pid}");
             }
             Self::Launch { package, page } => {
-                d.launch(&package, &page).await?;
-                println!("已请求启动 {package}");
+                target
+                    .session()?
+                    .launch_app(&package, page.as_deref())
+                    .await?;
+                println!("{package} 启动请求已入队");
             }
             Self::Remove { package } => {
-                d.uninstall(&package).await?;
+                target.session()?.uninstall_app(&package).await?;
                 println!("已卸载 {package}");
             }
         }

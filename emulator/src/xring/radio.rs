@@ -1,6 +1,6 @@
 //! Access to the **peer** end of QEMU's local H4 controller. Never attach a
 //! second client to a running companion or a radio already in use.
-use crate::{Device, qmp::Endpoint};
+use crate::{Session, qmp::Endpoint};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -103,25 +103,25 @@ pub(crate) async fn controller_ready(probe: &Mutex<Endpoint>) -> Result<u16> {
     })?
 }
 
-impl Device {
+impl Session {
     /// Loopback port for a developer-supplied H4 peer during the current
-    /// XRING session. Release the built-in companion first. The next device
-    /// operation can reconnect it after the external peer closes its link.
+    /// XRING session. Release the built-in companion first. Call resume_companion
+    /// after the external peer closes its link.
     pub async fn xring_hci_port(&self) -> Result<u16> {
         ensure!(
-            self.model.is_xring(),
+            self.model().is_xring(),
             "{} 不支持独占 XRING H4 连接",
-            self.name
+            self.device.name
         );
         let run = self.active()?;
-        self.radio(&run, companion::Operation::Disconnect)
+        self.radio(companion::Operation::Disconnect)
             .await
             .context("释放内置伴侣的 XRING H4 连接")?;
         let probe = Mutex::new(Endpoint::new(run.endpoints.control));
         let port = controller_ready(&probe)
             .await
-            .with_context(|| format!("{} 获取 XRING 独占 H4 端点", self.name))?;
-        self.active_in(&run.session)?;
+            .with_context(|| format!("{} 获取 XRING 独占 H4 端点", self.device.name))?;
+        self.active()?;
         Ok(port)
     }
 }

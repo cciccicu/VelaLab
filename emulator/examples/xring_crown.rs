@@ -12,7 +12,7 @@ async fn main() -> Result<()> {
     let (name, raw, repeat) = match args.as_slice() {
         [name, raw] => (name, raw, 1),
         [name, raw, n] => (name, raw, n.parse::<u32>().context("表冠次数")?),
-        _ => bail!("用法 xring_crown <实例> <有符号位移> [次数]"),
+        _ => bail!("用法 raw_xring_crown <实例> <有符号位移> [次数]"),
     };
     ensure!((1..=100).contains(&repeat), "表冠次数应为 1 到 100");
     let counts = raw.parse::<i16>().context("表冠位移")?;
@@ -26,7 +26,7 @@ async fn main() -> Result<()> {
             sleep(Duration::from_millis(65)).await;
         }
         session
-            .xring_crown(counts)
+            .raw_xring_crown(counts)
             .await
             .with_context(|| format!("{name} 表冠位移第 {} 次，已发送 {i} 次", i + 1))?;
     }

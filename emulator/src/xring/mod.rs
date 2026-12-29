@@ -145,6 +145,36 @@ pub struct Diagnostics {
     pub frame_stride: u32,
 }
 
+impl Diagnostics {
+    // Keep the latest activity visible to borrow(). Errors, dropped samples, physical
+    // inputs, display state and any future fields still participate in notification.
+    pub(crate) fn refresh_counters(&mut self, new: &Self) {
+        macro_rules! refresh {
+        ($($field:ident),+ $(,)?) => { $(self.$field = new.$field;)+ };
+    }
+        refresh!(virtual_ms, mmio_reads, mmio_writes, same_address_reads);
+        refresh!(last_mmio_pc, last_mmio_address, uart_bytes);
+        refresh!(ap_ticks, tee_ticks, ap_irq_acks, tee_irq_acks);
+        refresh!(adc_samples, pvt_samples, pvt_reads);
+        refresh!(gnss_starts, gnss_queries, gnss_samples, gnss_rx_bytes);
+        refresh!(vbus_edges, charger_reads, charger_writes);
+        refresh!(battery_in_raw, battery_out_raw, key_edges, nfc_ready_edges);
+        refresh!(sensor_ticks, sensor_notifications, sensor_irq_acks);
+        refresh!(imu_reads, imu_writes, imu_samples, imu_fifo_bytes);
+        refresh!(imu_config_frames, imu_range_reads);
+        refresh!(gyro_samples, gyro_data_reads);
+        refresh!(mag_reads, mag_writes, mag_samples, mag_consumed);
+        refresh!(baro_reads, baro_writes, baro_samples);
+        refresh!(light_samples, light_records);
+        refresh!(haptic_ram_bytes, haptic_ram_reads);
+        refresh!(haptic_effects, haptic_completed);
+        refresh!(crown_reads, crown_events, crown_samples);
+        refresh!(hash_finals, trng_fills, adsp_messages, mixer_requests);
+        refresh!(hci_commands, hci_events, acl_tx, acl_rx);
+        refresh!(dsi_packets, frame_submits, frames);
+    }
+}
+
 pub(super) async fn probe(socket: &mut crate::qmp::Socket) -> anyhow::Result<crate::Probe> {
     use anyhow::Context;
     use serde_json::json;

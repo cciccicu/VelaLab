@@ -1,0 +1,111 @@
+diff --git a/src/device/sync.rs b/src/device/sync.rs
+index a6ae70a..63dd0e2 100644
+--- a/src/device/sync.rs
++++ b/src/device/sync.rs
+@@ -9,13 +9,7 @@ use crate::{
+ 
+ pub async fn sync_time(addr: String, props: TimeSyncProps) -> anyhow::Result<()> {
+     match device_kind(&addr).await? {
+-        DeviceKind::Xiaomi => {
+-            with_xiaomi_sync_system(addr, move |sys| {
+-                sys.sync_time(props);
+-                Ok(())
+-            })
+-            .await
+-        }
++        DeviceKind::Xiaomi => with_xiaomi_sync_system(addr, move |sys| sys.sync_time(props)).await,
+         DeviceKind::Vivo => with_vivo_sync_system(addr, move |sys| sys.sync_time(props)).await,
+     }
+ }
+@@ -23,11 +17,7 @@ pub async fn sync_time(addr: String, props: TimeSyncProps) -> anyhow::Result<()>
+ pub async fn set_language(addr: String, locale: String) -> anyhow::Result<()> {
+     match device_kind(&addr).await? {
+         DeviceKind::Xiaomi => {
+-            with_xiaomi_sync_system(addr, move |sys| {
+-                sys.set_language(locale);
+-                Ok(())
+-            })
+-            .await
++            with_xiaomi_sync_system(addr, move |sys| sys.set_language(locale)).await
+         }
+         DeviceKind::Vivo => with_vivo_sync_system(addr, move |sys| sys.set_language(locale)).await,
+     }
+diff --git a/src/device/vivo/components/sync.rs b/src/device/vivo/components/sync.rs
+index 46ac69d..524d489 100644
+--- a/src/device/vivo/components/sync.rs
++++ b/src/device/vivo/components/sync.rs
+@@ -48,11 +48,10 @@ impl SyncSystem {
+         .map_err(|err| anyhow_site!("failed to encode vivo time sync request: {err}"))?;
+ 
+         log::info!(
+-            "[VivoDevice.Sync] syncing time unix={} millis={} tz_offset={} is_24h={}",
++            "[VivoDevice.Sync] syncing time unix={} millis={} tz_offset={}",
+             time.unix_time_sec,
+             time.millis,
+-            time.timezone_offset_sec,
+-            !props.is_12_hour_format
++            time.timezone_offset_sec
+         );
+ 
+         self.send_vivo_message(
+@@ -60,8 +59,11 @@ impl SyncSystem {
+             "VivoSyncSystem::sync_time.device_info",
+         )?;
+ 
++        let Some(is_12_hour_format) = props.is_12_hour_format else {
++            return Ok(());
++        };
+         let time_format_payload = PhoneTimeForMatRequest {
+-            is24_time: !props.is_12_hour_format,
++            is24_time: !is_12_hour_format,
+         }
+         .payload()
+         .map_err(|err| anyhow_site!("failed to encode vivo time format request: {err}"))?;
+diff --git a/src/device/xiaomi/components/sync.rs b/src/device/xiaomi/components/sync.rs
+index 9b814e2..ec3b41a 100644
+--- a/src/device/xiaomi/components/sync.rs
++++ b/src/device/xiaomi/components/sync.rs
+@@ -26,16 +26,16 @@ impl SyncSystem {
+         Self { owner_id }
+     }
+ 
+-    pub fn sync_time(&mut self, props: TimeSyncProps) {
++    pub fn sync_time(&mut self, props: TimeSyncProps) -> anyhow::Result<()> {
+         log::info!(
+             "Syncing time with props: {}",
+             serde_json::to_string(&props).unwrap_or_default()
+         );
+-        self.enqueue_pb_request(build_time_sync_packet(props), "SyncSystem::SyncTime");
++        self.try_enqueue_pb_request(build_time_sync_packet(props), "SyncSystem::SyncTime")
+     }
+ 
+-    pub fn set_language(&mut self, locale: String) {
+-        self.enqueue_pb_request(build_set_language_packet(locale), "SyncSystem::SetLanguage");
++    pub fn set_language(&mut self, locale: String) -> anyhow::Result<()> {
++        self.try_enqueue_pb_request(build_set_language_packet(locale), "SyncSystem::SetLanguage")
+     }
+ }
+ 
+@@ -93,7 +93,7 @@ fn build_time_sync_packet(props: TimeSyncProps) -> WearPacket {
+             id: props.timezone.id,
+             id_spec: "".to_string(),
+         }),
+-        is_12_hours: Some(props.is_12_hour_format),
++        is_12_hours: props.is_12_hour_format,
+     };
+ 
+     let pkt_payload = protocol::System {
+diff --git a/src/models/sync.rs b/src/models/sync.rs
+index 33832e0..7bf3404 100644
+--- a/src/models/sync.rs
++++ b/src/models/sync.rs
+@@ -3,7 +3,8 @@ pub struct TimeSyncProps {
+     pub date: Date,
+     pub time: Time,
+     pub timezone: TimeZone,
+-    pub is_12_hour_format: bool,
++    /// None omits the clock format from the request.
++    pub is_12_hour_format: Option<bool>,
+ }
+ 
+ #[derive(serde::Serialize, serde::Deserialize)]

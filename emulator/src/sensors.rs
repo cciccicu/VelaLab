@@ -1,84 +1,9 @@
 //! Physical inputs reach emulated peripherals. Firmware owns sampling, calibration and policy.
-use crate::{Model, Session, model::SensorSet, protocol, qmp};
+use crate::{HardwareInput, Model, Session, model::SensorSet, protocol, qmp};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
-
-/// Simulated WGS84 coordinates and motion at one receiver epoch.
-/// A sample is repeated until changed. No access to the host location.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct GnssFix {
-    pub latitude_udeg: i32,
-    pub longitude_udeg: i32,
-    pub altitude_dm: i32,
-    pub speed_cms: u16,
-    pub course_deci_deg: u16,
-}
-
-impl GnssFix {
-    fn checked(self) -> Result<[i32; 5]> {
-        ensure!(
-            self.latitude_udeg.unsigned_abs() <= 90_000_000
-                && self.longitude_udeg.unsigned_abs() <= 180_000_000,
-            "纬度须在 ±90 度内，经度须在 ±180 度内，输入单位为微度"
-        );
-        ensure!(
-            (-10_000..=100_000).contains(&self.altitude_dm),
-            "高度须在 -10000 到 100000 分米内"
-        );
-        ensure!(
-            self.speed_cms <= 10_000 && self.course_deci_deg < 3600,
-            "速度须在 0 到 10000 厘米/秒内，航向须在 0 到 3599 个十分之一度内"
-        );
-        Ok([
-            self.latitude_udeg,
-            self.longitude_udeg,
-            self.altitude_dm,
-            self.speed_cms.into(),
-            self.course_deci_deg.into(),
-        ])
-    }
-}
-
-/// Values use chip coordinates. Motion updates all nine axes as one sample.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
-#[serde(
-    tag = "type",
-    content = "value",
-    rename_all = "kebab-case",
-    deny_unknown_fields
-)]
-pub enum SensorInput {
-    /// x, y, z in mg (±16000).
-    Acceleration([i16; 3]),
-    /// x, y, z in millidegrees per second (±2000000).
-    Gyroscope([i32; 3]),
-    /// x, y, z in nT (±4912000).
-    Magnetic([i32; 3]),
-    Motion {
-        mg: [i16; 3],
-        mdps: [i32; 3],
-        nt: [i32; 3],
-    },
-    /// Pressure in Pa and temperature in hundredths of a degree Celsius.
-    Barometer { pa: u32, centi_c: i16 },
-    /// Two raw light channels, not lux.
-    Light([u16; 2]),
-    /// BES fuel gauge input, 0..100.
-    BatteryLevel(u8),
-    /// Whether the external power supply is connected.
-    Power(bool),
-    /// XRING cell voltage and load. The guest computes charge.
-    Battery { mv: u16, load_ma: u16 },
-    /// XRING on-chip thermal monitor input, 0..1023.
-    Temperature(u16),
-    /// XRING simulated coordinates. Use null for signal loss.
-    Gnss(Option<GnssFix>),
-}
 
 /// Physical inputs and conversion counters. A counter advances when the
 /// chip samples the input; it does not imply an app consumed the sample.
@@ -112,7 +37,7 @@ pub struct MotionReadings {
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 #[serde(tag = "platform", rename_all = "lowercase")]
-pub enum SensorInputs {
+pub enum RawHardware {
     Bes {
         battery_percent: u8,
         power_connected: bool,
@@ -134,103 +59,50 @@ pub enum SensorInputs {
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Physical {
     Read,
-    Set(SensorInput),
+    Set(HardwareInput),
     Crown(i16),
 }
 
-fn check_motion(mg: [i16; 3], mdps: [i32; 3], nt: [i32; 3]) -> Result<()> {
-    ensure!(
-        mg.iter().all(|n| n.unsigned_abs() <= 16000),
-        "每轴加速度须在 ±16000 mg 内"
-    );
-    ensure!(
-        mdps.iter().all(|n| n.unsigned_abs() <= 2_000_000),
-        "每轴角速度须在 ±2000000 毫度/秒内"
-    );
-    ensure!(
-        nt.iter().all(|n| n.unsigned_abs() <= 4_912_000),
-        "每轴磁场强度须在 ±4912000 nT 内"
-    );
-    Ok(())
-}
-
-impl SensorInput {
+impl HardwareInput {
     fn property(self, model: &Model) -> Result<(&'static str, Value)> {
-        let xring = model.is_xring();
-        let supported = match self {
-            Self::BatteryLevel(_) => !xring,
-            Self::Power(_) => true,
-            Self::Battery { .. } | Self::Gnss(_) | Self::Temperature(_) => xring,
-            Self::Barometer { .. } => {
-                matches!(
-                    model.sensors,
-                    SensorSet::ImuAndEnvironment { barometer: true }
-                )
-            }
-            Self::Acceleration(_) | Self::Gyroscope(_) => model.sensors != SensorSet::PowerOnly,
-            Self::Magnetic(_) | Self::Motion { .. } | Self::Light(_) => {
-                matches!(model.sensors, SensorSet::ImuAndEnvironment { .. })
-            }
-        };
-        ensure!(
-            supported,
-            "{} 不支持该输入，请先查看设备传感器列表",
-            model.board
-        );
+        self.validate(model)?;
         Ok(match self {
             Self::Gnss(None) => ("gnss-fix", json!([])),
-            Self::Gnss(Some(fix)) => ("gnss-fix", json!(fix.checked()?)),
-            Self::Acceleration(axes) => {
-                check_motion(axes, [0; 3], [0; 3])?;
-                ("acceleration-mg", json!(axes))
-            }
-            Self::Gyroscope(axes) => {
-                check_motion([0; 3], axes, [0; 3])?;
-                ("angular-rate-mdps", json!(axes))
-            }
-            Self::Magnetic(axes) => {
-                check_motion([0; 3], [0; 3], axes)?;
-                ("magnetic-nt", json!(axes))
-            }
-            Self::Motion { mg, mdps, nt } => {
-                check_motion(mg, mdps, nt)?;
-                (
-                    "motion-sample",
-                    json!([mg.map(i32::from), mdps, nt].concat()),
-                )
-            }
-            Self::Barometer { pa, centi_c } => {
-                ensure!(
-                    (30_000..=110_000).contains(&pa) && (-4000..=8500).contains(&centi_c),
-                    "气压须为 30000 到 110000 Pa，温度须为 -4000 到 8500 百分之一摄氏度"
-                );
-                ("barometer", json!([pa, centi_c]))
-            }
+            Self::Gnss(Some(fix)) => (
+                "gnss-fix",
+                json!([
+                    fix.latitude_udeg,
+                    fix.longitude_udeg,
+                    fix.altitude_dm,
+                    fix.speed_cms,
+                    fix.course_deci_deg,
+                ]),
+            ),
+            Self::Acceleration(axes) => ("acceleration-mg", json!(axes)),
+            Self::Gyroscope(axes) => ("angular-rate-mdps", json!(axes)),
+            Self::Magnetic(axes) => ("magnetic-nt", json!(axes)),
+            Self::Motion { mg, mdps, nt } => (
+                "motion-sample",
+                json!([mg.map(i32::from), mdps, nt].concat()),
+            ),
+            Self::Barometer { pa, centi_c } => ("barometer", json!([pa, centi_c])),
             Self::Light(channels) => ("light-adc", json!(channels)),
-            Self::Temperature(code) => {
-                ensure!(code <= 1023, "芯片温度原始码须为 0 到 1023");
-                ("pvt-input", json!(code))
-            }
-            Self::BatteryLevel(percent) => {
-                ensure!(percent <= 100, "电量须为 0 到 100");
-                ("battery-level", json!(percent))
-            }
+            Self::Temperature(code) => ("pvt-input", json!(code)),
+            Self::BatteryLevel(percent) => ("battery-level", json!(percent)),
             Self::Power(online) => (
-                if xring { "vbus" } else { "battery-charging" },
+                if model.is_xring() {
+                    "vbus"
+                } else {
+                    "battery-charging"
+                },
                 json!(online),
             ),
-            Self::Battery { mv, load_ma } => {
-                ensure!(
-                    (3200..=4450).contains(&mv) && load_ma <= 600,
-                    "电池端电压须为 3200 到 4450 mV，负载须为 0 到 600 mA"
-                );
-                ("battery", json!([mv, load_ma]))
-            }
+            Self::Battery { mv, load_ma } => ("battery", json!([mv, load_ma])),
         })
     }
 }
 
-impl SensorInputs {
+impl RawHardware {
     async fn read(model: &Model, q: &mut qmp::Socket) -> Result<Self> {
         let get = |name: &str| ("qom-get", json!({"path":"/machine","property":name}));
         if model.is_xring() {
@@ -292,9 +164,9 @@ impl Physical {
         self,
         model: &Model,
         q: &mut qmp::Socket,
-    ) -> Result<Option<SensorInputs>> {
+    ) -> Result<Option<RawHardware>> {
         let (property, value) = match self {
-            Self::Read => return SensorInputs::read(model, q).await.map(Some),
+            Self::Read => return RawHardware::read(model, q).await.map(Some),
             Self::Set(input) => input.property(model)?,
             Self::Crown(counts) => {
                 ensure!(model.is_xring(), "设备不支持原始表冠位移");
@@ -318,31 +190,31 @@ impl Physical {
 }
 
 impl Session {
-    async fn physical(&self, event: Physical) -> Result<Option<SensorInputs>> {
+    async fn physical(&self, event: Physical) -> Result<Option<RawHardware>> {
         let run = self.active()?;
         timeout(
             protocol::REQUEST_TIMEOUT,
             protocol::request(&run, protocol::Request::Physical(event)),
         )
         .await
-        .with_context(|| format!("{} 等待设备传感器响应超时", self.device().name()))?
+        .with_context(|| format!("{} 等待设备传感器响应超时", self.device().instance()))?
     }
 
     /// Read the current physical inputs and conversion counters from the hardware model.
-    pub async fn sensor_inputs(&self) -> Result<SensorInputs> {
+    pub async fn raw_hardware(&self) -> Result<RawHardware> {
         self.physical(Physical::Read)
             .await?
             .context("未返回传感器状态")
     }
 
     /// Updates the inputs, without triggering a sample, interrupt or guest event.
-    pub async fn set_sensor(&self, input: SensorInput) -> Result<()> {
+    pub async fn set_hardware(&self, input: HardwareInput) -> Result<()> {
         self.physical(Physical::Set(input)).await?;
         Ok(())
     }
 
     /// Raw counts for the optical sensor. The driver chooses whether to sample.
-    pub async fn xring_crown(&self, counts: i16) -> Result<()> {
+    pub async fn raw_xring_crown(&self, counts: i16) -> Result<()> {
         self.physical(Physical::Crown(counts)).await?;
         Ok(())
     }
@@ -351,9 +223,11 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::GnssFix;
 
     #[test]
     fn gnss_input_units_and_bounds() -> Result<()> {
+        let model = Model::find("o62m")?;
         let fix = GnssFix {
             latitude_udeg: -90_000_000,
             longitude_udeg: 180_000_000,
@@ -362,8 +236,11 @@ mod tests {
             course_deci_deg: 3599,
         };
         assert_eq!(
-            fix.checked()?,
-            [-90_000_000, 180_000_000, -10000, 10000, 3599]
+            HardwareInput::Gnss(Some(fix)).property(model)?,
+            (
+                "gnss-fix",
+                json!([-90_000_000, 180_000_000, -10000, 10000, 3599])
+            )
         );
         for bad in [
             GnssFix {
@@ -391,7 +268,7 @@ mod tests {
                 ..fix
             },
         ] {
-            assert!(bad.checked().is_err());
+            assert!(HardwareInput::Gnss(Some(bad)).property(model).is_err());
         }
         Ok(())
     }
