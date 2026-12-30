@@ -1,0 +1,129 @@
+<watchface id="921736418" name="Regatta" lang-zh-cn="扬帆" version="65538">
+  <!-- The same three bitmaps are used at 10:10 on the cover, and by both clocks. -->
+  <bitmap id="short" style="width:5vw;height:34vw">
+    <svg viewBox="0 0 20 136" preserveAspectRatio="none">
+      <path d="M10 1 19 12 17 124 10 135 3 124 1 12Z" fill="#fff6e3" stroke="#0d1527" stroke-width="2"/>
+      <path d="M10 9 14 15 13 83H7L6 15Z" fill="#6df3da"/>
+    </svg>
+  </bitmap>
+  <bitmap id="long" style="width:4vw;height:46vw">
+    <svg viewBox="0 0 16 184" preserveAspectRatio="none">
+      <path d="M8 1 15 13 13 181H3L1 13Z" fill="#fff6e3" stroke="#0d1527" stroke-width="2"/>
+      <path d="M8 9 11 16 10 124H6L5 16Z" fill="#ff6745"/>
+    </svg>
+  </bitmap>
+  <bitmap id="pin" class="pin">
+    <svg viewBox="0 0 32 32">
+      <circle cx="16" cy="16" r="14" fill="#192941" stroke="#fff6e3" stroke-width="3"/>
+      <circle cx="16" cy="16" r="7" fill="#ff6745"/>
+    </svg>
+  </bitmap>
+
+  <screen preview="#cover">
+    <bitmap id="dial" class="size">
+      <svg viewBox="0 0 400 400">
+        <defs>
+          <radialGradient id="sea" cy="39%" r="60%">
+            <stop stop-color="#124567"/><stop offset="1" stop-color="#061328"/>
+          </radialGradient>
+          <clipPath id="rim"><circle cx="200" cy="200" r="150"/></clipPath>
+        </defs>
+        <circle cx="200" cy="200" r="180" fill="url(#sea)" stroke="#36536a" stroke-width="2"/>
+        <g clip-path="url(#rim)" fill="none" stroke="#23799c" stroke-width="2" opacity=".5">
+          <path d="M40 275Q82 227 151 268T285 249T378 255"/>
+          <path d="M40 288Q82 240 151 281T285 262T378 268"/>
+          <path d="M40 301Q82 253 151 294T285 275T378 281"/>
+        </g>
+        <g transform="translate(200 118)">
+          <path fill="#ff6945" d="M3-45Q29-24 30 0H3Z"/>
+          <path fill="#fef1d6" d="M-3-33V0H-35ZM-37 6H36L22 18H-22Z"/>
+          <path fill="#62dbd1" d="M-28 23H27L16 27H-17Z"/>
+        </g>
+        <rect x="168" y="259" width="64" height="42" rx="9" fill="#071225" stroke="#45637a" stroke-width="2"/>
+      </svg>
+      <ticks class="seconds" count="60" style="stroke:#243746"/>
+      <ticks class="minutes" count="60"/>
+      <ticks class="hours" count="12"/>
+      <svg viewBox="0 0 400 400">
+        <path fill="#ff6845" d="M184 24H216L200 56Z"/>
+        <g font-family="Dial" font-size="40" fill="#fff6e3" text-anchor="middle">
+          <text x="72" y="215">9</text><text x="328" y="215">3</text>
+        </g>
+      </svg>
+    </bitmap>
+    <bitmap id="cover" style="width:100%;height:100%">
+      <rect style="width:100%;height:100%;background-color:#000000"/>
+      <group class="size center">
+        <image src="#dial"/>
+        <ticks class="seconds" count="60" progress="70%"/>
+        <text class="date">11</text>
+        <hand src="#short" angle="-55deg"/>
+        <hand src="#long" angle="60deg"/>
+        <image src="#pin" class="center"/>
+      </group>
+      <group media="(shape:pill),(shape:rounded-rect)">
+        <text class="weekday">FRI</text><text class="month">DEC</text>
+        <text class="steps">6352</text><text class="caption">STEPS</text>
+      </group>
+    </bitmap>
+
+    <group class="size center">
+      <image src="#dial"/>
+      <ticks class="seconds" count="60" value="{second}" max="60" slices="4x2"/>
+      <text class="date">{day:D2}</text>
+      <hand src="#short" value="{hour}"/>
+      <hand src="#long" value="{minute}"/>
+      <image src="#pin" class="center"/>
+      <tap action="timer" class="center" style="width:50%;height:32%"/>
+      <tap action="calendar" style="left:34%;top:64%;width:32%;height:21%"/>
+    </group>
+    <group media="(shape:pill),(shape:rounded-rect)">
+      <text class="weekday" value="{weekday}" labels="abbr"/>
+      <text class="month" value="{month}" labels="abbr"/>
+      <text class="steps" cells="5">{steps}</text><text class="caption">STEPS</text>
+      <tap action="steps" class="steps-hit"/>
+    </group>
+  </screen>
+
+  <aod>
+    <group class="size center">
+      <ticks class="hours" count="12"/>
+      <hand src="#short" value="{hour}"/>
+      <hand src="#long" value="{minute}"/>
+      <image src="#pin" class="center"/>
+    </group>
+  </aod>
+
+  <style>
+    @font-face {font-family:Dial;src:url("fonts/Dial.ttf")}
+    text {font-family:Dial;text-align:center;color:#fff6e3}
+    .size {width:98vw;height:98vw}
+    .center {left:50%;top:50%;translate:-50% -50%}
+    .pin {width:7vw;height:7vw}
+    hand {transform-origin:50% 86%}
+    ticks {stroke-linecap:butt}
+    .hours {radius:43.5%;tick-length:5.4%;stroke-width:2.1vw;stroke:#fff2d8}
+    .minutes {radius:43.5%;tick-length:2.3%;stroke-width:0.65vw;stroke:#76a7ba}
+    .seconds {radius:49.8%;start-angle:6deg;tick-length:3.2%;stroke-width:2.5vw;
+              stroke:#ff6945}
+    .date {left:42%;top:64.75%;width:16%;height:10.5%;font-size:8vw;color:#83fbe6}
+    .weekday {top:7%;height:12%;font-size:20vw}
+    .month,.caption {top:18%;height:6%;font-size:10vw;letter-spacing:4px;color:#ff8462}
+    .steps {top:76%;height:11%;font-size:18vw;color:#7dfbe1}
+    .caption {top:86%}
+    .steps-hit {top:74%;width:100%;height:20%}
+    @media (shape:rounded-rect) {
+      .weekday,.month,.steps,.caption {
+        height:7vh;width:43%;translate:0 -50%;font-size:clamp(21px,9vh - 5vw,29px);letter-spacing:1px
+      }
+      .weekday,.month {top:calc(25vh - 24.5vw)}
+      .steps,.caption {top:calc(75vh + 24.5vw)}
+      .weekday,.steps {left:5%;text-align:right}
+      .month,.caption {left:52%;text-align:left}
+      .steps-hit {top:calc(50vh + 49vw);height:calc(50vh - 49vw)}
+    }
+    @media (page:aod) {
+      .hours {stroke:#536881;stroke-width:1vw}
+    }
+  </style>
+</watchface>

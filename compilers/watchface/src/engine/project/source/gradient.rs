@@ -29,7 +29,7 @@ impl Gradient {
             .map(str::trim)
             .peekable();
         let degrees = match args.next_if(|v| !v.starts_with('#')) {
-            Some(value) => angle(value)?,
+            Some(value) => angle(value).context("渐变首项应为角度、#RGB 或 #RRGGBB")?,
             None => 1800,
         };
         let mut stops: Vec<Stop> = Vec::new();

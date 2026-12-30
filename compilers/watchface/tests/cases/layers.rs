@@ -248,8 +248,8 @@ fn every_percent_and_missing_match_alignment_padding_tracking_and_unit() {
 #[test]
 fn charge_keeps_native_digit_runs_when_possible_and_uses_local_glyphs_elsewhere() {
     let lab = Lab::new();
-    let xml = include_str!("../../fixtures/charge.xml")
-        .replace("images/{canvas}.jpg", "images/p.png");
+    let xml =
+        include_str!("../../fixtures/charge.xml").replace("images/{canvas}.jpg", "images/p.png");
     lab.write("src/fonts/Dial.ttf", FONT);
     for target in velalab_watchface::targets().unwrap() {
         let (w, h) = target.profile.canvas;

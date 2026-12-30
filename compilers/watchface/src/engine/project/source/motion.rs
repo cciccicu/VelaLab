@@ -2,19 +2,28 @@ use super::{
     Node, Scene,
     controls::push,
     dial::CENTER,
-    fields::{binding, numeric, optional},
+    fields::{binding, flag, numeric, optional},
     layout::Rect,
     parse, required,
-    style::Style,
+    style::{Style, angle},
 };
 use crate::{
     engine::{
-        generated::{Sampling, Tiles, progress},
+        generated::{Grid, Sampling, Tiles, pointer_renderer, progress},
         model::{ImageRef, Kind, Page, Pointer, Progress, Rule},
     },
     scale::{Limit, Scale},
 };
 use anyhow::{Context, Result, bail, ensure};
+
+pub(super) fn fraction(raw: &str) -> Result<f64> {
+    raw.trim()
+        .strip_suffix('%')
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| (0.0..=100.).contains(v))
+        .map(|v| v / 100.)
+        .context("progress 需要 0% 到 100% 的百分比")
+}
 
 pub(super) fn scale(n: Node<'_>) -> Result<Scale> {
     let bound = |key: &str, default: &str| {
@@ -37,58 +46,79 @@ pub(super) fn scale(n: Node<'_>) -> Result<Scale> {
     Ok(Scale(min, max))
 }
 
+pub(super) fn grid(n: Node<'_>, size: (u16, u16)) -> Result<Grid> {
+    if n.attribute("slices") == Some("auto") {
+        let missing = flag(n, "hide-missing", false)?
+            || n.ancestors().any(|node| node.has_attribute("available"));
+        return Ok(Grid::Auto { missing });
+    }
+    if let Some((cols, rows)) = n.attribute("slices").and_then(|s| s.split_once('x')) {
+        return Ok(Grid::Fixed(parse(cols, "slices")?, parse(rows, "slices")?));
+    }
+    let count = optional(n, "slices")?.unwrap_or(1);
+    Ok(if size.0 >= size.1 {
+        Grid::Fixed(count, 1)
+    } else {
+        Grid::Fixed(1, count)
+    })
+}
+
 /// Keep native rotation and progress by default. Requesting discrete
 /// values gives a device-driven selector, never a static preview.
 pub(super) fn sampling(n: Node<'_>, size: (u16, u16)) -> Result<Option<Sampling>> {
     let path = n.has_tag_name("path");
+    let hide = flag(n, "hide-missing", false)?;
     let step = optional(n, "step")?.unwrap_or(1);
     ensure!(step != 0, "step 不能为 0");
-    let grid = match n.attribute("slices").and_then(|s| s.split_once('x')) {
-        Some((cols, rows)) => (parse(cols, "slices")?, parse(rows, "slices")?),
-        None => {
-            let count = optional(n, "slices")?.unwrap_or(1);
-            if size.0 >= size.1 {
-                (count, 1)
-            } else {
-                (1, count)
-            }
-        }
+    let frames = Sampling {
+        step,
+        grid: grid(n, size)?,
+        // Referenced paths share the entire SVG viewport with the artwork.
+        trim: path && n.has_attribute("href"),
     };
-    let frames = Sampling { step, grid };
     match n.attribute("render") {
         Some("frames") => Ok(Some(frames)),
         Some("native") => {
             ensure!(!path, "路径进度只能预绘为图集，请使用 render=\"frames\"");
+            ensure!(!hide, "hide-missing 需要 render=\"frames\"");
             ensure!(step == 1, "非连续步长需要 render=\"frames\"");
             ensure!(!n.has_attribute("slices"), "slices 需要 render=\"frames\"");
             Ok(None)
         }
-        None => Ok((path || step > 1 || n.has_attribute("slices")).then_some(frames)),
+        None => Ok((path || hide || step > 1 || n.has_attribute("slices")).then_some(frames)),
         _ => bail!("render 应为 native 或 frames"),
     }
 }
 
-pub(super) fn push_tiles(n: Node<'_>, page: &mut Page, rect: Rect, tiles: Tiles) -> Result<Rect> {
-    // Round the box once so a fractional origin, even below zero, cannot
-    // introduce a gap between consecutive tiles.
-    let (x, y) = rect.pos()?;
-    let hide = super::fields::flag(n, "hide-missing", false)?;
-    for layer in tiles.into_layers() {
-        let ((dx, dy), size, mut kind) = layer?;
-        let at = Rect {
-            x: f64::from(x) + f64::from(dx),
-            y: f64::from(y) + f64::from(dy),
-            ..Rect::canvas(size)
-        };
-        if hide {
-            page.hide_missing(&mut kind)?;
-        }
-        push(n, page, at, kind)?;
-    }
-    Ok(rect)
-}
-
 impl Scene<'_> {
+    // The hot area belongs to the authored box, not to a moving sprite
+    // or any one cropped frame. Emit one hit regardless of the tile count.
+    fn motion_hit(&self, n: Node<'_>, page: &mut Page, rect: Rect) -> Result<Rect> {
+        if let Some(action) = n.attribute("action") {
+            let hit = page.hit_area(self.action(action)?)?;
+            push(n, page, rect, hit)?;
+        }
+        Ok(rect)
+    }
+
+    pub(super) fn push_tiles(
+        &self,
+        n: Node<'_>,
+        page: &mut Page,
+        rect: Rect,
+        tiles: Tiles,
+    ) -> Result<Rect> {
+        let hide = flag(n, "hide-missing", false)?;
+        for (offset, size, mut kind) in tiles.into_layers() {
+            let at = rect.tile(offset, size)?;
+            if hide {
+                page.hide_missing(&mut kind)?;
+            }
+            push(n, page, at, kind)?;
+        }
+        self.motion_hit(n, page, rect)
+    }
+
     pub(super) fn pointer(
         &self,
         n: Node<'_>,
@@ -97,8 +127,11 @@ impl Scene<'_> {
         page: &mut Page,
     ) -> Result<Rect> {
         let clock = n.has_tag_name("hand");
-        if clock {
-            self.leaf(n, &["src", "value", "refresh-ms"])?;
+        let fixed = if clock { "angle" } else { "progress" };
+        if n.has_attribute(fixed) {
+            self.leaf(n, &["src", fixed, "action"])?;
+        } else if clock {
+            self.leaf(n, &["src", "value", "refresh-ms", "action"])?;
         } else {
             self.leaf(
                 n,
@@ -112,16 +145,30 @@ impl Scene<'_> {
                     "outside",
                     "render",
                     "slices",
+                    "hide-missing",
+                    "action",
                 ],
             )?;
         }
         let file = self.image(required(n, "src")?)?;
-        let mut source = binding(n)?;
         let rect = style.layout.place(parent, (parent.width, parent.height))?;
         let bitmap = Rect::canvas(page.dimensions(&file, None)?);
         let pivot = bitmap
             .point(style.pivot.as_ref().unwrap_or(&CENTER))
             .context("transform-origin")?;
+        if let Some(raw) = n.attribute(fixed) {
+            let degrees = if clock {
+                f64::from(angle(raw).context("hand 的 angle")?) / 10.
+            } else {
+                f64::from(style.dial.start) / 10.
+                    + f64::from(style.dial.sweep()?) / 10. * fraction(raw)?
+            };
+            let origin = style.dial.origin(rect.local())?;
+            let render = pointer_renderer(page, &file, rect.size()?, origin, pivot, true)?;
+            let pose = page.add_picture(render(degrees))?;
+            return self.static_layer(n, page, rect, pose);
+        }
+        let mut source = binding(n)?;
         let hand = if clock {
             Pointer::clock(file, source, pivot)?
         } else {
@@ -142,7 +189,7 @@ impl Scene<'_> {
         if !clock && let Some(sampling) = sampling(n, rect.size()?)? {
             let origin = style.dial.origin(rect.local())?;
             let tiles = hand.sampled(page, rect.size()?, origin, sampling, true)?;
-            return push_tiles(n, page, rect, tiles);
+            return self.push_tiles(n, page, rect, tiles);
         }
         let (x, y) = Pointer::placed((0, 0), style.dial.origin(rect)?, pivot)?;
         let placed = Rect {
@@ -151,7 +198,7 @@ impl Scene<'_> {
             ..rect
         };
         push(n, page, placed, Kind::Pointer(hand.checked()?))?;
-        Ok(rect)
+        self.motion_hit(n, page, rect)
     }
 
     fn brush(&self, src: &str, size: (u16, u16), page: &Page) -> Result<ImageRef> {
@@ -175,24 +222,29 @@ impl Scene<'_> {
         style: Style,
         page: &mut Page,
     ) -> Result<Rect> {
-        self.leaf(
-            n,
-            &[
-                "value",
-                "min",
-                "max",
-                "step",
-                "refresh-ms",
-                "match-unit",
-                "src",
-                "background",
-                "marker",
-                "render",
-                "slices",
-            ],
-        )?;
-        let source = binding(n)?;
-        let scale = scale(n)?;
+        let fixed = n.attribute("progress");
+        if fixed.is_some() {
+            self.leaf(n, &["src", "background", "marker", "progress", "action"])?;
+        } else {
+            self.leaf(
+                n,
+                &[
+                    "value",
+                    "min",
+                    "max",
+                    "step",
+                    "refresh-ms",
+                    "match-unit",
+                    "src",
+                    "background",
+                    "marker",
+                    "render",
+                    "slices",
+                    "hide-missing",
+                    "action",
+                ],
+            )?;
+        }
         let rect = style.layout.explicit(parent)?;
         let size = rect.size()?;
         let thickness = style.dial.width(rect)?;
@@ -208,28 +260,46 @@ impl Scene<'_> {
             (None, Some(gradient)) => page.add_picture(gradient.picture(size)?)?,
             (None, None) => page.solid_box(1, 1, &style.text.color.ink(), 255)?,
         };
-        let mut bar = Progress {
-            source,
-            foreground,
-            scale,
-            geometry,
-            thickness,
-            round: !style.dial.butt,
-            background: None,
-        };
-        bar.background = match (n.attribute("background"), style.background) {
+        let round = style.dial.cap() == zeno::Cap::Round;
+        let background = match (n.attribute("background"), style.background) {
             (Some(_), Some(_)) => bail!("background 图片和 background-color 只能选一个"),
             (Some(path), None) => Some(self.brush(path, size, page).context("background")?),
-            (None, Some(paint)) => {
-                Some(page.intern(bar.track(size, paint.rgba(255))?, paint.shade())?)
-            }
+            (None, Some(paint)) => Some(page.intern(
+                geometry.track(size, thickness, round, paint.rgba(255))?,
+                paint.shade(),
+            )?),
             _ => None,
+        };
+        if let Some(raw) = fixed {
+            let fraction = fraction(raw)?;
+            let draw = progress::renderer(
+                page,
+                size,
+                geometry,
+                &foreground,
+                background.as_ref(),
+                thickness,
+                round,
+            )?;
+            let pose = page.add_picture(draw(fraction))?;
+            return self.static_layer(n, page, rect, pose);
+        }
+        let source = binding(n)?;
+        let bar = Progress {
+            source,
+            foreground,
+            scale: scale(n)?,
+            geometry,
+            thickness,
+            round,
+            background,
         };
         if let Some(sampling) = sampling(n, size)? {
             ensure!(source.rule == Rule::Always, "match-unit 需要原生进度");
             let tiles = progress::atlas(size, bar, page, sampling)?;
-            return push_tiles(n, page, rect, tiles);
+            return self.push_tiles(n, page, rect, tiles);
         }
-        push(n, page, rect, Kind::Progress(bar))
+        push(n, page, rect, Kind::Progress(bar))?;
+        self.motion_hit(n, page, rect)
     }
 }

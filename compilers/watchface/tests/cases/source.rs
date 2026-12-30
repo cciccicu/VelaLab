@@ -11,16 +11,26 @@ mod clips;
 mod conditions;
 #[path = "fields.rs"]
 mod fields;
+#[path = "inline_frames.rs"]
+mod inline_frames;
 #[path = "layers.rs"]
 mod layers;
 #[path = "lengths.rs"]
 mod lengths;
 #[path = "shapes.rs"]
 mod shapes;
+#[path = "slicing.rs"]
+mod slicing;
 #[path = "subscriptions.rs"]
 mod subscriptions;
+#[path = "svg.rs"]
+mod svg;
+#[path = "svg_color.rs"]
+mod svg_color;
 #[path = "themes.rs"]
 mod themes;
+#[path = "ticks.rs"]
+mod ticks;
 #[path = "timezone.rs"]
 mod timezone;
 #[path = "workouts.rs"]
@@ -41,6 +51,50 @@ fn source(lab: &Lab, xml: &str) -> CompileRequest {
 fn build(lab: &Lab, xml: &str, id: &str) -> Value {
     compile_for_target(&source(lab, xml), resolve_target(id).unwrap()).unwrap();
     lab.details()
+}
+
+fn pixels(lab: &Lab, record: &Value, frame: usize) -> (u32, u32, Vec<u8>) {
+    let path = record["image"]["frames"][frame]["path"].as_str().unwrap();
+    decoded(&lab.path("render").join(path))
+}
+
+// Restore the transparent part of the original viewport from the native
+// element offsets. Resolve each tile by its original value, not frame index.
+fn overlay(
+    lab: &Lab,
+    doc: &Value,
+    layers: &[&Value],
+    origin: (i64, i64),
+    size: (usize, usize),
+    value: Option<u64>,
+) -> Vec<u8> {
+    let mut result = vec![0; size.0 * size.1 * 4];
+    let selections = records(doc, 0, "selection");
+    let atlases = records(doc, 0, "atlas");
+    for item in layers {
+        let sel = selections
+            .iter()
+            .find(|s| s["id"] == item["target"])
+            .unwrap();
+        let atlas = atlases.iter().find(|a| a["id"] == sel["atlas"]).unwrap();
+        let values = sel["values"].as_array().unwrap();
+        let index = match value {
+            None => sel["missing_frame"].as_u64().unwrap() as usize,
+            Some(v) if values.is_empty() => {
+                (v as usize).min(atlas["image"]["frames"].as_array().unwrap().len() - 1)
+            }
+            Some(v) => values.partition_point(|n| n.as_u64().unwrap() <= v) - 1,
+        };
+        let (w, h, data) = pixels(lab, atlas, index);
+        let x = (item["x"].as_i64().unwrap() - origin.0) as usize;
+        let y = (item["y"].as_i64().unwrap() - origin.1) as usize;
+        assert!(x + w as usize <= size.0 && y + h as usize <= size.1);
+        for (j, row) in data.chunks_exact(w as usize * 4).enumerate() {
+            let start = ((y + j) * size.0 + x) * 4;
+            result[start..start + row.len()].copy_from_slice(row);
+        }
+    }
+    result
 }
 
 fn document(contents: &str) -> String {
@@ -73,6 +127,16 @@ fn records<'a>(report: &'a Value, i: usize, kind: &str) -> Vec<&'a Value> {
         .unwrap()
         .iter()
         .filter(|r| r["type"] == kind)
+        .collect()
+}
+
+// The page header can also refer to an image family. Keep the images
+// used by elements separate when checking their exact count and order.
+fn layer_images(report: &Value, page: usize) -> Vec<&Value> {
+    let bg = report["pages"][page]["theme"]["background_image"].as_u64();
+    records(report, page, "image")
+        .into_iter()
+        .filter(|r| r["id"].as_u64().map(|id| id & !0xf80000) != bg)
         .collect()
 }
 
@@ -1222,8 +1286,8 @@ fn negative_members_move_the_group_origin_without_moving_the_hit_target() {
 fn branch_offsets_move_actions_and_graphics_before_sharing_readings() {
     let lab = Lab::new();
     lab.set_preview(212, 520);
-    let card = include_str!("../../fixtures/card.xml")
-        .replace("images/{canvas}.jpg", "images/p.png");
+    let card =
+        include_str!("../../fixtures/card.xml").replace("images/{canvas}.jpg", "images/p.png");
     let shifted = card
         .replace("<choose>", r#"<choose style="left:67px;top:76px">"#)
         .replace("left:95px; top:145px", "left:28px; top:69px");
@@ -1845,6 +1909,41 @@ fn media_can_test_each_public_boolean_capability() {
                 "{key} for {}",
                 item["id"]
             );
+        }
+    }
+}
+
+#[test]
+fn system_text_modes_match_their_media_flags_on_every_canvas() {
+    let lab = Lab::new();
+    for t in velalab_watchface::targets().unwrap() {
+        let (w, h) = t.profile.canvas;
+        lab.set_preview(w.into(), h.into());
+        for (mode, capability, allowed, reason) in [
+            ("wrap", "system_text_wrap", t.system_text_wrap, "自动折行"),
+            (
+                "scroll",
+                "system_text_overflow",
+                t.system_text_overflow,
+                "滚动",
+            ),
+        ] {
+            let label = format!(
+                r#"<text style="width:144px;height:64px;text-overflow:{mode}">Long forecast</text>"#
+            );
+            let xml = document(&format!(
+                r#"<group media="(supports: {capability})">{label}</group>
+                   <text media="(lacks: {capability})">Brief</text>"#
+            ));
+            let d = build(&lab, &xml, t.id);
+            let items = records(&d, 0, "system_text");
+            assert_eq!(items.len(), 1);
+            if allowed {
+                assert_eq!(items[0]["overflow"], mode, "{}", t.id);
+            } else {
+                assert_eq!(items[0]["format"], "Brief");
+                error(&lab, &document(&label), t.id, reason);
+            }
         }
     }
 }

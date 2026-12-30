@@ -11,23 +11,19 @@ use crate::{
     DATA_SOURCES, DataSource, ValueType,
     engine::{
         model::{
-            Binding, FrameMap, Kind, Page, Rule, Segment, Shade, SystemFont, SystemText, TextRun,
-            Weight,
+            Binding, FrameMap, GroupStyle, Kind, Page, Panel, Rule, Segment, Shade, SystemFont,
+            SystemText, TextRun, Weight,
         },
-        text::{self, LocalFont, Typesetting},
+        text::{self, Fragment, LocalFont, Typesetting},
     },
 };
 use anyhow::{Context, Result, bail, ensure};
 
-fn lookup(name: &str) -> Result<&'static DataSource> {
+pub(super) fn lookup(name: &str) -> Result<&'static DataSource> {
     DATA_SOURCES
         .iter()
         .find(|s| s.name.strip_prefix('@') == Some(name))
         .with_context(|| format!("未知数据源 {name:?}，请按 sources 中的名称填写并省略 @"))
-}
-
-fn code(field: &DataSource) -> Result<[u8; 2]> {
-    Ok(u16::from_str_radix(field.code, 16)?.to_be_bytes())
 }
 
 pub(super) fn flag(n: Node<'_>, key: &str, default: bool) -> Result<bool> {
@@ -54,7 +50,7 @@ pub(super) fn numeric(value: &str) -> Result<[u8; 2]> {
         field.value_type != ValueType::Text,
         "{name:?} 是文字数据源，请用系统字体 text"
     );
-    code(field)
+    field.native_code()
 }
 
 pub(super) fn binding(n: Node<'_>) -> Result<Binding> {
@@ -67,7 +63,14 @@ pub(super) fn binding(n: Node<'_>) -> Result<Binding> {
     Binding::new(code, rule, optional(n, "refresh-ms")?)
 }
 
-fn parts(mut s: &str) -> Result<Vec<Segment>> {
+fn abbreviations(code: [u8; 2]) -> Result<&'static [&'static str]> {
+    crate::sources::by_code(code)
+        .and_then(|field| field.abbreviations)
+        .filter(|words| !words.is_empty())
+        .context("该字段没有缩写表，缩写适用于 weekday、month 或 world_city")
+}
+
+fn template(mut s: &str) -> Result<Vec<Fragment>> {
     ensure!(
         !s.is_empty() && !s.chars().any(char::is_control),
         "text 需要单行非空内容"
@@ -80,18 +83,36 @@ fn parts(mut s: &str) -> Result<Vec<Segment>> {
                 .split_once(':')
                 .map_or((field, None), |(k, v)| (k, Some(v)));
             let source = lookup(name)?;
-            let fmt = super::super::fields::format(source.value_type, spec)
-                .with_context(|| format!("字段 {{{field}}}"))?;
-            result.push(Segment::Value(code(source)?, fmt));
+            let code = source.native_code()?;
+            result.push(if spec == Some("abbr") {
+                let words = abbreviations(code).with_context(|| format!("字段 {{{field}}}"))?;
+                Fragment::Words(code, words)
+            } else {
+                let fmt = super::super::fields::format(source.value_type, spec)
+                    .with_context(|| format!("字段 {{{field}}}"))?;
+                Segment::Value(code, fmt).into()
+            });
             s = tail;
         } else {
             let (value, tail) = s.split_at(s.find('{').unwrap_or(s.len()));
             ensure!(!value.contains('}'), "text 包含多余的右花括号");
-            result.push(Segment::Text(value.to_owned()));
+            result.push(Segment::Text(value.to_owned()).into());
             s = tail;
         }
     }
     Ok(result)
+}
+
+fn parts(s: &str) -> Result<Vec<Segment>> {
+    template(s)?
+        .into_iter()
+        .map(|part| match part {
+            Fragment::Plain(segment) => Ok(segment),
+            Fragment::Words(..) => {
+                bail!(":abbr 需要 @font-face 本地字体，系统文字请使用相应的文字数据源")
+            }
+        })
+        .collect()
 }
 
 fn raw_text(n: Node<'_>) -> String {
@@ -106,7 +127,7 @@ fn content(n: Node<'_>) -> String {
 }
 
 enum LabelValue {
-    Template(Vec<Segment>, Option<u16>),
+    Template(Vec<Fragment>, Vec<u16>),
     States(Binding, Vec<String>, FrameMap),
 }
 
@@ -180,7 +201,16 @@ impl Scene<'_> {
         let body = content(n);
         if !n.has_attribute("value") {
             self.leaf(n, &["cells", "hide-missing", "refresh-ms"])?;
-            return Ok(LabelValue::Template(parts(&body)?, optional(n, "cells")?));
+            let cells = match n.attribute("cells") {
+                None => Vec::new(),
+                Some(s) => {
+                    ensure!(!s.trim().is_empty(), "cells 不能为空");
+                    s.split_whitespace()
+                        .map(|s| parse(s, "cells"))
+                        .collect::<Result<_>>()?
+                }
+            };
+            return Ok(LabelValue::Template(template(&body)?, cells));
         }
         keys(
             n,
@@ -192,9 +222,7 @@ impl Scene<'_> {
             ensure!(!n.has_attribute("period"), "labels 与 period 不能一起使用");
             self.no_children(n)?;
             ensure!(labels == "abbr", "labels 应为 abbr");
-            let words = crate::sources::by_code(source)
-                .and_then(|field| field.abbreviations)
-                .context("该字段没有缩写表，labels=\"abbr\" 适用于 world_city")?;
+            let words = abbreviations(source).context("labels=\"abbr\"")?;
             return Ok(LabelValue::States(
                 source.into(),
                 words.iter().map(|s| (*s).to_owned()).collect(),
@@ -202,6 +230,7 @@ impl Scene<'_> {
             ));
         }
         let (labels, mapping) = self.states(n, source, &[], |c| {
+            self.no_children(c)?;
             let text = content(c);
             ensure!(
                 !text.is_empty()
@@ -290,24 +319,14 @@ impl Scene<'_> {
             "font-weight、text-overflow 和 line-gap 只适用于系统字体"
         );
         ensure!(style.dial.radial.is_none(), "radial-align 仅用于系统字体");
-        let path = self
-            .sheet
-            .fonts
-            .get(&text.family)
-            .with_context(|| format!("字体 {:?} 尚未用 @font-face 定义", text.family))?;
-        if !path.rsplit_once('.').is_some_and(|(_, ext)| {
-            ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf")
-        }) {
-            bail!("@font-face 需要本地 TTF 或 OTF 文件，收到 {path:?}");
-        }
         let font = LocalFont {
-            path: self.asset(path)?,
+            path: self.font_path(&text.family)?,
             size: text.size,
             color,
             shade,
         };
         let mut label = match self.label_value(n)? {
-            LabelValue::Template(parts, cells) => font.text(page, typesetting, parts, cells),
+            LabelValue::Template(parts, cells) => font.text(page, typesetting, parts, &cells),
             LabelValue::States(source, labels, mapping) => {
                 font.states(page, typesetting, labels, Some((source, mapping)))
             }
@@ -319,17 +338,35 @@ impl Scene<'_> {
         if hide {
             label.hide_missing(page)?;
         }
+        let start = page.widgets.len();
+        let origin = if label.flow.is_some() {
+            rect.local()
+        } else {
+            rect
+        };
         for cell in label.cells {
             super::controls::push(
                 n,
                 page,
                 Rect {
-                    x: rect.x + f64::from(cell.x),
-                    y: rect.y + f64::from(cell.y),
+                    x: origin.x + f64::from(cell.x),
+                    y: origin.y + f64::from(cell.y),
                     ..rect
                 },
                 cell.kind,
             )?;
+        }
+        if let Some(flow) = label.flow {
+            let children = page.widgets.split_off(start);
+            let panel = Panel {
+                layout: Some(flow),
+                ..Panel::default()
+            };
+            let kind = Kind::Group {
+                style: GroupStyle::Panel(panel),
+                children,
+            };
+            super::controls::push(n, page, rect, kind)?;
         }
         Ok(layout)
     }

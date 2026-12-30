@@ -1,9 +1,41 @@
-<watchface id="921736409" name="Orbit" version="65538">
-  <screen media="(width: 336px) and (height: 480px)" preview="images/cover.png">
+<watchface id="921736409" name="Orbit" version="65539">
+  <screen media="(width: 336px) and (height: 480px)" preview="#cover">
+    <bitmap id="cover" style="width:100%;height:100%">
+      <image src="images/base.png"/>
+      <group class="dial">
+        <arc progress="48.33%" marker="images/bead.png"/>
+        <image class="pulse" src="images/pulse0.png"/>
+        <hand angle="-56deg" src="images/hour.png" class="hour"/>
+        <hand angle="48deg" src="images/minute.png" class="minute"/>
+        <hand angle="174deg" src="images/second.png" class="second"/>
+        <image class="center" src="images/hub.png"/>
+      </group>
+      <group class="charge">
+        <gauge progress="80%" src="images/needle.png"/>
+        <group style="left:42px;top:86px;width:60px;height:20px">
+          <svg viewBox="0 0 60 20" fill="none" stroke="#b2f3d2" stroke-width="3">
+            <ellipse cx="9" cy="6" rx="5.6" ry="4"/>
+            <ellipse cx="9" cy="14" rx="6.4" ry="4.4"/>
+            <rect x="21" y="1.5" width="12" height="17" rx="6"/>
+            <circle cx="43" cy="5" r="3"/>
+            <circle cx="55" cy="15" r="3"/>
+            <path d="M43 19 55 1"/>
+          </svg>
+        </group>
+      </group>
+      <group class="timer">
+        <row class="seconds" style="width:42px;height:32px">
+          <image src="images/n2.png"/><image src="images/n9.png"/>
+        </row>
+        <image class="symbol" src="images/timer3.png"/>
+        <line progress="100%" marker="images/dot.png"/>
+      </group>
+    </bitmap>
+
     <image src="images/base.png" />
     <group class="dial">
       <arc value="{second}" max="60" marker="images/bead.png" />
-      <animation id="pulse" interval-ms="280" play="ping-pong">
+      <animation class="pulse" interval-ms="280" play="ping-pong">
         <frame src="images/pulse0.png" />
         <frame src="images/pulse1.png" />
         <frame src="images/pulse2.png" duration-ms="560" />
@@ -14,15 +46,15 @@
       <image class="center" src="images/hub.png" />
     </group>
 
-    <group id="charge">
+    <group class="charge">
       <gauge value="{battery}" src="images/needle.png" />
       <text id="percent">{battery}%</text>
     </group>
 
-    <group id="timer">
-      <digits id="seconds" value="{second}" cells="2" leading-zero="true"
+    <group class="timer">
+      <digits class="seconds" value="{second}" cells="2" leading-zero="true"
               src="images/n{digit}.png" />
-      <atlas value="{second_ones}">
+      <atlas class="symbol" value="{second_ones}">
         <frame at="0" src="images/timer0.png" />
         <frame at="3" src="images/timer1.png" />
         <frame at="6" src="images/timer2.png" />
@@ -47,19 +79,19 @@
     .center { left: 50%; top: 50%; translate: -50% -50%; }
     arc { width: 100%; height: 100%; radius: 140px; stroke-width: 4px;
           color: #FF7655; background-color: #2D3038; }
-    #pulse { left: 50%; top: 57px; translate: -50% 0; }
-    #seconds { left: 77px; top: 23px; }
+    .pulse { left: 50%; top: 57px; translate: -50% 0; }
+    .seconds { left: 77px; top: 23px; }
     .hour { transform-origin: 7px 74px; }
     .minute { transform-origin: 5px 105px; }
     .second { transform-origin: 3px 118px; }
-    #charge, #timer { top: 328px; width: 144px; height: 124px; }
-    #charge { left: 18px; }
+    .charge, .timer { top: 328px; width: 144px; height: 124px; }
+    .charge { left: 18px; }
     gauge { center: 72px 69px; transform-origin: 4px 42px;
             start-angle: -108deg; sweep-angle: 216deg; }
     text { text-align: center; }
     #percent { top: 79px; height: 36px; font-size: 26px; color: #B2F3D2; }
-    #timer { left: 174px; }
-    atlas { left: 17px; top: 13px; }
+    .timer { left: 174px; }
+    .symbol { left: 17px; top: 13px; }
     line { left: 18px; top: 91px; width: 108px; height: 16px;
            from: 4px 50%; to: 104px 50%; stroke-width: 4px;
            color: #FF7655; background-color: #41434C; }

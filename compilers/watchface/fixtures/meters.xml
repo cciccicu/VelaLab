@@ -1,0 +1,46 @@
+<watchface name="Meters" version="65537">
+  <screen preview="images/{canvas}.jpg">
+    <bitmap id="pin" style="width:10px;height:36px">
+      <svg viewBox="0 0 10 36">
+        <path fill="#56f4c8" d="M5 0L8 6V29H2V6Z"/>
+        <circle fill="#ffcd82" cx="5" cy="30" r="5"/>
+      </svg>
+    </bitmap>
+    <bitmap id="dot" style="width:10px;height:10px">
+      <rect style="width:10px;height:10px;border-radius:5px;background-color:#fff6de"/>
+    </bitmap>
+    <column class="board">
+      <hand src="#pin" value="{second}" action="calendar"/>
+      <row class="labels">
+        <text>S {second:D2}</text>
+        <text>RH {humidity}</text>
+      </row>
+      <!-- A real zero keeps the pointer and dots. A missing value hides the whole instrument. -->
+      <row>
+        <gauge src="#pin" value="{second_ones}" max="9" hide-missing="true" action="timer"/>
+        <gauge src="#pin" value="{humidity}" step="10" hide-missing="true" action="timer"/>
+      </row>
+      <row>
+        <arc marker="#dot" value="{second_ones}" max="9" hide-missing="true" action="timer"/>
+        <arc marker="#dot" value="{humidity}" step="10" hide-missing="true" action="timer"/>
+      </row>
+      <row class="bars">
+        <line marker="#dot" value="{second_ones}" max="9" hide-missing="true" action="timer"/>
+        <line marker="#dot" value="{humidity}" step="10" hide-missing="true" action="timer"/>
+      </row>
+    </column>
+  </screen>
+  <style>
+    .board {left:50%;top:50%;width:180px;height:324px;translate:-50% -50%}
+    column,row {align-items:center;justify-content:center;gap:8px}
+    row {height:76px}
+    .labels {height:36px}
+    text {width:84px;height:36px;font-size:20px;text-align:center;color:#fff6de}
+    hand,gauge {width:84px;height:76px;transform-origin:5px 30px}
+    gauge,arc {start-angle:-125deg;sweep-angle:250deg}
+    arc,line {width:84px;color:#56f4c8;background-color:#243f54;stroke-width:6px}
+    arc {height:76px;radius:30px}
+    line {height:28px;from:8px 50%;to:76px 50%}
+    .bars {height:28px}
+  </style>
+</watchface>

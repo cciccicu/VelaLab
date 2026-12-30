@@ -6,8 +6,8 @@ mod raster;
 use super::{
     assets::resolve,
     model::{
-        Align, Binding, DigitRun, DigitSet, FieldFormat, FrameMap, Kind, NumberOrigin, Page,
-        Segment, Shade, Visibility,
+        Align, Binding, DigitRun, DigitSet, Direction, FieldFormat, Flow, FrameMap, Kind,
+        NumberOrigin, Page, Segment, Shade, Visibility,
     },
     picture::Picture,
     raster_font,
@@ -16,10 +16,25 @@ use ab_glyph::FontVec;
 use anyhow::{Context, Result, bail, ensure};
 pub(super) use curve::Area;
 use indexmap::IndexSet;
+use std::ops::Range;
+
+/// A list of words is a separate ordinal atlas. It never goes through
+/// the firmware's printf formatter or multiplies the states of a neighbour.
+pub(super) enum Fragment {
+    Plain(Segment),
+    Words([u8; 2], &'static [&'static str]),
+}
+
+impl From<Segment> for Fragment {
+    fn from(segment: Segment) -> Self {
+        Self::Plain(segment)
+    }
+}
 
 pub(super) struct Label {
     pub width: u16,
     pub cells: Vec<Cell>,
+    pub flow: Option<Flow>,
 }
 
 pub(super) struct Cell {
@@ -72,6 +87,7 @@ impl Label {
         Self {
             width,
             cells: vec![Cell { x: 0, y: 0, kind }],
+            flow: None,
         }
     }
 }
@@ -135,15 +151,16 @@ impl LocalFont {
         &self,
         page: &mut Page,
         style: Typesetting,
-        parts: Vec<Segment>,
-        cells: Option<u16>,
+        parts: Vec<impl Into<Fragment>>,
+        cells: &[u16],
     ) -> Result<Label> {
-        if let [Segment::Text(text)] = parts.as_slice() {
-            ensure!(cells.is_none(), "固定文字不使用 cells");
+        let parts: Vec<Fragment> = parts.into_iter().map(Into::into).collect();
+        if let [Fragment::Plain(Segment::Text(text))] = parts.as_slice() {
+            ensure!(cells.is_empty(), "固定文字不使用 cells");
             return self.states(page, style, vec![text.clone()], None);
         }
         if matches!(style.area, Area::Arc { .. }) {
-            ensure!(cells.is_none(), "弧形数字需要固定的 D 位数，不使用 cells");
+            ensure!(cells.is_empty(), "弧形数字需要固定的 D 位数，不使用 cells");
         }
         let font = self.open(page)?;
         let fields = Fields::parse(parts, cells, &font)?;
@@ -152,7 +169,11 @@ impl LocalFont {
         };
         // A single number can rotate as one native widget. For a full
         // line the punctuation and all values must share a single axis.
-        if style.angle != 0 && fields.parts.len() > 1 {
+        if style.angle != 0 && !matches!(fields.parts.as_slice(), [Field::Number { .. }]) {
+            ensure!(
+                !fields.variable,
+                "包含变长数字的多段文字不能旋转，请改用固定 D 位数"
+            );
             return self.transformed_fields(page, style, fields, &font);
         }
         let sprites = raster::render(
@@ -166,7 +187,14 @@ impl LocalFont {
                 angle: 0,
                 spacing: style.spacing,
             },
-            fields.glyph_count,
+            fields
+                .parts
+                .iter()
+                .filter_map(|f| match f {
+                    Field::Words { range, .. } => Some(range.clone()),
+                    _ => None,
+                })
+                .chain(std::iter::once(0..fields.glyph_count)),
         )?;
         fields.place(page, sprites, self.shade, width, style)
     }
@@ -207,7 +235,7 @@ impl LocalFont {
             self.color,
             &labels,
             style,
-            labels.len(),
+            std::iter::once(0..labels.len()),
         )?;
         let width = sprites[0].width;
         let mut paths = Vec::new();
@@ -232,95 +260,120 @@ impl LocalFont {
 }
 
 enum Field {
-    Number([u8; 2], u8),
+    Number {
+        code: [u8; 2],
+        digits: u8,
+        format: FieldFormat,
+        suffix: Option<usize>,
+    },
+    Words {
+        code: [u8; 2],
+        range: Range<usize>,
+    },
     Literal(usize),
 }
 
-// Each numeric slot advances by its full cell width, so 09:59 -> 10:00
-// never moves the punctuation. A variable value with an optional unit
-// uses a single firmware widget so that alignment includes the suffix.
+// Render punctuation, units and digits against the same baseline. A
+// variable number owns its trailing literal so the unit moves with it.
 struct Fields {
     glyph_count: usize,
-    decimals: u8,
-    suffix: Option<usize>,
-    blanking: bool,
+    variable: bool,
     strings: Vec<String>,
     parts: Vec<Field>,
 }
 
 impl Fields {
-    fn parse(fields: Vec<Segment>, cells: Option<u16>, font: &FontVec) -> Result<Self> {
-        let decimal = matches!(
-            fields.first(),
-            Some(Segment::Value(_, FieldFormat::Decimal(_)))
-        );
-        let codes = fields.iter().filter_map(|field| match field {
-            Segment::Value(code, _) => Some(*code),
-            Segment::Text(_) => None,
-        });
-        let chars = DigitSet::select(decimal, codes).chars(font);
+    fn parse(fields: Vec<Fragment>, cells: &[u16], font: &FontVec) -> Result<Self> {
+        let mut numbers = fields
+            .iter()
+            .filter_map(|field| match field {
+                Fragment::Plain(Segment::Value(code, fmt)) => Some((*code, *fmt)),
+                _ => None,
+            })
+            .peekable();
+        // An all-word label doesn't require any numeral glyphs.
+        let chars = if numbers.peek().is_some() {
+            let decimal = numbers
+                .clone()
+                .any(|(_, fmt)| matches!(fmt, FieldFormat::Decimal(_)));
+            DigitSet::select(decimal, numbers.map(|(code, _)| code)).chars(font)
+        } else {
+            ""
+        };
         let mut strings: Vec<_> = chars.chars().map(|c| c.to_string()).collect();
-        if let [Segment::Value(code, spec), tail @ ..] = fields.as_slice()
-            && matches!(spec, FieldFormat::Integer | FieldFormat::Decimal(_))
-            && matches!(tail, [] | [Segment::Text(_)])
-        {
-            let decimals = match spec {
-                FieldFormat::Decimal(n) => *n,
-                _ => 0,
-            };
-            let cells = usize::from(cells.unwrap_or(0));
-            let mut suffix = None;
-            if let [Segment::Text(unit)] = tail {
-                suffix = Some(strings.len());
-                strings.push(unit.to_string());
-            }
-            let minimum = if decimals == 0 {
-                1
-            } else {
-                decimals as usize + 2
-            };
-            ensure!(
-                (minimum..=10).contains(&cells),
-                "请给变长数字预留 {minimum}..10 个 cells，单位另算"
-            );
-            return Ok(Self {
-                glyph_count: chars.len(),
-                strings,
-                parts: vec![Field::Number(*code, cells as u8)],
-                decimals,
-                suffix,
-                blanking: true,
-            });
-        }
-        ensure!(cells.is_none(), "cells 仅用于单个变长数字");
+        let mut slots = cells.iter();
         let mut parts = Vec::new();
         let mut length = 0;
         for item in fields {
             match item {
-                Segment::Value(code, spec) => {
-                    let width = match spec {
+                Fragment::Words(code, words) => {
+                    length += words
+                        .iter()
+                        .map(|s| s.encode_utf16().count())
+                        .max()
+                        .unwrap_or(0);
+                    let start = strings.len();
+                    strings.extend(words.iter().map(|s| (*s).to_owned()));
+                    parts.push(Field::Words {
+                        code,
+                        range: start..strings.len(),
+                    });
+                }
+                Fragment::Plain(Segment::Value(code, format)) => {
+                    let digits = match format {
                         FieldFormat::Padded(n) => n,
                         FieldFormat::Text => bail!("字符串数据源请用系统字体"),
-                        _ => bail!("多段数字需要 D 位数，可变位数和小数请拆分排版或使用系统字体"),
+                        FieldFormat::Integer | FieldFormat::Decimal(_) => {
+                            let min = match format {
+                                FieldFormat::Decimal(n) => u16::from(n) + 2,
+                                _ => 1,
+                            };
+                            let count = slots.next().context(
+                                "请按出现顺序为每个变长数字指定 cells，D 位数不占 cells",
+                            )?;
+                            ensure!(
+                                (min..=10).contains(count),
+                                "第 {} 个变长数字需要 {min}..10 个 cells，单位另算",
+                                cells.len() - slots.len()
+                            );
+                            *count as u8
+                        }
                     };
-                    parts.push(Field::Number(code, width));
-                    length += usize::from(width);
+                    parts.push(Field::Number {
+                        code,
+                        digits,
+                        format,
+                        suffix: None,
+                    });
+                    length += usize::from(digits);
                 }
-                Segment::Text(literal) => {
+                Fragment::Plain(Segment::Text(literal)) => {
                     length += literal.encode_utf16().count();
-                    parts.push(Field::Literal(strings.len()));
-                    strings.push(literal.to_owned());
+                    if let Some(Field::Number {
+                        format: FieldFormat::Integer | FieldFormat::Decimal(_),
+                        suffix,
+                        ..
+                    }) = parts.last_mut()
+                    {
+                        *suffix = Some(strings.len());
+                    } else {
+                        parts.push(Field::Literal(strings.len()));
+                    }
+                    strings.push(literal);
                 }
             }
+            // Check while expanding, before more ordinal tables get copied.
+            ensure!(length <= 255, "格式化文字长度 {length} 超过 255 字符上限");
         }
-        ensure!(length <= 255, "格式化文字长度 {length} 超过 255 字符上限");
+        ensure!(
+            slots.len() == 0,
+            "cells 多于变长数字的个数，D 位数不占 cells"
+        );
         Ok(Self {
             glyph_count: chars.len(),
             strings,
             parts,
-            blanking: false,
-            decimals: 0,
-            suffix: None,
+            variable: !cells.is_empty(),
         })
     }
 
@@ -347,15 +400,26 @@ impl Fields {
         let mut x = 0;
         let gap = i32::from(spacing);
         ensure!(
-            i32::from(widths[0]) + gap > 0,
+            self.glyph_count == 0 || i32::from(widths[0]) + gap > 0,
             "Spacing 导致数字重叠或反向排列"
         );
+        let single = self.variable && self.parts.len() == 1;
+        let reflow = self.variable && !single;
         for part in self.parts {
             if !runs.is_empty() {
                 x += gap;
                 ensure!(x >= 0, "Spacing 导致文字反向排列");
             }
             let (advance, kind) = match part {
+                Field::Words { code, range } => (
+                    i32::from(widths[range.start]),
+                    Kind::Atlas {
+                        source: code.into(),
+                        files: paths[range].to_vec(),
+                        mapping: FrameMap::Ordinal,
+                        rotation: None,
+                    },
+                ),
                 Field::Literal(i) => (
                     i32::from(widths[i]),
                     Kind::Static {
@@ -363,24 +427,32 @@ impl Fields {
                         button: None,
                     },
                 ),
-                Field::Number(source, digits) => {
+                Field::Number {
+                    code,
+                    digits,
+                    format,
+                    suffix,
+                } => {
+                    let decimals = match format {
+                        FieldFormat::Decimal(n) => n,
+                        _ => 0,
+                    };
                     let run = DigitRun {
                         hide_missing: false,
                         files: paths[..self.glyph_count].to_vec(),
-                        decimals: self.decimals,
-                        suffix: self.suffix.map(|i| paths[i].clone()),
-                        source: source.into(),
-                        trailing_zero: self.decimals != 0,
+                        decimals,
+                        suffix: suffix.map(|i| paths[i].clone()),
+                        source: code.into(),
+                        trailing_zero: decimals != 0,
                         digits,
-                        align: if self.blanking { align } else { Align::Start },
+                        align: if single { align } else { Align::Start },
                         spacing,
-                        blanking: self.blanking,
+                        blanking: !matches!(format, FieldFormat::Padded(_)),
                         origin: NumberOrigin::Anchor,
                         point_spacing: page.point_spacing(&paths[..self.glyph_count]),
                         angle,
                     };
-                    let advance =
-                        run.advance(digits, widths[0], self.suffix.map_or(0, |i| widths[i]));
+                    let advance = run.advance(digits, widths[0], suffix.map_or(0, |i| widths[i]));
                     (advance, Kind::Digits(run))
                 }
             };
@@ -397,19 +469,28 @@ impl Fields {
             free >= 0,
             "格式化文字需要 {x} 像素，超过 Width={width}，拒绝截断"
         );
-        // Only a variable field is aligned by firmware. Fixed-width
-        // fields and punctuation are laid out together from the left.
-        let base = align.offset(if self.blanking { width.into() } else { free });
+        // Fixed clocks never move their punctuation. A lone variable
+        // uses its native anchor, a mixed line lets LVGL align the ink.
+        let flow = reflow.then_some(Flow {
+            direction: Direction::Row,
+            main: align,
+            cross: Align::Center,
+            items: Align::Center,
+            gap: i16::from(spacing),
+        });
+        let base = align.offset(if single { width.into() } else { free });
         let cells = runs
             .into_iter()
             .map(|(x, kind)| {
                 Ok(Cell {
-                    x: (base + x).try_into().context("格式化文字位置溢出")?,
+                    x: (if reflow { 0 } else { base + x })
+                        .try_into()
+                        .context("格式化文字位置溢出")?,
                     y: 0,
                     kind,
                 })
             })
             .collect::<Result<_>>()?;
-        Ok(Label { width, cells })
+        Ok(Label { width, cells, flow })
     }
 }

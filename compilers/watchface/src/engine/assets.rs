@@ -94,6 +94,7 @@ impl Page {
                     let pic = self.rendered.get_index(*id).context("缺少生成的图片")?;
                     return Ok((pic.width, pic.height));
                 }
+                ImageRef::Swatches(_) => bail!("找不到对应配色的图片"),
                 ImageRef::Named { .. } => bail!("未声明的图片 {name:?}"),
             }
         };
@@ -213,6 +214,7 @@ impl<'a> Images<'a> {
                 Ok(pic)
             }
             ImageRef::File(path) => Picture::load(&resolve(&self.page.image_root, path)?),
+            ImageRef::Swatches(_) => bail!("找不到对应配色的图片"),
             ImageRef::Named { .. } => bail!("未声明的图片 {name:?}"),
         }
     }

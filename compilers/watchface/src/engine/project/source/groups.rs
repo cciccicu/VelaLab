@@ -1,4 +1,4 @@
-//! A row is a fixed design-time layout. A panel, editable slot or
+//! Rows and columns use fixed design-time layout. A panel, editable slot or
 //! conditional branch survives into the watch and owns local children.
 use super::{
     Node, Scene,
@@ -51,33 +51,43 @@ impl Packing {
 impl Scene<'_> {
     /// Advance by the child's authored box even when it emits multiple
     /// records or the rotated needle itself starts outside that box.
-    pub(super) fn row(
+    pub(super) fn stack(
         &self,
         n: Node<'_>,
         parent: Rect,
         style: Style,
         page: &mut Page,
         depth: u8,
+        axis: Direction,
     ) -> Result<Rect> {
         keys(n, &[])?;
         let rect = style.layout.place(parent, (parent.width, parent.height))?;
-        let mut cell = rect;
+        // Map (x,y) to (main,cross) and back with the same permutation.
+        let axes = |x, y| match axis {
+            Direction::Row => (x, y),
+            Direction::Column => (y, x),
+        };
+        let (length, breadth) = axes(rect.width, rect.height);
+        let mut cursor = 0.;
         let mut boxes = Vec::new();
         let gap = f64::from(style.packing.gap.unwrap_or_default());
         for item in self.children(n) {
             let start = page.widgets.len();
+            let (dx, dy) = axes(cursor, 0.);
+            let cell = Rect {
+                x: rect.x + dx,
+                y: rect.y + dy,
+                ..rect
+            };
             let placed = self
                 .control(item, cell, &style.text, page, depth + 1, false)
                 .with_context(|| location(item))?;
-            ensure!(
-                placed.width + gap >= 0.,
-                "{} 横排 gap 导致顺序倒置",
-                location(item)
-            );
+            let (len, cross) = axes(placed.width, placed.height);
+            ensure!(len + gap >= 0., "{} gap 导致顺序倒置", location(item));
             if style.packing.main.is_some() || style.packing.items.is_some() {
-                boxes.push((placed, start..page.widgets.len()));
+                boxes.push((placed, cross, start..page.widgets.len()));
             }
-            cell.x += placed.width + gap;
+            cursor += len + gap;
         }
 
         // Align the authored box as a unit. Round its final origin once,
@@ -87,10 +97,9 @@ impl Scene<'_> {
             Some(Align::Center) => free / 2.,
             _ => 0.,
         };
-        let used = cell.x - rect.x - gap;
-        let dx = offset(style.packing.main, rect.width - used);
-        for (item, range) in boxes {
-            let dy = offset(style.packing.items, rect.height - item.height);
+        let main = offset(style.packing.main, length - (cursor - gap));
+        for (item, cross, range) in boxes {
+            let (dx, dy) = axes(main, offset(style.packing.items, breadth - cross));
             let delta =
                 |from, by| -> Result<i32> {
                     Ok(i32::from(layout::coordinate(from + by)?)

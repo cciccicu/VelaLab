@@ -1,0 +1,54 @@
+<watchface id="921736416" name="Pocket" lang-zh-cn="随手记" version="65538" lua-images="native">
+  <files media="(supports:lua_entry)" src="lua/drop.png"/>
+  <screen preview="#cover">
+    <bitmap id="cover" style="width:100%;height:100%">
+      <rect style="width:100%;height:100%;background-color:#000000"/>
+      <text class="brand">POCKET</text>
+      <text class="clock">10:08:36</text>
+      <rect class="card"/>
+      <image media="(supports:lua_entry)" src="lua/drop.png" class="drop"/>
+      <text media="(supports:lua_entry)" class="sample">3 cups</text>
+      <text media="(supports:lua_entry)" class="sample rest">2 breaks</text>
+      <rect media="(supports:lua_entry)" class="key"/>
+      <text media="(supports:lua_entry)" class="sample open">COUNTERS &gt;</text>
+      <text media="(lacks:lua_entry)" class="sample">6412 steps</text>
+      <text media="(lacks:lua_entry)" class="sample rest">85%</text>
+      <text media="(supports:lua_shortcuts)" class="footer">GUIDE</text>
+      <text media="(lacks:lua_shortcuts)" class="footer">TIMER</text>
+    </bitmap>
+
+    <text class="brand">POCKET</text>
+    <text class="clock">{hour24:D2}:{minute:D2}:{second:D2}</text>
+    <lua media="(supports:lua_entry)" src="lua/main.lua"/>
+    <panel media="(lacks:lua_entry)" class="fallback" action="steps">
+      <rect class="card"/>
+      <text class="sample" cells="5">{steps} steps</text>
+      <text class="sample rest" cells="3">{battery}%</text>
+    </panel>
+    <panel media="(supports:lua_shortcuts)" action="lua:lua/guide.lua" class="shortcut">
+      <text class="link">GUIDE</text>
+    </panel>
+    <panel media="(lacks:lua_shortcuts)" action="timer" class="shortcut">
+      <text class="link">TIMER</text>
+    </panel>
+  </screen>
+
+  <style>
+    @font-face {font-family:Dial;src:url("fonts/Dial.ttf")}
+    text {font-family:Dial;text-align:center;color:#f3f8ff;font-size:21px}
+    .brand,.clock,.footer,.shortcut,.sample,.drop,.card {left:50%;translate:-50% -50%}
+    .brand {top:11%;height:34px;color:#66f0d4;letter-spacing:3px}
+    .clock {top:20.5%;height:16vh;font-size:min(19vw,12vh)}
+    .fallback {left:50%;top:50%;translate:-50% -50%;width:min(calc(100vw - 20px),284px);height:200px}
+    .card {top:50%;width:min(calc(100vw - 20px),284px);height:200px;
+           background-color:#102d3a;border-radius:26px}
+    .drop {top:calc(50% - 70px)}
+    .sample {top:calc(50% - 28px);height:32px}
+    .rest {top:calc(50% + 4px);color:#ffc47d}
+    .key {left:50%;top:calc(50% + 62px);translate:-50% -50%;width:min(calc(100vw - 44px),260px);
+          height:48px;background-color:#66f0d4;border-radius:24px}
+    .open {top:calc(50% + 62px);color:#09222d}
+    .shortcut,.footer {top:82%;height:56px;width:150px}
+    .link,.footer {height:56px;letter-spacing:2px;color:#66f0d4}
+  </style>
+</watchface>

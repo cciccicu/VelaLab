@@ -125,3 +125,73 @@ fn s4_41mm_package_resolution_preserves_the_distinct_system_pay_action() {
     compile_for_target(&lab.request(), resolve_target("xmws441").unwrap()).unwrap();
     assert_eq!(records(&lab.details(), 0, "group")[0]["app_name"], "wechat");
 }
+
+#[test]
+fn pinned_firmware_projects_share_one_lua_decision_with_their_query_and_style() {
+    let lab = Lab::new();
+    let template = r##"<watchface name="Portal" PIN>
+    <screen preview="#preview">
+      <bitmap id="preview" style="width:100%;height:100%"/>
+      <tap action="lua:lua/guide.lua" media="(supports:lua_shortcuts)" class="key"/>
+      <tap action="timer" media="(lacks:lua_shortcuts)" class="key"/>
+    </screen>
+    <style>
+      .key {width:90px;height:35px}
+      @media (supports:lua_shortcuts) { .key {width:140px} }
+    </style>
+    </watchface>"##;
+    let pinned = |key: &str| template.replace("PIN", &format!(r#"firmware="{key}""#));
+    let generic = template.replace("PIN", "");
+    let cn = pinned("M2401B1@3.1.190");
+    let gl = pinned("M2402B1@2.1.59");
+    for (xml, model, shortcut) in [(&cn, "M2401B1", false), (&gl, "M2402B1", true)] {
+        // No script present yet. Candidate discovery is a header operation.
+        let options = project_targets(&source(&lab, xml).project).unwrap();
+        assert_eq!(options.len(), 1);
+        assert_eq!(options[0].id, "xmb9p");
+        assert_eq!(options[0].model_numbers, [model]);
+        assert!(options[0].lua_entry);
+        assert_eq!(options[0].lua_shortcuts, shortcut);
+        assert!(!options[0].quick_app_shortcuts);
+    }
+    let generic_caps = project_targets(&source(&lab, &generic).project).unwrap();
+    let shared = generic_caps.iter().find(|x| x.id == "xmb9p").unwrap();
+    assert_eq!(shared.model_numbers, ["M2401B1", "M2402B1"]);
+    assert!(shared.lua_entry && !shared.lua_shortcuts);
+    for xml in [&generic, &cn] {
+        let info = build(&lab, xml, "xmb9p");
+        let hits = records(&info, 0, "group");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["flags"], 0x1263);
+        assert_eq!(hits[0]["width"], 90);
+    }
+    lab.write("src/lua/guide.lua", "return 'Hello'");
+    let info = build(&lab, &gl, "xmb9p");
+    let hits = records(&info, 0, "group");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["flags"], 0x3383);
+    assert_eq!(hits[0]["width"], 140);
+    assert!(hits[0]["parameter"].is_number());
+    let only = gl.replace("<screen ", r#"<screen media="(supports:lua_shortcuts)" "#);
+    assert_eq!(
+        project_targets(&source(&lab, &only).project).unwrap().len(),
+        1
+    );
+    let disabled = only.replace("M2402B1@2.1.59", "M2401B1@3.1.190");
+    assert!(project_targets(&source(&lab, &disabled).project).is_err());
+    for xml in [&generic, &cn] {
+        let direct = xml.replace(r#"media="(supports:lua_shortcuts)""#, "");
+        error(&lab, &direct, "xmb9p", "点击区域打开内置 Lua 页面");
+    }
+    for key in ["", "n67gl", "M2402B1", "M2401B1@2.1.59", "M2402B1@2.1.60"] {
+        assert!(project_targets(&source(&lab, &pinned(key)).project).is_err());
+        error(&lab, &pinned(key), "xmb9p", "未验证的 firmware");
+    }
+    let cross = compile_for_target(&source(&lab, &gl), resolve_target("xmb10").unwrap())
+        .unwrap_err()
+        .to_string();
+    assert!(
+        cross.contains("M2402B1@2.1.59") && cross.contains("需要资源目标 xmb9p"),
+        "{cross}"
+    );
+}

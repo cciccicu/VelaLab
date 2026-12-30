@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn short_hex_colors_expand_before_paint_and_palette_checks() {
+    let lab = Lab::new();
+    let short = r##"<watchface name="Ink"><screen colors="#ABc #f03" preview="images/p.png">
+      <rect style="width:44px;height:22px;background-image:linear-gradient(#000,#ABc);border:1px solid #FfF"/>
+      <path d="M1 1L19 19" style="width:20px;height:20px;stroke:#f03;opacity:0.5"/>
+      <text style="color:#ABc">{steps}</text>
+      <rect style="width:11px;height:11px;background-color:palette"/>
+    </screen></watchface>"##;
+    let long = short
+        .replace("#ABc", "#aabbcc")
+        .replace("#f03", "#ff0033")
+        .replace("#000", "#000000")
+        .replace("#FfF", "#ffffff");
+    let compile = |xml| {
+        build(&lab, xml, "xmws3");
+        std::fs::read(lab.path("out/moon.face")).unwrap()
+    };
+    assert_eq!(compile(short), compile(&long));
+    error(&lab, &short.replace("#f03", "#aabbcc"), "xmws3", "重复");
+    for invalid in ["#fg1", "#12", "#fff8", "#11223344", "#+a1", "abc", "#红"] {
+        error(&lab, &short.replace("#000", invalid), "xmws3", "#RGB");
+    }
+}
+
+#[test]
 fn rounded_outline_has_symmetric_coverage_and_a_rectangular_native_hit_area() {
     let lab = Lab::new();
     let xml = document(
@@ -186,7 +211,7 @@ fn vector_paths_map_the_view_box_clip_and_composite_in_the_authored_box() {
     let lab = Lab::new();
     let xml = document(
         r##"
-        <path d="M 9 21 H19 v8 H9 z M13 23 h4 v4 h-4 Z" viewBox="10 20 10 10"
+        <path d="M 9 21 H19 v8 H9 z M13 23 h4 v4 h-4 Z" viewBox="10, 20 10,1e1"
               action="timer"
               style="left:15px;top:41px;width:30px;height:20px;fill-rule:evenodd;fill:linear-gradient(90deg,#ff0000,#0000ff);stroke:#00ff00;stroke-width:2px;opacity:0.5"/>
         <path d="M 9 21 H19 v8 H9 z M13 23 h4 v4 h-4 Z" viewBox="10 20 10 10"
@@ -258,7 +283,7 @@ fn paths_use_page_bitmaps_palette_and_selection_without_new_runtime_controls() {
     </screen>
     <style>.half {width:40px;height:20px;fill:#abcdef}</style></watchface>"##;
     let doc = build(&lab, xml, "xmws3");
-    let pictures = records(&doc, 0, "image");
+    let pictures = layer_images(&doc, 0);
     // Two palette variants share one block for the two identical images.
     assert_eq!(pictures.len(), 2);
     assert_eq!(
@@ -290,6 +315,8 @@ fn malformed_paths_and_style_mismatches_have_source_locations() {
         ("0 0 8 8", "0 0 0 8", "宽高必须为正"),
         ("0 0 8 8", "0 NaN 8 8", "viewBox"),
         ("0 0 8 8", "0 0 8", "viewBox"),
+        ("0 0 8 8", "0,0,8,8,", "viewBox"),
+        ("0 0 8 8", "0,0,8,8,9", "viewBox"),
         ("fill:#ffeedd", "fill:none", "需要 fill 或 stroke"),
         ("fill:#ffeedd", "fill:palette;stroke:#dd2200", "混合"),
         ("fill:#ffeedd", "fill-rule:odd", "evenodd"),
@@ -663,5 +690,338 @@ fn mixed_palette_sizes_do_not_change_the_band9_blend_mode_inside_a_track() {
         records(&doc, 0, "atlas")
             .iter()
             .all(|a| a["image"]["format"] == 16)
+    );
+}
+
+#[test]
+fn fixed_hand_uses_the_same_bitmap_center_and_pivot_as_a_live_dial() {
+    let lab = Lab::new();
+    let xml = document(
+        r##"
+      <bitmap id="needle" style="width:8px;height:20px">
+        <svg viewBox="0 0 8 20"><path fill="#00ffcc" d="M4 0 8 20H1Z"/></svg>
+      </bitmap>
+      <bitmap id="pose" style="width:80px;height:60px">
+        <hand src="#needle" angle="-42.5deg" style="ANCHOR"/>
+      </bitmap>
+      <image src="#pose"/>
+      <gauge value="{second}" max="2" render="frames" src="#needle"
+             style="width:80px;height:60px;start-angle:-90deg;sweep-angle:95deg;ANCHOR"/>
+      <hand value="{minute}" src="#needle" style="width:80px;height:60px;ANCHOR"/>
+    "##,
+    )
+    .replace("ANCHOR", "center:30px 27px;transform-origin:50% 85%");
+    let doc = build(&lab, &xml, "xmws3");
+    let hand = records(&doc, 0, "pointer");
+    assert_eq!(hand.len(), 1);
+    assert_eq!(hand[0]["source"], "1011");
+    lab.cmd(&["unpack", "out/moon.face", "-o", "render"]);
+    let static_image = records(&doc, 0, "image")
+        .into_iter()
+        .find(|r| r["image"]["width"] == 80)
+        .unwrap();
+    let pose = pixels(&lab, static_image, 0);
+    let frames = records(&doc, 0, "atlas")[0];
+    assert!(pixels(&lab, frames, 1) == pose);
+    assert!(pixels(&lab, frames, 0) != pose);
+    for (bad, reason) in [("42", "deg"), ("361deg", "360"), ("nan", "deg")] {
+        error(&lab, &xml.replace("-42.5deg", bad), "xmws3", reason);
+    }
+    for addition in [r#"value="{minute}""#, r#"refresh-ms="100""#] {
+        error(
+            &lab,
+            &xml.replace(
+                "angle=\"-42.5deg\"",
+                &format!("angle=\"-42.5deg\" {addition}"),
+            ),
+            "xmws3",
+            addition.split_once('=').unwrap().0,
+        );
+    }
+}
+
+#[test]
+fn fixed_progress_matches_every_sample_without_subscribing_the_cover() {
+    for control in [
+        r##"<line marker="images/tip.png" style="SIZE;from:4px 10px;to:37px 23px;marker-offset:-1px 2px;stroke-width:5px;background-color:#253040;stroke:linear-gradient(90deg,#31fc98,#b982ff)"/>"##,
+        r##"<arc marker="images/tip.png" style="SIZE;radius:12px;marker-radius:14px;stroke-linecap:butt;start-angle:80deg;sweep-angle:-228deg;background-color:#254423;color:#cff972"/>"##,
+        r##"<gauge src="images/tip.png" style="SIZE;start-angle:27deg;sweep-angle:-199deg;transform-origin:2px 12px"/>"##,
+    ] {
+        let lab = Lab::new();
+        lab.frame("tip.png", 4, 6, [178, 226, 255, 242]);
+        let body = |settings: &str| {
+            control
+                .replace("SIZE", "width:42px;height:36px")
+                .replace("/>", &format!(" {settings}/>"))
+        };
+        let mut items = body(r#"value="{second}" max="8" render="frames""#);
+        for i in 0..=8 {
+            let at = body(&format!(r#"progress="{}%""#, f64::from(i) * 12.5));
+            items.push_str(&format!(r##"<bitmap id="pose{i}" style="width:42px;height:36px">{at}</bitmap><image src="#pose{i}"/>"##));
+        }
+        let doc = build(&lab, &document(&items), "xmws3");
+        assert_eq!(records(&doc, 0, "selection").len(), 1);
+        assert!(records(&doc, 0, "pointer").is_empty());
+        assert!(records(&doc, 0, "progress").is_empty());
+        lab.cmd(&["unpack", "out/moon.face", "-o", "render"]);
+        let frames = records(&doc, 0, "atlas")[0];
+        let poses = records(&doc, 0, "image")
+            .into_iter()
+            .filter(|r| r["image"]["width"] == 42)
+            .collect::<Vec<_>>();
+        assert_eq!(poses.len(), 9);
+        for (i, pose) in poses.into_iter().enumerate() {
+            assert!(
+                pixels(&lab, pose, 0) == pixels(&lab, frames, i),
+                "{control}, frame {i}"
+            );
+        }
+        for bad in ["-1%", "0.2", "101%", "NaN%"] {
+            error(
+                &lab,
+                &document(&body(&format!(r#"progress="{bad}""#))),
+                "xmws3",
+                "progress",
+            );
+        }
+        for extra in [
+            r#"value="{minute}""#,
+            r#"max="7""#,
+            r#"render="frames""#,
+            r#"slices="3""#,
+            r#"refresh-ms="200""#,
+        ] {
+            error(
+                &lab,
+                &document(&body(&format!(r#"progress="40%" {extra}"#))),
+                "xmws3",
+                extra.split_once('=').unwrap().0,
+            );
+        }
+    }
+}
+
+#[test]
+fn a_moving_dial_keeps_one_fixed_hit_and_a_distinct_absent_state() {
+    for tag in ["line", "arc", "gauge", "hand"] {
+        let lab = Lab::new();
+        lab.frame("tip.png", 4, 8, [221, 255, 173, 255]);
+        let param = match tag {
+            "hand" => r#"src="images/tip.png" value="{minute}""#,
+            "gauge" => r#"src="images/tip.png" value="{second}" max="8""#,
+            _ => r#"marker="images/tip.png" value="{second}" max="8""#,
+        };
+        let check = |extra: &str| {
+            let xml = document(&format!(
+                r#"<{tag} {param} {extra} action="steps" style="left:30px;top:11px;width:60px;height:40px"/>"#
+            ));
+            let doc = build(&lab, &xml, "xmws3");
+            let hits = records(&doc, 0, "group");
+            assert_eq!(hits.len(), 1);
+            let hit = hits[0];
+            assert_eq!(hit["flags"], 0x1133);
+            assert_eq!(hit["width"], 60);
+            assert_eq!(hit["height"], 40);
+            let layer = records(&doc, 0, "element")
+                .into_iter()
+                .find(|v| v["target"] == hit["id"])
+                .unwrap();
+            assert_eq!(layer["x"], 30);
+            assert_eq!(layer["y"], 11);
+            doc
+        };
+        let doc = check("");
+        let expected = if matches!(tag, "gauge" | "hand") {
+            "pointer"
+        } else {
+            "progress"
+        };
+        assert_eq!(records(&doc, 0, expected).len(), 1);
+        if tag == "hand" {
+            continue;
+        }
+        for (args, count) in [
+            (r#"hide-missing="true""#, 1),
+            (r#"slices="2x2" hide-missing="true""#, 4),
+        ] {
+            let doc = check(args);
+            let selections = records(&doc, 0, "selection");
+            assert_eq!(selections.len(), count);
+            let dir = format!("render-{count}");
+            lab.cmd(&["unpack", "out/moon.face", "-o", &dir]);
+            for sel in selections {
+                let atlas = records(&doc, 0, "atlas")
+                    .into_iter()
+                    .find(|a| a["id"] == sel["atlas"])
+                    .unwrap();
+                let missing = sel["missing_frame"].as_u64().unwrap() as usize;
+                assert_eq!(sel["values"][missing], i32::MAX);
+                let path = atlas["image"]["frames"][missing]["path"].as_str().unwrap();
+                assert!(
+                    decoded(&lab.path(&dir).join(path))
+                        .2
+                        .chunks_exact(4)
+                        .all(|p| p[3] == 0)
+                );
+            }
+        }
+        error(
+            &lab,
+            &document(&format!(
+                r#"<{tag} {param} render="native" hide-missing="true" style="width:44px;height:48px"/>"#
+            )),
+            "xmws3",
+            "hide-missing",
+        );
+    }
+}
+
+#[test]
+fn square_caps_cover_the_svg_rail_and_extend_each_dash_without_moving_the_tip() {
+    let lab = Lab::new();
+    let xml = document(
+        r##"
+        <vector style="width:24px;height:10px">
+          <svg viewBox="0,0,24,10">
+            <path id="rail" d="M4 5H20" stroke="#fff" stroke-width="4" stroke-linecap="square"/>
+          </svg>
+          <path href="#rail" value="{second}" max="2"
+                style="stroke:#fff;stroke-width:4px;stroke-linecap:square"/>
+        </vector>
+        <path d="M4 5H20" style="width:24px;height:10px;stroke:#fff;
+              stroke-width:4px;stroke-linecap:square;stroke-dasharray:4 8"/>
+        <ticks count="1" style="width:20px;height:20px;tick-length:4px;
+               stroke:#fff;stroke-width:4px;stroke-linecap:square"/>
+        "##,
+    );
+    let doc = build(&lab, &xml, "xmws3");
+    let items = records(&doc, 0, "element");
+    let images = records(&doc, 0, "image");
+    lab.cmd(&["unpack", "out/moon.face", "-o", "render"]);
+    let live = |v| overlay(&lab, &doc, &items[1..2], (0, 0), (24, 10), Some(v));
+    assert_eq!(live(2), pixels(&lab, images[0], 0).2);
+    let area = |p: Vec<u8>| p.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count();
+    assert_eq!(area(live(0)), 0);
+    assert_eq!(area(live(1)), 12 * 4);
+    assert_eq!(area(live(2)), 20 * 4);
+    assert_eq!(area(pixels(&lab, images[1], 0).2), 2 * 8 * 4);
+    assert_eq!(area(pixels(&lab, images[2], 0).2), 8 * 4);
+    for tag in ["line", "arc"] {
+        let xml = document(&format!(
+            r#"<{tag} value="{{battery}}" style="width:40px;height:40px;stroke-linecap:square"/>"#
+        ));
+        error(&lab, &xml, "xmws3", "round 或 butt");
+    }
+}
+
+#[test]
+fn dashes_do_not_shortcut_a_gap_or_move_an_already_painted_prefix() {
+    let lab = Lab::new();
+    lab.frame("tip.png", 2, 2, [255; 4]);
+    let mut controls = String::new();
+    for direction in ["forward", "reverse"] {
+        controls.push_str(&format!(
+            r##"
+        <path value="{{second}}" max="8" marker="images/tip.png" direction="{direction}"
+              d="M4 6H52" style="width:56px;height:12px;stroke:#f00;background-color:#00f;
+              stroke-width:4px;stroke-linecap:butt;stroke-dasharray:4px, clamp(6px, 8px, 10px)"/>
+        "##
+        ));
+    }
+    let doc = build(&lab, &document(&controls), "xmws3");
+    let lists = records(&doc, 0, "atlas");
+    assert_eq!(lists.len(), 2);
+    lab.cmd(&["unpack", "out/moon.face", "-o", "traces"]);
+    for (reverse, atlas) in lists.iter().enumerate() {
+        for n in 0..=8 {
+            let rgba = frame_rgba(&lab, atlas, n);
+            let pixel = |x: usize, y: usize| &rgba[4 * (y * 56 + x)..4 * (y * 56 + x + 1)];
+            let tip = if reverse == 0 { 4 + 6 * n } else { 52 - 6 * n };
+            assert_eq!(pixel(tip, 5), [255; 4]);
+            for i in 0..48 {
+                let x = if reverse == 0 { 4 + i } else { 51 - i };
+                let color = if i % 12 >= 4 {
+                    [0; 4]
+                } else if i < 6 * n {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 255, 255]
+                };
+                assert_eq!(pixel(x, 4), color, "reverse={reverse}, pose {n}, x={x}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dash_lengths_wrap_and_restart_on_each_contour() {
+    let lab = Lab::new();
+    let xml = document(
+        r##"
+        <path d="M4 4H36 M4 12H36" style="width:40px;height:40px;stroke:#fc3;
+              stroke-dasharray:10%;stroke-dashoffset:-1px;stroke-linecap:butt"/>
+        <path progress="100%" d="M4 4H36 M4 12H36" style="width:40px;height:40px;stroke:#fc3;
+              stroke-dasharray:4 4px;stroke-dashoffset:7;stroke-linecap:butt"/>
+        <path d="M4 4H36" style="width:40px;height:40px;stroke:#fc3;stroke-dasharray:0 8"/>
+        <path d="M4 4H36" style="width:40px;height:40px;stroke:#fc3;stroke-dasharray:0 0"/>
+        <path d="M4 4H36" style="width:40px;height:40px;stroke:#fc3;stroke-dasharray:none"/>
+        <path d="M4 4H36" style="width:40px;height:40px;stroke:#fc3;stroke-dasharray:0 8;stroke-linecap:butt"/>
+    "##,
+    );
+    let doc = build(&lab, &xml, "xmws3");
+    let items = records(&doc, 0, "element");
+    let pictures = records(&doc, 0, "image");
+    assert_eq!(items[0]["target"], items[1]["target"]);
+    assert_eq!(items[3]["target"], items[4]["target"]);
+    lab.cmd(&["unpack", "out/moon.face", "-o", "traces"]);
+    let buffer = |i: usize| {
+        let image = pictures
+            .iter()
+            .find(|v| v["id"] == items[i]["target"])
+            .unwrap();
+        frame_rgba(&lab, image, 0)
+    };
+    let lines = buffer(0);
+    let dots = buffer(2);
+    assert!(buffer(5).chunks_exact(4).all(|pixel| pixel[3] == 0));
+    for y in [4, 12] {
+        for x in 4..36 {
+            let on = (x - 4) % 8;
+            assert_eq!(
+                lines[(y * 40 + x) * 4 + 3],
+                if (1..=4).contains(&on) { 255 } else { 0 },
+                "x={x},y={y}"
+            );
+        }
+    }
+    for x in [4, 12, 20, 28] {
+        assert_eq!(dots[(4 * 40 + x) * 4 + 3], 255, "dot at {x}");
+        assert_eq!(dots[(4 * 40 + x + 4) * 4 + 3], 0);
+    }
+}
+
+#[test]
+fn dash_patterns_reject_bad_units_separators_and_unbounded_expansion() {
+    let lab = Lab::new();
+    let xml = document(
+        r##"<path d="M3 3H43" style="width:48px;height:16px;stroke:#fff;stroke-dasharray:2px 5px"/>"##,
+    );
+    for (value, reason) in [
+        ("-2px 1px", "非负"),
+        ("calc(1% - 8px) 4px", "非负"),
+        ("2px-5px", "空格或逗号"),
+        ("2px,,4px", "长度"),
+        ("3px,", "长度"),
+        ("2mm 4px", "单位"),
+        ("2 3;stroke-dashoffset:4 3", "一个长度"),
+        ("0.001 0.001", "16384"),
+    ] {
+        error(&lab, &xml.replace("2px 5px", value), "xmws3", reason);
+    }
+    error(
+        &lab,
+        &document(r#"<rect style="width:3px;height:3px;stroke-dasharray:2 2"/>"#),
+        "xmws3",
+        "只适用于 path",
     );
 }

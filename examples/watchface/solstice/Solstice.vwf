@@ -1,4 +1,4 @@
-<watchface id="921736414" name="Solstice" version="65537">
+<watchface id="921736414" name="Solstice" version="65539">
   <!-- One set of strokes is shared by the hour, minute, preview and AOD. -->
   <bitmap id="n0" class="cell">
     <path class="ink" viewBox="0 0 64 96" d="M12 31 a20 20 0 0 1 40 0 V65 a20 20 0 0 1 -40 0 Z"/>
@@ -34,57 +34,14 @@
 
   <screen preview="#cover">
     <!-- A 200 × 110 landscape. The sky changes at 06:00 and 18:00 local time. -->
-    <bitmap id="dawn" class="land">
-      <path class="sky" viewBox="0 0 200 110"
-            d="M40 72 A60 60 0 0 1 160 72"
-            style="stroke:linear-gradient(#492954,#FE7C54);stroke-width:1px"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M57 65 A43 43 0 1 1 143 65 Z"
-            style="fill:linear-gradient(#FFE89A,#FF9940 37%,#FD384C 70%,#901A68)"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M28 45 H69 L81 46 H29 Z M148 36 H172 L135 37 Z M82 60 H167 L148 62 H72 Z"
-            style="fill:#FFC690"/>
-    </bitmap>
-    <bitmap id="dusk" class="land">
-      <path class="sky" viewBox="0 0 200 110"
-            d="M40 72 A60 60 0 0 1 160 72"
-            style="stroke:linear-gradient(#202A5E,#686EFA);stroke-width:1px"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M57 65 A43 43 0 1 1 143 65 Z"
-            style="fill:linear-gradient(#080F30,#232767 50%,#885BFA)"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M107 28 A21 21 0 1 0 127 53 Q99 58 107 28 Z
-               M66 38 l1.5 4 4 1.5 -4 1.5 -1.5 4 -1.5 -4 -4 -1.5 4 -1.5 Z
-               M134 21 l1 3 3 1 -3 1 -1 3 -1 -3 -3 -1 3 -1 Z"
-            style="fill:#D7ECFF"/>
-    </bitmap>
-    <bitmap id="range" class="land">
-      <path class="sky" viewBox="0 0 200 110"
-            d="M8 77 L52 53 61 57 84 42 103 60 111 58 135 69 158 59 194 76 Z"
-            style="fill:linear-gradient(114deg,#5A356C,#B94F78 52%,#662D66)"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M84 42 L103 60 88 54 81 56 74 55 Z M53 53 L63 58 45 59 Z"
-            style="fill:#FF9B81"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M0 83 L36 63 46 65 62 55 91 74 99 68 109 71 141 43 152 52 156 51 200 81 Z"
-            style="fill:linear-gradient(#452D85,#1F1A51)"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M141 43 L128 65 120 62 114 68 Z M62 55 L56 68 40 71 Z"
-            style="fill:linear-gradient(#EC7692,#763980)"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M0 83 L32 70 50 78 58 74 95 82 135 66 153 67 166 61 200 81 V110 H0 Z"
-            style="fill:linear-gradient(#18163D,#000000 90%)"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M110 77 C49 87 151 82 93 104 H79 C141 82 40 87 110 77 Z"
-            style="fill:linear-gradient(#FFB387,#9153A2 52%,#000000)"/>
-      <path class="sky" viewBox="0 0 200 110"
-            d="M0 82 L48 110 H0 Z M200 80 L153 110 H200 Z"
-            style="fill:#000000"/>
-    </bitmap>
+    <bitmap id="dawn" class="land"><vector src="art/dawn.svg"/></bitmap>
+    <bitmap id="dusk" class="land"><vector src="art/dusk.svg"/></bitmap>
+    <bitmap id="range" class="land"><vector src="art/ridge.svg"/></bitmap>
 
     <bitmap id="flash" class="spark">
-      <path class="sky" d="M12 0 Q13 11 24 12 Q13 13 12 24 Q11 13 0 12 Q11 11 12 0 Z"
-            viewBox="0 0 24 24" style="fill:#FFDE89"/>
+      <svg viewBox="0 0 24 24">
+        <path d="M12 0 Q13 11 24 12 Q13 13 12 24 Q11 13 0 12 Q11 11 12 0 Z" fill="#FFDE89"/>
+      </svg>
     </bitmap>
     <bitmap id="ember" class="spark">
       <rect style="left:35%;top:35%;width:30%;height:30%;border-radius:50%;background-color:#FF8F66"/>
@@ -162,7 +119,7 @@
     text {font-family:Dial;text-align:center;color:#FFE5BF}
     .land {width:min(92vw,65vh);height:min(50.6vw,35.75vh)}
     .vista {left:50%;top:2.5vh;translate:-50% 0}
-    .sky,.ink {width:100%;height:100%}
+    .ink {width:100%;height:100%}
     .spark {width:clamp(16px,5vw,24px);height:clamp(16px,5vw,24px)}
     .star {left:calc(50% - min(12vw,8.5vh));top:calc(2.5vh + min(10vw,7.1vh));translate:-50% -50%}
 

@@ -43,6 +43,7 @@ pub(crate) fn select(
     Ok(Selection {
         profile: project_profile(device_type, canvas, target)?,
         target: target.map(|t| t.id),
+        firmware: None,
     })
 }
 

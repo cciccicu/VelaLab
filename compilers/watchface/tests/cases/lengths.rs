@@ -201,3 +201,94 @@ fn centered_bitmap_rows_use_the_actual_selected_frames_even_on_odd_canvases() {
         }
     }
 }
+
+#[test]
+fn columns_and_rows_align_rotated_groups_svg_and_taps_as_units() {
+    let lab = Lab::new();
+    let xml = document(
+        r##"
+        <column style="left:10px;top:16px;width:160px;height:210px;gap:6px;
+                       justify-content:center;align-items:end">
+            <row style="width:120px;height:40px;justify-content:center;align-items:center;gap:4px">
+                <rect style="width:12px;height:18px;background-color:#dd2255"/>
+                <group style="width:20px;height:14px;rotate:90deg">
+                    <image src="images/图.png"/>
+                    <tap action="timer" style="width:100%;height:100%"/>
+                </group>
+            </row>
+            <image media="(shape:pill)" src="missing.png"/>
+            <vector style="width:100%;height:60px">
+                <svg viewBox="0 0 160 60">
+                    <path id="rail" d="M10,30 H150" stroke="grey"/>
+                </svg>
+                <path href="#rail" value="{second}" min="0" max="59" action="calendar"
+                      style="stroke-width:3px;stroke:#ff0000"/>
+            </vector>
+        </column>"##,
+    );
+    // 40 + 6 + 60 tall. First row starts at (50,68) and its contents span 30px.
+    let fixed = document(
+        r##"
+        <rect style="left:95px;top:79px;width:12px;height:18px;background-color:#dd2255"/>
+        <group style="left:111px;top:78px;width:20px;height:14px;rotate:90deg">
+            <image src="images/图.png"/>
+            <tap action="timer" style="width:100%;height:100%"/>
+        </group>
+        <vector style="left:10px;top:114px;width:160px;height:60px">
+            <svg viewBox="0 0 160 60">
+                <path id="rail" d="M10,30 H150" stroke="grey"/>
+            </svg>
+            <path href="#rail" value="{second}" min="0" max="59" action="calendar"
+                  style="stroke-width:3px;stroke:#ff0000"/>
+        </vector>"##,
+    );
+    assert_eq!(build(&lab, &xml, "xmws3"), build(&lab, &fixed, "xmws3"));
+    error(
+        &lab,
+        &xml.replace("gap:6px", "gap:-41px"),
+        "xmws3",
+        "顺序倒置",
+    );
+    error(
+        &lab,
+        &xml.replace("gap:6px", "flex-direction:row"),
+        "xmws3",
+        "排列属性",
+    );
+}
+
+#[test]
+fn column_reflows_a_bitmap_when_media_omits_a_middle_row() {
+    let lab = Lab::new();
+    let xml = r##"<watchface name="Status">
+        <bitmap id="bar" style="width:11px;height:21px">
+            <column>
+                <rect style="width:9px;height:5px;background-color:#ffffff"/>
+                <rect media="(shape:round)" style="width:1px;height:6px;background-color:#ffff00"/>
+                <rect style="width:5px;height:3px;background-color:#00ff00"/>
+            </column>
+        </bitmap>
+        <screen preview="images/p.png"><image src="#bar"/></screen>
+        <style>column { justify-content:end;align-items:center;gap:2px }</style>
+    </watchface>"##;
+    for (target, w, h, first) in [("xmws3", 466, 466, 3), ("xmb11", 212, 520, 11)] {
+        lab.set_preview(w, h);
+        let doc = build(&lab, xml, target);
+        let path = &records(&doc, 0, "image")[0]["image"]["frames"][0]["path"];
+        lab.cmd(&["unpack", "out/moon.face", "-o", target]);
+        let (_, _, rgba) = decoded(&lab.path(target).join(path.as_str().unwrap()));
+        for (i, pixel) in rgba.chunks_exact(4).enumerate() {
+            let (x, y) = (i % 11, i / 11);
+            let expected = if (1..10).contains(&x) && (first..first + 5).contains(&y) {
+                [255; 4]
+            } else if target == "xmws3" && x == 5 && (10..16).contains(&y) {
+                [255, 255, 0, 255]
+            } else if (3..8).contains(&x) && (18..21).contains(&y) {
+                [0, 255, 0, 255]
+            } else {
+                [0; 4]
+            };
+            assert_eq!(pixel, expected, "{target} {x} {y}");
+        }
+    }
+}

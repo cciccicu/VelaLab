@@ -1,0 +1,100 @@
+<watchface id="921736415" name="Flight" lang-zh-cn="夜航" version="65540">
+  <screen preview="#cover">
+    <!-- Keep the sprites with the scene. Reuse the plane on the cover. -->
+    <bitmap id="plane" class="plane">
+      <vector src="art/sky.svg" symbol="#plane"/>
+    </bitmap>
+    <bitmap id="bolt" class="icon">
+      <vector src="art/sky.svg" symbol="#bolt"/>
+    </bitmap>
+    <bitmap id="walk" class="icon">
+      <vector src="art/sky.svg" symbol="#walk"/>
+    </bitmap>
+    <bitmap id="cover" style="width:100%;height:100%">
+      <rect style="width:100%;height:100%;background-color:#000000"/>
+      <row class="date">
+        <text class="day">FRI</text><text class="month">DEC</text><text class="number">11</text>
+      </row>
+      <text media="(min-width:300px)" class="clock">10:08</text>
+      <text media="(shape:pill)" class="clock">10</text>
+      <text media="(shape:pill)" class="clock minutes">08</text>
+      <vector class="sky" src="art/sky.svg" foreground="#cloud">
+        <path href="#course" class="trail" progress="42%" marker="#plane" marker-orient="auto"/>
+      </vector>
+      <row class="miles"><image src="#walk"/><text class="steps">6182</text></row>
+      <row class="power"><image src="#bolt"/><text class="battery">86%</text></row>
+    </bitmap>
+
+    <row class="date">
+      <text class="day" value="{weekday}" labels="abbr"/>
+      <text class="month" value="{month}" labels="abbr"/>
+      <text class="number">{day:D2}</text>
+    </row>
+    <tap action="calendar" class="date-hit"/>
+    <text media="(min-width:300px)" class="clock">{hour24:D2}:{minute:D2}</text>
+    <text media="(shape:pill)" class="clock">{hour24:D2}</text>
+    <text media="(shape:pill)" class="clock minutes">{minute:D2}</text>
+
+    <!-- Only the moving ink is sampled. The scene and route stay editable. -->
+    <vector class="sky" src="art/sky.svg" foreground="#cloud">
+      <path href="#course" class="trail" value="{second}" max="59" slices="5"
+            marker="#plane" marker-orient="auto" action="timer"/>
+    </vector>
+    <!-- Let the panel center the live digits and icon together. -->
+    <panel class="miles" action="steps"><image src="#walk"/><text class="steps" cells="5">{steps}</text></panel>
+    <panel class="power" action="settings"><image src="#bolt"/><text class="battery" cells="3">{battery}%</text></panel>
+  </screen>
+
+  <aod>
+    <text media="(min-width:300px)" class="clock">{hour24:D2}:{minute:D2}</text>
+    <text media="(shape:pill)" class="clock">{hour24:D2}</text>
+    <text media="(shape:pill)" class="clock minutes">{minute:D2}</text>
+    <vector class="moon">
+      <svg viewBox="0 0 32 32">
+        <path fill="#ad8059" d="M22 3A14 14 0 1 0 30 20 12 12 0 0 1 22 3"/>
+      </svg>
+    </vector>
+  </aod>
+  <style>
+    @font-face {font-family:Dial;src:url("fonts/Dial.ttf")}
+    text {font-family:Dial;text-align:center;color:#fff7e9}
+    panel {flex-direction:row}
+    row,panel {justify-content:center;align-items:center;gap:4px}
+    .date,.date-hit,.sky,.moon,.miles,.power {
+      left:50%;translate:-50% -50%;
+    }
+    .date,.date-hit {top:11.5%;width:min(84vw,48vh);height:9vh}
+    .day,.month,.number {height:100%;font-size:clamp(22px,6.1vw,30px)}
+    .day,.month {width:32%}
+    .day {color:#71edd5}
+    .number {width:21%;color:#ffc580}
+    .clock {top:26.5%;height:29vw;translate:0 -50%;font-size:26vw}
+
+    .sky {top:56%;width:100vw;height:41.667vw}
+    .plane {width:clamp(20px,7.6vw,36px);height:clamp(20px,7.6vw,36px)}
+    .trail {stroke:linear-gradient(90deg,#5ddcff,#6effce 53%,#fff7dd);stroke-width:clamp(2px,0.85vw,4px)}
+    .icon {width:clamp(24px,7.2vw,32px);height:clamp(24px,7.2vw,32px)}
+    .miles,.power {top:83%;height:11vh;width:36vw}
+    .miles {left:34%}
+    .power {left:68%;width:30vw}
+    .steps,.battery {text-align:left;height:100%;font-size:clamp(22px,6.6vw,31px)}
+    .steps {width:68%;color:#99f6e7}
+    .battery {width:66%;color:#ffd19a}
+    .moon {top:72%;width:36px;height:36px}
+    @media (page:aod) {
+      .clock {top:48%;font-size:22vw;color:#79999e}
+    }
+    @media (shape:pill) {
+      .date,.date-hit {top:11%}
+      .clock {top:27%;height:22vh;font-size:58vw}
+      .minutes {top:46%;color:#97f3e4}
+      .sky {top:65%}
+      .miles,.power {left:50%;width:68%;height:8vh;top:80%}
+      .power {top:88%;width:54%}
+    }
+    @media (shape:pill) and (page:aod) {
+      .clock {top:37%;font-size:46vw}
+      .minutes {top:55%;color:#79999e}
+    }
+  </style>
+</watchface>

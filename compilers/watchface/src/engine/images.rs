@@ -162,6 +162,18 @@ impl Codec {
         Ok(bytes)
     }
 
+    /// An image-valued page background leaves the unused canvas black.
+    /// A flat black pixel is exact even in native RGB565.
+    pub fn black_background(self) -> Result<Vec<u8>> {
+        let image = Picture {
+            width: 2,
+            height: 2,
+            rgba: [0, 0, 0, 255].repeat(4),
+        };
+        let data = self.encode(&image)?;
+        self.choose(std::iter::once((data.as_slice(), None)), (2, 2), false)
+    }
+
     pub fn encode(self, img: &Picture) -> Result<Vec<u8>> {
         if self.format == 0x10 {
             let pixels = indexed(img)?;

@@ -28,6 +28,12 @@ pub struct DataSource {
     pub abbreviations: Option<&'static [&'static str]>,
 }
 
+impl DataSource {
+    pub(crate) fn native_code(&self) -> anyhow::Result<[u8; 2]> {
+        Ok(u16::from_str_radix(self.code, 16)?.to_be_bytes())
+    }
+}
+
 const fn native(
     name: &'static str,
     code: &'static str,
@@ -175,13 +181,23 @@ pub const DATA_SOURCES: &[DataSource] = &[
     source("@year_tens", "0A12", "dateYearDigit2"),
     source("@year_hundreds", "0B12", "dateYearDigit3"),
     source("@year_thousands", "0C12", "dateYearDigit4"),
-    source("@month", "1012", "dateMonth"),
+    DataSource {
+        // The native selection indexes the raw month. Do not shift January to zero.
+        abbreviations: Some(&[
+            "---", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV",
+            "DEC",
+        ]),
+        ..source("@month", "1012", "dateMonth")
+    },
     source("@month_ones", "1112", "dateMonthLow"),
     source("@month_tens", "1212", "dateMonthHigh"),
     source("@day", "1812", "dateDay"),
     source("@day_ones", "1912", "dateDayLow"),
     source("@day_tens", "1A12", "dateDayHigh"),
-    source("@weekday", "2012", "dateWeek"),
+    DataSource {
+        abbreviations: Some(&["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]),
+        ..source("@weekday", "2012", "dateWeek")
+    },
     source("@lunar_year", "2812", "dateLunarYear"),
     source("@lunar_month", "3012", "dateLunarMonth"),
     native("@lunar_month_ones", "3112", Some("dateLunarMonthLow")),

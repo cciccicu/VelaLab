@@ -20,6 +20,10 @@ pub fn rgba(color: &str) -> Result<[u8; 4]> {
 
 pub fn open(font_path: &Path, size: u16) -> Result<FontVec> {
     ensure!((1..=1024).contains(&size), "字号应为 1..1024 像素");
+    load(font_path)
+}
+
+pub(crate) fn load(font_path: &Path) -> Result<FontVec> {
     let bytes = files::read(font_path, 64 * 1024 * 1024)?;
     FontVec::try_from_vec(bytes).with_context(|| format!("字体无效 {}", font_path.display()))
 }

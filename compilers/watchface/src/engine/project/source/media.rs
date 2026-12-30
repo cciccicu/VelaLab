@@ -1,5 +1,8 @@
 //! Build-time decisions depend on the selected device and page, never on live data.
-use crate::{ScreenShape, profiles::TargetCapabilities};
+use crate::{
+    ScreenShape,
+    profiles::{PaletteMode, TargetCapabilities},
+};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::HashSet;
 
@@ -114,6 +117,18 @@ fn clause(view: &TargetCapabilities, key: &str, value: &str) -> Result<bool> {
         }
         "app" | "lacks-app" => Ok(view.opens_app(value)? == (key == "app")),
         "workout" | "lacks-workout" => Ok(view.offers_workout(value)? == (key == "workout")),
+        "source" | "lacks-source" => {
+            Ok(view.accepts_source(super::fields::lookup(value)?)? == (key == "source"))
+        }
+        "palette" => {
+            let mode = match value {
+                "variants" => PaletteMode::Variants,
+                "global" => PaletteMode::Global,
+                "none" => PaletteMode::None,
+                _ => bail!("未知配色模式 palette {value:?}，请用 variants、global 或 none"),
+            };
+            Ok(view.profile.palette_mode() == mode)
+        }
         "min-branches" | "min-choices" | "min-positions" => {
             let limit = match key {
                 "min-branches" => view.max_branches,

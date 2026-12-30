@@ -149,9 +149,14 @@ pub(super) fn label(
             "格式化文字长度 {length} 超过 MaxLength"
         );
         let cells = variable.then(|| max.saturating_sub(length as u16));
-        return local
-            .text(page, style, fields, cells)
-            .context("本地动态文字（MaxLength 含单位，弧形请用 D 位数或 v:values）");
+        let label = local
+            .text(page, style, fields, cells.as_slice())
+            .context("本地动态文字（MaxLength 含单位，弧形请用 D 位数或 v:values）")?;
+        ensure!(
+            label.flow.is_none(),
+            "多段数字需要 D 位数，请拆分排版或使用系统字体"
+        );
+        return Ok(label);
     }
     let mut labels = vec![];
     let mut values = vec![];

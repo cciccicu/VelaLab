@@ -89,7 +89,7 @@ pub(super) fn render(
     color: [u8; 4],
     labels: &[String],
     style: Typesetting,
-    uniform: usize,
+    uniform: impl IntoIterator<Item = std::ops::Range<usize>>,
 ) -> Result<Vec<Picture>> {
     let Typesetting {
         area,
@@ -102,7 +102,7 @@ pub(super) fn render(
         Area::Box(w, h) => (w, h),
         Area::Arc { radius, .. } => ((radius + size) * 2, (radius + size) * 2),
     };
-    let (mut top, mut bottom, mut longest) = (0, 0, 0);
+    let (mut top, mut bottom) = (0, 0);
     let mut lines = Vec::with_capacity(labels.len());
     for text in labels {
         let (pen, run) = shape(&face, text, spacing)?;
@@ -139,15 +139,25 @@ pub(super) fn render(
             right = right.max(pen.ceil() as i32);
         }
         let width = right - left;
-        if lines.len() < uniform {
-            longest = longest.max(width);
-        }
         lines.push(Line {
             glyphs,
             left,
             width,
         });
     }
+    // Every group shares a native atlas width. Keep separate groups
+    // independent, so WWW never widens the digits in an adjacent clock.
+    let mut widths: Vec<_> = lines.iter().map(|line| line.width).collect();
+    for group in uniform {
+        let cells = &mut widths[group];
+        let longest = cells.iter().copied().max().unwrap_or(0);
+        cells.fill(if width == 0 {
+            longest
+        } else {
+            i32::from(width)
+        });
+    }
+    let longest = lines.iter().map(|line| line.width).max().unwrap_or(0);
     let w = if width == 0 {
         longest
     } else {
@@ -167,8 +177,7 @@ pub(super) fn render(
     let mut allocated = 0;
     let baseline = (h - (bottom - top)) / 2 - top;
     let mut result = vec![];
-    for (i, line) in lines.into_iter().enumerate() {
-        let w = if i < uniform { w } else { line.width };
+    for (line, w) in lines.into_iter().zip(widths) {
         let width = w.try_into().context("文字宽度溢出")?;
         let pixels = files::pixels(u32::from(width), u32::from(height))?;
         allocated += pixels * 4;

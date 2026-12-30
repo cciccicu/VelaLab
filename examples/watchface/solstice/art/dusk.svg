@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 110">
+  <defs>
+    <linearGradient id="halo" gradientUnits="userSpaceOnUse" x2="0" y2="110">
+      <stop stop-color="#202A5E"/>
+      <stop offset="1" stop-color="#686EFA"/>
+    </linearGradient>
+    <linearGradient id="sky" href="#halo">
+      <stop stop-color="#080F30"/>
+      <stop offset=".5" stop-color="#232767"/>
+      <stop offset="1" stop-color="#885BFA"/>
+    </linearGradient>
+    <path id="star" d="M0 -5.5 L1.5 -1.5 5.5 0 1.5 1.5 0 5.5 -1.5 1.5 -5.5 0 -1.5 -1.5 Z"/>
+  </defs>
+  <path d="M40 72 A60 60 0 0 1 160 72" fill="none" stroke="url(#halo)"/>
+  <path d="M57 65 A43 43 0 1 1 143 65 Z" fill="url(#sky)"/>
+  <g fill="#D7ECFF">
+    <path d="M107 28 A21 21 0 1 0 127 53 Q99 58 107 28 Z"/>
+    <use href="#star" x="66" y="43.5"/>
+    <use href="#star" transform="translate(134 25) scale(.73)"/>
+  </g>
+</svg>

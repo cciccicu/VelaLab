@@ -1,4 +1,4 @@
-//! Explicit integer samples for screen formats without a progress record.
+//! Shares the same stroke and marker placement between a still and a live atlas.
 //! Coordinates are local to the widget. The brush is constant or a PNG the
 //! size of the canvas. Four subpixel samples preserve anti-aliased edges.
 use super::{Page, Sampling, Shade, Tiles, composite};
@@ -152,17 +152,21 @@ impl Geometry {
             }
         }
     }
-}
 
-impl Progress {
     /// Firmware draws the whole background bitmap. A solid track
     /// therefore needs a mask of the full stroke, without its marker.
-    pub fn track(&self, (width, height): (u16, u16), color: [u8; 4]) -> Result<Picture> {
+    pub fn track(
+        &self,
+        (width, height): (u16, u16),
+        thickness: u16,
+        round: bool,
+        color: [u8; 4],
+    ) -> Result<Picture> {
         let pixels = files::pixels(width.into(), height.into())?;
-        let sample = self.geometry.sample(1.);
+        let sample = self.sample(1.);
         let stroke = Stroke {
-            half: f64::from(self.thickness) * 0.5,
-            round: self.round,
+            half: f64::from(thickness) * 0.5,
+            round,
             span: sample.span,
         };
         let mut rgba = Vec::with_capacity(pixels * 4);
@@ -189,17 +193,37 @@ pub(in crate::engine) fn atlas(
     page: &mut Page,
     sampling: Sampling,
 ) -> Result<Tiles> {
-    let Progress {
-        scale,
-        source,
-        geometry,
-        foreground,
-        background,
-        thickness,
-        round,
-    } = progress;
+    let draw = renderer(
+        page,
+        size,
+        progress.geometry,
+        &progress.foreground,
+        progress.background.as_ref(),
+        progress.thickness,
+        progress.round,
+    )?;
+    sampling.paint(
+        page,
+        size,
+        progress.scale,
+        progress.source,
+        Shade::Original,
+        draw,
+    )
+}
+
+/// Resolve all inputs once. Rendering a cover has no data source or scale.
+pub(in crate::engine) fn renderer(
+    page: &Page,
+    size: (u16, u16),
+    geometry: Geometry,
+    foreground: &super::ImageRef,
+    background: Option<&super::ImageRef>,
+    thickness: u16,
+    round: bool,
+) -> Result<impl Fn(f64) -> Picture + use<>> {
     let (width, height) = size;
-    ensure!(width > 0 && height > 0, "生成进度图集需要 Width 和 Height");
+    ensure!(width > 0 && height > 0, "绘制进度需要 Width 和 Height");
     let pixels = files::pixels(width.into(), height.into())?;
     let images = Images::for_page(page, None);
     let brush = |path: &super::ImageRef| -> Result<Picture> {
@@ -210,9 +234,8 @@ pub(in crate::engine) fn atlas(
         );
         Ok(img)
     };
-    let fg = brush(&foreground).context("Foreground_ImageName")?;
+    let fg = brush(foreground).context("Foreground_ImageName")?;
     let bg = background
-        .as_ref()
         .map(brush)
         .transpose()
         .context("Background_ImageName")?;
@@ -222,7 +245,7 @@ pub(in crate::engine) fn atlas(
         .transpose()
         .context("进度端点图")?;
     let half = f64::from(thickness) * 0.5;
-    sampling.paint(page, size, scale, source, Shade::Original, |factor| {
+    Ok(move |factor| {
         let Sample {
             origin: (ox, oy),
             span,

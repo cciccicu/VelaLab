@@ -8,6 +8,7 @@ use super::{
 use crate::engine::model::{ArcMarker, Geometry, ImageRef, LineMarker};
 use crate::{engine::text::Area, typography::Radial};
 use anyhow::{Context, Result, bail, ensure};
+use zeno::Cap;
 
 pub(super) const CENTER: [Length; 2] = [const { Length::Percent(50.) }; 2];
 
@@ -17,11 +18,12 @@ pub(super) struct Dial {
     pub start: i16,
     sweep: Option<i16>,
     radius: Option<Length>,
+    tick_length: Option<Length>,
     pub radial: Option<Radial>,
     from: Option<[Length; 2]>,
     to: Option<[Length; 2]>,
     thickness: Option<Length>,
-    pub butt: bool,
+    cap: Option<Cap>,
     marker_radius: Option<Length>,
     marker_offset: Option<[Length; 2]>,
 }
@@ -31,11 +33,12 @@ pub(super) enum DialProperty {
     Start(i16),
     Sweep(i16),
     Radius(Length),
+    TickLength(Length),
     Radial(Radial),
     From([Length; 2]),
     To([Length; 2]),
     Width(Length),
-    Butt(bool),
+    LineCap(Cap),
     MarkerRadius(Length),
     MarkerOffset([Length; 2]),
 }
@@ -48,13 +51,15 @@ impl DialProperty {
             "sweep-angle" => Self::Sweep(angle(s)?),
             "radial-align" => Self::Radial(Radial::parse(Some(s))?),
             "radius" => Self::Radius(viewport.length(s)?),
+            "tick-length" => Self::TickLength(viewport.length(s)?),
             "from" => Self::From(viewport.pair(s)?),
             "to" => Self::To(viewport.pair(s)?),
             "stroke-width" => Self::Width(viewport.length(s)?),
-            "stroke-linecap" => Self::Butt(match s {
-                "round" => false,
-                "butt" => true,
-                _ => bail!("stroke-linecap 应为 round 或 butt"),
+            "stroke-linecap" => Self::LineCap(match s {
+                "round" => Cap::Round,
+                "butt" => Cap::Butt,
+                "square" => Cap::Square,
+                _ => bail!("stroke-linecap 应为 round、butt 或 square"),
             }),
             "marker-radius" => Self::MarkerRadius(viewport.length(s)?),
             "marker-offset" => Self::MarkerOffset(viewport.pair(s)?),
@@ -65,16 +70,23 @@ impl DialProperty {
     pub fn apply(&self, dial: &mut Dial, tag: &str) -> Result<()> {
         use DialProperty::*;
         match (self, tag) {
-            (Center(v), "arc" | "hand" | "gauge" | "arc-text") => dial.center = Some(v.clone()),
-            (Start(v), "arc" | "gauge" | "arc-text") => dial.start = *v,
-            (Sweep(v), "arc" | "gauge" | "arc-text") => dial.sweep = Some(*v),
-            (Radius(v), "arc" | "arc-text") => dial.radius = Some(v.clone()),
+            (Center(v), "arc" | "hand" | "gauge" | "arc-text" | "ticks") => {
+                dial.center = Some(v.clone())
+            }
+            (Start(v), "arc" | "gauge" | "arc-text" | "ticks") => dial.start = *v,
+            (Sweep(v), "arc" | "gauge" | "arc-text" | "ticks") => dial.sweep = Some(*v),
+            (Radius(v), "arc" | "arc-text" | "ticks") => dial.radius = Some(v.clone()),
+            (TickLength(v), "ticks") => dial.tick_length = Some(v.clone()),
+            (TickLength(_), _) => bail!("tick-length 只适用于 ticks"),
             (Radial(v), "arc-text") => dial.radial = Some(*v),
             (Radial(_), _) => bail!("radial-align 只适用于弧形文字"),
             (From(v), "line") => dial.from = Some(v.clone()),
             (To(v), "line") => dial.to = Some(v.clone()),
-            (Width(v), "line" | "arc" | "path") => dial.thickness = Some(v.clone()),
-            (Butt(v), "line" | "arc" | "path") => dial.butt = *v,
+            (Width(v), "line" | "arc" | "path" | "ticks") => dial.thickness = Some(v.clone()),
+            (LineCap(Cap::Square), "line" | "arc") => {
+                bail!("line 和 arc 只支持 round 或 butt，方头请用 path 的 stroke-linecap:square")
+            }
+            (LineCap(v), "line" | "arc" | "path" | "ticks") => dial.cap = Some(*v),
             (MarkerRadius(v), "arc") => dial.marker_radius = Some(v.clone()),
             (MarkerOffset(v), "line") => dial.marker_offset = Some(v.clone()),
             (Center(_), _) => bail!("<{tag}> 不支持 center"),
@@ -83,8 +95,8 @@ impl DialProperty {
             (From(_) | To(_) | MarkerOffset(_), _) => {
                 bail!("from、to 和 marker-offset 只适用于 line")
             }
-            (Width(_) | Butt(_), _) => {
-                bail!("stroke-width 和 stroke-linecap 只适用于 line、arc 或 path")
+            (Width(_) | LineCap(_), _) => {
+                bail!("stroke-width 和 stroke-linecap 只适用于 line、arc、path 或 ticks")
             }
         }
         Ok(())
@@ -130,6 +142,32 @@ impl Dial {
     pub fn width(&self, rect: Rect) -> Result<u16> {
         let width = self.thickness.as_ref().unwrap_or(&Length::Pixels(4.));
         distance(width.of(rect.width.min(rect.height))).context("stroke-width")
+    }
+
+    pub fn cap(&self) -> Cap {
+        self.cap.unwrap_or(Cap::Round)
+    }
+
+    pub fn tick_radii(&self, rect: Rect) -> Result<(f64, f64)> {
+        let side = rect.width.min(rect.height);
+        let inset = if self.cap() == Cap::Butt {
+            0.
+        } else {
+            f64::from(self.width(rect)?) / 2.
+        };
+        let radius = self
+            .radius
+            .as_ref()
+            .map_or(side / 2. - inset, |r| r.of(side));
+        let length = self
+            .tick_length
+            .as_ref()
+            .map_or(0.08 * side, |v| v.of(side));
+        ensure!(
+            radius.is_finite() && length > 0. && length <= radius,
+            "刻度的 tick-length 应为正数且不超过 radius"
+        );
+        Ok((radius - length, radius))
     }
     pub fn line(&self, rect: Rect, image: Option<ImageRef>) -> Result<Geometry> {
         ensure!(

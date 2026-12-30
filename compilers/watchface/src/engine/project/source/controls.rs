@@ -2,13 +2,14 @@ use super::{
     Node, Scene, attributes, check_attributes, fields, layout::Rect, location, required,
     style::TextStyle,
 };
-use crate::engine::model::{Action, AppEntry, ImageRef, Kind, Page, Visibility, Widget};
+use crate::engine::model::{Action, AppEntry, Direction, ImageRef, Kind, Page, Visibility, Widget};
 use anyhow::{Context, Result, bail, ensure};
 
 pub(super) enum Tag {
     Bitmap,
+    Frame,
     Group,
-    Row,
+    Stack(Direction),
     Panel,
     Choose,
     When,
@@ -20,6 +21,8 @@ pub(super) enum Tag {
     Span,
     Rect,
     Path,
+    Vector,
+    Ticks,
     Image,
     Tap,
     Digits,
@@ -35,8 +38,10 @@ impl Tag {
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
             "bitmap" => Self::Bitmap,
+            "frame" | "missing" | "default" => Self::Frame,
             "group" => Self::Group,
-            "row" => Self::Row,
+            "row" => Self::Stack(Direction::Row),
+            "column" => Self::Stack(Direction::Column),
             "panel" => Self::Panel,
             "choose" => Self::Choose,
             "when" => Self::When,
@@ -48,6 +53,8 @@ impl Tag {
             "span" => Self::Span,
             "rect" => Self::Rect,
             "path" => Self::Path,
+            "vector" => Self::Vector,
+            "ticks" => Self::Ticks,
             "image" => Self::Image,
             "tap" => Self::Tap,
             "digits" => Self::Digits,
@@ -64,7 +71,7 @@ impl Tag {
 
 pub(super) fn keys(n: Node<'_>, extra: &[&str]) -> Result<()> {
     let common: &[&str] = match n.tag_name().name() {
-        "group" | "image" | "rect" | "path" | "text" | "arc-text" => &[
+        "group" | "image" | "rect" | "path" | "vector" | "ticks" | "text" | "arc-text" => &[
             "id",
             "class",
             "style",
@@ -178,7 +185,7 @@ impl Scene<'_> {
         push(n, page, rect, Kind::Static { file, button })
     }
 
-    fn filter_layers(&self, n: Node<'_>, page: &mut Page, start: usize) -> Result<()> {
+    pub(super) fn filter_layers(&self, n: Node<'_>, page: &mut Page, start: usize) -> Result<()> {
         let mut filters = ["visible", "hidden", "available", "unavailable"]
             .into_iter()
             .filter_map(|key| n.attribute(key).map(|value| (key, value)));
@@ -229,11 +236,17 @@ impl Scene<'_> {
             self.no_children(n)?;
             return self.entry(n, page, depth).map(|_| parent);
         }
+        let start = page.widgets.len();
+        if tag == "svg" {
+            // No VWF style, ID, visibility or action lookup inside the SVG.
+            let rect = self.inline_svg(n, parent, page)?;
+            return finish(page, start, rect, flow);
+        }
         let tag = Tag::parse(tag).with_context(|| format!("未知控件 <{tag}>"))?;
         let style = self.sheet.resolve(n, text)?;
         let layout = &style.layout;
-        let start = page.widgets.len();
         let rect = match tag {
+            Tag::Frame => bail!("<{}> 只能放在帧列表里", n.tag_name().name()),
             Tag::Bitmap => bail!("bitmap 必须直接放在 watchface、screen 或 aod 下"),
             Tag::Group if style.angle % 3600 == 0 => {
                 keys(n, &[])?;
@@ -242,7 +255,7 @@ impl Scene<'_> {
                 self.filter_layers(n, page, start)?;
                 return Ok(rect);
             }
-            Tag::Row => self.row(n, parent, style, page, depth),
+            Tag::Stack(axis) => self.stack(n, parent, style, page, depth, axis),
             Tag::Group | Tag::Panel | Tag::When | Tag::Otherwise | Tag::Choice => {
                 self.panel(n, parent, style, page, depth)
             }
@@ -257,7 +270,9 @@ impl Scene<'_> {
                 let file = style.rectangle(page, rect.size()?)?;
                 self.static_layer(n, page, rect, file)
             }
-            Tag::Path => self.path(n, parent, style, page),
+            Tag::Path => self.path(n, parent, style, page, None),
+            Tag::Ticks => self.ticks(n, parent, style, page),
+            Tag::Vector => self.vector(n, parent, style, page),
             Tag::Image => {
                 self.leaf(n, &["src", "action"])?;
                 let file = self.image(required(n, "src")?)?;
@@ -270,20 +285,24 @@ impl Scene<'_> {
                 let area = page.hit_area(self.action(required(n, "action")?)?)?;
                 push(n, page, rect, area)
             }
-            Tag::Digits => self.digits(n, parent, style, page),
-            Tag::Atlas => self.atlas(n, parent, style, page),
+            Tag::Digits => self.digits(n, parent, style, page, depth),
+            Tag::Atlas => self.atlas(n, parent, style, page, depth),
             Tag::Hand | Tag::Gauge => self.pointer(n, parent, style, page),
             Tag::Line | Tag::Arc => self.progress(n, parent, style, page),
-            Tag::Animation => self.animation(n, parent, style.layout, page),
+            Tag::Animation => self.animation(n, parent, style, page, depth),
         }?;
         self.filter_layers(n, page, start)?;
-        if flow {
-            ensure!(
-                rect.pos()? == (0, 0),
-                "固件自动排版会覆盖坐标，请将带偏移的内容包在一个固定大小的 panel 中"
-            );
-            page.flow_item(start, rect.size()?)?;
-        }
-        Ok(rect)
+        finish(page, start, rect, flow)
     }
+}
+
+fn finish(page: &mut Page, start: usize, rect: Rect, flow: bool) -> Result<Rect> {
+    if flow {
+        ensure!(
+            rect.pos()? == (0, 0),
+            "固件自动排版会覆盖坐标，请将带偏移的内容包在一个固定大小的 panel 中"
+        );
+        page.flow_item(start, rect.size()?)?;
+    }
+    Ok(rect)
 }

@@ -15,6 +15,9 @@ pub(in crate::engine) enum ImageRef {
     Turned(Box<ImageRef>, super::Turn),
     File(String),
     Generated(usize, Shade),
+    /// Prepainted alternatives indexed by the page's actual RGB values.
+    /// Unlike a tint mask, a frame may also contain fixed-color details.
+    Swatches(Vec<(u32, usize)>),
     Named {
         name: String,
         frame: u8,
@@ -47,6 +50,7 @@ impl ImageRef {
         match self {
             Self::Turned(image, _) => image.varies(),
             Self::File(name) => name.contains("{color}"),
+            Self::Swatches(_) => true,
             Self::Generated(_, s) | Self::Named { shade: s, .. } => *s == Shade::Palette,
         }
     }
@@ -59,6 +63,10 @@ impl ImageRef {
             Self::Turned(image, turn) => Self::Turned(Box::new(image.color(color)), *turn),
             Self::File(name) => Self::File(name.replace("{color}", &format!("{color:06x}"))),
             Self::Generated(i, _) => Self::Generated(*i, Shade::Rgb(color)),
+            Self::Swatches(slots) => slots.iter().find(|(rgb, _)| *rgb == color).map_or_else(
+                || self.clone(),
+                |&(_, i)| Self::Generated(i, Shade::Original),
+            ),
             Self::Named { name, frame, .. } => Self::Named {
                 name: name.clone(),
                 frame: *frame,
@@ -76,7 +84,7 @@ impl ImageRef {
             },
             Self::Generated(i, _) => Self::Generated(*i, Shade::Original),
             Self::Turned(image, turn) => Self::Turned(Box::new(image.original()), *turn),
-            Self::File(_) => self.clone(),
+            Self::File(_) | Self::Swatches(_) => self.clone(),
         }
     }
 }

@@ -216,10 +216,11 @@ fn band10_interactive_components_retain_order_colors_and_page_local_links() {
     assert_eq!(by_name("tap")["height"], 40);
     for (index, col) in [FG, BG].into_iter().enumerate() {
         let image = at(0x02000001 + ((index as u32) << 19));
-        assert_eq!(
-            image["offset"],
-            m["pages"][1]["records"][index + 1]["offset"]
-        );
+        // The AOD image and page background each have one ID per color.
+        let night = m["pages"][1]["records"].as_array().unwrap();
+        let target = night[0]["target"].as_u64().unwrap() | ((index as u64) << 19);
+        let counterpart = night.iter().find(|r| r["id"] == target).unwrap();
+        assert_eq!(image["offset"], counterpart["offset"]);
         let path = image["image"]["frames"][0]["path"].as_str().unwrap();
         assert_eq!(
             decoded(&lab.path(&format!("theme/{path}"))).2,

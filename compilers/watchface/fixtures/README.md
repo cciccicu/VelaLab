@@ -21,6 +21,8 @@
 
 [zone](zone.xml) 通过 `compile_case zone xmb11 87112474` 构建。点击中间的卡片选择第二时区，观察缩写、第二时钟与编号。用 `xmrw5xring` 构建时同一位置改为显示日期、打开日历，见[时区实验](../../../docs/WATCHFACE-FIRMWARE.md#直接在表盘选择第二时区)。
 
+[Meridian](meridian.xml) 使用 [orbit.svg](meridian/orbit.svg) 中的 JPEG 和曲线。准备脚本将 Sky 的月夜背景放在 SVG 的同级目录。用 `compile_case meridian xmws4 87112597` 构建，点击中央时钟选择城市，对比所选城市小时数和弧上亮点的移动。用 `xmrw6` 构建时显示本地时间和 `{weekday:abbr} {month:abbr} {day:D2}`，点击打开日历。见[时区与跨年对照](../../../docs/WATCHFACE-SVG.md#meridian-的时区和跨年)。
+
 [edit](edit.xml) 用 `compile_case edit xmws3 87112485` 构建。长按进入编辑，将薄荷色按钮移到下方，确认蓝红色块按秒切换。对比 `xmb11` 的原生记录与 Watch S3 的状态图层，见[首屏安装对照](../../../docs/WATCHFACE-FIRMWARE.md#可编辑首屏的条件组)。
 
 [recovery](recovery.xml) 用 `compile_case recovery xmws5 87112495` 构建，显示训练状态、负荷等级和恢复小时数。点卡片打开原厂训练页。没有 `training_metrics` 时仅显示步数。[测试机的训练记录为空](../../../docs/WATCHFACE-FIRMWARE.md#训练状态和恢复时长)，可用两种文字和状态图集核对初始显示。
@@ -29,7 +31,7 @@
 
 [phases](phases.xml) 用 `compile_case phases xmb11 87112526` 构建。将时间设到 10:18:41。亮屏随秒个位显示 0 A、1 B、2 C，息屏跨分钟依次看到 1 A、2 B、0 A、1 B。需要先在设置里开启息屏显示。见[刷新对照](../../../docs/WATCHFACE-FIRMWARE.md#息屏时钟和帧动画的刷新路径)。
 
-[trail](trail.xml) 用 `compile_case trail xmb11 87112567` 构建。观察上方曲线进度按秒增长，中央箭头每 10 秒回到起点。分别点曲线和下方电量条应打开倒计时和设置。见[路径进度对照](../../../docs/WATCHFACE-FIRMWARE.md#曲线进度与游标)。
+[trail](trail.xml) 用 `compile_case trail xmb11 87112567` 构建。两份内联 SVG 都以 `route` 命名底轨，`path href="#route"` 只跟随同一幅图。观察上方曲线进度按秒增长，中央图钉用尖端贴着曲线从右往左走，每 10 秒回到右端。分别点曲线和下方电量条应打开倒计时和设置。见[路径进度对照](../../../docs/WATCHFACE-FIRMWARE.md#曲线进度与游标)。
 
 [tread](tread.xml) 用 `compile_case tread xmb11 87112577` 构建。两条固定量程的计步进度各有 401 个状态。用 `python3 compilers/watchface/fixtures/walk.py "$v" lab11` 输入一段运动，唤醒后点任意进度条到活动页核对。上条 1600 步走满，下条 6000 步走满。见[分块对照](../../../docs/WATCHFACE-FIRMWARE.md#分块前后的画面与体积)。
 
@@ -49,7 +51,21 @@ python3 compilers/watchface/fixtures/check.py "$wf" "$d" --target xmb11
 python3 compilers/watchface/fixtures/check.py "$wf" "$d"
 ```
 
-[检查脚本](check.py)从 `targets` 读取能力，验证本目录的 XML、466 工程的 FPRJ 和 Solstice。检查内容包括错误的行列、实际热区、旋转后的横排、天气缺失帧、轮换时保留的订阅、圆环的阈值以及 Solstice 的主屏和息屏。脚本统一用带前导零的临时 ID 检查回读，结束后清理产物，不接触设备。需要在模拟器上逐项安装时，使用下方的 `compile_case` 和各案例标出的独立 ID。
+[检查脚本](check.py)从 `targets` 读取能力，验证本目录的 XML、同目录的两个脚本页对照工程、466 工程的 FPRJ 以及 Solstice、Flight、Pocket、Pace、Regatta、Deck、Transit、Orbit。检查内容包括错误的行列、实际热区、旋转后的横排、天气缺失帧、轮换时保留的订阅、圆环的阈值、Solstice 的主屏和息屏、Flight 的前景、分块与点击组、Regatta 两页的原生指针与 60 根秒刻度、Deck 的背景图、双卷轴和电量阈值、Transit 的两套时分数字与列车遮挡顺序、Orbit 在 336×480 目标的仪表和进度、Pocket 的入口、脚本页和 Lua 原生图字节数，以及 Pace 的步数读数、训练状态和运动入口。脚本统一用带前导零的临时 ID 检查回读，结束后清理产物，不接触设备。需要在模拟器上逐项安装时，使用下方的 `compile_case` 和各案例标出的独立 ID。
+
+### 对照工程构建和独立编译
+
+用同一版的主命令和独立编译器检查[仓库示例](../README.md#从项目开始)以及 `init watchface` 产生的模板。只使用 Python 标准库和临时目录。
+
+```bash
+python3 compilers/watchface/fixtures/projects.py bin/velalab libexec/velalab-watchface
+```
+
+[脚本](projects.py)对 VWF、FPRJ、Vela XML、GMF 分别用 `targets --project` 查候选，再核对两条构建路径的文件字节、安装 ID 和回读长度。VWF 由工程构建读取源码 ID，其他格式指定带前导零的测试 ID。模板在空目录中初始化，再执行无参数的 `build`，核对 `dist/main.face`。
+
+每个目标另建一个带中文和空格的目录，放入五份 VWF，共用一份字体。把 Solstice、Flight、Deck 的外部 SVG 改成命名内联图稿，把 Pace、Transit 的命名内联图稿移到单独的 SVG 文件。保留符号、前景、轨迹和动作引用，不复制原有的 `art/` 和工程配置。用文件名逐个构建，最后检查默认 `dist/` 中的五份产物都还在，且逐字节等于改写前独立编译的结果。
+
+机型和画布符合声明后，控件还要在实际构建时通过能力检查。例如 [Drift](../../../examples/watchface/drift/Drift.fprj) 的布局允许四个候选。只有 `xmws541` 支持其中的 Rive，其余三个要在两条路径上都报 Rive 错误，并且不能产生安装包。
 
 ## 从仓库根目录开始
 
@@ -102,9 +118,106 @@ compile_case weather xmb11 87112007
 
 [首次连接](../../../docs/BUILD.md#首次连接) · [操作命令](../../../docs/CLI.md) · [上轮原厂固件实测](../../../docs/WATCHFACE-VALIDATION.md#原厂固件实测)。校时适合定位状态，另须观察自然跨越切换点。确认当前页面已实际更新再取证。
 
+## 仪表的零值、缺失帧与热区
+
+[Meters](meters.xml) 用 `compile_case meters xmb10p 87112596` 构建。上方是原生秒针，下面是三行预绘图集。左列用秒个位 0～9，右列用湿度 0～100、步长 10。每行有一对热区。点针尖之外的空白处也应触发。
+
+1. 在没有天气数据的实例上确认右侧写着 `RH --`，下面的仪表、弧线、直线都不可见。
+2. 当秒个位为 0 时，左边的指针在起始角，两条底轨和起点的白点仍然可见。到 9 时满格，下一秒回到起点。
+3. 点上方秒针的框，确认进入日历。依次点两列的三项，确认每次都能打开倒计时、右滑返回并看到秒数继续变化。右列隐藏图形时热区仍有效。
+
+以画布中心为原点，秒针框中心在 (0,−124)，左右两列中心横坐标为 −46、46。仪表、弧线、直线的中心纵坐标分别为 4、88、148。上方秒针与仪表的图片共用同一个锚点。
+
+## 区分表盘 Lua 入口与独立脚本页
+
+[Portal](portal/Portal.vwf.in)（87112591）和 [GuideOnly](portal/GuideOnly.vwf.in)（87112593）同目录、同版本，共用一份[自写指南](portal/lua/guide.lua)。运行准备脚本后，两个入口都在 `$d/portal`。以已配对的普通手环 10 实例 `lab10` 为例。
+
+```bash
+dir="$d/portal"
+"$v" build "$dir/Portal.vwf" --target xmb10 --output "$d/guide"
+"$v" build "$dir/GuideOnly.vwf" --target xmb10 --output "$d/guide"
+"$v" device lab10 watchface install "$d/guide/Portal.face"
+"$v" device lab10 files ls /data/app/watchface/market/87112591/v65538/lua
+"$v" device lab10 wake
+"$v" device lab10 tap 106 260
+# 等待画面稳定，核对 Guide 和脚本启动记录
+"$v" device lab10 widget-tree
+"$v" device lab10 logs --source system -n 300
+"$v" device lab10 swipe 6 260 205 260 --duration 700
+# 回到 PORTAL 后点下方的 TIMER，检查系统倒计时与右滑返回
+"$v" device lab10 tap 106 369
+```
+
+回表盘后执行 `"$v" device lab10 watchface install "$d/guide/GuideOnly.face"`。此时脚本是唯一的表盘入口，打开就能看到相同的 Guide。这里的 “Swipe right” 是对照用的固定提示，仅独立页用右滑回到原表盘。
+
+两份工程都是 65538。指南用 `MiSans-Demibold`，避免国际版手环 9 Pro 有控件却无字。核对显示效果要看截图。下面使用准备目录中的副本，只给已核实的 M2402B1 2.1.59 固件生成独立脚本页。
+
+```bash
+mkdir "$d/intl"
+cp -R "$dir/lua" "$d/intl/"
+sed 's/<watchface /<watchface firmware="M2402B1@2.1.59" /' "$dir/Portal.vwf" > "$d/intl/Portal.vwf"
+"$v" targets --project "$d/intl/Portal.vwf"
+"$v" build "$d/intl/Portal.vwf" --target xmb9p --output "$d/intl/out"
+```
+
+在该版本上，中央按钮点 (168, 240)，右滑从 (6, 240) 到 (328, 240)，下方 TIMER 点 (168, 341)。每次操作先确保屏幕已亮。两个版本的 Portal 沿用同一 ID，测试时按目标分别安装。
+
+`check.py` 在所有目标上分别验证两项能力。支持 `lua_entry` 的设备可以构建 GuideOnly。Portal 还要求 `lua_shortcuts`。通用目标只有手环 10 普通版和 NFC 版可以构建，此外单独核对两款[明确声明固件版本](../../../docs/WATCHFACE-SOURCE.md#限定固件版本)的手环 9 Pro。对未开放的目标，检查报错位置和原因。两个案例都没有跨页面的共享变量。脚本自行维护菜单和计数见 [Pocket](../../../examples/watchface/pocket/Pocket.vwf)，不同版本的页面管理器行为见[固件对照记录](../../../docs/WATCHFACE-FIRMWARE.md#pocket-的三个视图与独立指南页)。
+
+## 核对逐秒刷新
+
+[seconds.py](seconds.py) 用 Pillow 离线比对 [Flight](../../../examples/watchface/flight/Flight.vwf)、[Regatta](../../../examples/watchface/regatta/Regatta.vwf)、[Deck](../../../examples/watchface/deck/Deck.vwf)、[Transit](../../../examples/watchface/transit/Transit.vwf) 和 [Trail](trail.xml) 的实机或模拟器截图，编译和 `check.py` 不依赖 Pillow。安装与解包必须用同一个文件。对着亮屏每隔不到一秒用 `"$v" device lab11 screenshot "$d/live001.png"` 取一张原尺寸 PNG，文件名递增，至少覆盖一整分钟。间隔点按时钟，避免息屏和切换页面。
+
+```bash
+"$v" build examples/watchface/flight --target xmb11 --output "$d/flight"
+"$v" device lab11 watchface install "$d/flight/Flight.face"
+"$wf" unpack "$d/flight/Flight.face" -o "$d/frames"
+# 采集 live001.png、live002.png 等截图后
+python3 compilers/watchface/fixtures/seconds.py "$d/frames" "$d"/live*.png
+```
+
+换成 Transit 时，使用 `transit` 和 `Transit.face`。点按时钟保持亮屏。脚本从点击组里取出城市，按顺序叠上四块列车进度和半透明的桥。在第 21、38 秒附近，观察车窗是否被桥柱挡住。
+
+Transit 还会单独识别四位时分。最后三列是 `HH:MM`、四格中最大的单格平均绝对差，以及四格中最小的次优误差差值。用同一段连续截图检查列车从右端回到左端时，分钟是否恰好加一，含 23:59 → 00:00。漏拍整秒与分钟不同步分开列出。例如 10:09:59 后直接拍到 10:10:01，只报漏拍或乱序。两次校时前后的截图要分开运行。见[六款设备的整分和跨日对照](../../../docs/WATCHFACE-SVG.md#transit-的列车和桥梁)。
+
+换成 Regatta 时，将上面目录名和文件名改为 `regatta` 和 `Regatta.face`，点按 12 点附近的时标，避开中央的倒计时和下方的日历热区。
+
+换成 [Deck](../../../examples/watchface/deck/Deck.vwf) 时用 `deck` 和 `Deck.face`。按时钟保持亮屏。脚本读取两根原生指针的图像和轴点，按每秒 6° 在深色轴心上模拟旋转，分别估计左右卷轴的秒数，另报左右不一致的截图。固件旋转插值和取色有差异，对照次优秒值的误差一起看。见[换色、卷轴和电量变化](../../../docs/WATCHFACE-SVG.md#deck-的配色和双卷轴)。
+
+[Trail](trail.xml) 要单独核对两条轨迹。以 `compile_case trail xmb11 87112567` 生成的文件为例，点按顶部时间以维持亮屏。两次运行使用同一批截图。
+
+```bash
+"$wf" unpack "$d/trail-xmb11.face" -o "$d/trail-frames"
+python3 compilers/watchface/fixtures/seconds.py "$d/trail-frames" "$d"/trail-live*.png
+python3 compilers/watchface/fixtures/seconds.py --ones "$d/trail-frames" "$d"/trail-live*.png
+```
+
+上方箭头覆盖 0–59 秒，下方反向图钉的 0–9 应与同一张截图的秒个位一致。65540 还会在图钉后留下圆点。`--ones` 对照同一张截图的两个位置，列出不符的文件名。尽量让截图间隔小于设备运行时间的一秒，超过一分钟可检查完整一轮。
+
+脚本仅比较随秒数变化的像素，逐帧报告最接近的秒值、平均绝对差、次近帧的差和跳变位置。检查差值、次序和 59 → 0 的切换。全黑截图单独列出，不计入覆盖率。息屏表盘、弹窗和切换中的画面也可能有最接近帧，不能只看覆盖数。若整屏有固定偏移，注明依据并统一使用 `--offset DX DY`。见[四种画布的对照](../../../docs/WATCHFACE-SVG.md#flight-逐秒核对)。
+
+## 同时核对步数和轨迹
+
+对 [Pace](../../../examples/watchface/pace/Pace.vwf) 65539，`seconds.py` 按 0%–100% 的 101 个位置比对。需要独立核对文字时用 [pace.py](pace.py)，它会从同一文件里提取两组数字字形和固定的 `% OF `，逐行试配步数、百分比和目标，再比较实际轨迹、百分比和按目标折算的整数进度。不需要指定步数目标。两个脚本都只用 Pillow 和 Python 标准库。
+
+```bash
+"$v" build examples/watchface/pace --target xmb11nfc --output "$d/pace"
+"$v" device lab11nfc watchface install "$d/pace/Pace.face"
+"$wf" unpack "$d/pace/Pace.face" -o "$d/pace-frames"
+# 等到表盘可见，使用专用测试实例。模拟运动可能计入当天记录
+"$v" device lab11nfc wake
+python3 compilers/watchface/fixtures/walk.py "$v" lab11nfc --guest-time --seconds 48 --hz 1.13 --pace-dir "$d/pace-live"
+python3 compilers/watchface/fixtures/pace.py "$d/pace-frames" "$d"/pace-live/*.png
+python3 compilers/watchface/fixtures/seconds.py "$d/pace-frames" "$d"/pace-live/*.png
+```
+
+`--pace-dir` 需要一个新目录，先检查所选表盘 ID 和版本、屏幕尺寸、表盘控件与图集。运行时大约每 2.55 秒点时钟保活，每 4.5 秒截一张图。不能同时使用 `--motion-lab`。要检查超过 6000 步的读数，可把时长加到 2860 秒，具体步数取决于固件与输入速率。
+
+任一数字行或轨迹的 RGB 平均绝对差超过 5、缺行或无法识别目标时，`pace.py` 会列出该帧并标为 `unreadable`。有此类帧或读数不一致时，脚本返回非零。检查原图和前后帧，单列遮挡、熄屏等情况。它只适用于这份作品的黑底、居中数字和固定标签。没有按识别结果调整轨迹位置。见[手环 11 NFC 的实测](../../../docs/WATCHFACE-ACTIVITY.md#手环-11-nfc-从零到超过目标)。
+
 ## 在轮换期间产生非零步数
 
-[walk.py](walk.py) 用 CLI 给支持加速度的测试实例输入约 48 秒周期运动，默认每秒最多写 16 次，结束时回到静止的 `0 0 1000` mg。使用专用测试实例，固件可能把运动计入当天记录。脚本使用 Python 3.8 以上版本的标准库。运行期间不要给同一实例同时发送触摸或其他输入。
+[walk.py](walk.py) 用 CLI 给支持加速度的测试实例输入约 48 秒周期运动，默认每秒最多写 16 次。`--seconds 350 --hz 1.03` 可复现较长的室内跑步输入，横轴频率为 1.03 Hz，纵轴为两倍。结束时回到静止的 `0 0 1000` mg。使用专用测试实例，固件可能把运动计入当天记录。脚本使用 Python 3.8 以上版本的标准库。运行期间不要给同一实例同时发送触摸或其他输入。
 
 ```bash
 "$v" device lab11 watchface install "$d/swap-xmb11.face"
@@ -114,7 +227,21 @@ python3 compilers/watchface/fixtures/walk.py "$v" lab11
 "$v" device lab11 widget-tree
 ```
 
-若模拟器走时明显慢于宿主，可在确认采样率后添加 `--sample-hz 25`（例如 Watch S3），让波形随设备采样次数前进。此时 1200 次采样约对应设备上的 48 秒，命令耗时可能更长。计数停滞 10 秒或回退会报错。若开启了息屏显示，点按唤回亮屏后再检查。观察几轮自然切换，比较运动前后 `STEP` 的数值。可以用 `compile_case stride xmb11 87112538` 构建常驻读数对照 [Stride](stride.xml)，等待步数送达后再切换到它，点步数行进入系统活动页核对。加速度被读取不能保证固件计步，见[机型和计数对照](../../../docs/WATCHFACE-FIRMWARE.md#轮换期间步数增长)。
+若模拟器走时明显慢于宿主，加 `--guest-time`。脚本通过 `status --details` 的「设备运行」时间推进波形，需调试服务。设备运行 48 秒可能花费更长的宿主时间，时钟停滞 10 秒或回退会报错。输出的次数是发送次数，无法得知固件实际采了多少次。
+
+若开启了息屏显示，点按唤回亮屏后再检查。观察几轮自然切换，比较运动前后 `STEP` 的数值。可以用 `compile_case stride xmb11 87112538` 构建常驻读数对照 [Stride](stride.xml)，等待步数送达后再切换到它，点步数行进入系统活动页核对。加速度被读取不能保证固件计步，见[机型和计数对照](../../../docs/WATCHFACE-FIRMWARE.md#轮换期间步数增长)。
+
+要单独确认原厂运行时能否读到加速度，在专用测试实例安装仓库的 [Motion Lab](../../../emulator/examples/xring_motion_app/README.md)。先在后台没有这款应用时跑一次普通输入，再打开它，等出现 `Live` 计数后执行下面的测试。示例用 `watch` 作为实例名。
+
+```bash
+"$v" device watch quickapp launch org.velalab.motion
+"$v" device watch widget-tree
+python3 compilers/watchface/fixtures/walk.py "$v" watch --guest-time --seconds 65 --motion-lab
+"$v" device watch button home
+"$v" device watch quickapp list
+```
+
+`--motion-lab` 每隔约 3.5 秒读取一次控件树并点击标题保活，记录三轴数值和 `Live` 回调计数。找不到正在采集的页面就报错。回调次数和脚本写入次数都不等于健康算法收到的样本数。应用会主动订阅传感器，退出后还应重复一次无应用输入并核对系统活动页。不使用 `--motion-lab` 或 `--pace-dir` 时，脚本不需要快应用，也不会点按屏幕。见[输入条件、样本和限制](../../../docs/WATCHFACE-ACTIVITY.md)。
 
 ## 1. 条件组重新创建读数
 

@@ -1,0 +1,116 @@
+<watchface id="921736420" name="Transit" lang-zh-cn="末班车" version="65540">
+  <!-- The same display cells are redrawn smaller for the always-on page. -->
+  <bitmap id="n0" class="cell"><path class="tube" viewBox="0,0,32,52" d="M6 6H26V46H6Z"/></bitmap>
+  <bitmap id="n1" class="cell"><path class="tube" viewBox="0,0,32,52" d="M10 12L20 6V46M9 46H26"/></bitmap>
+  <bitmap id="n2" class="cell"><path class="tube" viewBox="0,0,32,52" d="M6 6H26V26H6V46H26"/></bitmap>
+  <bitmap id="n3" class="cell"><path class="tube" viewBox="0,0,32,52" d="M6 6H26V46H6M12 26H26"/></bitmap>
+  <bitmap id="n4" class="cell"><path class="tube" viewBox="0,0,32,52" d="M6 6V28H26M26 6V46"/></bitmap>
+  <bitmap id="n5" class="cell"><path class="tube" viewBox="0,0,32,52" d="M26 6H6V26H26V46H6"/></bitmap>
+  <bitmap id="n6" class="cell"><path class="tube" viewBox="0,0,32,52" d="M26 6H6V46H26V26H6"/></bitmap>
+  <bitmap id="n7" class="cell"><path class="tube" viewBox="0,0,32,52" d="M6 6H26V19L14 35V46"/></bitmap>
+  <bitmap id="n8" class="cell"><path class="tube" viewBox="0,0,32,52" d="M6 6H26V46H6ZM6 26H26"/></bitmap>
+  <bitmap id="n9" class="cell"><path class="tube" viewBox="0,0,32,52" d="M6 46H26V6H6V26H26"/></bitmap>
+  <bitmap id="dots" class="colon">
+    <path class="tube" viewBox="0 0 12 52" d="M6 17V18M6 34V35"/>
+  </bitmap>
+
+  <vector id="city">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 86">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#000"/><stop offset=".58" stop-color="#5b3960"/><stop offset="1" stop-color="#ff814d"/>
+        </linearGradient>
+        <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="20" x2="180">
+          <stop stop-color="#3e2042"/><stop offset=".5" stop-color="#96556a"/><stop offset="1" stop-color="#394871"/>
+        </linearGradient>
+        <pattern id="windows" width="6" height="9" patternUnits="userSpaceOnUse">
+          <rect width="3" height="2" fill="#ffd499"/><rect y="4" width="3" height="2" fill="#7466a4"/>
+        </pattern>
+        <clipPath id="horizon"><rect y="1" width="200" height="66" rx="12"/></clipPath>
+      </defs>
+      <g clip-path="url(#horizon)">
+        <rect width="200" height="67" fill="url(#sky)"/>
+        <circle cx="138" cy="34" r="23" fill="#ff8749"/>
+        <path stroke="#f35349" stroke-width="2" d="M115 36H161M116 41H160M119 46H157"/>
+        <path fill="#503459" d="M0 55L36 40 56 47 90 28 130 51 146 46 179 34 200 43V66H0Z"/>
+        <path fill="#171931" d="M0 46H16V30H28V41H38V18H54V42H68V33H76V53H87V29H97V47H112V51H155V41H167V26H181V43H192V35H200V67H0Z"/>
+        <path fill="url(#windows)" d="M18 34H27V54H18ZM41 21H52V52H41ZM90 32H95V52H90ZM169 29H180V53H169Z"/>
+        <path stroke="#ffae77" d="M46 18V9M174 26V20M67 17H78M75 14H90"/>
+      </g>
+      <line id="rail" x1="20" y1="71" x2="180" y2="71" stroke="url(#light)" stroke-width="3" stroke-linecap="square"/>
+      <g opacity=".94">
+        <path id="bridge" fill="#272036" d="M75 42H80V84H75ZM120 42H125V84H120ZM71 40H129V45H71Z"/>
+        <path stroke="#fe9d59" stroke-width="1.5" d="M71 40H129M75 45V84M120 45V84"/>
+        <path stroke="#f35d51" stroke-width="3" stroke-dasharray="4 5" d="M77 36H128"/>
+      </g>
+    </svg>
+  </vector>
+
+  <screen preview="#cover">
+    <bitmap id="train" style="width:17vw;height:7.56vw">
+      <svg viewBox="0 0 36 16">
+        <path fill="#fff6e6" d="M1 1H27Q30 1 32 5L35 10V14H1Z"/>
+        <path fill="#18213b" d="M3 3H8V7H3ZM10 3H15V7H10ZM17 3H22V7H17ZM26 3H29L32 8H26Z"/>
+        <path stroke="#f34334" stroke-width="2" d="M1 10H35"/>
+        <path stroke="#9aaac4" stroke-width="2" d="M4 15H10M24 15H30"/>
+      </svg>
+    </bitmap>
+    <bitmap id="cover" style="width:100%;height:100%">
+      <rect style="width:100%;height:100%;background-color:#000"/>
+      <row class="clock">
+        <image src="#n1"/><image src="#n0"/><image src="#dots"/><image src="#n0"/><image src="#n8"/>
+      </row>
+      <vector class="scene" src="#city" foreground="#bridge">
+        <path class="route" href="#rail" marker="#train" progress="31%"/>
+      </vector>
+    </bitmap>
+
+    <text class="date">{weekday_en_short_upper}  {month:D2}/{day:D2}</text>
+    <tap class="date" action="calendar"/>
+    <row class="clock">
+      <digits value="{hour24}" cells="2" leading-zero="true" src="#n{digit}"/>
+      <image src="#dots"/>
+      <digits value="{minute}" cells="2" leading-zero="true" src="#n{digit}"/>
+    </row>
+    <vector class="scene" src="#city" foreground="#bridge" action="timer">
+      <path class="route" href="#rail" marker="#train" value="{second}" max="59" slices="4"/>
+    </vector>
+    <text class="status">STEPS {steps} / {battery}%</text>
+    <tap class="status" action="steps"/>
+  </screen>
+  <aod>
+    <row class="clock">
+      <digits value="{hour24}" cells="2" leading-zero="true" src="#n{digit}"/>
+      <image src="#dots"/>
+      <digits value="{minute}" cells="2" leading-zero="true" src="#n{digit}"/>
+    </row>
+  </aod>
+
+  <style>
+    .cell {width:15vw;height:24.375vw}
+    .colon {width:5.625vw;height:24.375vw}
+    .tube {width:100%;height:100%;stroke:#ffefc8;stroke-width:3.1vw;stroke-linecap:square;stroke-linejoin:bevel}
+    .clock {top:27%;translate:0 -50%;height:26vw;justify-content:center;align-items:center}
+    .scene {top:60%;left:50%;translate:-50% -50%;width:94vw;height:40.42vw}
+    .route {stroke:#ff9545;stroke-width:1.41vw;stroke-linecap:square;transform-origin:50% 100%}
+    text {color:#ff9962;text-align:center;font-size:clamp(20px,6vw,28px)}
+    .date,.status {left:50%;translate:-50% -50%;width:min(90vw,56vh);height:10vh}
+    .date {top:9.5%}
+    .status {top:85%}
+    @media (shape:pill) {
+      .date {top:18%}
+      .cell {width:19vw;height:30.875vw}
+      .colon {width:7.125vw;height:30.875vw}
+      .clock {top:33%;height:32vw}
+      .tube {stroke-width:4vw}
+      .scene {top:54%}
+      .status {top:73%;width:96vw;font-size:16px}
+    }
+    @media (page:aod) {
+      .cell {width:13vw;height:21.125vw}
+      .colon {width:4.875vw;height:21.125vw}
+      .tube {stroke:#a16549;stroke-width:2vw}
+      .clock {top:50%}
+    }
+  </style>
+</watchface>

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 110">
+  <defs>
+    <linearGradient id="far" gradientUnits="userSpaceOnUse" x2="207.8" y2="92.5">
+      <stop stop-color="#5A356C"/>
+      <stop offset=".52" stop-color="#B94F78"/>
+      <stop offset="1" stop-color="#662D66"/>
+    </linearGradient>
+    <linearGradient id="near" gradientUnits="userSpaceOnUse" x2="0" y2="110">
+      <stop stop-color="#452D85"/>
+      <stop offset="1" stop-color="#1F1A51"/>
+    </linearGradient>
+    <linearGradient id="snow" href="#near">
+      <stop stop-color="#EC7692"/>
+      <stop offset="1" stop-color="#763980"/>
+    </linearGradient>
+    <linearGradient id="valley" href="#near">
+      <stop stop-color="#18163D"/>
+      <stop offset=".9" stop-color="#000"/>
+    </linearGradient>
+    <linearGradient id="river" href="#near">
+      <stop stop-color="#FFB387"/>
+      <stop offset=".52" stop-color="#9153A2"/>
+      <stop offset="1" stop-color="#000"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#far)" d="M8 77 L52 53 61 57 84 42 103 60 111 58 135 69 158 59 194 76 Z"/>
+  <path fill="#FF9B81" d="M84 42 L103 60 88 54 81 56 74 55 Z M53 53 L63 58 45 59 Z"/>
+  <path fill="url(#near)" d="M0 83 L36 63 46 65 62 55 91 74 99 68 109 71 141 43 152 52 156 51 200 81 Z"/>
+  <path fill="url(#snow)" d="M141 43 L128 65 120 62 114 68 Z M62 55 L56 68 40 71 Z"/>
+  <path fill="url(#valley)" d="M0 83 L32 70 50 78 58 74 95 82 135 66 153 67 166 61 200 81 V110 H0 Z"/>
+  <path fill="url(#river)" d="M110 77 C49 87 151 82 93 104 H79 C141 82 40 87 110 77 Z"/>
+  <path d="M0 82 L48 110 H0 Z M200 80 L153 110 H200 Z"/>
+</svg>

@@ -1,0 +1,133 @@
+<watchface id="921736419" name="Deck" lang-zh-cn="随身听" version="65539">
+  <!-- Both reels, the label and the little status icons live in the same drawing. -->
+  <bitmap id="reel" class="reel" media="(page:screen)">
+    <vector src="art/tape.svg" symbol="#reel"/>
+  </bitmap>
+  <bitmap id="shoe" class="icon" media="(page:screen)">
+    <vector src="art/tape.svg" symbol="#shoe" style="color:#ffeac3"/>
+  </bitmap>
+  <bitmap id="battery" class="icon" media="(page:screen)">
+    <vector src="art/tape.svg" symbol="#battery" style="color:#ffeac3"/>
+  </bitmap>
+  <bitmap id="full" class="icon" media="(page:screen)">
+    <image src="#battery"/>
+    <rect class="bar" style="width:50%"/>
+  </bitmap>
+  <bitmap id="cover" media="(page:screen)" style="width:100%;height:100%">
+    <rect style="width:100%;height:100%;background-color:#000"/>
+    <text class="date stamp">FRI 11</text>
+    <text class="clock" media="(min-width:300px)">10:08</text>
+    <text class="clock" media="(shape:pill)">10</text>
+    <text class="clock minutes" media="(shape:pill)">08</text>
+    <group class="tape">
+      <vector class="label" src="art/tape.svg"/>
+      <hand class="left" src="#reel" angle="42deg"/>
+      <hand class="right" src="#reel" angle="42deg"/>
+    </group>
+    <row class="walk"><image src="#shoe"/><text class="count">6182</text></row>
+    <row class="power"><image src="#full"/><text class="level">86%</text></row>
+  </bitmap>
+
+  <screen media="(palette:variants), (palette:global)" colors="#ff6745 #59dac2 #b29aff" preview="#cover">
+    <text class="date stamp">{weekday:abbr} {day:D2}</text>
+    <tap class="date" action="calendar"/>
+    <text class="clock ink" media="(min-width:300px)">{hour24:D2}:{minute:D2}</text>
+    <text class="clock" media="(shape:pill)">{hour24:D2}</text>
+    <text class="clock minutes ink" media="(shape:pill)">{minute:D2}</text>
+    <group class="tape">
+      <vector class="label accent" src="art/tape.svg" action="timer"/>
+      <hand class="left" src="#reel" value="{second}"/>
+      <hand class="right" src="#reel" value="{second}"/>
+    </group>
+    <panel class="walk" action="steps"><image src="#shoe"/><text class="count" cells="5">{steps}</text></panel>
+    <panel class="power" action="settings">
+      <atlas value="{battery}">
+        <frame at="0" src="#battery"/>
+        <frame at="1" class="icon"><image src="#battery"/><rect class="bar low"/></frame>
+        <frame at="20" class="icon"><image src="#battery"/><rect class="bar" style="width:12.5%"/></frame>
+        <frame at="40" class="icon"><image src="#battery"/><rect class="bar" style="width:25%"/></frame>
+        <frame at="60" class="icon"><image src="#battery"/><rect class="bar" style="width:37.5%"/></frame>
+        <frame at="80" src="#full"/>
+      </atlas>
+      <text class="level" cells="3">{battery}%</text>
+    </panel>
+  </screen>
+
+  <!-- Fixed orange edition for devices without a palette editor. -->
+  <screen media="(palette:none)" preview="#cover">
+    <text class="date stamp">{weekday:abbr} {day:D2}</text>
+    <tap class="date" action="calendar"/>
+    <text class="clock">{hour24:D2}:{minute:D2}</text>
+    <group class="tape">
+      <vector class="label" src="art/tape.svg" action="timer"/>
+      <hand class="left" src="#reel" value="{second}"/>
+      <hand class="right" src="#reel" value="{second}"/>
+    </group>
+    <panel class="walk" action="steps"><image src="#shoe"/><text class="count" cells="5">{steps}</text></panel>
+    <panel class="power" action="settings">
+      <atlas value="{battery}">
+        <frame at="0" src="#battery"/>
+        <frame at="1" class="icon"><image src="#battery"/><rect class="bar low"/></frame>
+        <frame at="20" class="icon"><image src="#battery"/><rect class="bar" style="width:12.5%"/></frame>
+        <frame at="40" class="icon"><image src="#battery"/><rect class="bar" style="width:25%"/></frame>
+        <frame at="60" class="icon"><image src="#battery"/><rect class="bar" style="width:37.5%"/></frame>
+        <frame at="80" src="#full"/>
+      </atlas>
+      <text class="level" cells="3">{battery}%</text>
+    </panel>
+  </screen>
+
+  <aod>
+    <text class="clock" media="(min-width:300px)">{hour24:D2}:{minute:D2}</text>
+    <text class="clock" media="(shape:pill)">{hour24:D2}</text>
+    <text class="clock minutes" media="(shape:pill)">{minute:D2}</text>
+  </aod>
+  <style>
+    @font-face {font-family:Dial;src:url("fonts/Dial.ttf")}
+    text {font-family:Dial;text-align:center;color:#fff2d7}
+    .date,.clock,.tape,.walk,.power {left:50%;translate:-50% -50%}
+    .date {top:9.5%;width:62vw;height:8vh}
+    .stamp {font-size:clamp(21px,6vw,27px);letter-spacing:1px}
+    .clock {top:23%;width:100vw;height:24vh;font-size:min(29vw,21vh);color:#ff6745}
+    .label {color:#ff6745}
+    .tape {top:55%;width:min(96vw,76vh);height:min(57.6vw,45.6vh)}
+    .reel {width:min(14.4vw,11.4vh);height:min(14.4vw,11.4vh)}
+    .left {center:30% 50%}
+    .right {center:70% 50%}
+
+    panel {flex-direction:row}
+    panel,row {align-items:center;justify-content:center;gap:5px}
+    .walk {top:85%;left:32%;width:38vw;height:10vh}
+    .power {top:85%;left:69%;width:34vw;height:10vh}
+    .icon {width:clamp(24px,8vw,32px);height:clamp(24px,8vw,32px)}
+    .bar {left:20%;top:37.5%;height:25%;background-color:#ffeac3}
+    .low {width:9.5%;background-color:#ff6745}
+    .count,.level {font-size:clamp(22px,6.6vw,29px);text-align:left;height:100%}
+    .count {width:65%}
+    .level {width:62%}
+
+    @media (shape:round) {
+      .date {top:8%}
+      .clock {top:21%;font-size:20vw}
+      .tape {top:53.5%}
+      .walk {left:35%;width:30vw}
+      .power {left:66%;width:28vw}
+    }
+    @media (shape:pill) {
+      .clock {top:24%;font-size:55vw;color:#fff2d7}
+      .minutes {top:42%;color:#ff6745}
+      .tape {top:64%}
+      .walk,.power {left:50%;width:68vw;height:8vh;top:81%}
+      .power {width:58vw;top:89%}
+    }
+    .ink {color:palette}
+    @media (palette:variants) { .accent {color:palette} }
+    @media (page:aod) {
+      .clock {top:49%;font-size:22vw;color:#aa785d}
+    }
+    @media (shape:pill) and (page:aod) {
+      .clock {top:40%;font-size:46vw}
+      .minutes {top:57%}
+    }
+  </style>
+</watchface>

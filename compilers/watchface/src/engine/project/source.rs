@@ -15,6 +15,7 @@ mod media;
 mod motion;
 mod rect;
 mod style;
+mod svg;
 mod vector;
 
 use super::{files, localized, num, parse, required, resource};
@@ -22,7 +23,7 @@ use crate::engine::{
     assets::{AppAssets, Inputs, resolve},
     model::*,
 };
-use crate::profiles::TargetCapabilities;
+use crate::profiles::{self, Firmware, Selection, TargetCapabilities};
 use anyhow::{Context, Result, bail, ensure};
 use controls::Tag;
 use css::Sheet;
@@ -40,12 +41,27 @@ fn elements(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     n.children().filter(|c| c.is_element())
 }
 
+// A pasted SVG is a single foreign document, including its root attributes.
+// In particular its IDs, <style media="…"> and paths are never VWF nodes.
+fn author_nodes(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let mut svg_end = 0;
+    n.descendants().filter(move |child| {
+        if !child.is_element() || child.range().start < svg_end {
+            return false;
+        }
+        if child.has_tag_name("svg") {
+            svg_end = child.range().end;
+        }
+        true
+    })
+}
+
 // A shared declaration is evaluated in each consuming page's media
 // scope. Only declarations, never pixels or palette state, cross pages.
 fn layers(page: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     let root = page.parent_element().unwrap();
     elements(root)
-        .filter(|n| n.has_tag_name("bitmap"))
+        .filter(|n| n.has_tag_name("bitmap") || n.has_tag_name("vector"))
         .chain(elements(page))
 }
 
@@ -119,14 +135,34 @@ pub(in crate::engine) fn check(root: Node<'_>) -> Result<()> {
     Ok(())
 }
 
+fn firmware(root: Node<'_>) -> Result<Option<&'static Firmware>> {
+    root.attribute("firmware")
+        .map(Firmware::resolve)
+        .transpose()
+        .with_context(|| location(root))
+}
+
 /// Only the author can restrict the list of candidate targets. Never read
 /// a font, resolve a preview or inspect a widget to answer this query.
-pub(in crate::engine) fn matches(root: Node<'_>, target: &TargetCapabilities) -> Result<bool> {
-    let mut found = false;
-    for screen in elements(root).filter(|n| n.has_tag_name("screen")) {
-        found |= enabled(screen, target, None)?;
+pub(in crate::engine) fn candidates(
+    root: Node<'_>,
+    defaults: Vec<TargetCapabilities>,
+) -> Result<Vec<TargetCapabilities>> {
+    let choices = match firmware(root)? {
+        Some(f) => vec![profiles::select_target(f.target()?, Some(f))?.0],
+        None => defaults,
+    };
+    let mut matches = Vec::new();
+    for view in choices {
+        let mut found = false;
+        for screen in elements(root).filter(|n| n.has_tag_name("screen")) {
+            found |= enabled(screen, &view, None)?;
+        }
+        if found {
+            matches.push(view);
+        }
     }
-    Ok(found)
+    Ok(matches)
 }
 
 fn enabled(
@@ -154,6 +190,7 @@ struct Scene<'a> {
     selected: HashSet<NodeId>,
     theme: Option<&'a str>,
     bitmaps: HashMap<String, ImageRef>,
+    svg_fonts: std::cell::OnceCell<svg::Fonts>,
 }
 
 impl Scene<'_> {
@@ -177,6 +214,7 @@ impl Scene<'_> {
                     }
                 }
                 "aod" | "bitmap" => {}
+                "vector" => svg::declaration(n).with_context(|| location(n))?,
                 "files" => {
                     attributes(n, &["src", "media"]).with_context(|| location(n))?;
                     ensure!(
@@ -242,6 +280,7 @@ impl Scene<'_> {
                             selected,
                             theme: scope.theme,
                             bitmaps: HashMap::new(),
+                            svg_fonts: Default::default(),
                         }
                         .page(path, n, theme)
                     })
@@ -264,17 +303,15 @@ impl Scene<'_> {
         // Descendants are in preorder. Allow the same author node
         // to repeat in the template, but keep authored IDs unique.
         let root = n.parent_element().unwrap();
-        for child in layers(n)
-            .flat_map(|c| c.descendants())
-            .filter(|c| c.is_element())
-        {
-            let active = enabled(child, view, Some(scope))?;
+        for child in layers(n).flat_map(author_nodes) {
+            let svg = child.has_tag_name("svg");
+            let active = svg || enabled(child, view, Some(scope))?;
             let parent = child.parent_element().unwrap();
             if !active || (parent != n && parent != root && !selected.contains(&parent.id())) {
                 continue;
             }
             selected.insert(child.id());
-            if let Some(id) = child.attribute("id") {
+            if !svg && let Some(id) = child.attribute("id") {
                 css::identifier(id).with_context(|| location(child))?;
                 if let Some(previous) = ids.insert(id, child) {
                     ensure!(
@@ -291,6 +328,20 @@ impl Scene<'_> {
 
     fn children<'a>(&self, n: Node<'a>) -> impl Iterator<Item = Node<'a>> {
         elements(n).filter(|c| self.selected.contains(&c.id()))
+    }
+
+    fn font_path(&self, family: &str) -> Result<String> {
+        let path = self
+            .sheet
+            .fonts
+            .get(family)
+            .with_context(|| format!("字体 {:?} 尚未用 @font-face 定义", family))?;
+        if !path.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf")
+        }) {
+            bail!("@font-face 需要本地 TTF 或 OTF 文件，收到 {path:?}");
+        }
+        self.asset(path)
     }
 
     fn asset(&self, value: &str) -> Result<String> {
@@ -376,7 +427,7 @@ fn plan<'a>(
                 aod: n.has_tag_name("aod"),
                 names,
             };
-            for child in n.descendants().skip(1).filter(|c| c.is_element()) {
+            for child in author_nodes(n).skip(1).filter(|c| !c.has_tag_name("svg")) {
                 enabled(child, view, Some(page))?;
             }
             continue;
@@ -535,13 +586,17 @@ fn script_files(
 pub(in crate::engine) fn load(
     path: &Path,
     root: Node<'_>,
-    view: TargetCapabilities,
-) -> Result<Project> {
-    attributes(root, &["id", "name", "version", "images", "lua-images"])
-        .with_context(|| location(root))?;
+    target: &crate::catalog::Target,
+) -> Result<(Project, Selection)> {
+    let (view, selection) =
+        profiles::select_target(target, firmware(root)?).with_context(|| location(root))?;
+    attributes(
+        root,
+        &["id", "name", "version", "images", "lua-images", "firmware"],
+    )
+    .with_context(|| location(root))?;
     let images = ImageMode::parse(root.attribute("images").unwrap_or("auto"))
         .with_context(|| format!("{} images", location(root)))?;
-    let selection = view.selection();
     let profile = view.profile;
     let title = required(root, "name")?.to_owned();
     let localized_title =
@@ -555,7 +610,7 @@ pub(in crate::engine) fn load(
         let inputs = script_files(root, &view, &pages, app).context(loc)?;
         app.bind(&mut pages, inputs);
     }
-    Ok(Project {
+    let project = Project {
         profile,
         version,
         title,
@@ -565,5 +620,6 @@ pub(in crate::engine) fn load(
         inputs: Inputs::default(),
         editable: None,
         localized_title,
-    })
+    };
+    Ok((project, selection))
 }

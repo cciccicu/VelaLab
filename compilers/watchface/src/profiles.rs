@@ -78,6 +78,15 @@ impl IndexedLayout {
     }
 }
 
+/// What the device editor can do with a color choice. Image compression
+/// alone doesn't tell whether it selects a resource or tints a mask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PaletteMode {
+    Variants,
+    Global,
+    None,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Profile {
     pub indexed_layout: IndexedLayout,
@@ -104,10 +113,18 @@ impl Profile {
         self.targets == ["xmws3"]
     }
 
-    /// M67 stores one palette for the file. Its tinted I8 blocks have
-    /// no per-color resource IDs or per-page palette index lists.
+    pub(crate) fn palette_mode(&self) -> PaletteMode {
+        match self.indexed_layout {
+            IndexedLayout::Named => PaletteMode::Variants,
+            // M67 stores one palette for the file. Its tinted I8 blocks have
+            // no per-color resource IDs or per-page palette index lists.
+            IndexedLayout::Short if self.targets == ["xmb8p"] => PaletteMode::Global,
+            IndexedLayout::Short => PaletteMode::None,
+        }
+    }
+
     pub(crate) fn global_recolor(&self) -> bool {
-        self.targets == ["xmb8p"]
+        self.palette_mode() == PaletteMode::Global
     }
 
     pub(crate) fn supports_visibility(&self, status: [u8; 2]) -> bool {
@@ -481,6 +498,32 @@ struct Renderer {
 }
 
 impl Renderer {
+    // Resolve the graded capabilities here. Both the source-independent
+    // checks below and the target catalog (including VWF media) use these.
+    fn conditional_groups(self) -> bool {
+        self.conditional != ConditionalGroups::None
+    }
+
+    fn conditional_weather(self) -> bool {
+        self.conditional == ConditionalGroups::Full
+    }
+
+    fn lua_entry(self) -> bool {
+        self.lua != LuaSupport::None
+    }
+
+    fn lua_shortcuts(self) -> bool {
+        self.lua == LuaSupport::EntryAndShortcut
+    }
+
+    fn system_text_wrap(self) -> bool {
+        self.long_text != LongText::Unconfirmed
+    }
+
+    fn system_text_overflow(self) -> bool {
+        self.long_text == LongText::All
+    }
+
     fn opens(self, name: &str) -> bool {
         (self.quick_app && name.contains('.')) || self.routes.iter().any(|r| r.name == name)
     }
@@ -488,6 +531,10 @@ impl Renderer {
     fn offers(self, sport: &crate::Workout) -> bool {
         self.workouts
             .is_some_and(|extra| sport.common || extra.contains(&sport.id))
+    }
+
+    fn accepts(self, field: &crate::DataSource) -> Result<bool> {
+        Ok(source_rule(field.native_code()?).is_none_or(|rule| (rule.supported)(self)))
     }
 }
 
@@ -650,6 +697,46 @@ pub(crate) const MAX_POSITIONS: usize = 15;
 pub(crate) struct Selection {
     pub profile: &'static Profile,
     target: Option<&'static str>,
+    firmware: Option<&'static Firmware>,
+}
+
+/// Some resources are shared by builds with different app registrations.
+/// Only exact, tested combinations can specialize a source project.
+pub(crate) struct Firmware {
+    model: &'static str,
+    version: &'static str,
+    lua: LuaSupport,
+}
+
+static RELEASES: &[Firmware] = &[
+    Firmware {
+        model: "M2401B1",
+        version: "3.1.190",
+        lua: LuaSupport::Entry,
+    },
+    Firmware {
+        model: "M2402B1",
+        version: "2.1.59",
+        lua: LuaSupport::EntryAndShortcut,
+    },
+];
+
+impl Firmware {
+    pub(crate) fn resolve(key: &str) -> Result<&'static Self> {
+        RELEASES
+            .iter()
+            .find(|f| key.split_once('@') == Some((f.model, f.version)))
+            .with_context(|| {
+                format!(
+                    "未验证的 firmware={key:?}，请写已验证的型号@版本，或省略 firmware 使用通用能力"
+                )
+            })
+    }
+
+    pub(crate) fn target(&self) -> Result<&'static Target> {
+        devices::by_model_number(self.model)
+            .with_context(|| format!("找不到型号 {} 的表盘资源目标", self.model))
+    }
 }
 
 /// Product tags narrow the candidate set but do not select a target.
@@ -717,9 +804,17 @@ fn source_rule(code: [u8; 2]) -> Option<SourceRule> {
 }
 
 impl Selection {
+    fn renderer(self) -> Result<Renderer> {
+        let mut r = renderer(self.target_id()?)?;
+        if let Some(f) = self.firmware {
+            r.lua = f.lua;
+        }
+        Ok(r)
+    }
+
     pub fn slot_capacity(self) -> Result<usize> {
-        if let Some(id) = self.target {
-            return Ok(renderer(id)?.slot_capacity);
+        if self.target.is_some() {
+            return Ok(self.renderer()?.slot_capacity);
         }
         self.profile
             .targets
@@ -746,7 +841,7 @@ impl Selection {
     fn require(self, label: &str, supported: impl Fn(Renderer) -> bool) -> Result<()> {
         if let Some(id) = self.target {
             ensure!(
-                supported(renderer(id)?),
+                supported(self.renderer()?),
                 "目标 {id} 不支持或无法确认{label}"
             );
             return Ok(());
@@ -782,23 +877,17 @@ impl Selection {
         match feature {
             AnimationClips => self.require("分段动画与暂停帧（animation_clips），请改用普通 animation", |r| r.animation_clips),
             LinkedOptions => self.require("主屏和息屏组件联动", |r| r.linked_options),
-            Conditions => self.require("实时条件分组", |r| {
-                r.conditional != ConditionalGroups::None
-            }),
+            Conditions => self.require("实时条件分组", Renderer::conditional_groups),
             ConditionalEditing => self.require(
                 "可编辑表盘首张主屏的原生条件组（conditional_editing），可把条件放到其他样式或使用单源图层",
                 |r| r.conditional_editing,
             ),
             ConditionalWeather => self.require(
                 "当前天气与实时条件组同页（conditional_weather），请按能力选择图层或分开显示",
-                |r| r.conditional == ConditionalGroups::Full,
+                Renderer::conditional_weather,
             ),
-            LuaEntry => self.require("表盘 Lua 脚本，请使用原生控件", |r| {
-                r.lua != LuaSupport::None
-            }),
-            LuaShortcut => self.require("使用点击区域打开内置 Lua 页面", |r| {
-                r.lua == LuaSupport::EntryAndShortcut
-            }),
+            LuaEntry => self.require("表盘 Lua 脚本，请使用原生控件", Renderer::lua_entry),
+            LuaShortcut => self.require("使用点击区域打开内置 Lua 页面", Renderer::lua_shortcuts),
             Workout(id) => {
                 let sport = crate::workouts::lookup(id)?;
                 self.require(
@@ -814,12 +903,10 @@ impl Selection {
                 |r| r.system_digits,
             ),
             RotatedText => self.require("系统文字旋转", |r| r.rotation),
-            Wrap => self.require("系统文字自动折行", |r| {
-                r.long_text != LongText::Unconfirmed
-            }),
+            Wrap => self.require("系统文字自动折行", Renderer::system_text_wrap),
             Overflow => self.require(
                 "系统文字的滚动、省略号或硬裁剪，请使用 wrap 或缩短内容",
-                |r| r.long_text == LongText::All,
+                Renderer::system_text_overflow,
             ),
             Rive => self.require(" Rive 矢量动画", |r| r.rive),
         }
@@ -829,8 +916,8 @@ impl Selection {
         self.require("系统字重，请去掉字重属性使用默认值", |r| {
             r.weights.is_some()
         })?;
-        if let Some(id) = self.target {
-            return renderer(id)?.weights.context("未指定系统字重编码");
+        if self.target.is_some() {
+            return self.renderer()?.weights.context("未指定系统字重编码");
         }
         let weights = renderer(self.profile.targets[0])?.weights;
         for id in &self.profile.targets[1..] {
@@ -860,6 +947,15 @@ pub(crate) enum Feature {
 }
 
 pub fn target_capabilities(target: &Target) -> Result<TargetCapabilities> {
+    Ok(select_target(target, None)?.0)
+}
+
+// The query, VWF media and final validation must use the same renderer.
+// The external resource ID, canvas and binary format never change.
+pub(crate) fn select_target(
+    target: &Target,
+    firmware: Option<&'static Firmware>,
+) -> Result<(TargetCapabilities, Selection)> {
     ensure!(
         devices::by_id(target.id) == Some(target),
         "设备目录中没有匹配的资源目标 {}",
@@ -869,19 +965,38 @@ pub fn target_capabilities(target: &Target) -> Result<TargetCapabilities> {
         .iter()
         .find(|p| p.targets.contains(&target.id))
         .with_context(|| format!("{} 尚无可确认的编译配置", target.id))?;
-    let r = renderer(target.id)?;
-    Ok(TargetCapabilities {
+    let model_numbers = if let Some(f) = firmware {
+        let required = f.target()?;
+        ensure!(
+            required == target,
+            "firmware=\"{}@{}\" 需要资源目标 {}，与 {} 不符",
+            f.model,
+            f.version,
+            required.id,
+            target.id
+        );
+        std::slice::from_ref(&f.model)
+    } else {
+        target.model_numbers
+    };
+    let selection = Selection {
+        profile,
+        target: Some(target.id),
+        firmware,
+    };
+    let r = selection.renderer()?;
+    let view = TargetCapabilities {
         id: target.id,
         global_recolor: profile.global_recolor(),
-        conditional_groups: r.conditional != ConditionalGroups::None,
-        max_branches: if r.conditional == ConditionalGroups::None {
-            0
-        } else {
+        conditional_groups: r.conditional_groups(),
+        max_branches: if r.conditional_groups() {
             r.slot_capacity
+        } else {
+            0
         },
         max_choices: r.slot_capacity,
         max_positions: MAX_POSITIONS,
-        conditional_weather: r.conditional == ConditionalGroups::Full,
+        conditional_weather: r.conditional_weather(),
         conditional_editing: r.conditional_editing,
         weather_icon: r.weather_icon,
         wrist_attitude: r.wrist_attitude,
@@ -894,18 +1009,18 @@ pub fn target_capabilities(target: &Target) -> Result<TargetCapabilities> {
         animation_clips: r.animation_clips,
         quick_app_shortcuts: r.quick_app,
         quick_app_routes: r.routes,
-        lua_entry: r.lua != LuaSupport::None,
-        lua_shortcuts: r.lua == LuaSupport::EntryAndShortcut,
+        lua_entry: r.lua_entry(),
+        lua_shortcuts: r.lua_shortcuts(),
         workout_shortcuts: r.workouts.is_some(),
         rotated_system_text: r.rotation,
         system_text_weights: r.weights.is_some(),
         system_digits: r.system_digits,
-        system_text_wrap: r.long_text != LongText::Unconfirmed,
-        system_text_overflow: r.long_text == LongText::All,
+        system_text_wrap: r.system_text_wrap(),
+        system_text_overflow: r.system_text_overflow(),
         rive: r.rive,
         lvgl9: r.lvgl9,
         name: target.name,
-        model_numbers: target.model_numbers,
+        model_numbers,
         platform: match target.platform {
             Platform::Bes => "bes",
             Platform::Xring => "xring",
@@ -916,7 +1031,8 @@ pub fn target_capabilities(target: &Target) -> Result<TargetCapabilities> {
             .filter(|p| p.targets.contains(&target.id))
             .collect(),
         extensions: EXTENSIONS.iter().map(|f| f.name()).collect(),
-    })
+    };
+    Ok((view, selection))
 }
 
 pub fn targets() -> Result<Vec<TargetCapabilities>> {
@@ -940,25 +1056,21 @@ impl TargetCapabilities {
         Ok(renderer(self.id)?.offers(sport))
     }
 
+    pub(crate) fn accepts_source(&self, field: &crate::DataSource) -> Result<bool> {
+        renderer(self.id)?.accepts(field)
+    }
+
     /// Named sources accepted by the compiler. Values can still be
     /// unavailable on the selected device at runtime.
     pub fn sources(&self) -> Result<Vec<&'static crate::DataSource>> {
         let r = renderer(self.id)?;
         let mut fields = Vec::new();
         for field in crate::DATA_SOURCES {
-            let code = u16::from_str_radix(field.code, 16)?.to_be_bytes();
-            if source_rule(code).is_none_or(|rule| (rule.supported)(r)) {
+            if r.accepts(field)? {
                 fields.push(field);
             }
         }
         Ok(fields)
-    }
-
-    pub(crate) fn selection(&self) -> Selection {
-        Selection {
-            profile: self.profile,
-            target: Some(self.id),
-        }
     }
 }
 

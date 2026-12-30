@@ -88,3 +88,114 @@ fn theme_filters_keep_fonts_and_resources_local_and_diagnose_typos() {
         error(&lab, &TWO.replace(from, to), "xmb10", reason);
     }
 }
+
+#[test]
+fn palette_modes_partition_targets_and_select_a_buildable_style() {
+    use velalab_watchface::IndexedLayout;
+    let lab = Lab::new();
+    let targets = velalab_watchface::targets().unwrap();
+    let mode = |target: &velalab_watchface::TargetCapabilities| match target.profile.indexed_layout
+    {
+        IndexedLayout::Named => "variants",
+        IndexedLayout::Short if target.global_recolor => "global",
+        IndexedLayout::Short => "none",
+    };
+    for key in ["variants", "global", "none"] {
+        let xml = format!(
+            r#"<watchface name="Select"><screen media="(palette: {key})" preview="missing.png"/></watchface>"#
+        );
+        let matches = project_targets(&source(&lab, &xml).project).unwrap();
+        for target in &targets {
+            assert_eq!(
+                matches.iter().any(|item| item.id == target.id),
+                mode(target) == key,
+                "{key} on {}",
+                target.id
+            );
+        }
+    }
+    let xml = r##"<watchface name="Select">
+      <screen media="(palette:variants), (palette:global)" colors="#f00 #0b7" preview="images/p.png">
+        <vector style="width:24px;height:12px">
+          <svg viewBox="0 0 24 12"><rect width="24" height="12" fill="currentColor"/></svg>
+        </vector>
+        <rect media="(palette:variants)" style="left:28px;width:8px;height:8px;background-color:#fff"/>
+      </screen>
+      <screen media="(palette:none)" preview="images/p.png">
+        <rect style="width:8px;height:8px;background-color:#fff"/>
+      </screen>
+      <style>
+        @media (palette:variants), (palette:global) { vector { color:palette; } }
+      </style>
+    </watchface>"##;
+    for target in &targets {
+        let (w, h) = target.profile.canvas;
+        lab.set_preview(w.into(), h.into());
+        let doc = build(&lab, xml, target.id);
+        assert_eq!(doc["pages"].as_array().unwrap().len(), 1);
+        let page = &doc["pages"][0];
+        let images = layer_images(&doc, 0);
+        assert_eq!(
+            page["theme"]["background_image"].is_number(),
+            mode(target) == "variants",
+            "{} page header",
+            target.id
+        );
+        match mode(target) {
+            "variants" => {
+                assert_eq!(page["theme"]["color_indices"], json!([0, 1]));
+                // The fixed white square has two IDs sharing one payload.
+                assert_eq!(images.len(), 4);
+                assert_ne!(images[0]["image"]["frames"], images[2]["image"]["frames"]);
+                assert_eq!(images[1]["image"]["frames"], images[3]["image"]["frames"]);
+            }
+            "global" => assert_eq!(page["theme"]["recolor_images"], json!([images[0]["id"]])),
+            _ => {
+                assert_eq!(images.len(), 1);
+                assert_eq!(images[0]["image"]["width"], 8);
+            }
+        }
+    }
+    error(
+        &lab,
+        &xml.replace("(palette:none)", "(width:1px) and (palette:hue)"),
+        "xmws3",
+        "palette \"hue\"",
+    );
+}
+
+#[test]
+fn palette_pages_use_one_black_payload_and_remap_each_background_family() {
+    let lab = Lab::new();
+    let xml = r##"<watchface name="Midnight">
+        <screen theme="Day" colors="#f00 #0f0" preview="images/p.png">
+            <rect style="width:16px;height:8px;background-color:palette"/>
+        </screen>
+        <screen theme="Night" colors="#fa0 #0f0" preview="images/p.png">
+            <rect style="width:16px;height:8px;background-color:palette"/>
+        </screen>
+        <aod><rect style="width:4px;height:8px;background-color:#345"/></aod>
+    </watchface>"##;
+    let doc = build(&lab, xml, "xmws3");
+    lab.cmd(&["unpack", "out/moon.face", "-o", "render"]);
+    let mut background_payload = None;
+    let mut bases = std::collections::HashSet::new();
+    for (page, slots) in [[0, 1], [0, 1], [2, 1], [2, 1]].into_iter().enumerate() {
+        let theme = &doc["pages"][page]["theme"];
+        let bg = theme["background_image"].as_u64().unwrap();
+        assert!(bases.insert(bg));
+        assert_eq!(theme["color_indices"], json!(slots));
+        assert_eq!(records(&doc, page, "element").len(), 1);
+        let rows = records(&doc, page, "image");
+        assert_eq!(rows.len(), 4);
+        for slot in slots {
+            let id = bg | (slot << 19);
+            let row = rows.iter().find(|r| r["id"] == id).unwrap();
+            assert_eq!(
+                background_payload.get_or_insert(row["offset"].clone()),
+                &row["offset"]
+            );
+            assert_eq!(pixels(&lab, row, 0), (2, 2, [0, 0, 0, 255].repeat(4)));
+        }
+    }
+}

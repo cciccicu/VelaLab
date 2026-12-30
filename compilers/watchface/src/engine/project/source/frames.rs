@@ -10,7 +10,7 @@ impl Scene<'_> {
         n: Node<'_>,
         source: [u8; 2],
         extra: &[&str],
-        read: impl Fn(Node<'_>) -> Result<T>,
+        mut read: impl FnMut(Node<'_>) -> Result<T>,
     ) -> Result<(Vec<T>, FrameMap)> {
         let mut frames = Frames {
             items: vec![],
@@ -22,7 +22,6 @@ impl Scene<'_> {
         for child in self.children(n) {
             let payload = |keys: &[&str]| {
                 check_attributes(child, keys, extra)?;
-                self.no_children(child)?;
                 read(child)
             };
             frames

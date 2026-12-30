@@ -1,4 +1,4 @@
-<watchface id="921736410" name="Shift" lang-zh-cn="换挡" version="65539">
+<watchface id="921736410" name="Shift" lang-zh-cn="换挡" version="65540">
   <screen media="(target: xmb10p)" theme="Mint" preview="images/Mint.png" colors="#7ee6c5 #ffb96c">
     <panel>
       <rect class="lit"/>

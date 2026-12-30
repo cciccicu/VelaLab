@@ -38,19 +38,27 @@ bin/velalab inspect output/host/Mint.face
 | 示例 | 可直接使用的目标 | 可以修改的内容 |
 |---|---|---|
 | [Mint](../../examples/watchface/mint/Mint.vwf)、[Layers](../../examples/watchface/layers/Layers.vwf) | 全部 18 个 | 本地字体和息屏、圆屏表底、原生秒值与 Lua 计数混排（Lua 限 xmb10） |
-| [Solstice](../../examples/watchface/solstice/Solstice.vwf) | 全部 18 个 | 用路径和渐变画时钟、山景和封面，按画布重排。低电变色，底部显示可选城市或步数 |
+| [Solstice](../../examples/watchface/solstice/Solstice.vwf) | 全部 18 个 | 用内联及外部 SVG 画山景，位图数字和封面复用路径，按画布重排。低电变色，底部显示可选城市或步数 |
+| [Transit](../../examples/watchface/transit/Transit.vwf) | 全部 18 个 | 只需一个文件。内联城市、列车和自绘数字，列车在桥后驶过。构建时指定 `--target` |
+| [Flight](../../examples/watchface/flight/Flight.vwf) | 全部 18 个 | 从外部 SVG 选取飞机和图标，复用航线按秒着色，飞机沿切线转向并穿过云层。封面固定取样 |
+| [Regatta](../../examples/watchface/regatta/Regatta.vwf) | 全部 18 个 | 复用帆船表盘、时针与分针的图形。封面固定角度，亮屏按秒点亮外圈刻度，息屏保留时标和原生指针 |
+| [Deck](../../examples/watchface/deck/Deck.vwf) | 全部 18 个 | 磁带标签和时间按机型换色，双卷轴按秒转动。日期、倒计时、步数和设置各有入口 |
+| [Pace](../../examples/watchface/pace/Pace.vwf) | 全部 18 个 | 封面和主屏复用命名内联 SVG，按步数进度移动游标。编译期纵排、变长读数与目标。可选恢复时长，点鞋子打开室内跑步或运动列表 |
+| [Pocket](../../examples/watchface/pocket/Pocket.vwf) | 全部 18 个 | 原生时钟、单个脚本内的三个视图、按能力打开独立脚本页。两款 REDMI Watch 5 改用原生读数 |
 | [Sky](../../examples/watchface/sky/Sky.vwf) | 全部 18 个 | 双样式共用布局、按画布选择素材、实时秒数与计时入口 |
-| [Orbit](../../examples/watchface/orbit/Orbit.vwf) | xmb8p、xmb9p、xmb10p | 时分秒针、仪表、双进度、数字、状态图、动画和倒计时跳转 |
+| [Orbit](../../examples/watchface/orbit/Orbit.vwf) | xmb8p、xmb9p、xmb10p | 封面复用指针、仪表和双进度。主屏另有数字、状态图、动画和倒计时跳转 |
 | [Shift](../../examples/watchface/shift/Shift.vwf) | xmb10p | 多样式、配色、位置、条件与自选卡片 |
 | [Duo](../../examples/watchface/duo/Duo.vwf) | 支持 `linked_options` 的 6 个目标 | 亮屏与息屏同步编辑 |
 | [Skies](../../examples/watchface/skies/Skies.vwf) | xmb10、xmb11 含 NFC、xmws5、xmws541 | 世界时间、斜排时钟、天气日夜图标与缺失状态 |
 | [Relay](../../examples/watchface/relay/wfDef.json) | xmb11 | GMF 嵌套、动效、点击和编辑 |
-| [Trail](../../examples/watchface/trail/resources/manifest.xml) | xmb11 | Vela XML 运动参数、快应用、可点布局和息屏 |
-| [Metro](../../examples/watchface/metro/resources/manifest.xml) | xmb11 | 两个样式及息屏、配色、组件位置、计时或电量、快捷方式与动画 |
-| [Journal](../../examples/watchface/journal/Journal.fprj) | xmb10、xmb11 | 实时英文星期弧线、时间、农历与公历轮播、步数 |
+| [Trail](../../examples/watchface/trail/resources/manifest.xml) | xmb11 含 NFC | Vela XML 运动参数、快应用、可点布局和息屏 |
+| [Metro](../../examples/watchface/metro/resources/manifest.xml) | xmb11 含 NFC | 两个样式及息屏、配色、组件位置、计时或电量、快捷方式与动画 |
+| [Journal](../../examples/watchface/journal/Journal.fprj) | xmb10、xmb11 含 NFC | 实时英文星期弧线、时间、农历与公历轮播、步数 |
 | [Kite](../../examples/watchface/kite/Kite.fprj) | xmb10p | Lua 秒表、分段记录、独立息屏时钟与共用图片 |
 | [Drift](../../examples/watchface/drift/Drift.fprj) | xmws541 | Rive 矢量动效、系统时间、电量、计时器按钮 |
-| [Pulse](../../examples/watchface/pulse/Pulse.fprj) | xmb10、xmb11 | 基础 Lua 计数器 |
+| [Pulse](../../examples/watchface/pulse/Pulse.fprj) | xmb10、xmb11 含 NFC | 基础 Lua 计数器 |
+
+表中列的是可构建的目标。[工程对照脚本](fixtures/README.md#对照工程构建和独立编译)按工程声明查候选目标，再逐个实际构建。与图形曲线相关的 Trail 是另一份 [VWF 用例](fixtures/trail.xml)。
 
 ```sh
 "$wf" compile -p examples/watchface/metro/resources/manifest.xml --target xmb11 \

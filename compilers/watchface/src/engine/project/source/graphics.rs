@@ -1,12 +1,12 @@
 //! Sprite sheets, state selectors and timed animations. Named slots
 //! are separate from the numeric sequence (not an out-of-range index).
 use super::{
-    Node, Scene, attributes,
+    Node, Scene, attributes, check_attributes,
     controls::{keys, push},
     fields::{binding, flag, optional},
-    layout::{Layout, Rect},
+    layout::Rect,
     location, num, parse, required,
-    style::Style,
+    style::{Style, TextStyle},
 };
 use crate::engine::{
     animation::{Animation, Order, Playback, Timeline},
@@ -14,14 +14,50 @@ use crate::engine::{
 };
 use anyhow::{Context, Result, ensure};
 
+const PICTURE: &[&str] = &["src", "class", "style"];
+
+// Percentages use the enclosing layout. Atlas and animation have no
+// intrinsic size until the first frame has been drawn.
+#[derive(Clone, Copy)]
+struct FrameCanvas<'a> {
+    parent: Rect,
+    text: &'a TextStyle,
+    depth: u8,
+}
+
+impl<'a> FrameCanvas<'a> {
+    fn new(parent: Rect, style: &'a Style, depth: u8) -> Self {
+        Self {
+            parent,
+            text: &style.text,
+            depth: depth + 1,
+        }
+    }
+}
+
 impl Scene<'_> {
-    fn frame(&self, n: Node<'_>, keys: &[&str]) -> Result<ImageRef> {
-        attributes(n, keys)?;
-        self.no_children(n)?;
-        self.image(required(n, "src")?)
+    fn frame(&self, n: Node<'_>, canvas: FrameCanvas<'_>, page: &mut Page) -> Result<ImageRef> {
+        if let Some(src) = n.attribute("src") {
+            self.no_children(n)?;
+            ensure!(
+                !n.has_attribute("class") && !n.has_attribute("style"),
+                "使用 src 的帧不接受 class 或 style，请在帧内用 image 绘制"
+            );
+            return self.image(src);
+        }
+        ensure!(
+            self.children(n).next().is_some(),
+            "需要 src 或至少一个静态图层"
+        );
+        self.compose_bitmap(n, canvas.parent, canvas.text, page, canvas.depth)
     }
 
-    fn digit_files(&self, n: Node<'_>) -> Result<Vec<ImageRef>> {
+    fn digit_files(
+        &self,
+        n: Node<'_>,
+        canvas: FrameCanvas<'_>,
+        page: &mut Page,
+    ) -> Result<Vec<ImageRef>> {
         if let Some(pattern) = n.attribute("src") {
             self.no_children(n)?;
             ensure!(
@@ -53,7 +89,8 @@ impl Scene<'_> {
                     "{} 数字只能包含 frame",
                     location(c)
                 );
-                self.frame(c, &["src", "media"])
+                check_attributes(c, &["media"], PICTURE)
+                    .and_then(|()| self.frame(c, canvas, page))
                     .with_context(|| location(c))
             })
             .collect()
@@ -65,6 +102,7 @@ impl Scene<'_> {
         parent: Rect,
         style: Style,
         page: &mut Page,
+        depth: u8,
     ) -> Result<Rect> {
         keys(
             n,
@@ -92,7 +130,7 @@ impl Scene<'_> {
                 || crate::sources::value_type(source.code) == Some(crate::ValueType::Decimal),
             "整数数据源不支持 decimals"
         );
-        let files = self.digit_files(n)?;
+        let files = self.digit_files(n, FrameCanvas::new(parent, &style, depth), page)?;
         DigitRun::check_sheet(source.code, digits, decimals, files.len())?;
         let trailing_zero = flag(n, "trailing-zero", decimals != 0)?;
         ensure!(
@@ -144,12 +182,13 @@ impl Scene<'_> {
         parent: Rect,
         style: Style,
         page: &mut Page,
+        depth: u8,
     ) -> Result<Rect> {
         keys(n, &["value", "refresh-ms", "hide-missing", "period"])?;
         let source = binding(n)?;
-        let (files, mapping) = self.states(n, source.code, &["src"], |c| {
-            self.image(required(c, "src")?)
-        })?;
+        let canvas = FrameCanvas::new(parent, &style, depth);
+        let (files, mapping) =
+            self.states(n, source.code, PICTURE, |c| self.frame(c, canvas, page))?;
         let size = page.dimensions(&files[0], None)?;
         let rect = style.layout.original(parent, size)?;
         let rotation = if style.angle == 0 {
@@ -181,8 +220,9 @@ impl Scene<'_> {
         &self,
         n: Node<'_>,
         parent: Rect,
-        layout: Layout,
+        style: Style,
         page: &mut Page,
+        depth: u8,
     ) -> Result<Rect> {
         keys(
             n,
@@ -195,6 +235,7 @@ impl Scene<'_> {
                 "pause-frame",
             ],
         )?;
+        let canvas = FrameCanvas::new(parent, &style, depth);
         let mut playback = Playback {
             repeat: optional(n, "repeat")?,
             pause_frame: optional(n, "pause-frame")?,
@@ -230,17 +271,19 @@ impl Scene<'_> {
                             .unwrap_or(playback.order),
                         ..playback
                     };
-                    self.animation_clip(c, page, &plan, interval)
+                    self.animation_clip(c, page, &plan, interval, canvas)
                 })()
                 .with_context(|| location(c))?;
                 parts.push(part);
             }
             parts
         } else {
-            vec![self.animation_clip(n, page, &playback, interval)?]
+            vec![self.animation_clip(n, page, &playback, interval, canvas)?]
         };
         let animation = Animation::schedule(parts, playback.tolerance_ms)?;
-        let rect = layout.original(parent, page.dimensions(animation.first()?, None)?)?;
+        let rect = style
+            .layout
+            .original(parent, page.dimensions(animation.first()?, None)?)?;
         push(n, page, rect, Kind::Animation(animation))
     }
 
@@ -250,6 +293,7 @@ impl Scene<'_> {
         page: &mut Page,
         playback: &Playback,
         interval: Option<u16>,
+        canvas: FrameCanvas<'_>,
     ) -> Result<Timeline> {
         if let Some(src) = n.attribute("src") {
             self.no_children(n)?;
@@ -263,8 +307,8 @@ impl Scene<'_> {
                     location(c)
                 );
                 ensure!(frames.len() < 255, "动画最多 255 帧");
-                let file = self
-                    .frame(c, &["src", "media", "duration-ms"])
+                let file = check_attributes(c, &["media", "duration-ms"], PICTURE)
+                    .and_then(|()| self.frame(c, canvas, page))
                     .with_context(|| location(c))?;
                 let ms = optional(c, "duration-ms")
                     .with_context(|| location(c))?

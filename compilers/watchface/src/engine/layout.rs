@@ -23,6 +23,7 @@ const RECORD: usize = 16;
 pub struct Layout {
     sections: [Vec<Vec<u8>>; MAX_TABLES],
     pub preview: Option<Vec<u8>>,
+    pub background: Option<u32>,
     pub shared_app: Option<usize>,
     bases: [u32; MAX_TABLES],
     indexed: bool,

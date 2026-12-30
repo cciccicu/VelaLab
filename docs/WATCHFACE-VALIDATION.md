@@ -1,6 +1,64 @@
 # 表盘编译器验证
 
-以下为独立编译器分支截至 `e1189d1` 的验证记录。复现命令和样例路径已按主线更新。
+## VWF 图稿、交互和读数
+
+本轮从 `d94e008` 开始。选用原厂固件模拟器，在 [SVG 作品](WATCHFACE-SVG.md)里核对逐秒轨迹、跨日、息屏与点击，在 [Pocket](WATCHFACE-FIRMWARE.md#pocket-的三个视图与独立指南页)里区分脚本内切页和独立入口，在[运动记录](WATCHFACE-ACTIVITY.md)里核对表盘、系统页和固件日志。没有实体设备结果。
+
+在仓库根目录按 [Linux 构建说明](BUILD.md#linux)准备环境。以下使用已有的 QEMU 和依赖。Windows 目标检查需要先安装对应 Rust target。
+
+```bash
+bash scripts/build-linux.sh --release --guest --rust-only
+packages=(-p velalab-watchface -p velalab-images -p velalab-project -p velalab-cli)
+cargo fmt "${packages[@]}" -- --check
+cargo clippy --locked -p velalab-watchface --all-targets -- -D warnings
+cargo test --locked -p velalab-watchface
+cargo test --locked --release -p velalab-images -p velalab-project -p velalab-cli
+cargo check --locked --target x86_64-pc-windows-msvc "${packages[@]}" --all-targets
+wf=libexec/velalab-watchface
+d=$(bash compilers/watchface/fixtures/prepare.sh)
+python3 compilers/watchface/fixtures/check.py "$wf" "$d"
+python3 compilers/watchface/fixtures/projects.py bin/velalab "$wf"
+```
+
+- [记录检查](../compilers/watchface/fixtures/README.md#用当前编译器离线复查)在 18 个目标上有 540 组通过、63 组按预期拒绝。包含同一目标 `xmb9p` 的两种固件声明。检查成功时回读资源，拒绝时核对原因和输出目录。
+- [工程检查](../compilers/watchface/fixtures/README.md#对照工程构建和独立编译)比较两条入口。21 份示例有 211 个组合逐字节相同。Drift 在 3 个布局匹配、缺少 Rive 的候选上得到预期诊断。另有 18 个新建模板，以及在同一目录互换内联与外部图稿的 5 × 18 个组合，产物均相同。几种检查有交集。
+- 用 [seconds.py](../compilers/watchface/fixtures/README.md#核对逐秒刷新) 或 [pace.py](../compilers/watchface/fixtures/README.md#同时核对步数和轨迹) 复核截图时另需 Pillow。输入要用同一安装文件的解包结果。屏幕被系统提示遮挡、正在切换应用或有固定坐标偏移时，请对照原图与设备日志。
+
+### 实装文件与最终构建
+
+用本轮最终发行版重新构建，保持表盘 ID、版本、资源目标和可选的固件声明一致。逐字节比较新文件与有安装成功回执的留存文件。若曾在安装后重建原路径，另用 `watchface install --if-changed` 在线核对设备上的内容，Meridian 三台均返回「安装已跳过，内容一致」。以下按预设、作品、版本各计一次，排除旧版、实验修改和不开放的独立跳页负对照。不同版本的运行结果仍按各自实际版本记录。
+
+| 最终源码或注明的声明 | 常规组预设 | 相同文件数 |
+|---|---|---:|
+| Pocket 65538 | [全部 22 个预设](WATCHFACE-FIRMWARE.md#对照组的最终复查) | 22 |
+| Pocket 65539，分别[声明两种固件](WATCHFACE-SOURCE.md#限定固件版本) | n67、n67gl | 2 |
+| GuideOnly 65538 | n67、n67gl、o66、o66nfc、q66nfc | 5 |
+| Portal 65538 | n67gl、o66、o66nfc | 3 |
+| Solstice 65539 | n67gl、o62gl、p65gl、q66 | 4 |
+| Flight 65540 | n66、n66nfc、n67gl、o62、o62gl、p62、p65gl、p67、q66 | 9 |
+| Transit 65540 | n62、n66、o65、p62、p67、q66 | 6 |
+| Regatta 65538、Deck 65539 | 各在 n66、p62、p67、q66 | 8 |
+| Meridian 65538 | n66nfc、o62gl、p65gl | 3 |
+| Trail 65540 | n66、p67、q66 | 3 |
+| Pace 65539 | q66、q66nfc | 2 |
+| Meters 65537 | p67、q66 | 2 |
+| Orbit 65539、Shift 65540 | 各在 p67 | 2 |
+| Recovery 65537 | p62、q63、q66、q66nfc | 4 |
+| Stride 65537、Swap 65537 | 各在 o62、o63、p62、p62lte、p65、q63、q66、q66nfc。另有 o62gl 的 Swap | 17 |
+
+常规组共 92 个组合。[独立调试组](WATCHFACE-ACTIVITY.md#如何复查)另有 12 个相同组合，包括 o62、o63、p62、p65、q63 的 Stride 和 Swap，以及 o62 的 Flight、q63 的 Recovery。文件一致可用于把已有截图对应到最终产物。实测到的动作和取值范围以各作品记录为准。
+
+在 q66 4.100.179 上额外复查了[同目录互换图稿](../compilers/watchface/fixtures/projects.py)。把 Solstice、Flight、Deck 的外部图稿转为命名内联，把 Transit、Pace 的命名图稿转为相对路径。用带空格的中文目录和默认 `dist/`，逐个在设备核对前四款，分别为 167,700、241,161、213,165、94,504 字节，都返回内容一致。Transit 与只复制一份 VWF 到空目录的构建也一致。将最后一款 Pace 从 65538 升到 65539，核对 199,503 字节，显示 1760 步、29% 和目标 6000。
+
+保持这份外置轨迹的 Pace 在前台，按[步数和轨迹复查步骤](../compilers/watchface/fixtures/README.md#同时核对步数和轨迹)输入 102 个设备秒、1.13 Hz，成功写入加速度 892 次后恢复静置。23 张采集图里前 8 张仍为 1760 步，随后出现 1828、1861、1930 步，分别进入 30%、31%、32%，最后一张为 1977。文字、目标、轨迹位置和按步数计算的整数进度在 23 张中全部相符。静置唤醒后为 1988 步、33%，活动 13 分钟。点轨迹进入系统活动页，读数一致。右滑返回后两项数字和轨迹仍相符。再切换到 Transit，仍为 1988 步。
+
+| q66 系统活动页 | 右滑回到 Pace | 切换至 Transit |
+|---|---|---|
+| ![1988 步、13 分钟](screens/watchface/q66-activity-1988.png) | ![轨迹位于 33%](screens/watchface/q66-pace-1988.png) | ![状态行显示 1988 步](screens/watchface/q66-transit-1988.png) |
+
+## 历史记录
+
+下文为独立编译器分支截至 `e1189d1` 的验证记录。复现命令和样例路径已按主线更新。
 
 ## 第三轮原厂固件验证
 
@@ -97,7 +155,7 @@ Linux x86-64，Rust 1.95，分支 `agent/watchface-compiler-v1`。18 个[编译�
 | 测试 | 实测或文件依据 | 处理 |
 |---|---|---|
 | 系统文字旋转 | Vista 86001590、Tilt 86001082（版本 65538）的 −24° 仅在手环 10 Pro、11 两版与两种 S5 生效，其余受测版本仍是水平字。S4 41mm 首次向导停在表冠步骤，手动重启并跳过教程后完成观察 | 其余可用本地字体。S3、手环 10 Pro 的长文本测试见到折行或裁切，未见滚动 |
-| 点击内置 Lua 页 | Vista、Solo 86001073/65538。手环 10 普通及 NFC 版打开秒表，其余测试没有看到脚本页 | 仅这两版开放原生 Lua 点击入口。表盘本身运行 Lua 是另一项能力 |
+| 点击内置 Lua 页 | Vista、Solo 86001073/65538。手环 10 普通及 NFC 版打开秒表，其余测试没有看到脚本页 | 通用资源目标只对这两版开放原生 Lua 点击入口。另见[明确限定固件的手环 9 Pro 国际版](WATCHFACE-FIRMWARE.md#手环-9-pro-的两个固件版本)。表盘本身运行 Lua 是另一项能力 |
 | 打开应用或运动 | Apex 86001072/65538 对已有应用执行跳转，手环 10 两版、Watch 5 两版、S3、S4 普通及玄戒版仍停在表盘。Tilt 在手环 9 和 9 Pro 点击骑行只进入运动列表 | 各自保留限制。没有推断其他应用或其他版本的行为 |
 | Rive 和跨页联动 | 16 份 OTA 的 262 份内置表盘中，仅普通 S5 的 3 份、S5 41mm 的 2 份含 Rive，两个固件也有 `rive-runtime`。41 份含联动记录，分布在两种 S5、Watch 6、手环 10 Pro 和手环 11 两版，恰好这六个目标带 `sync watchface all slot` | 维持这批目标。没有样本只能说明缺少依据 |
 | LVGL 9 LZ4 | 两种 S5 均有实际压缩资源。其余使用该代解码器的 12 个目标在图片解码处有 `LZ4 decompress is not enabled`，手环 9 两款为旧解码器 | 仅两款 S5 开放表盘 Lua 图片 LZ4 |

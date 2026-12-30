@@ -30,8 +30,9 @@ pub(super) fn build(project: &Project, id: &str, settings: RenderSettings) -> Re
     for (i, page) in project.pages.iter().enumerate() {
         let colors = &page.theme.colors;
         let recolor = project.profile.global_recolor() && !colors.is_empty();
+        let variants = project.format.extended() && !recolor && !colors.is_empty();
         let mut layout = if project.format.extended() {
-            Layout::indexed(pages.last(), !recolor && !colors.is_empty())
+            Layout::indexed(pages.last(), variants)
         } else if i == 0 {
             Layout::default()
         } else {
@@ -99,6 +100,16 @@ pub(super) fn build(project: &Project, id: &str, settings: RenderSettings) -> Re
             builder
                 .emit(widget)
                 .with_context(|| widget.location.clone())?;
+        }
+        if variants {
+            // On p67 and q66 the firmware also applies the selected slot
+            // (n << 19) to a literal black page background. It becomes
+            // #080000 or #100000. Use one tiny image for all slots.
+            let bg = builder.layout.push(IMAGE, codec.black_background()?)?;
+            for slot in 1..colors.len() {
+                builder.layout.variant(bg, slot, None)?;
+            }
+            builder.layout.background = Some(bg);
         }
         if recolor && !aod {
             ensure!(

@@ -104,6 +104,16 @@ impl Rect {
             height: h.into(),
         }
     }
+    // Round the viewport once, even for negative fractional origins. Rounding
+    // the sum instead can open a one-pixel gap between adjoining tiles.
+    pub fn tile(self, (dx, dy): (u16, u16), size: (u16, u16)) -> Result<Self> {
+        let (x, y) = self.pos()?;
+        Ok(Self {
+            x: f64::from(x) + f64::from(dx),
+            y: f64::from(y) + f64::from(dy),
+            ..Self::canvas(size)
+        })
+    }
     pub fn local(self) -> Self {
         Self {
             x: 0.,

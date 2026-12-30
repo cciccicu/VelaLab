@@ -123,13 +123,7 @@ pub fn project_targets(path: &Path) -> Result<Vec<TargetCapabilities>> {
     let mut matching = profiles::targets()?;
     let product = match Entry::open(path)?.parse()? {
         Input::Native(doc) => {
-            let mut enabled = Vec::new();
-            for target in matching {
-                if source::matches(doc.root_element(), &target)? {
-                    enabled.push(target);
-                }
-            }
-            matching = enabled;
+            matching = source::candidates(doc.root_element(), matching)?;
             None
         }
         Input::Gmf(text) => gmf::device_type(text)?,
@@ -162,23 +156,15 @@ pub(super) fn load(
     path: &Path,
     target: Option<&Target>,
 ) -> Result<(Project, Selection, Option<u32>)> {
-    let select = |name: &str| {
-        profiles::target_capabilities(
-            target.with_context(|| format!("{name} 需要用 --target 明确指定资源目标"))?,
-        )
-    };
+    let explicit =
+        |name: &str| target.with_context(|| format!("{name} 需要用 --target 明确指定资源目标"));
     match Entry::open(path)?.parse()? {
         Input::Native(doc) => {
-            let view = select("VWF")?;
-            let selection = view.selection();
-            Ok((
-                source::load(path, doc.root_element(), view)?,
-                selection,
-                None,
-            ))
+            let (project, selection) = source::load(path, doc.root_element(), explicit("VWF")?)?;
+            Ok((project, selection, None))
         }
         Input::Gmf(text) => {
-            let selection = select("wfDef.json")?.selection();
+            let (_, selection) = profiles::select_target(explicit("wfDef.json")?, None)?;
             Ok((
                 gmf::load(path, text, selection).context("读取表盘 wfDef.json")?,
                 selection,
@@ -186,7 +172,7 @@ pub(super) fn load(
             ))
         }
         Input::Manifest(doc) => {
-            let selection = select("manifest.xml")?.selection();
+            let (_, selection) = profiles::select_target(explicit("manifest.xml")?, None)?;
             Ok((
                 manifest::load(path, doc.root_element(), selection)
                     .context("读取表盘 manifest.xml")?,

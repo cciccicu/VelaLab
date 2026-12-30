@@ -184,6 +184,12 @@ fn solstice_reuses_drawings_but_keeps_clocks_and_target_specific_actions_live() 
         "src/fonts/Dial.ttf",
         include_bytes!("../../../../examples/watchface/solstice/fonts/Dial.ttf"),
     );
+    for name in ["dawn.svg", "dusk.svg", "ridge.svg"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/watchface/solstice/art")
+            .join(name);
+        lab.write(&format!("src/art/{name}"), fs::read(path).unwrap());
+    }
     for id in ["xmb9", "xmb11", "xmrw5", "xmrw5xring", "xmws5"] {
         let caps = velalab_watchface::target_capabilities(resolve_target(id).unwrap()).unwrap();
         let doc = build(&lab, xml, id);

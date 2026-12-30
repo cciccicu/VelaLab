@@ -1,16 +1,29 @@
-<watchface name="Trail" version="65537">
+<watchface name="Trail" version="65540">
   <screen preview="images/{canvas}.jpg">
     <bitmap id="jet" style="width:20px;height:20px">
       <path d="M2 2 L19 10 L2 18 L6 10 Z" style="width:100%;height:100%;fill:#FFFFFF"/>
     </bitmap>
+    <bitmap id="pin" style="width:12px;height:12px">
+      <svg viewBox="0 0 12 12">
+        <path fill="#9FE2FF" d="M6 12Q1 8 1 5a5 5 0 0 1 10 0Q11 8 6 12"/>
+        <circle cx="6" cy="5" r="2.3" fill="#223455"/>
+      </svg>
+    </bitmap>
     <text style="top:18%;font-size:28px">{minute:D2}:{second:D2}</text>
-    <path value="{second}" max="59" marker="#jet" marker-orient="auto"
-          action="timer" class="center flight"
-          d="M14 84 C39 84 44 13 79 13 A30 30 0 0 1 109 43 Q109 82 162 82"/>
-    <path class="center rail" d="M12 22 Q44 2 88 22 T164 22"
-          style="stroke:#364486;stroke-width:3px"/>
-    <path value="{second_ones}" max="9" marker="#jet" class="center rail"
-          d="M12 22 Q44 2 88 22 T164 22"/>
+    <vector class="center flight">
+      <svg viewBox="0 0 176 98" fill="none" stroke="#273149" stroke-width="7" stroke-linecap="round">
+        <path id="route" d="M14 84 C39 84 44 13 79 13 A30 30 0 0 1 109 43 Q109 82 162 82"/>
+      </svg>
+      <path href="#route" value="{second}" max="59" marker="#jet" marker-orient="auto"
+            action="timer" slices="4" class="progress"/>
+    </vector>
+    <vector class="center rail">
+      <svg viewBox="0 0 176 44" fill="none" stroke="#364486" stroke-width="3" stroke-linecap="round">
+        <path id="route" d="M12 22 Q44 2 88 22 T164 22"/>
+      </svg>
+      <path href="#route" value="{second_ones}" max="9" direction="reverse"
+            marker="#pin" class="dots" slices="2"/>
+    </vector>
     <text style="top:65%">{battery}%</text>
     <path value="{battery}" step="5" class="center power" action="settings"
           d="M6 12h28 M40 12h28 M74 12h28 M108 12h28 M142 12h28"/>
@@ -18,11 +31,16 @@
   <style>
     text { font-size:20px; height:38px; text-align:center; color:#E2EBFF; }
     .center { left:50%; translate:-50% 0; width:176px; }
-    .flight {
-      top:29%; height:98px; stroke-width:7px; background-color:#273149;
+    .flight { top:29%; height:98px; }
+    .progress {
+      stroke-width:7px;
       stroke:linear-gradient(90deg,#68FAC8,#52A1FF 55%,#DA93FF);
     }
     .rail { top:52%; height:44px; }
+    .dots {
+      transform-origin:50% 100%;
+      stroke:#9fe2ff; stroke-width:5px; stroke-dasharray:0 11px; stroke-dashoffset:-3px;
+    }
     .power {
       top:74%; height:24px; stroke:#68FAC8; stroke-width:8px;
       background-color:#273149; stroke-linecap:butt;

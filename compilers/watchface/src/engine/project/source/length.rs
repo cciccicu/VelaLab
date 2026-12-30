@@ -121,6 +121,24 @@ impl Viewport {
         Ok([x, y])
     }
 
+    // SVG dash lengths can also be written as numbers. Parse the atoms
+    // here so a comma inside clamp() doesn't separate two dashes.
+    pub fn dash_list(self, s: &str) -> Result<Vec<Length>> {
+        let mut math = Parser::new(s, self);
+        let mut lengths = Vec::new();
+        loop {
+            lengths.push(match math.atom(0)? {
+                Value::Number(px) => Length::Pixels(px),
+                Value::Dim(length) => length,
+            });
+            let space = math.space();
+            if math.rest.is_empty() {
+                return Ok(lengths);
+            }
+            ensure!(math.take(',') || space, "虚线长度之间需要空格或逗号");
+        }
+    }
+
     // Font size, letter spacing and gaps have no local percentage basis.
     pub fn pixels<T: TryFrom<i32>>(self, s: &str) -> Result<T> {
         let Length::Pixels(value) = self.length(s)? else {

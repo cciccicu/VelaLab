@@ -50,6 +50,7 @@ impl Catalog {
 struct Directory {
     entries: [BTreeMap<u32, usize>; MAX_TABLES],
     preview: Option<usize>,
+    background: Option<u32>,
     colors: Vec<u32>,
 }
 
@@ -106,7 +107,10 @@ pub(super) fn indexed(
         .transpose()?;
     let mut dirs: Vec<Directory> = Vec::with_capacity(pages.len());
     for (mut page, source) in pages.into_iter().zip(&project.pages) {
-        let mut dir = Directory::default();
+        let mut dir = Directory {
+            background: page.background,
+            ..Directory::default()
+        };
         if let Some(owner) = page.shared_app {
             dir.entries[APP].clone_from(&dirs[owner].entries[APP]);
             catalog.entries += dir.entries[APP].len();
@@ -200,7 +204,7 @@ fn assemble(
             }
         }
         if named {
-            put32(&mut out, pos, 0x80000000);
+            put32(&mut out, pos, 0x80000000 | dir.background.unwrap_or(0));
             out[pos + name..pos + name + theme.name.len()].copy_from_slice(theme.name.as_bytes());
             put32(
                 &mut out,

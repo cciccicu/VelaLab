@@ -1,0 +1,8 @@
+<watchface id="87112593" name="GuideOnly" version="65538">
+  <screen preview="#cover">
+    <bitmap id="cover" style="width:100%;height:100%">
+      <rect style="width:100%;height:100%;background-color:#0e1e29"/>
+    </bitmap>
+    <lua src="lua/guide.lua"/>
+  </screen>
+</watchface>

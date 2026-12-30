@@ -1,7 +1,7 @@
 //! A page-local image declaration draws in the same coordinate system as
 //! a group. Validate the lowered layers before painting, so new controls
 //! cannot accidentally lose a subscription, action or layout at this step.
-use super::{Kind, Node, Page, Rect, Scene, TextStyle, controls::keys, required};
+use super::{ImageRef, Kind, Node, Page, Rect, Scene, TextStyle, controls::keys, required};
 use crate::{
     engine::{assets::Images, generated::composite},
     files,
@@ -13,12 +13,27 @@ impl Scene<'_> {
     pub(super) fn bitmap(&mut self, n: Node<'_>, parent: Rect, page: &mut Page) -> Result<()> {
         keys(n, &[])?;
         let id = required(n, "id")?;
-        let style = self.sheet.resolve(n, &TextStyle::default())?;
+        let file = self.compose_bitmap(n, parent, &TextStyle::default(), page, 1)?;
+        self.bitmaps.insert(id.to_owned(), file);
+        Ok(())
+    }
+
+    // Inline frames and named pictures have the same static-only contract.
+    // Keep the caller's nesting depth when entering an anonymous canvas.
+    pub(super) fn compose_bitmap(
+        &self,
+        n: Node<'_>,
+        parent: Rect,
+        text: &TextStyle,
+        page: &mut Page,
+        depth: u8,
+    ) -> Result<ImageRef> {
+        let style = self.sheet.resolve(n, text)?;
         let rect = style.layout.explicit(parent)?;
         let (width, height) = rect.size()?;
         let len = files::pixels(width.into(), height.into())?;
         let start = page.widgets.len();
-        self.draw(n, rect.local(), &style.text, page, 1, false)?;
+        self.draw(n, rect.local(), &style.text, page, depth, false)?;
         let layers = page.widgets.split_off(start);
         let mut canvas = Picture {
             width,
@@ -26,20 +41,19 @@ impl Scene<'_> {
             rgba: vec![0; len * 4],
         };
         let images = Images::for_page(page, None);
+        let owner = n.tag_name().name();
         for w in layers {
             let Kind::Static { file, button: None } = w.kind else {
                 bail!(
-                    "{} bitmap 只接受静态图层，请使用无动作的 rect、path、image 或本地字体静态文字，不能包含固件控件",
+                    "{} {owner} 只接受静态图层，请移除动作和实时绑定，文字用本地字体，固定进度用 progress，固定指针用 angle",
                     w.location
                 );
             };
-            ensure!(!file.varies(), "{} bitmap 内不能随配色变化", w.location);
+            ensure!(!file.varies(), "{} {owner} 内不能随配色变化", w.location);
             let layer = images.picture(&file).context(w.location)?;
             paint(&mut canvas, &layer, w.x, w.y);
         }
-        self.bitmaps
-            .insert(id.to_owned(), page.add_picture(canvas)?);
-        Ok(())
+        page.add_picture(canvas)
     }
 }
 

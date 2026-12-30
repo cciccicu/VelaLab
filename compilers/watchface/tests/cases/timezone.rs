@@ -160,3 +160,58 @@ fn timezone_follows_a_position_menu_without_making_one_on_its_own() {
         "default",
     );
 }
+
+#[test]
+fn short_date_labels_use_firmware_indices_and_match_explicit_frames() {
+    let lab = Lab::new();
+    lab.write("src/fonts/Dial.ttf", FONT);
+    let fields = lab.cmd(&["sources"]);
+    for (code, name, labels) in [
+        ("2012", "weekday", "SUN MON TUE WED THU FRI SAT"),
+        (
+            "1012",
+            "month",
+            "--- JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC",
+        ),
+    ] {
+        let words: Vec<_> = labels.split_whitespace().collect();
+        let source = fields
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["code"] == code)
+            .unwrap();
+        assert_eq!(source["abbreviations"], json!(words));
+        let xml = document(&format!(r#"<text value="{{{name}}}" labels="abbr"/>"#)).replace(
+            "</watchface>",
+            r#"<style>
+         @font-face {font-family:Dial;src:url("fonts/Dial.ttf")}
+         text {width:74px;height:36px;font-size:24px;font-family:Dial;text-align:center}
+       </style></watchface>"#,
+        );
+        let explicit = words
+            .iter()
+            .map(|w| format!("<frame>{w}</frame>"))
+            .collect::<String>();
+        let manual = xml.replace(r#" labels="abbr"/>"#, &format!(">{explicit}</text>"));
+        for (id, w, h) in [
+            ("xmb9", 192, 490),
+            ("xmws5", 480, 480),
+            ("xmb10p", 336, 480),
+        ] {
+            lab.set_preview(w, h);
+            let doc = build(&lab, &xml, id);
+            let sel = records(&doc, 0, "selection")[0];
+            assert_eq!(sel["source"], code);
+            assert!(sel["values"].as_array().unwrap().is_empty());
+            let a = records(&doc, 0, "atlas")[0];
+            assert_eq!(a["image"]["frames"].as_array().unwrap().len(), words.len());
+            let bytes = std::fs::read(lab.path("out/moon.face")).unwrap();
+            build(&lab, &manual, id);
+            assert!(
+                bytes == std::fs::read(lab.path("out/moon.face")).unwrap(),
+                "{id} {name}"
+            );
+        }
+    }
+}

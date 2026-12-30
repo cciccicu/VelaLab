@@ -42,11 +42,18 @@ fn columns(fields: Fields) -> Result<Vec<Column>> {
     let mut out = Vec::new();
     for field in fields.parts {
         let (code, width) = match field {
+            Field::Words { code, range } => {
+                out.push(Column {
+                    source: Some(code),
+                    words: fields.strings[range].to_vec(),
+                });
+                continue;
+            }
             Field::Literal(i) => {
                 out.push(Column::literal(fields.strings[i].clone()));
                 continue;
             }
-            Field::Number(code, width) => (code, width),
+            Field::Number { code, digits, .. } => (code, digits),
         };
         if let Some(count) = crate::sources::digits(code) {
             ensure!(
@@ -207,7 +214,11 @@ impl LocalFont {
         }
         let bounds = bounds.context("动态文字缺少可见字形")?;
         let width = place(style, self.size, bounds, &mut cells)?;
-        Ok(Label { width, cells })
+        Ok(Label {
+            width,
+            cells,
+            flow: None,
+        })
     }
 
     fn column(

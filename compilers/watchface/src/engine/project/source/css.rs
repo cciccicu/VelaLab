@@ -9,13 +9,14 @@ use super::{
 };
 use crate::engine::model::SystemFont;
 use anyhow::{Context, Result, bail, ensure};
+use indexmap::IndexMap;
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Sheet {
     viewport: Viewport,
     pub per_page: bool,
-    pub fonts: HashMap<String, String>,
+    pub fonts: IndexMap<String, String>,
     selectors: HashMap<String, Vec<usize>>,
     rules: Vec<Vec<Property>>,
 }

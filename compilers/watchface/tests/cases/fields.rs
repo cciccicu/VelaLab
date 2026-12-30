@@ -3,6 +3,101 @@
 use super::*;
 
 #[test]
+fn media_selects_only_targets_that_accept_the_named_field() {
+    let lab = Lab::new();
+    let lists: Vec<_> = velalab_watchface::targets()
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.id, t.sources().unwrap()))
+        .collect();
+    for field in velalab_watchface::DATA_SOURCES {
+        let name = field.name.strip_prefix('@').unwrap();
+        let xml = format!(
+            r#"<watchface name="Filter"><screen media="(source: {name})" preview="missing.png"/></watchface>"#
+        );
+        let selected = project_targets(&source(&lab, &xml).project).unwrap();
+        for (id, fields) in &lists {
+            assert_eq!(
+                selected.iter().any(|t| t.id == *id),
+                fields.iter().any(|f| f.name == field.name),
+                "{id} / {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_advertised_field_survives_media_binding_and_binary_inspection() {
+    let lab = Lab::new();
+    // All labels can share the same rectangle. We care about records and
+    // subscription order here, so one face per target covers the full list.
+    let contents: String = velalab_watchface::DATA_SOURCES
+        .iter()
+        .map(|field| {
+            let name = field.name.strip_prefix('@').unwrap();
+            format!(r#"<text media="(source:{name})">{{{name}}}</text>"#)
+        })
+        .collect();
+    let xml = document(&contents);
+    for target in velalab_watchface::targets().unwrap() {
+        let (w, h) = target.profile.canvas;
+        lab.set_preview(w.into(), h.into());
+        let listed = target.sources().unwrap();
+        let doc = build(&lab, &xml, target.id);
+        let labels = records(&doc, 0, "system_text");
+        assert_eq!(labels.len(), listed.len(), "{}", target.id);
+        for (label, field) in labels.iter().zip(&listed) {
+            assert_eq!(
+                label["sources"],
+                json!([field.code]),
+                "{} / {}",
+                target.id,
+                field.name
+            );
+        }
+        // Removing the guard must not allow an unsupported subscription.
+        for field in velalab_watchface::DATA_SOURCES {
+            if !listed.iter().any(|s| s.name == field.name) {
+                let name = field.name.strip_prefix('@').unwrap();
+                let raw = document(&format!("<text>{{{name}}}</text>"));
+                error(&lab, &raw, target.id, "不支持");
+            }
+        }
+    }
+}
+
+#[test]
+fn field_conditions_filter_nodes_styles_and_resources_before_binding() {
+    let lab = Lab::new();
+    let xml = r##"<watchface name="Metrics">
+       <screen preview="images/p.png">
+          <text media="(source: recovery_hours)">{recovery_hours:F1} h</text>
+          <text media="(lacks-source: recovery_hours)">{steps}</text>
+          <image media="(lacks-source: steps)" src="missing.png"/>
+       </screen>
+       <style>
+         @media (source: recovery_hours) { text { top:60px } }
+         @media (lacks-source: recovery_hours) { text { top:30px } }
+       </style>
+    </watchface>"##;
+    for (id, key, y) in [("xmws541", "3852", 60), ("xmws4", "0821", 30)] {
+        let doc = build(&lab, xml, id);
+        let labels = records(&doc, 0, "system_text");
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0]["sources"], json!([key]));
+        assert_eq!(records(&doc, 0, "element")[0]["y"], y);
+    }
+    for bad in ["@steps", "Steps", "0821", "{steps}", "not_a_field"] {
+        error(
+            &lab,
+            &xml.replace("lacks-source: steps", &format!("lacks-source: {bad}")),
+            "xmws4",
+            "未知数据源",
+        );
+    }
+}
+
+#[test]
 fn target_source_lists_media_and_numeric_bindings_agree() {
     let lab = Lab::new();
     let all = lab.cmd(&["sources"]);
@@ -295,5 +390,213 @@ fn health_visibility_uses_the_exact_declared_field_and_inherits_it() {
     ] {
         lab.write(PROJECT, fprj.replace(a, b));
         lab.rejected(ID, why);
+    }
+}
+
+fn local_line(text: &str, attrs: &str) -> String {
+    format!(
+        r#"<watchface name="Readout">
+        <screen preview="images/p.png">
+            <text {attrs}>{text}</text>
+        </screen>
+        <style>
+            @font-face {{font-family:Dial;src:url('Dial.ttf')}}
+            text {{font-family:Dial;top:45px;height:36px;font-size:20px;text-align:center}}
+        </style>
+    </watchface>"#
+    )
+}
+
+#[test]
+fn variable_readouts_share_a_baseline_and_keep_their_native_bindings() {
+    let lab = Lab::new();
+    lab.write("src/Dial.ttf", FONT);
+    let line = local_line(
+        "AT {hour24:D2}:{minute:D2} / {steps} OF {step_target}  {distance_km:F2} KM",
+        r#"cells="5 5 6" refresh-ms="500" style="letter-spacing:1px;text-align:right""#,
+    );
+    let doc = build(&lab, &line, "xmws3");
+    let group = records(&doc, 0, "group")[0];
+    assert_eq!(group["layout"], 0x928);
+    assert_eq!(group["width"], 466);
+    assert_eq!(group["height"], 36);
+    let children = group["children"].as_array().unwrap();
+    // AT, hour, colon, minute, separator, steps+unit, target+unit, km+unit.
+    assert_eq!(children.len(), 8);
+    assert!(children.iter().all(|c| c["x"] == 0 && c["y"] == 0));
+    let digits = records(&doc, 0, "digits");
+    let fields = [
+        ("3011", 2, false, 0),
+        ("1011", 2, false, 0),
+        ("0821", 5, true, 0),
+        ("2021", 5, true, 0),
+        ("1821", 6, true, 2),
+    ];
+    assert_eq!(digits.len(), fields.len());
+    for (row, (source, cells, variable, decimals)) in digits.iter().zip(fields) {
+        assert_eq!(row["source"], source);
+        assert_eq!(row["digits"], cells);
+        assert_eq!(row["blanking"], variable);
+        assert_eq!(row["attachment"].is_number(), variable);
+        assert_eq!(row["decimals"], decimals);
+        assert_eq!(row["trailing_zero"], decimals > 0);
+        assert_eq!(row["interval_ms"], 500);
+        assert_eq!(row["atlas"], digits[0]["atlas"]);
+        assert_eq!(row["alignment"], "left");
+        assert_eq!(row["spacing"], 1);
+    }
+    assert_eq!(records(&doc, 0, "element").len(), 1);
+    assert_eq!(records(&doc, 0, "element")[0]["y"], 45);
+}
+
+#[test]
+fn mixed_line_reserves_only_variable_cells_and_checks_the_longest_reading() {
+    let lab = Lab::new();
+    lab.write("src/Dial.ttf", FONT);
+    lab.set_preview(212, 520);
+    let line = local_line("MOVE {exercise_minutes} MIN", r#"cells="4""#);
+    let doc = build(&lab, &line, "xmb11");
+    assert_eq!(records(&doc, 0, "group")[0]["layout"], 0x124);
+    assert_eq!(records(&doc, 0, "digits")[0]["digits"], 4);
+    let count = local_line("{step_progress}% OF {step_target}", r#"cells="3 5""#);
+    let doc = build(&lab, &count, "xmb11");
+    assert_eq!(
+        records(&doc, 0, "group")[0]["children"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let fixed = local_line("{minute:D2}:{second:D2}", "");
+    assert!(records(&build(&lab, &fixed, "xmb11"), 0, "group").is_empty());
+    let single = local_line("{steps} STEPS", r#"cells="5""#);
+    assert!(records(&build(&lab, &single, "xmb11"), 0, "group").is_empty());
+    for (attrs, reason) in [
+        (r#"cells="3""#, "cells"),
+        (r#"cells="3 5 4""#, "cells"),
+        (r#"cells="3 0""#, "第 2 个"),
+        (r#"cells="3 x""#, "cells"),
+        (r#"cells=" ""#, "cells"),
+        (r#"cells="3 5" style="width:30px""#, "拒绝截断"),
+        (r#"cells="3 5" style="rotate:10deg""#, "不能旋转"),
+        (r#"cells="3 5" hide-missing="true""#, "同一个数据源"),
+    ] {
+        error(
+            &lab,
+            &count.replace(r#"cells="3 5""#, attrs),
+            "xmb11",
+            reason,
+        );
+    }
+    error(
+        &lab,
+        &local_line("R {recovery_hours:F2} H", r#"cells="3""#),
+        "xmb11",
+        "4..10",
+    );
+}
+
+#[test]
+fn word_columns_share_a_baseline_but_keep_independent_ordinals_and_widths() {
+    let lab = Lab::new();
+    lab.write("src/Dial.ttf", FONT);
+    let line = local_line(
+        "{weekday:abbr} {month:abbr} {day:D2}   {world_city:abbr} {world_hour24:D2}:{world_minute:D2}",
+        r#"refresh-ms="500""#,
+    );
+    let doc = build(&lab, &line, "xmws3");
+    let words = records(&doc, 0, "selection");
+    let digits = records(&doc, 0, "digits");
+    let media = records(&doc, 0, "atlas");
+    let atlas = |r: &Value| &media.iter().find(|m| m["id"] == r["atlas"]).unwrap()["image"];
+    assert_eq!((words.len(), digits.len()), (3, 3));
+    for (word, (src, count)) in words.iter().zip([("2012", 7), ("1012", 13), ("4014", 43)]) {
+        assert_eq!(word["source"], src);
+        assert_eq!(word["interval_ms"], 500);
+        let sheet = atlas(word);
+        assert_eq!(sheet["height"], 36);
+        assert_eq!(sheet["frames"].as_array().unwrap().len(), count);
+        assert!(sheet["width"].as_u64().unwrap() > 2 * atlas(digits[0])["width"].as_u64().unwrap());
+    }
+    for (digit, source) in digits.iter().zip(["1812", "3014", "1014"]) {
+        assert_eq!(digit["source"], source);
+        assert_eq!(digit["interval_ms"], 500);
+        assert_eq!(digit["atlas"], digits[0]["atlas"]);
+    }
+    assert!(records(&doc, 0, "group").is_empty());
+    let elements = records(&doc, 0, "element");
+    assert!(elements.iter().all(|e| e["y"] == 45));
+    assert!(
+        elements
+            .windows(2)
+            .all(|pair| pair[0]["x"].as_i64() < pair[1]["x"].as_i64())
+    );
+    error(&lab, &line, "xmb9p", "timezone_picker");
+}
+
+#[test]
+fn word_columns_rotate_follow_an_arc_and_reflow_next_to_a_counter() {
+    let lab = Lab::new();
+    lab.write("src/Dial.ttf", FONT);
+    let arc = r#"style="font-family:Dial;font-size:20px;text-align:center;radius:184px;start-angle:-70deg;sweep-angle:140deg""#;
+    for (tag, style) in [
+        ("arc-text", arc),
+        ("text", r#"style="rotate:12deg;height:120px""#),
+    ] {
+        let xml = local_line("{weekday:abbr} {day:D2} {month:abbr}", style)
+            .replace("<text ", &format!("<{tag} "))
+            .replace("</text>", &format!("</{tag}>"));
+        let doc = build(&lab, &xml, "xmws3");
+        let sources: Vec<_> = records(&doc, 0, "selection")
+            .into_iter()
+            .map(|r| r["source"].as_str().unwrap())
+            .collect();
+        assert_eq!(sources, ["2012", "1A12", "1912", "1012"]);
+        assert!(records(&doc, 0, "digits").is_empty());
+    }
+    let line = local_line("{weekday:abbr} {steps} STEPS", r#"cells="5""#);
+    let doc = build(&lab, &line, "xmws3");
+    let layout = records(&doc, 0, "group")[0];
+    assert_eq!(layout["layout"], 0x124);
+    let children = layout["children"].as_array().unwrap();
+    assert_eq!(children.len(), 3);
+    assert_eq!(
+        children[0]["target"],
+        records(&doc, 0, "selection")[0]["id"]
+    );
+    assert_eq!(children[2]["target"], records(&doc, 0, "digits")[0]["id"]);
+}
+
+#[test]
+fn abbreviation_templates_check_font_data_source_placement_and_visibility() {
+    let lab = Lab::new();
+    lab.write("src/Dial.ttf", FONT);
+    let one = build(
+        &lab,
+        &local_line("{weekday:abbr}", r#"hide-missing="true""#),
+        "xmws3",
+    );
+    let words = records(&one, 0, "selection");
+    assert_eq!(words.len(), 1);
+    assert_eq!(words[0]["missing_frame"], 7);
+    assert!(records(&one, 0, "digits").is_empty());
+    let system = document("<text>{month:abbr}</text>");
+    error(&lab, &system, "xmws3", "本地字体");
+    for (field, attr, reason) in [
+        ("{steps:abbr}", "", "缩写表"),
+        ("{weekday:abbr}", r#"cells="3""#, "cells"),
+        (
+            "{month:abbr} {day:D2}",
+            r#"hide-missing="true""#,
+            "同一个数据源",
+        ),
+        ("{month:abbr}", r#"style="width:5px""#, "拒绝截断"),
+        (
+            "{weekday:abbr} {steps}",
+            r#"cells="5" style="rotate:15deg""#,
+            "变长",
+        ),
+    ] {
+        error(&lab, &local_line(field, attr), "xmws3", reason);
     }
 }

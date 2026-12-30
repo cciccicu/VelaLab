@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100">
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#000"/>
+      <stop offset=".28" stop-color="#0e224d"/>
+      <stop offset=".59" stop-color="#3856a3"/>
+      <stop offset=".78" stop-color="#e5938b"/>
+      <stop offset="1" stop-color="#383851"/>
+    </linearGradient>
+    <linearGradient id="haze" x2="0" y2="1">
+      <stop stop-color="#242554"/>
+      <stop offset="1" stop-color="#060c20"/>
+    </linearGradient>
+    <linearGradient id="moon" x2=".45" y2="1">
+      <stop stop-color="#fff9cc"/>
+      <stop offset="1" stop-color="#ffac69"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffaf77" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#ff918a" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="skyline">
+      <path d="M0 0H240V75Q120 116 0 75Z"/>
+    </clipPath>
+    <path id="spark" d="M0-4Q0 0 3 0Q0 0 0 4Q0 0-3 0Q0 0 0-4Z"/>
+    <path id="flight" d="M4 57C28-7 65 18 91 42S145 66 166 39Q192 1 212 20"/>
+    <style>
+      .lights {fill:#fff6db}
+      .trail {fill:none;stroke:#6fb7e6;stroke-width:1.3;stroke-linecap:round;stroke-dasharray:2 3}
+    </style>
+    <!-- The nose of the plane points right. -->
+    <symbol id="plane" viewBox="0 0 32 32">
+      <path d="M2 2 31 16 2 30 7 17Z" fill="#fff9eb" stroke="#071a35" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M7 17 31 16 2 30Z" fill="#66efdc"/>
+      <path d="M7 17 31 16 10 20 7 24Z" fill="#287e9a"/>
+    </symbol>
+    <symbol id="walk" viewBox="0 0 24 24" fill="none" stroke="#77eedb" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="15" cy="3" r="2.2" fill="#77eedb" stroke="none"/>
+      <path d="M6 12 8 8 13 7 16 11 20 12M13 7 11 13 16 16 17 22M9 16 7 20 3 21"/>
+    </symbol>
+    <symbol id="bolt" viewBox="0 0 24 24">
+      <path fill="#ffc280" d="M14 1 4 14H11L10 23 20 10H13Z"/>
+    </symbol>
+  </defs>
+  <g clip-path="url(#skyline)">
+    <rect width="240" height="100" fill="url(#night)"/>
+    <g transform="translate(144 25)">
+      <circle r="35" fill="url(#glow)"/>
+      <circle r="13" fill="url(#moon)"/>
+      <path d="M-33 3H-3L-14 4H-31ZM2 7H28L9 8Z" fill="#ffcfaf" opacity=".7"/>
+    </g>
+    <g class="lights">
+      <use href="#spark" x="24" y="24"/>
+      <use href="#spark" x="106" y="14"/>
+      <use href="#spark" x="185" y="11"/>
+      <circle cx="13" cy="43" r="1"/><circle cx="47" cy="15" r="1.4"/>
+      <circle cx="62" cy="43" r="1"/><circle cx="81" cy="13" r=".7"/>
+      <circle cx="95" cy="29" r=".8"/><circle cx="122" cy="34" r="1"/>
+      <circle cx="176" cy="28" r="1.2"/><circle cx="211" cy="13" r="1"/>
+      <circle cx="224" cy="45" r=".8"/>
+    </g>
+    <path fill="#7980bd" d="M0 73L28 58 41 62 61 46 68 53 82 48 115 70 130 65 163 72 203 50 240 69V100H0Z"/>
+    <path fill="#ffcfaf" d="M41 62L61 46 68 53 61 50 56 55 55 53ZM172 68L203 50 196 59 194 57Z"/>
+    <path fill="url(#haze)" d="M0 71L22 66 40 72 61 61 76 64 82 60 105 76 121 71 143 80 168 68 186 71 212 56 240 68V100H0Z"/>
+    <path fill="#090e26" d="M0 71L38 79 51 73 72 78 99 74 136 87 182 70 201 75 240 60V100H0Z"/>
+    <path fill="#02050e" d="M0 71L48 82 73 80 110 87 149 84 164 79 189 78 240 70V100H0Z"/>
+    <path fill="#ffc17e" d="M54 80h3v1h-3Zm6-1h1v1h-1Zm12-1h2v1h-2Zm14 2h1v1h-1Zm6 1h2v1h-2Zm77-5h3v1h-3Zm6-1h1v1h-1Zm10 1h2v1h-2Z"/>
+  </g>
+  <g transform="translate(12 8)">
+    <!-- Refer to the visible instance, so this offset also moves the marker. -->
+    <use id="course" class="trail" href="#flight"/>
+    <g fill="#0b1836" stroke="#affcf4" stroke-width="1.4">
+      <circle cx="4" cy="57" r="2.7"/>
+      <circle cx="212" cy="20" r="2.7"/>
+    </g>
+  </g>
+  <!-- The plane passes behind this cloud just after the 20th second. -->
+  <g id="cloud" opacity=".82">
+    <path fill="#adacd6" d="M66 38Q70 35 75 36Q77 32 83 34Q89 27 94 35Q99 34 102 37L112 38Z"/>
+    <path fill="#ffd5b4" d="M78 35Q79 33 83 34Q89 27 94 35Q88 31 84 36Z"/>
+    <path fill="#838fc5" d="M66 38L91 36L87 38ZM81 40H103L92 41Z"/>
+  </g>
+</svg>

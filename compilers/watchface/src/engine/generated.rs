@@ -13,7 +13,7 @@ mod availability;
 mod missing_digits;
 pub(super) mod progress;
 mod sampling;
-pub(super) use sampling::{Sampling, Tiles};
+pub(super) use sampling::{Grid, Sampling, Tiles, trim_transparent};
 
 /// Straight RGBA, coverage in quarters. One rounding for both
 /// fractional strokes and full-coverage frames/markers.
@@ -53,6 +53,10 @@ impl Page {
         self.intern(picture, Shade::Original)
     }
     pub(super) fn intern(&mut self, picture: Picture, shade: Shade) -> Result<ImageRef> {
+        Ok(ImageRef::Generated(self.store_pixels(picture)?, shade))
+    }
+
+    pub(super) fn store_pixels(&mut self, picture: Picture) -> Result<usize> {
         // Intern exact pixels (including baselines) separately from color.
         let bytes = picture.rgba.len();
         let (slot, inserted) = self.rendered.insert_full(picture);
@@ -63,7 +67,7 @@ impl Page {
                 "单页生成的图像过多或超过 128 MiB"
             );
         }
-        Ok(ImageRef::Generated(slot, shade))
+        Ok(slot)
     }
 
     pub fn font_digits(
@@ -120,47 +124,55 @@ impl Page {
     }
 }
 
+/// Prepare the bitmap and pivot once for a fixed pose or a whole series.
+/// The closure owns its pixels so sampling can intern frames in the page.
+pub(super) fn pointer_renderer(
+    page: &Page,
+    file: &ImageRef,
+    (width, height): (u16, u16),
+    origin: (i16, i16),
+    pivot: (i16, i16),
+    smooth: bool,
+) -> Result<impl Fn(f64) -> Picture + use<>> {
+    ensure!(!file.varies(), "配色指针需使用原生旋转");
+    let pixels = files::pixels(width.into(), height.into())?;
+    let img = Images::for_page(page, None)
+        .picture(file)
+        .context("读取指针图片")?;
+    let origin = (f64::from(origin.0), f64::from(origin.1));
+    let pivot = (f64::from(pivot.0), f64::from(pivot.1));
+    Ok(move |angle| {
+        let mut frame = Picture {
+            width,
+            height,
+            rgba: vec![0; pixels * 4],
+        };
+        rotate_onto(&mut frame, &img, origin, pivot, angle, smooth);
+        frame
+    })
+}
+
 impl Pointer {
     /// Explicit integer samples of the same motion as the native hand.
     pub fn sampled(
         self,
         page: &mut Page,
-        (w, h): (u16, u16),
+        size: (u16, u16),
         origin: (i16, i16),
         sampling: Sampling,
         smooth: bool,
     ) -> Result<Tiles> {
         ensure!(self.source.rule == Rule::Always, "隐藏规则需要使用原生指针");
-        ensure!(!self.file.varies(), "配色指针需使用原生旋转");
-        let pixels = files::pixels(w.into(), h.into())?;
-        let img = Images::for_page(page, None)
-            .picture(&self.file)
-            .context("读取指针图片")?;
+        let render = pointer_renderer(page, &self.file, size, origin, self.pivot, smooth)?;
         let start = f64::from(self.start_tenths) / 10.;
         let sweep = f64::from(self.sweep_tenths) / 10.;
         sampling.paint(
             page,
-            (w, h),
+            size,
             self.scale,
             self.source,
             Shade::Original,
-            |fraction| {
-                let angle = start + sweep * fraction;
-                let mut frame = Picture {
-                    width: w,
-                    height: h,
-                    rgba: vec![0; pixels * 4],
-                };
-                rotate_onto(
-                    &mut frame,
-                    &img,
-                    (f64::from(origin.0), f64::from(origin.1)),
-                    (f64::from(self.pivot.0), f64::from(self.pivot.1)),
-                    angle,
-                    smooth,
-                );
-                frame
-            },
+            |fraction| render(start + sweep * fraction),
         )
     }
 }

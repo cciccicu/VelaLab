@@ -52,9 +52,14 @@ impl Paint {
 pub(super) fn rgb(s: &str) -> Result<u32> {
     let raw = s
         .strip_prefix('#')
-        .filter(|r| r.len() == 6 && r.bytes().all(|c| c.is_ascii_hexdigit()))
-        .with_context(|| format!("颜色 {s:?} 应为 #RRGGBB"))?;
-    Ok(u32::from_str_radix(raw, 16)?)
+        .filter(|r| matches!(r.len(), 3 | 6) && r.bytes().all(|c| c.is_ascii_hexdigit()))
+        .with_context(|| format!("颜色 {s:?} 应为 #RRGGBB 或 #RGB，透明度请单独设置 opacity"))?;
+    if raw.len() == 3 {
+        let expanded: String = raw.chars().flat_map(|c| [c, c]).collect();
+        Ok(u32::from_str_radix(&expanded, 16)?)
+    } else {
+        Ok(u32::from_str_radix(raw, 16)?)
+    }
 }
 
 #[derive(Clone)]
@@ -86,6 +91,9 @@ pub(super) struct Style {
     pub layout: Layout,
     pub packing: super::groups::Packing,
     pub text: TextStyle,
+    // SVG currentColor is opt-in on the wrapper. An enclosing VWF text
+    // color, including the default white, never leaks into a document.
+    pub svg_color: Option<Paint>,
     pub gradient: Option<Gradient>,
     pub background: Option<Paint>,
     pub border: Option<Border>,
@@ -105,6 +113,7 @@ impl Style {
             dial: Dial::default(),
             path: PathStyle::default(),
             text: text.clone(),
+            svg_color: None,
             gradient: None,
             background: None,
             border: None,
@@ -143,6 +152,8 @@ pub(super) enum Property {
     Stroke(Option<Brush>),
     FillRule(zeno::Fill),
     Join(zeno::Join),
+    Dashes(Vec<Length>),
+    DashOffset(Length),
     Border(Option<Border>),
     Radius(Length),
     Opacity(u8),
@@ -237,6 +248,18 @@ impl Property {
                 "bevel" => zeno::Join::Bevel,
                 _ => bail!("stroke-linejoin 应为 miter、round 或 bevel"),
             }),
+            "stroke-dasharray" => Self::Dashes(if s == "none" {
+                Vec::new()
+            } else {
+                viewport.dash_list(s)?
+            }),
+            "stroke-dashoffset" => {
+                let [offset]: [Length; 1] = viewport
+                    .dash_list(s)?
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("stroke-dashoffset 需要一个长度"))?;
+                Self::DashOffset(offset)
+            }
             "border" => Self::Border(if s == "none" {
                 None
             } else {
@@ -262,16 +285,18 @@ impl Property {
             "span 只支持 color"
         );
         ensure!(
-            tag != "bitmap" || !matches!(self, Left(_) | Top(_) | Translate(_)),
-            "bitmap 声明不能设置 left、top 或 translate，请在引用处定位"
+            !matches!(tag, "bitmap" | "frame" | "default" | "missing")
+                || !matches!(self, Left(_) | Top(_) | Translate(_)),
+            "{tag} 声明不能设置 left、top 或 translate，请在引用处定位"
         );
         let panel = matches!(tag, "panel" | "choice" | "when" | "otherwise");
+        let packed = panel || matches!(tag, "row" | "column");
         match self {
             Direction(v) if panel => style.packing.direction = Some(*v),
-            Main(v) if panel || tag == "row" => style.packing.main = Some(*v),
+            Main(v) if packed => style.packing.main = Some(*v),
             Cross(v) if panel => style.packing.cross = Some(*v),
-            Items(v) if panel || tag == "row" => style.packing.items = Some(*v),
-            Gap(v) if panel || tag == "row" => style.packing.gap = Some(*v),
+            Items(v) if packed => style.packing.items = Some(*v),
+            Gap(v) if packed => style.packing.gap = Some(*v),
             Direction(_) | Main(_) | Cross(_) | Items(_) | Gap(_) => {
                 bail!("<{tag}> 不支持该排列属性")
             }
@@ -281,18 +306,28 @@ impl Property {
             Width(v) => style.layout.width = Some(v.clone()),
             Height(v) => style.layout.height = Some(v.clone()),
             Translate(v) => style.layout.translate.clone_from(v),
-            Pivot(v) if matches!(tag, "atlas" | "hand" | "gauge") => style.pivot = Some(v.clone()),
+            Pivot(v) if matches!(tag, "atlas" | "hand" | "gauge" | "path") => {
+                style.pivot = Some(v.clone())
+            }
             Pivot(_) => bail!("<{tag}> 不支持 transform-origin"),
             Family(v) => style.text.family.clone_from(v),
             Size(v) => style.text.size = *v,
             Align(v) => style.text.align = *v,
+            Color(v) if tag == "vector" => style.svg_color = Some(*v),
             Color(v) => style.text.color = *v,
             Spacing(v) => style.text.spacing = *v,
             Weight(v) => style.text.weight = *v,
-            Background(v) if matches!(tag, "rect" | "line" | "arc" | "path") => {
+            Background(v) if matches!(tag, "rect" | "line" | "arc" | "path" | "ticks") => {
                 style.background = Some(*v)
             }
-            Opacity(v) if matches!(tag, "rect" | "path" | "text" | "arc-text") => style.alpha = *v,
+            Opacity(v)
+                if matches!(
+                    tag,
+                    "rect" | "path" | "vector" | "text" | "arc-text" | "ticks"
+                ) =>
+            {
+                style.alpha = *v
+            }
             Rotate(v) if matches!(tag, "text" | "digits" | "atlas" | "panel" | "group") => {
                 style.angle = *v
             }
@@ -300,9 +335,14 @@ impl Property {
             LineGap(v) if tag == "text" => style.line_gap = *v,
             BackgroundImage(v) if tag == "rect" => style.gradient.clone_from(v),
             Fill(v) if tag == "path" => style.path.fill.clone_from(v),
-            Stroke(v) if tag == "path" => style.path.stroke.clone_from(v),
+            Stroke(v) if matches!(tag, "path" | "ticks") => style.path.stroke.clone_from(v),
             FillRule(v) if tag == "path" => style.path.rule = *v,
             Join(v) if tag == "path" => style.path.join = *v,
+            Dashes(v) if tag == "path" => style.path.dashes.clone_from(v),
+            DashOffset(v) if tag == "path" => style.path.dash_offset.clone_from(v),
+            Dashes(_) | DashOffset(_) => {
+                bail!("stroke-dasharray 和 stroke-dashoffset 只适用于 path")
+            }
             Fill(_) | FillRule(_) | Join(_) => {
                 bail!("fill、fill-rule 和 stroke-linejoin 只适用于 path")
             }
@@ -316,7 +356,7 @@ impl Property {
                 };
             }
             BackgroundImage(_) => bail!("background-image 只适用于 rect"),
-            Stroke(_) => bail!("stroke 只适用于 line、arc 和 path"),
+            Stroke(_) => bail!("stroke 只适用于 line、arc、path 和 ticks"),
             Border(v) if tag == "rect" => style.border.clone_from(v),
             Radius(v) if tag == "rect" => style.radius.clone_from(v),
             Border(_) | Radius(_) => bail!("<{tag}> 不支持 border 或 border-radius"),
