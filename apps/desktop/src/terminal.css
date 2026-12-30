@@ -1,0 +1,73 @@
+.vl-terminal {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+}
+.vl-terminal .term-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  min-height: 42px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.vl-terminal .term-actions button {
+  font-size: 12px;
+  height: 28px;
+  min-height: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.vl-terminal .term-actions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 4px;
+  cursor: pointer;
+}
+.vl-terminal .term-actions .engaged {
+  background: var(--hover);
+  color: var(--fg);
+}
+.vl-terminal .term-state {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.vl-terminal .term-state.online::before {
+  content: '';
+  background: #22a06b;
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
+  display: inline-block;
+  vertical-align: 2px;
+  border-radius: 50%;
+}
+.vl-terminal .term-screen {
+  flex: 1;
+  min-height: 0;
+  padding: 9px 10px 6px 16px;
+  overflow: hidden;
+}
+.vl-terminal .xterm {
+  height: 100%;
+}
+.vl-terminal .xterm textarea {
+  padding: 0;
+  min-height: 0;
+}
+.vl-terminal .xterm-viewport {
+  background-color: var(--bg);
+  scrollbar-width: thin;
+}

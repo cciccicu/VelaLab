@@ -1,7 +1,8 @@
 //! Build providers and shared toolchain management.
 pub mod manage;
 use crate::{self as project, Project, ProjectKind};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use manage::{Operation, Report};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use velalab_canopus::sdk;
@@ -9,14 +10,49 @@ pub use velalab_canopus::{
     Target as CanopusTarget,
     sdk::{check_canopus_sdk, install_canopus_sdk},
 };
-pub use velalab_toolchain::ToolchainStatus;
-use velalab_toolchain::{aiot, easyface, status};
+pub use velalab_toolchain::{Source, ToolchainStatus};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    Aiot,
+    Rust,
+    Canopus,
+    EasyFace,
+}
+
+impl Provider {
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Aiot => "quickapp",
+            Self::Rust => "watchface",
+            Self::Canopus => "canopus",
+            Self::EasyFace => "easyface",
+        }
+    }
+
+    fn validate(self, project: &Project) -> Result<()> {
+        let expected = match self {
+            Self::Aiot => ProjectKind::QuickApp,
+            Self::Rust | Self::EasyFace => ProjectKind::Watchface,
+            Self::Canopus => ProjectKind::Canopus,
+        };
+        ensure!(
+            project.kind == expected,
+            "所选工程与 {} 不匹配",
+            self.kind()
+        );
+        if self == Self::EasyFace {
+            require_fprj(project)?;
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolchainRequest {
     pub project: Project,
-    /// Explicit provider. Examples: aiot, canopus, rust, easyface.
-    pub provider: String,
+    pub provider: Provider,
     pub version: Option<String>,
     pub path: Option<PathBuf>,
 }
@@ -47,42 +83,29 @@ impl ToolchainRequest {
 pub async fn canopus_targets(request: &ToolchainRequest) -> Result<Vec<CanopusTarget>> {
     let request = validate(request.clone()).await?;
     anyhow::ensure!(
-        request.provider == "canopus",
+        request.provider == Provider::Canopus,
         "仅 Canopus 工程有固件构建计划"
     );
     request.canopus_targets().await
 }
 
-pub async fn check(request: &ToolchainRequest) -> Result<ToolchainStatus> {
+pub async fn check(request: &ToolchainRequest) -> Result<Report> {
     let request = validate(request.clone()).await?;
-    if request.project.custom_build_only() && request.path.is_none() && request.version.is_none() {
-        return Ok(status(None, None, vec![]));
-    }
-    let request = request.with_defaults();
-    check_resolved(&request).await.with_context(|| {
-        format!(
-            "检查 {} 工具链（{}）",
-            request.provider,
-            request.project.entry.display()
-        )
-    })
+    manage::for_project(Operation::Check, &request).await
 }
 
-pub async fn install(request: &ToolchainRequest) -> Result<ToolchainStatus> {
+pub async fn install(request: &ToolchainRequest) -> Result<Report> {
     let request = validate(request.clone()).await?;
+    manage::for_project(Operation::Install, &request).await
+}
+
+fn require_fprj(project: &Project) -> Result<()> {
+    use velalab_watchface::EntryFormat;
     ensure!(
-        !request.project.custom_build_only() || request.path.is_some() || request.version.is_some(),
-        "工程使用自定义命令，请单独指定要安装的 Toolkit"
+        EntryFormat::detect(&project.entry) == Some(EntryFormat::Fprj),
+        "EasyFace 只接受 .fprj，其他表盘入口请使用 rust"
     );
-    let request = request.with_defaults();
-    let _lock = project::writer(&request.project.root)?;
-    install_resolved(&request).await.with_context(|| {
-        format!(
-            "安装 {} 工具链（{}）",
-            request.provider,
-            request.project.entry.display()
-        )
-    })
+    Ok(())
 }
 
 // Recheck even when a Rust caller constructs the public Project manually.
@@ -97,70 +120,9 @@ pub(super) async fn validate(mut request: ToolchainRequest) -> Result<ToolchainR
             "工程根目录或类型与 {} 不符",
             entry.display()
         );
-        ensure!(
-            matches!(
-                (actual.kind, request.provider.as_str()),
-                (ProjectKind::QuickApp, "aiot")
-                    | (ProjectKind::Canopus, "canopus")
-                    | (ProjectKind::Watchface, "rust" | "easyface")
-            ),
-            "工程 {:?} 不支持 provider {:?}，请显式选择匹配的工具链",
-            actual.kind,
-            request.provider
-        );
-        if request.provider == "easyface" {
-            ensure!(
-                velalab_watchface::EntryFormat::detect(&actual.entry)
-                    == Some(velalab_watchface::EntryFormat::Fprj),
-                "EasyFace 只接受 .fprj，其他表盘入口请使用 rust"
-            );
-        }
+        request.provider.validate(&actual)?;
         request.project = actual;
         Ok(request)
     })
     .await?
-}
-
-pub(crate) async fn check_resolved(request: &ToolchainRequest) -> Result<ToolchainStatus> {
-    match request.provider.as_str() {
-        "aiot" => {
-            aiot::check_toolkit(
-                Some(&request.project.root),
-                request.version.as_deref(),
-                request.path.as_deref(),
-            )
-            .await
-        }
-        "canopus" => sdk::check(request.canopus()).await,
-        "easyface" => easyface(request.version.as_deref(), request.path.as_deref()),
-        "rust" => {
-            // Reports linkage, not the result of compiling any particular face.
-            let mut missing = Vec::new();
-            if request.path.is_some() {
-                missing.push("Rust 表盘编译器随库链接，不能指定可执行文件".into());
-            }
-            let version = env!("CARGO_PKG_VERSION");
-            if request.version.as_ref().is_some_and(|v| v != version) {
-                missing.push(format!(
-                    "内置 Rust 接口版本为 {version}，请使用匹配版本的 VelaLab"
-                ));
-            }
-            Ok(status(None, Some(version.into()), missing))
-        }
-        provider => bail!("不支持的工具链 {provider:?}"),
-    }
-}
-
-async fn install_resolved(request: &ToolchainRequest) -> Result<ToolchainStatus> {
-    if request.provider == "aiot" {
-        ensure!(request.path.is_none(), "不能覆盖外部 Toolkit");
-        aiot::managed::install(request.version.as_deref(), false).await?;
-        return aiot::check_toolkit(None, request.version.as_deref(), None).await;
-    }
-    let current = check_resolved(request).await?;
-    if current.ready || request.provider != "canopus" {
-        return Ok(current);
-    }
-    sdk::install(request.canopus()).await?;
-    check_resolved(request).await
 }

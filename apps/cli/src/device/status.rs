@@ -9,7 +9,7 @@ use std::io::Write;
 
 #[derive(Args)]
 pub struct Options {
-    /// 额外显示调试端口、寄存器、运行时钟和内存池
+    /// 显示会话标识和退出详情，运行中另查调试端口、寄存器、时制、时钟和内存池
     #[arg(long)]
     details: bool,
     /// 列出设备任务、CPU 和栈水位
@@ -26,17 +26,27 @@ pub struct Options {
 impl Options {
     pub async fn run(self, d: &Device) -> Result<()> {
         let challenge = self.challenge.map(|token| (d.session(), token));
-        let overview = d
+        let mut overview = d
             .overview(OverviewOptions {
                 tasks: self.tasks,
                 registers: self.details,
+                hour_cycle: self.details,
                 storage: self.storage,
                 ..Default::default()
             })
             .await?;
+        if overview.status.device.pid.is_none() {
+            // --details includes live-only information when available.
+            // Explicit --tasks and --storage requests still report errors.
+            overview.issues.remove("hour_cycle");
+            overview.issues.remove("registers");
+        }
         status(overview.status, self.details);
+        if let Some(cycle) = overview.hour_cycle {
+            println!("设备时制  {} 小时", u8::from(cycle));
+        }
         if let Some(config) = overview.config {
-            crate::instances::print_config(config);
+            crate::instances::print_setup(config);
         }
         let mut out = std::io::stdout();
         if let Some(r) = overview.resources {
@@ -163,7 +173,7 @@ fn diagnostics(s: GuestDiagnostics, details: bool, out: &mut impl Write) -> Resu
 fn faults(report: FaultReport, uart: u8, details: bool) {
     if let Some(reset) = report.last_reset {
         println!(
-            "本次运行第 {} 次复位  {}  {}",
+            "最近复位  第 {} 次  {}  {}",
             reset.generation, reset.at, reset.reason
         );
     }
@@ -173,7 +183,7 @@ fn faults(report: FaultReport, uart: u8, details: bool) {
     } else if let Some(error) = report.live_error {
         println!("当前 CPU  {error}");
     }
-    if report.uart.is_empty() {
+    if details && report.uart.is_empty() {
         println!("uart{uart}.log 末尾 128 KiB 未发现已识别的异常、断言或 panic");
     }
     for fault in report.uart {
@@ -220,41 +230,81 @@ pub fn started(result: Started) {
     }
 }
 
+fn local_time(value: Option<&str>) -> String {
+    let Some(value) = value else {
+        return "时间未知".into();
+    };
+    match chrono::DateTime::parse_from_rfc3339(value) {
+        Ok(at) => at
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d %H:%M:%S %:z")
+            .to_string(),
+        Err(_) => value.into(),
+    }
+}
+
 fn status(s: Status, details: bool) {
     let d = s.device;
+    let running = d.pid.is_some();
     println!(
         "{}  {} ({})  固件 {}  {}",
         d.instance,
-        d.model_name,
+        crate::instances::device_name(&d),
         d.model,
         d.version,
-        if d.pid.is_some() {
-            "运行中"
-        } else {
-            "已停止"
-        }
+        if running { "运行中" } else { "已停止" }
     );
 
     if let Some(session) = &s.session {
-        println!(
-            "运行会话  {session}  启动时间 {}",
-            s.started.as_deref().unwrap_or("未知")
-        );
+        let label = if running {
+            "启动时间"
+        } else {
+            "上次运行"
+        };
+        println!("{label}  {}", local_time(s.started.as_deref()));
+        if details {
+            println!("会话标识  {session}");
+        }
     }
-    if let Some(generation) = s.boot_generation {
+    if details && let Some(generation) = s.boot_generation {
         println!("复位代次  {generation}");
     }
     if let Some(exit) = s.exit {
-        println!(
-            "最近退出  {}  {}  退出码 {}",
-            exit.at.as_deref().unwrap_or("时间未知"),
-            exit.reason.as_deref().unwrap_or("原因未知"),
-            exit.code
-                .map_or_else(|| "-".into(), |code| code.to_string())
-        );
-        if let Some(reason) = exit.requested {
-            println!("退出请求  {reason}");
+        let reason = match (exit.reason.as_deref(), exit.code) {
+            (Some("host-qmp-quit"), Some(0)) => "正常关闭",
+            (Some("host-qmp-quit"), _) => "宿主请求关闭，未确认正常退出",
+            (Some("guest-shutdown"), _) => "设备请求关机",
+            (Some("guest-panicked"), _) => "固件崩溃",
+            (Some(reason), _) => reason,
+            (None, _) if exit.requested.as_deref() == Some("forced") => "宿主请求强制关闭",
+            _ => "原因未知",
+        };
+        println!("最近退出  {}  {reason}", local_time(exit.at.as_deref()));
+        if let Some(code) = exit.code
+            && (details || code != 0)
+        {
+            println!("退出码    {code}");
         }
+        if details {
+            if let Some(raw) = exit.reason.as_deref()
+                && raw != reason
+            {
+                println!("退出事件  {raw}");
+            }
+            if let Some(request) = exit.requested {
+                println!("退出请求  {request}");
+            }
+        }
+    }
+    if running {
+        println!(
+            "本次调试端口  {}",
+            if s.debug.is_some() {
+                "已开放"
+            } else {
+                "未开放"
+            }
+        );
     }
     if details && let Some(ports) = s.debug {
         println!("GDB  target remote 127.0.0.1:{}", ports.gdb);

@@ -1,5 +1,5 @@
 # Build the VelaLab Rust binaries.
-param([switch]$Guest)
+param([switch]$Guest, [switch]$Desktop)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path -Parent $PSScriptRoot
@@ -46,16 +46,16 @@ foreach ($line in Get-Content -LiteralPath "$astrobox/revisions.txt" -Encoding U
     }
 }
 $target = Join-Path $root '.local/companion-target'
-cargo build --locked --bins --manifest-path "$root/Cargo.toml" --target-dir $target
+cargo build --locked --bin velalab --bin velalab-mcp --bin velalab-emulator --manifest-path "$root/Cargo.toml" --target-dir $target
 if ($LASTEXITCODE -ne 0) { throw "VelaLab build failed" }
 $bin = Join-Path $root 'bin'
 $libexec = Join-Path $root 'libexec'
 New-Item -ItemType Directory -Path $bin, $libexec -Force | Out-Null
-Copy-Item -LiteralPath "$target/debug/velalab.exe" -Destination $bin -Force
-foreach ($program in 'velalab-emulator', 'velalab-emulator-mcp', 'velalab-watchface') {
-    Copy-Item -LiteralPath "$target/debug/$program.exe" -Destination $libexec -Force
+foreach ($program in 'velalab', 'velalab-mcp') {
+    Copy-Item -LiteralPath "$target/debug/$program.exe" -Destination $bin -Force
 }
-if ($Guest) {
+Copy-Item -LiteralPath "$target/debug/velalab-emulator.exe" -Destination $libexec -Force
+if ($Guest -or $Desktop) {
     Push-Location $root
     try {
         rustc '@emulator/guest/build.args' -o "$libexec/velalab-guest.elf"
@@ -63,4 +63,14 @@ if ($Guest) {
     } finally {
         Pop-Location
     }
+}
+if ($Desktop) {
+    $frontend = Join-Path $root 'apps/desktop'
+    npm --prefix $frontend install --prefer-offline --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) { throw "Desktop dependencies failed" }
+    npm --prefix $frontend run build
+    if ($LASTEXITCODE -ne 0) { throw "Desktop frontend build failed" }
+    cargo build --locked -p velalab-desktop --manifest-path "$root/Cargo.toml" --target-dir $target
+    if ($LASTEXITCODE -ne 0) { throw "Desktop build failed" }
+    Copy-Item -LiteralPath "$target/debug/velalab-desktop.exe" -Destination $bin -Force
 }

@@ -2,18 +2,14 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "o62gl",
-    sensors: SensorSet::PowerOnly,
+    sensors: SensorSet::ENVIRONMENT.with_gnss(GnssReceiver::Spi("gps/gnss_CM4.bin")),
     name: "小米 Watch S4 国际版",
     model_number: "M2425W1",
     astrobox_id: "xmws4",
     product: "mijia.watch.o62gl",
-    versions: &[Firmware {
-        version: "5.4.2",
-        url: "https://github.com/Aser-Mohamed/MiWatchesFirmwareArchive/releases/download/Xiaomi_Watch_S4_Global_5.4.2/xiaomi_watch_s4_global_5.4.2.zip",
-    }],
+    versions: &[catalog::O62GL_5_4_2],
     platform: Platform::Bes,
     xring: None,
-    splash_crc: &[],
     chip: "best1600",
     screen: [466, 466],
     shape: ScreenShape::Round,
@@ -34,16 +30,7 @@ pub(super) const PRESET: Model = Model {
         persist_board_id: false,
     },
     firmware_files: &["vela_ap.bin", "vela_tee.bin"],
-    required_images: &["ota.sh", "vela_ota.bin"],
-    widgets: WidgetAbi::V9 {
-        attr_count: 44,
-        span_size: 84,
-        span_entry: 24,
-    },
     boot_seconds: boot_limit(120),
-    boot_gate: panel_gate(BootGate::NextFrame),
-    single_thread_tcg: true,
+    tcg: Tcg::SINGLE,
     experimental: false,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

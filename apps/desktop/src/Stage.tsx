@@ -1,0 +1,342 @@
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import {
+  Activity,
+  Camera,
+  ChevronDown,
+  ChevronUp,
+  CircleArrowDown,
+  Crosshair,
+  Ellipsis,
+  House,
+  Minus,
+  Plus,
+  Power,
+  PowerOff,
+  RefreshCw,
+  RotateCcw,
+  Scan,
+  Settings2,
+  Square,
+  Sun,
+  Trash2,
+  Watch,
+} from 'lucide-react'
+import type { DialogName } from './Dialogs'
+import { ActionMenu } from './ActionMenu'
+import { sendInput, type Box, type Point, type Preferences, type Skin } from './api'
+import type { Controller } from './useDevice'
+
+interface Props {
+  ctl: Controller
+  prefs: Preferences
+  mark: Box | null
+  onPick: (p: Point) => void
+  open: (id: DialogName) => void
+  onSkin: () => void
+}
+
+const keys = {
+  home: ['主键', House],
+  down: ['下键', CircleArrowDown],
+  sport: ['运动键', Activity],
+} as const
+
+export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
+  const { model, frame, frameError, token, fail, running, busy, status, operate } = ctl
+  const [skin, setSkin] = useState<Skin | null>(null)
+  const [zoom, setZoom] = useState(1)
+  const [picking, setPicking] = useState(false)
+  const [size, setSize] = useState({ w: 1, h: 1 })
+  const [ready, setReady] = useState(false)
+  const view = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const pointer = useRef<number | null>(null)
+  const [w, h] = model!.screen
+  const shell = prefs.skin && !prefs.raw ? skin : null
+  const body = shell ?? { width: w, height: h, x: 0, y: 0 }
+  const fit = Math.min(size.w / body.width, size.h / body.height)
+  const max = Math.min(size.w / w, size.h / h)
+  const scale = Math.min(max, fit * zoom)
+  const send = (event: object) => {
+    if (token) void sendInput(token, event).catch(fail)
+  }
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([{ contentRect: r }]) => setSize({ w: r.width, h: r.height }))
+    observer.observe(view.current!)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    let live = true
+    invoke<Skin | null>('skin', { model: model!.id })
+      .then((s) => {
+        if (live) setSkin(s)
+      })
+      .catch((e) => {
+        if (live) fail(e)
+      })
+    return () => {
+      live = false
+    }
+  }, [model!.id])
+  useEffect(() => {
+    if (!picking) return
+    const cancel = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPicking(false)
+    }
+    window.addEventListener('keydown', cancel)
+    return () => window.removeEventListener('keydown', cancel)
+  }, [picking])
+  // Keep just the newest frame. Painting stays independent of React renders.
+  useLayoutEffect(() => {
+    const ctx = canvas.current!.getContext('2d', { alpha: false })!
+    const pixels = ctx.createImageData(w, h)
+    const rgba = pixels.data
+    let scheduled = 0,
+      first = true
+    const paint = () => {
+      scheduled = 0
+      const rgb = new Uint8Array(frame.last!)
+      for (let i = 0, p = 0; i < rgb.length; i += 3, p += 4) {
+        rgba[p] = rgb[i]
+        rgba[p + 1] = rgb[i + 1]
+        rgba[p + 2] = rgb[i + 2]
+        rgba[p + 3] = 255
+      }
+      ctx.putImageData(pixels, 0, 0)
+      if (first) {
+        first = false
+        setReady(true)
+      }
+    }
+    frame.draw = () => {
+      if (!scheduled) scheduled = requestAnimationFrame(paint)
+    }
+    if (frame.last) paint()
+    return () => {
+      cancelAnimationFrame(scheduled)
+      delete frame.draw
+    }
+  }, [w, h, frame])
+  function coords(e: PointerEvent<HTMLCanvasElement>) {
+    const r = e.currentTarget.getBoundingClientRect()
+    const x = Math.max(0, Math.min(w - 1, Math.floor(((e.clientX - r.left) * w) / r.width)))
+    const y = Math.max(0, Math.min(h - 1, Math.floor(((e.clientY - r.top) * h) / r.height)))
+    return [x, y]
+  }
+  function down(e: PointerEvent<HTMLCanvasElement>) {
+    if (!token || frameError || !ready || pointer.current != null) return
+    const [x, y] = coords(e)
+    if (e.button === 2 || picking) {
+      onPick({ x, y })
+      setPicking(false)
+      return
+    }
+    if (e.button !== 0) return
+    pointer.current = e.pointerId
+    e.currentTarget.setPointerCapture(e.pointerId)
+    send({ kind: 'down', xy: [x, y], raw: prefs.raw })
+  }
+  function up(e: PointerEvent) {
+    if (pointer.current === e.pointerId) {
+      pointer.current = null
+      send({ kind: 'up' })
+    }
+  }
+  const sleep = status?.panel === 'off'
+  const online = !!token && !busy
+  return (
+    <main className="stage">
+      <div className="stage-viewport" ref={view}>
+        <div className="stage-frame">
+          <div className="watch-body" style={{ width: body.width * scale, height: body.height * scale }}>
+            {shell && <img src={shell.body} draggable={false} />}
+            <div
+              className="glass"
+              style={{
+                left: body.x * scale,
+                top: body.y * scale,
+                width: w * scale,
+                height: h * scale,
+                borderRadius: prefs.raw ? 0 : model!.radius * scale,
+              }}
+            >
+              <canvas
+                ref={canvas}
+                width={w}
+                height={h}
+                className={picking ? 'aim' : ''}
+                style={{ opacity: token && ready && !frameError ? 1 : 0 }}
+                onPointerDown={down}
+                onPointerMove={(e) => {
+                  if (e.pointerId === pointer.current) send({ kind: 'move', xy: coords(e) })
+                }}
+                onPointerUp={up}
+                onPointerCancel={up}
+                onLostPointerCapture={up}
+                onContextMenu={(e) => e.preventDefault()}
+                onWheel={(e) => {
+                  if (model!.crown && e.deltaY) send({ kind: 'wheel', steps: Math.sign(e.deltaY) })
+                }}
+              />
+              {token && !frameError && mark && !sleep && (
+                <div
+                  className="highlight"
+                  style={{
+                    left: mark[0] * scale,
+                    top: mark[1] * scale,
+                    width: (mark[2] - mark[0] + 1) * scale,
+                    height: (mark[3] - mark[1] + 1) * scale,
+                  }}
+                />
+              )}
+            </div>
+            {(!token || frameError || !ready || sleep) && (
+              <div className="screen-cta">
+                {!token ? (
+                  <button disabled={!!ctl.busy} onClick={() => void ctl.power(running ? 'connect' : 'start')}>
+                    <Power />
+                    {ctl.busy ? '处理中' : running ? '连接' : '开机'}
+                  </button>
+                ) : frameError ? (
+                  <button title={frameError} onClick={ctl.reconnectFrames}>
+                    <RefreshCw />
+                    重连画面
+                  </button>
+                ) : !ready ? (
+                  <span>连接中</span>
+                ) : (
+                  <button onClick={() => ctl.operate('wake')}>
+                    <Sun />
+                    唤醒
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+        <div
+          role="toolbar"
+          aria-label="设备操作"
+          aria-orientation="vertical"
+          className="device-tools"
+          style={{ left: 'calc(50% + min(50%, ' + (body.width * scale) / 2 + 'px) + 18px)' }}
+        >
+          <button
+            className="icon"
+            aria-label={running ? '关机' : '开机'}
+            disabled={!!busy}
+            onClick={() => void ctl.power(running ? 'stop' : 'start')}
+          >
+            <Power />
+          </button>
+          {running && !token && (
+            <button
+              className="icon"
+              aria-label="连接当前会话"
+              disabled={!!busy}
+              onClick={() => void ctl.power('connect')}
+            >
+              <RefreshCw />
+            </button>
+          )}
+          <button className="icon" aria-label="唤醒屏幕" disabled={!online} onClick={() => operate('wake')}>
+            <Sun />
+          </button>
+          {model!.buttons.map((id) => {
+            const [title, Icon] = keys[id]
+            return (
+              <button key={id} className="icon" disabled={!online} aria-label={title} onClick={() => operate(id)}>
+                <Icon />
+              </button>
+            )
+          })}
+          {model!.crown &&
+            [-1, 1].map((steps) => (
+              <button
+                key={steps}
+                className="icon"
+                disabled={!online}
+                aria-label={steps > 0 ? '向下旋转表冠' : '向上旋转表冠'}
+                onClick={() => void sendInput(token, { kind: 'wheel', steps }).catch(fail)}
+              >
+                {steps > 0 ? <ChevronDown /> : <ChevronUp />}
+              </button>
+            ))}
+          <i />
+          <button
+            className="icon"
+            aria-label={prefs.shortcuts ? '截取屏幕 · Ctrl+Shift+S' : '截取屏幕'}
+            disabled={!online}
+            onClick={() => operate('capture', prefs.raw, prefs.screenshotDir)}
+          >
+            <Camera />
+          </button>
+          <button
+            className="icon"
+            aria-label="拾取控件 · 也可右键点击设备画面"
+            disabled={!online}
+            aria-pressed={picking}
+            onClick={() => setPicking(!picking)}
+          >
+            <Crosshair />
+          </button>
+          <ActionMenu title="更多设备操作" icon={<Ellipsis />} placement="left">
+            <button disabled={!!busy} onClick={() => open('config')}>
+              <Settings2 />
+              设备配置
+            </button>
+            {skin && !prefs.raw && (
+              <button onClick={onSkin}>
+                {shell ? <Watch /> : <Square />}
+                {shell ? '隐藏表壳' : '显示表壳'}
+              </button>
+            )}
+            {running ? (
+              <>
+                <button disabled={!!busy} onClick={() => open('restart')}>
+                  <RotateCcw />
+                  重启设备
+                </button>
+                <button disabled={!!busy} className="danger" onClick={() => open('force')}>
+                  <PowerOff />
+                  强制关机
+                </button>
+              </>
+            ) : (
+              <button disabled={!!busy} className="danger" onClick={() => open('delete')}>
+                <Trash2 />
+                删除设备
+              </button>
+            )}
+          </ActionMenu>
+        </div>
+      </div>
+      <footer className="zoom">
+        <button
+          className="icon"
+          aria-label="缩小"
+          disabled={zoom <= 0.4}
+          onClick={() => setZoom(Math.max(0.4, scale / fit / 1.15))}
+        >
+          <Minus />
+        </button>
+        <button className="zoom-text" data-hint="恢复自适应大小" onClick={() => setZoom(1)}>
+          {Math.round(scale * 100)}%
+        </button>
+        <button
+          className="icon"
+          aria-label="放大"
+          disabled={scale >= max}
+          onClick={() => setZoom((scale / fit) * 1.15)}
+        >
+          <Plus />
+        </button>
+        <i />
+        <button className="icon" aria-label="适应窗口" onClick={() => setZoom(1)}>
+          <Scan />
+        </button>
+      </footer>
+    </main>
+  )
+}

@@ -3,13 +3,12 @@
 //! Record transport and actual firmware presentation separately.
 mod xring_client;
 use anyhow::{Context, Result, ensure};
-use corelib::device::notification::{self, NotificationContent};
-use serde_json::{Value, json};
-use std::{
-    env, fs,
-    path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+use companion::{
+    Operation, Outcome, Radio,
+    phone::{Command, Notice},
 };
+use serde_json::{Value, json};
+use std::{env, fs, path::Path, time::Duration};
 use tokio::time::{Instant, sleep, timeout};
 use xring_client::Client;
 
@@ -76,9 +75,8 @@ async fn observe(client: &Client, path: &Path, stage: &str, marker: &str) -> Res
     Ok(row)
 }
 
-async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
+async fn trial(client: &Client, radio: &Radio, path: &Path, view: View) -> Result<Value> {
     let wake_after = view != View::Banner;
-    let addr = &client.session.device().identity().mac;
     let id = getrandom::u32()?;
     let marker = format!("{id:08X}");
     let title = format!("Test {marker}");
@@ -91,24 +89,25 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
         before["awake"] == !wake_after,
         "面板状态与实验不符，请先检查当前画面"
     );
-    let entry = NotificationContent {
+    let entry = Notice {
+        source: SOURCE.into(),
         id,
         app_name: "VelaLab".into(),
         title: title.clone(),
-        sub_title: String::new(),
+        subtitle: String::new(),
         text: BODY.into(),
-        timestamp_ms: SystemTime::now()
-            .duration_since(UNIX_EPOCH)?
-            .as_millis()
-            .try_into()?,
-        live_activity: None,
+        time: chrono::Local::now().fixed_offset(),
     };
-    timeout(
-        Duration::from_secs(5),
-        notification::send(addr.clone(), SOURCE.into(), entry),
-    )
-    .await
-    .context("通知入队超时")??;
+    let posted = radio
+        .run(Operation::Phone(Box::new(Command::Post(entry))))
+        .await?;
+    let Outcome::PhoneQueued {
+        before: cursor,
+        link,
+    } = posted
+    else {
+        anyhow::bail!("发送回执无效");
+    };
     let samples = async {
         let mut log = Vec::new();
         if wake_after {
@@ -156,12 +155,19 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
         Ok::<_, anyhow::Error>(log)
     }
     .await;
-    timeout(
-        Duration::from_secs(5),
-        notification::remove(addr.clone(), SOURCE.into(), id),
-    )
-    .await
-    .context("撤回入队超时")??;
+    let withdraw = Command::Withdraw {
+        source: SOURCE.into(),
+        id,
+    };
+    let removed = radio.run(Operation::Phone(Box::new(withdraw))).await?;
+    let Outcome::PhoneQueued {
+        before: remove_cursor,
+        link: same,
+    } = removed
+    else {
+        anyhow::bail!("撤回回执无效");
+    };
+    ensure!(same == link, "发送和撤回之间连接已更换");
     let mut after = Vec::new();
     let deadline = Instant::now() + OBSERVATION;
     for i in 1.. {
@@ -184,6 +190,10 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
         after.push(observe(client, path, "after-wake", &marker).await?);
     }
     let samples = samples?;
+    let events = radio.run(Operation::PhoneEvents { after: cursor }).await?;
+    let Outcome::PhoneEvents { batch } = events else {
+        anyhow::bail!("收包记录无效");
+    };
     let shown = samples
         .iter()
         .any(|s| s["matched"].as_array().is_some_and(|v| !v.is_empty()));
@@ -198,6 +208,7 @@ async fn trial(client: &Client, path: &Path, view: View) -> Result<Value> {
             .is_some_and(marker_absent);
     Ok(json!({
         "session":client.session.id(),"title":title,"body":BODY,
+        "link":link,"before_post":cursor,"before_removal":remove_cursor,"received":batch,
         "enqueued":true,"marker_observed":shown,"detail_observed":detail,
         "wake_after":wake_after,"woke_after_removal":woke,
         "center":view == View::Center,"observed_empty_center":empty,
@@ -219,7 +230,7 @@ async fn main() -> Result<()> {
     let path = Path::new(folder);
     fs::create_dir(path).with_context(|| format!("需要新目录 {}", path.display()))?;
     let radio = client.connect().await?;
-    let result = trial(&client, path, view).await;
+    let result = trial(&client, &radio, path, view).await;
     let end = xring_client::disconnect(radio).await;
     let result = result?;
     end?;

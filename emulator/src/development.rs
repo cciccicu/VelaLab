@@ -21,7 +21,7 @@ impl Host {
         config: crate::ConfigUpdate,
     ) -> Result<InstanceIdentity> {
         let selected = Model::select(board, version)?;
-        let guest = config.apply(None)?;
+        let (display_name, guest) = config.apply(None)?;
         let dest = self.path(name)?;
         if let Some(s) = &guest {
             s.validate(board, selected.firmware.version)?;
@@ -29,20 +29,14 @@ impl Host {
         let host = self.clone();
         let instance = name.to_owned();
         let local = ota.map(std::path::absolute).transpose()?;
-        let cache = self
-            .executable
-            .parent()
-            .and_then(Path::parent)
-            .map(|root| root.join(".local").join("firmware"));
         let target = dest.clone();
         let (staging, identity) = tokio::task::spawn_blocking(move || {
             provision::prepare(&target, |dir| {
                 let (path, download) = match local {
                     Some(path) => (path, None),
-                    None => firmware::fetch(
-                        &cache.context("无法确定固件缓存目录")?,
-                        selected.firmware.url,
-                    )?,
+                    None => {
+                        firmware::fetch(&velalab_paths::firmware_cache()?, selected.firmware.url)?
+                    }
                 };
                 let source = download.as_ref().map_or(path.as_path(), |tmp| tmp.path());
                 ensure!(
@@ -53,10 +47,11 @@ impl Host {
                 let mut config = provision::from_ota(dir, source, selected).with_context(|| {
                     format!("从 {} 创建开发实例 {}", path.display(), target.display())
                 })?;
+                config.identity.display_name = display_name;
                 if let Some(tmp) = download {
                     tmp.persist(&path)
                         .with_context(|| format!("保存固件 {}", path.display()))?;
-                    config.firmware = path.to_string_lossy().into_owned();
+                    config.identity.firmware = path.to_string_lossy().into_owned();
                 }
                 if let Some(settings) = guest {
                     let d = crate::Device {
@@ -64,6 +59,7 @@ impl Host {
                         path: dir.to_owned(),
                         name: instance,
                         model: selected.model,
+                        firmware: selected.firmware,
                         config,
                     };
                     d.stage_guest(Some(settings))?;

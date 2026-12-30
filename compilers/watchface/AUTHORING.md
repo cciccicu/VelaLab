@@ -27,7 +27,7 @@
 
 ### 数字、图标与动画
 
-用 `velalab-watchface sources` 查询全部字段，追加 `--target xmws541` 可按目标筛选名称、编号、XML 名和可用的 Lua 键。比如 `@hour` 在 .fprj 对应 `0811`，在 Vela XML 可写 `timeHour` 或 `1108`。不要跨入口照搬编号。VelaLab 源码写 `{hour}`。`@world_hour24` 等提供世界时钟，`@tomorrow_day`、`@yesterday_day` 等提供前后日期。`@weather_icon` 适合单独显示白天和夜间图标，需核对目标能力。传感器数据由固件、配对状态和权限决定。
+用 `velalab watchface sources` 查询全部字段，追加 `--target xmws541` 可按目标筛选名称、编号、XML 名和可用的 Lua 键。比如 `@hour` 在 .fprj 对应 `0811`，在 Vela XML 可写 `timeHour` 或 `1108`。不要跨入口照搬编号。VelaLab 源码写 `{hour}`。`@world_hour24` 等提供世界时钟，`@tomorrow_day`、`@yesterday_day` 等提供前后日期。`@weather_icon` 适合单独显示白天和夜间图标，需核对目标能力。传感器数据由固件、配对状态和权限决定。
 
 - Shape 30 读取 `Bitmap`。给静态图命名 `unit_ref[temp]`，可作为同页唯一名为 `temp` 的数字控件的单位图。Shape 44 用 `Width`、`Height`、`Color`、`Alpha` 绘制矩形。
 - Shape 32 用 `Value_Src`、`Digits` 和 `BitmapList`。列表以竖线分隔，按 0..9、负号、小数点排序。气温、体感温度、预报温度、海拔、手腕角度须放负号。非负整数可只放 0..9，独立数字位可按实际范围减帧，例如 `@minute_tens` 只放 0..5。也可直接使用相对工程目录的 TTF 或 OTF。数字总格数为 1..15，小数用 `v:decimals="1"` 或 2，总格数包含小数点。小数源也接受高四位为精度的 Digits。用 `v:trailing-zero="0"` 去掉小数末尾零，`Blanking="1"` 省略整数前导零。Alignment 的 0/1/2 分别为左、中、右，X 为整行最大宽度的左端，固件用数字格宽计算对齐锚点，Spacing 为有符号字距。小数点前可用 `v:point-spacing="-4"` 单独收紧 4 像素。取值 −128..127，位图默认 0，生成的字形默认按小数点周围的空白收紧。
@@ -139,7 +139,7 @@ Shape 39 横排按旋转后的整组宽度排下一个控件，留白也占位�
 
 [时区选择器](../../docs/WATCHFACE-SOURCE.md#点按选择时区)用 FPRJ 顶层 `<Widget Shape="34" Width="70" Height="44" v:action="timezone"/>`，根节点设 `v:format="auto"`。Vela XML 可用 `jumpApp="timezone"`。城市编号为 `@world_city`（`4014`），Vela XML 用 `dualtimeCity` 或 `1440`。第二时钟还支持 `dualtimeHour`、`dualtimeHour12H`、`dualtimeHour24H`、`dualtimeMinute`、`dualtimeSecond`。需要设备能力 `timezone_picker` 的是城市编号与选择器。
 
-用 `velalab-watchface workouts --target xmb11` 查询可直接打开的运动项目。FPRJ 的 `v:action="workout:hiking"`、Vela XML 的 `jumpApp="sport" args="15"` 和 GMF 的 `30f3` 加参数 15 都表示徒步。登山用 `climbing` 或 4，参数 10 指开放水域游泳，和 9 的泳池游泳分开。单写 `workout`（Vela XML 为 `jumpApp="sport"`）进入运动列表。见[实测差异](../../docs/WATCHFACE-FIRMWARE.md#运动项目与原生跳转)。
+用 `velalab watchface workouts --target xmb11` 查询可直接打开的运动项目。FPRJ 的 `v:action="workout:hiking"`、Vela XML 的 `jumpApp="sport" args="15"` 和 GMF 的 `30f3` 加参数 15 都表示徒步。登山用 `climbing` 或 4，参数 10 指开放水域游泳，和 9 的泳池游泳分开。单写 `workout`（Vela XML 为 `jumpApp="sport"`）进入运动列表。见[实测差异](../../docs/WATCHFACE-FIRMWARE.md#运动项目与原生跳转)。
 
 除 `alarm`、`timer` 等系统功能外，`v:action` 还可写 `workout:walk`、`app:com.vela.calculator`、`lua:lua/Stop.lua`。后两项分别需要设备上已有的快应用和表盘自带的独立脚本。`app:` 后也可以写[原厂短名称](../../docs/WATCHFACE-SOURCE.md#按应用选择入口)。S4 41mm 只支持 `app:wechat` 及其对应的微信包名，`wechat` 系统支付动作另算。Lua 点击入口目前仅开放给 `xmb10` 和 `xmb10nfc`，各项能力见 [PROFILES.md](PROFILES.md)。
 

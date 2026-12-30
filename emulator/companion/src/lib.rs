@@ -7,6 +7,7 @@ mod apps;
 mod astrobox;
 mod clock;
 mod operation;
+pub mod phone;
 pub use clock::host_zone;
 pub use operation::{App, Operation, Outcome};
 pub mod interconnect;
@@ -97,6 +98,7 @@ async fn connect(
     addr: &str,
     dir: &Path,
     state: watch::Sender<State>,
+    phone: phone::Inbox,
 ) -> Result<()> {
     let id = codec::parse_bdaddr(addr).context("Invalid emulator Bluetooth address")?;
     let key = development_key(dir)?;
@@ -114,7 +116,10 @@ async fn connect(
     session.set_data_callback(Some(Arc::new(move |msg| match msg {
         Ok(data) => dispatcher::on_packet(handle.clone(), target.clone(), data),
         Err(e) => {
-            state.send_replace(State::Lost);
+            state.send_modify(|state| {
+                phone.disconnected();
+                *state = State::Lost;
+            });
             log::warn!(target: "emubt", "HCI: {e}");
         }
     })));
@@ -155,6 +160,7 @@ async fn connect(
 /// connection persists until the user disconnects or this emulator exits.
 pub struct Radio {
     messages: watch::Sender<interconnect::History>,
+    phone: phone::Inbox,
     addr: String,
     dir: PathBuf,
     port: u16,
@@ -170,6 +176,7 @@ impl Radio {
         ecs::init_runtime_default();
         Ok(Self {
             messages: interconnect::listen(addr.clone()),
+            phone: phone::Inbox::listen(addr.clone()),
             addr,
             dir,
             port,
@@ -188,6 +195,7 @@ impl Radio {
     }
 
     async fn clear(&self, link: &mut Option<Arc<Session>>) {
+        self.phone.disconnected();
         if let Some(session) = link.take() {
             session.set_data_callback(None);
             session.close();
@@ -245,7 +253,7 @@ impl Radio {
             }
             return Ok(());
         }
-        if !matches!(op, Operation::Connect | Operation::BootSync(_)) {
+        if !matches!(op, Operation::Connect | Operation::BootSync { .. }) {
             ensure!(
                 self.state() == State::Connected && link.is_some(),
                 CompanionDisconnected("内置伴侣未连接")
@@ -261,7 +269,10 @@ impl Radio {
                 .map_err(|e| anyhow!("虚拟蓝牙: {e}"))?;
             // The requested language is an onboarding default. A returning
             // device still needs a clock sync, but owns its current locale.
-            if let Operation::BootSync(locale @ Some(_)) = op
+            if let Operation::BootSync {
+                locale: locale @ Some(_),
+                ..
+            } = op
                 && session.paired(codec::parse_bdaddr(&self.addr).context("无效的模拟器蓝牙地址")?)
             {
                 *locale = None;
@@ -271,7 +282,13 @@ impl Radio {
             self.state.send_replace(State::Connecting);
             let result = timeout(
                 CONNECT_TIMEOUT,
-                connect(session, &self.addr, &self.dir, self.state.clone()),
+                connect(
+                    session,
+                    &self.addr,
+                    &self.dir,
+                    self.state.clone(),
+                    self.phone.clone(),
+                ),
             )
             .await;
             if let Err(e) = result.context("蓝牙连接超时（90 秒）").and_then(|r| r) {
@@ -282,6 +299,7 @@ impl Radio {
                 if *state == State::Lost {
                     return false;
                 }
+                self.phone.connected();
                 *state = State::Connected;
                 true
             });
@@ -297,6 +315,12 @@ impl Radio {
         controller_ready: impl Future<Output = Result<()>>,
         interrupted: impl Future<Output = anyhow::Error>,
     ) -> Result<Outcome> {
+        // The receive history belongs to the run, even while disconnected.
+        if let Operation::PhoneEvents { after } = op {
+            return Ok(Outcome::PhoneEvents {
+                batch: self.phone.read(after)?,
+            });
+        }
         let mut link = self.link.try_lock().context("蓝牙正在执行其他操作")?;
         tokio::pin!(interrupted);
         tokio::select! {
@@ -320,7 +344,7 @@ impl Radio {
             biased;
             error = &mut interrupted => Err(error),
             _ = state.changed() => Err(CompanionDisconnected("执行期间蓝牙已断开").into()),
-            result = timeout(limit, operation::execute(self.addr.clone(), op, &mut progress, &self.messages)) => match result {
+            result = timeout(limit, operation::execute(self.addr.clone(), op, &mut progress, &self.messages, &self.phone)) => match result {
                 Ok(r) => r,
                 Err(e) => Err(anyhow::Error::new(e).context(format!("蓝牙操作超时（{} 秒），请核对设备状态", limit.as_secs()))),
             }
@@ -369,20 +393,54 @@ impl Radio {
     /// The transport mutex is held until SPP has finished connecting.
     /// Observe that same session without extending its lifetime or reading files.
     pub fn pairing_local_device(&self) -> bool {
-        let Some(session) = self.connecting.lock().unwrap().upgrade() else {
-            return false;
-        };
-        let Some(id) = codec::parse_bdaddr(&self.addr) else {
-            return false;
-        };
+        self.setup_peer().is_some()
+    }
+
+    fn setup_peer(&self) -> Option<String> {
+        let session = self.connecting.lock().unwrap().upgrade()?;
+        let id = codec::parse_bdaddr(&self.addr)?;
         let status = session.status();
-        self.state() == State::Connecting
+        (self.state() == State::Connecting
             && !status.encrypted
             && !status.custom_rfcomm
             && status
                 .link
                 .is_some_and(|a| a.eq_ignore_ascii_case(&self.addr))
-            && !session.paired(id)
+            && !session.paired(id))
+        .then_some(status.local_addr)
+    }
+
+    /// Compare the pending controller address against this exact virtual
+    /// companion. HCI and the stock bt_address_t both store low octet first.
+    pub fn setup_address(&self, pending: &str) -> Option<[u8; 6]> {
+        pending_address(&self.setup_peer()?, pending)
+    }
+}
+
+fn pending_address(own: &str, pending: &str) -> Option<[u8; 6]> {
+    if own.len() != 17 || !own.eq_ignore_ascii_case(pending) {
+        return None;
+    }
+    codec::parse_bdaddr(own).filter(|a| *a != [0; 6] && *a != [0xff; 6])
+}
+
+#[test]
+fn setup_requires_a_matching_concrete_controller_address() {
+    let own = "12:34:56:78:9A:BC";
+    assert_eq!(
+        pending_address(own, "12:34:56:78:9a:bc"),
+        Some([0xbc, 0x9a, 0x78, 0x56, 0x34, 0x12])
+    );
+    for other in ["", "BC:9A:78:56:34:12", "12:34:56:78:9A:BD"] {
+        assert!(pending_address(own, other).is_none());
+    }
+    for invalid in [
+        "",
+        "00:00:00:00:00:00",
+        "FF:FF:FF:FF:FF:FF",
+        "not-an-address",
+    ] {
+        assert!(pending_address(invalid, invalid).is_none());
     }
 }
 
@@ -391,6 +449,7 @@ impl Radio {
 async fn astrobox_keeps_control_across_reset_and_busy_reconnect() {
     let radio = Radio {
         messages: watch::channel(interconnect::History::default()).0,
+        phone: phone::Inbox::default(),
         addr: String::new(),
         dir: PathBuf::new(),
         port: 0,
@@ -399,7 +458,14 @@ async fn astrobox_keeps_control_across_reset_and_busy_reconnect() {
         connecting: Default::default(),
     };
     radio.reset().await;
-    for op in [Operation::Apps, Operation::BootSync(None)] {
+    assert!(radio.setup_address("12:34:56:78:9A:BC").is_none());
+    for op in [
+        Operation::Apps,
+        Operation::BootSync {
+            locale: None,
+            twelve_hour: None,
+        },
+    ] {
         let err = radio.run(op).await.unwrap_err();
         assert!(err.is::<CompanionDisconnected>());
         assert!(err.to_string().contains("AstroBox"));
@@ -415,7 +481,10 @@ async fn astrobox_keeps_control_across_reset_and_busy_reconnect() {
     radio.state.send_replace(State::Disconnected);
     for op in [
         Operation::Watchfaces,
-        Operation::SetTime(chrono::Local::now().fixed_offset()),
+        Operation::SetTime {
+            time: chrono::Local::now().fixed_offset(),
+            twelve_hour: Some(true),
+        },
         Operation::InstallWatchface {
             path: PathBuf::new(),
         },

@@ -61,6 +61,7 @@ pub(super) async fn sync_time(
     addr: String,
     now: DateTime<Local>,
     locale: Option<String>,
+    is_12_hour_format: Option<bool>,
 ) -> Result<Outcome> {
     // Firmware persists this ID and loads its zone database at boot.
     // A synthetic "GMT+08:00" makes n67 display UTC after restarting.
@@ -88,7 +89,7 @@ pub(super) async fn sync_time(
             dst_offset: 0,
             id,
         },
-        is_12_hour_format: None,
+        is_12_hour_format,
     };
     device::sync::sync_time(addr.clone(), props)
         .await

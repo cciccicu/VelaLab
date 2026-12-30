@@ -16,6 +16,7 @@ tar.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 velalab-toolchain.workspace = true
+velalab-paths.workspace = true
 velalab-images.workspace = true
 walkdir.workspace = true
 zip.workspace = true

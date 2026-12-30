@@ -2,7 +2,7 @@ mod canopus;
 use super::*;
 use crate::{
     build::{BuildRequest, build},
-    toolchain::{ToolchainRequest, check},
+    toolchain::{Provider, ToolchainRequest, check},
 };
 
 fn file(root: &Path, rel: &str, body: impl AsRef<[u8]>) -> PathBuf {
@@ -159,10 +159,10 @@ async fn check_and_build_do_not_provision_or_change_project() {
     let mut request = ToolchainRequest {
         project: select_project(tmp.path()).unwrap(),
         path: Some(tmp.path().join("no-toolkit")),
-        provider: "aiot".into(),
+        provider: Provider::Aiot,
         version: None,
     };
-    let status = check(&request).await.unwrap();
+    let status = check(&request).await.unwrap().status;
     assert!(!status.ready && !status.missing.is_empty());
     assert!(
         build(&BuildRequest {
@@ -179,9 +179,9 @@ async fn check_and_build_do_not_provision_or_change_project() {
     for dir in ["node_modules", "out", "package-lock.json", ".velalab"] {
         assert!(!tmp.path().join(dir).exists());
     }
-    request.provider = "rust".into();
+    request.provider = Provider::Rust;
     assert!(check(&request).await.is_err());
-    request.provider = "aiot".into();
+    request.provider = Provider::Aiot;
     request.project.root = tmp.path().join("src");
     assert!(check(&request).await.is_err());
 }
@@ -193,7 +193,7 @@ async fn no_implicit_face_provider_id_or_device_mapping() {
     let mut req = BuildRequest {
         toolchain: ToolchainRequest {
             project: select_project(&entry).unwrap(),
-            provider: String::new(),
+            provider: Provider::Aiot,
             version: None,
             path: None,
         },
@@ -203,7 +203,7 @@ async fn no_implicit_face_provider_id_or_device_mapping() {
         watchface_id: None,
     };
     assert!(check(&req.toolchain).await.is_err());
-    req.toolchain.provider = "rust".into();
+    req.toolchain.provider = Provider::Rust;
     assert!(format!("{:#}", build(&req).await.unwrap_err()).contains("watchface_id"));
     req.watchface_id = Some("00001".into());
     for (resource, expected) in [("p67", "未知表盘资源目标"), ("xmb10p", "DeviceType=567")]
@@ -315,7 +315,7 @@ async fn native_clock_template_builds_and_keeps_decimal_identity() {
     );
     fs::write(&created.entry, edited).unwrap();
     build(&req).await.unwrap();
-    req.toolchain.provider = "easyface".into();
+    req.toolchain.provider = Provider::EasyFace;
     assert!(format!("{:#}", build(&req).await.unwrap_err()).contains("只接受 .fprj"));
     let options = BuildOptions {
         watchface_id: Some("0007".into()),

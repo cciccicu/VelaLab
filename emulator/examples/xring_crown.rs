@@ -2,7 +2,7 @@
 //! Feed motion counts to the optical sensor of a running XRING board.
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
-use std::{env, path::PathBuf, time::Duration};
+use std::{env, time::Duration};
 use tokio::time::sleep;
 use velalab_emulator::Host;
 
@@ -16,9 +16,7 @@ async fn main() -> Result<()> {
     };
     ensure!((1..=100).contains(&repeat), "表冠次数应为 1 到 100");
     let counts = raw.parse::<i16>().context("表冠位移")?;
-    let root = env::var_os("VELALAB_INSTANCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("instances"));
+    let root = velalab_paths::instances()?;
     let host = Host::new(env::current_exe()?, "qemu-system-arm", root);
     let session = host.device(name)?.session()?;
     for i in 0..repeat {

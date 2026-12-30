@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::{InstallSystem, MassDataType, ResourceSystem, device, ecs, receipt::Progress};
+use crate::{InstallSystem, ResourceSystem, device, ecs, receipt::Progress};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, path::PathBuf, time::Duration};
@@ -62,15 +62,15 @@ pub(super) async fn list(addr: &str) -> Result<Vec<Watchface>> {
     Ok(faces)
 }
 
-fn verify_install(faces: Vec<Watchface>, id: &str, version: Option<u32>) -> Result<Watchface> {
+fn verify_install(faces: Vec<Watchface>, id: &str, version: u32) -> Result<Watchface> {
     let face = faces
         .into_iter()
         .find(|face| face.id == id)
         .with_context(|| format!("设备接受安装，但未读回表盘 {id}"))?;
-    if let (Some(expected), Some(actual)) = (version, face.version_code) {
+    if let Some(actual) = face.version_code {
         ensure!(
-            u64::from(expected) == actual,
-            "设备接受安装，但表盘 {id} 版本读回为 {actual}，预期 {expected}"
+            u64::from(version) == actual,
+            "设备接受安装，但表盘 {id} 版本读回为 {actual}，预期 {version}"
         );
     }
     Ok(face)
@@ -87,23 +87,16 @@ pub(super) async fn install(
         Ok::<_, anyhow::Error>((data, face))
     })
     .await??;
-    // Use the device's own resource layout, exactly as InstallSystem does.
-    // Passing a replacement ID would rewrite the caller's package.
-    let id = device::watchface::resolve_xiaomi_watchface_id(addr.to_owned(), data.clone())
-        .await?
-        .context("设备资源配置无法识别这个表盘 ID")?;
-    ensure!(
-        id == inspected.id,
-        "设备资源配置解析出表盘 ID {id}，与产物中的 {} 不符，未传输",
-        inspected.id
-    );
+    let id = inspected.id;
+    let version = inspected.version_code;
+    let request_id = id.clone();
     let owner = addr.to_owned();
     let request = ecs::with_rt_mut(move |rt| {
         rt.with_device_mut(&owner, |world, entity| {
             world
                 .get_mut::<InstallSystem>(entity)
                 .context("没有表盘安装服务")?
-                .send_install_request(MassDataType::Watchface, data, None)
+                .send_inspected_watchface(data, &request_id, version)
         })
     })
     .await
@@ -113,7 +106,7 @@ pub(super) async fn install(
         .with_context(|| format!("表盘 {id} 安装未获成功回执"))?;
     progress.accepted(&id, None);
     let faces = list(addr).await.context("读回表盘列表失败")?;
-    verify_install(faces, &id, inspected.version_code)
+    verify_install(faces, &id, version)
 }
 
 fn verify_change(faces: &[Watchface], id: &str, select: bool) -> Result<()> {
@@ -164,10 +157,10 @@ mod tests {
 
     #[test]
     fn installation_needs_the_exact_id_and_observed_version() {
-        assert!(verify_install(vec![face("123", true)], "00123", None).is_err());
-        assert!(verify_install(vec![face("00123", true)], "00123", Some(3)).is_err());
+        assert!(verify_install(vec![face("123", true)], "00123", 4).is_err());
+        assert!(verify_install(vec![face("00123", true)], "00123", 3).is_err());
         assert_eq!(
-            verify_install(vec![face("00123", false)], "00123", Some(4))
+            verify_install(vec![face("00123", false)], "00123", 4)
                 .unwrap()
                 .current,
             Some(false)

@@ -4,8 +4,11 @@
 #![no_main]
 
 mod abi;
+mod controls;
+mod dispatch;
 mod fs;
 mod kmsg;
+mod preferences;
 mod settings;
 mod shell;
 mod wire;
@@ -74,6 +77,24 @@ fn velalab_dispatch(
     setup_errno: i32,
     state: &mut Service,
 ) -> Result<usize, i32> {
+    if packet.op == Op::SetupReady as u32 {
+        if fw.flags & SETUP == 0 {
+            return Err(1);
+        }
+        if packet.len as usize != wire::HEADER || packet.arg != 0 {
+            return Err(22);
+        }
+        packet.arg = match dispatch::run(fw, Op::SetupReady, 0, 0) {
+            // The phone can see page scan before the system task's
+            // queues and timer loop are registered.
+            Err(2 | 11) => 0,
+            result => result?,
+        };
+        return Ok(0);
+    }
+    if packet.op == Op::SetupConfirmation as u32 || packet.op == Op::SetupPending as u32 {
+        return fw.setup_confirmation(packet, &mut state.confirmed);
+    }
     if packet.op == Op::AppEvents as u32 {
         // Wait for an explicit request. Some products establish
         // their logging defaults *after* rcS. Preserve subsequent NSH edits.
@@ -109,6 +130,15 @@ fn velalab_dispatch(
             return Err(38);
         }
         return kmsg::read(&fw.imports, &mut state.reader, packet);
+    }
+    if packet.op == Op::CommitPreferences as u32 {
+        return controls::commit(fw, packet);
+    }
+    if packet.op == Op::Preference as u32 {
+        return controls::access(fw, packet);
+    }
+    if packet.op == Op::ClockFormat as u32 {
+        return fw.property(c"persist.system_time_format", &mut packet.data);
     }
     if packet.op == Op::Settings as u32 {
         return fw.preferences(packet, setup_errno);
@@ -187,6 +217,7 @@ pub extern "C" fn velalab() -> i32 {
 struct Service {
     started: u32,
     app_events: bool,
+    confirmed: bool,
     terminal: Option<shell::Terminal>,
     reader: Option<kmsg::Reader>,
 }
@@ -197,9 +228,11 @@ extern "C" fn run(_: i32, _: *mut *mut u8) -> i32 {
     let mut state = Service {
         started: virtual_ms(),
         app_events: false,
+        confirmed: false,
         terminal: None,
         reader: None,
     };
+    dispatch::initialize(fw);
     let setup_errno = fw.initialize().err().unwrap_or(0);
     let mut active = 0u8;
     loop {

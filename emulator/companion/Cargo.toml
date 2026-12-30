@@ -14,7 +14,9 @@ artifacts.workspace = true
 base64.workspace = true
 form_urlencoded = "1"
 corelib.workspace = true
-schemars = { workspace = true, optional = true }
+pb = { path = "../../.local/AstroBox-NG/src-tauri/modules/pb" }
+prost = "0.14"
+schemars = { workspace = true, optional = true, features = ["chrono04"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }

@@ -1,5 +1,5 @@
 [package]
-name = "velalab-emulator-mcp"
+name = "velalab-mcp"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+velalab-device-io = { workspace = true, features = ["api"] }
 clap.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 base64.workspace = true

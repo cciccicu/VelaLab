@@ -10,7 +10,7 @@ pub enum Command {
     Install(Install),
     /// 查看快应用的安装登记、程序、任务和最近页面
     List { package: Option<String> },
-    /// 查看数据位置或备份、还原、清理（需 Guest Tools）
+    /// 查看数据位置或备份、还原、清理，需启用设备调试服务
     Data {
         package: String,
         #[command(subcommand)]
@@ -20,13 +20,17 @@ pub enum Command {
     Stop { package: String },
     /// 通过调试服务正常退出，再由内置伴侣启动并核对新任务，可能唤醒屏幕
     Restart {
+        /// 快应用包名，可用 quickapp list 查看
         package: String,
+        /// 打开的页面路径，省略时使用应用入口
         #[arg(long)]
         page: Option<String>,
     },
     /// 按包名启动，可指定页面
     Launch {
+        /// 快应用包名，可用 quickapp list 查看
         package: String,
+        /// 打开的页面路径，省略时使用应用入口
         #[arg(long)]
         page: Option<String>,
     },

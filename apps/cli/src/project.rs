@@ -90,6 +90,9 @@ impl Init {
 
 #[derive(Args)]
 pub struct Build {
+    /// 以 JSON 输出产物清单
+    #[arg(long)]
+    json: bool,
     /// 工程目录或入口文件
     #[arg(default_value = ".")]
     project: PathBuf,
@@ -125,7 +128,11 @@ impl Build {
         }
         .resolve(self.project)
         .await?;
-        for artifact in build::build(&request).await? {
+        let artifacts = build::build(&request).await?;
+        if self.json {
+            return crate::json(&artifacts);
+        }
+        for artifact in artifacts {
             println!("{}  {}", label(artifact.kind), artifact.path.display());
         }
         Ok(())
@@ -134,6 +141,9 @@ impl Build {
 
 #[derive(Args)]
 pub struct Targets {
+    /// 以 JSON 输出完整目标信息
+    #[arg(long)]
+    json: bool,
     /// 省略时根据工程选择
     #[arg(value_parser=["watchface","canopus"])]
     kind: Option<String>,
@@ -158,7 +168,11 @@ impl Targets {
         let path = self
             .project
             .or_else(|| kind.is_none().then(|| PathBuf::from(".")));
-        match build::targets(path, kind, self.sdk.version, self.sdk.path).await? {
+        let targets = build::targets(path, kind, self.sdk.version, self.sdk.path).await?;
+        if self.json {
+            return crate::json(&targets);
+        }
+        match targets {
             build::Targets::Watchface(items) => crate::table(
                 &[
                     "目标",
@@ -218,11 +232,20 @@ pub struct Inspect {
     /// 核对 Canopus 包中的固件目标
     #[arg(long)]
     target: Option<String>,
+    /// 输出表盘的页面、控件、图片和脚本清单（JSON）
+    #[arg(long, conflicts_with = "target")]
+    details: bool,
+    /// 以 JSON 输出工程或安装包信息
+    #[arg(long)]
+    json: bool,
 }
 
 impl Inspect {
     pub fn run(self) -> Result<()> {
         use artifacts::Contents;
+        if self.details {
+            return crate::json(&velalab_project::inspect_watchface(&self.path)?);
+        }
         if self.path.is_dir()
             || self.path.ends_with("velalab.json")
             || velalab_project::entry_kind(&self.path).is_some()
@@ -231,6 +254,9 @@ impl Inspect {
             ensure!(self.target.is_none(), "--target 仅适用于 Canopus 安装包");
             let projects = detect_projects(&self.path)?;
             ensure!(!projects.is_empty(), "未识别到工程 {}", self.path.display());
+            if self.json {
+                return crate::json(&projects);
+            }
             crate::table(
                 &["类型", "工程入口"],
                 projects
@@ -241,6 +267,9 @@ impl Inspect {
             return Ok(());
         }
         let package = artifacts::inspect_artifact(&self.path, self.target.as_deref())?;
+        if self.json {
+            return crate::json(&package);
+        }
         println!("{}  {} 字节", package.path.display(), package.bytes);
         match package.contents {
             Contents::QuickApp(app) => {
@@ -257,9 +286,7 @@ impl Inspect {
             }
             Contents::Watchface(face) => {
                 println!("表盘  {}", face.id);
-                if let Some(code) = face.version_code {
-                    println!("版本  {code}");
-                }
+                println!("版本  {}", face.version_code);
             }
             Contents::Canopus(module) => {
                 println!("Canopus  {}", module.module_id);
@@ -278,6 +305,9 @@ impl Inspect {
 #[derive(Args)]
 pub struct Unpack {
     file: PathBuf,
+    /// 以 JSON 输出目标目录和清单路径
+    #[arg(long)]
+    json: bool,
     /// 新目录，默认使用文件名（去除扩展名）
     #[arg(short, long)]
     output: Option<PathBuf>,
@@ -286,6 +316,11 @@ pub struct Unpack {
 impl Unpack {
     pub fn run(self) -> Result<()> {
         let out = velalab_project::unpack_watchface(&self.file, self.output)?;
+        if self.json {
+            return crate::json(
+                &serde_json::json!({"output":out,"manifest":out.join("manifest.json")}),
+            );
+        }
         println!("已解包到 {}", out.display());
         Ok(())
     }

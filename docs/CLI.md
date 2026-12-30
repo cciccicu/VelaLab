@@ -1,6 +1,19 @@
 # VelaLab 命令行
 
-按[构建说明](BUILD.md)准备程序。以下示例假设 `bin` 已加入 PATH。在 Windows 工作区根目录也可以用 `.\bin\velalab.exe`。任一层加 `--help` 查看参数。
+按[构建说明](BUILD.md)准备程序。以下示例假设 `bin` 已加入 PATH。在 Windows 工作区根目录也可以用 `.\bin\velalab.exe`。
+
+直接运行 `velalab` 显示版本、命令分组和表盘开发示例，正常退出并返回 `0`。首页与 `velalab --help` 相同。`<…>` 表示必填项，`[…]` 表示可选项，输入命令时请用实际值替换占位符，省略括号。
+
+| 要查看的内容 | 命令 |
+|---|---|
+| 工程类型与创建示例 | `velalab init --help` |
+| 构建参数与输出位置 | `velalab build --help` |
+| 如何创建调试实例 | `velalab emulator --help` |
+| 安装和切换表盘的步骤 | `velalab help device watchface` |
+| 设备日志的分类和持续读取选项 | `velalab help device logs` |
+| 仅显示版本 | `velalab --version` |
+
+查询多级帮助时，`velalab help device logs` 无需指定实例。已写好命令时，也可以在末尾加 `-h` 或 `--help`，例如 `velalab device lab9 logs --help`。查看帮助不会启动设备。
 
 ## 快速开始
 
@@ -20,13 +33,13 @@ velalab device lab9 screenshot screen.png
 ```sh
 velalab device lab9 status
 velalab device lab9 watchface install dist/main.face
-velalab device lab9 watchface list
-velalab device lab9 watchface set 921736407
 velalab device lab9 set-time "2026-12-31 23:58:00"
 velalab device lab9 wake
 velalab device lab9 screenshot preview.png
 velalab device lab9 stop
 ```
+
+固件通常会自动选中新表盘。安装回显为“已是当前表盘”时无需再次切换。若显示“当前未选中”，可在停机前执行 `velalab device lab9 watchface set 921736407`。若显示“当前选择未知”，可查看截图或用 `velalab device lab9 watchface list` 核对。
 
 ## 工程和构建
 
@@ -39,6 +52,12 @@ velalab device lab9 stop
 | `targets [watchface或canopus]` | 省略类型时从当前工程推断。指定类型时列出全部目标，加 `--project 路径` 可按工程筛选 |
 | `build [路径]` | 构建指定工程。表盘和 Canopus 默认写入 `dist/`，快应用保留构建器的输出位置。可用 `-o 目录` 或 `--output 目录` 指定产物目录 |
 | `unpack 文件 [-o 目录]` | 解包表盘的图片、脚本和清单。默认新建同名无扩展名目录 |
+| `watchface sources [--target 目标]` | 列出数据源别名、FPRJ 编号、XML 名称和 Lua 订阅键 |
+| `watchface workouts [--target 目标]` | 列出可从表盘直接打开的运动项目和编号 |
+| `watchface glyphs 字体 -o 新目录` | 将字符渲染为等尺寸、统一基线的 PNG 帧 |
+| `lvgl encode / decode / transcode / inspect` | 编码、解码、转码和检查 LVGL 图片 |
+
+`build`、`inspect`、`targets`、`unpack`、`watchface` 和 `lvgl` 支持 `--json`。`inspect 文件 --details` 直接输出表盘完整的 JSON 清单，包括页面、控件、图片和脚本。详细检查和解包都可直接读取分发 ZIP。
 
 初始化只在当前目录写入模板，不创建外层目录，不覆盖同名文件。新工程在根目录的 `velalab.json` 声明 `type`，可选 `quickapp`、`watchface` 或 `canopus`。可直接用工程目录、`velalab.json` 或具体入口构建。已有官方工程无需补配置，打开时不会改写文件。构建、安装、启动彼此独立。
 
@@ -46,7 +65,25 @@ velalab device lab9 stop
 - 快应用默认构建调试版，加 `--release` 使用发布配置。表盘和 Canopus 直接构建发布版。
 - 表盘默认使用内置 Rust 编译器。四种入口为 [VWF（`.vwf`）](WATCHFACE-SOURCE.md)、`.fprj`、Vela `manifest.xml` 和 GMF `wfDef.json`。VWF 从根元素读取 `id`，导入工程可在 `velalab.json` 中设置 `id`。默认目标读取 `velalab.json` 的 `target`。`--id` 和 `--target` 可临时覆盖。ID 为 1 至 12 位十进制字符串，保留前导零。只有 `.fprj` 能按 DeviceType 省略目标，涉及同类型设备的能力差异时仍需指定。
 - `targets watchface` 列出画布、屏幕形状、原生分支与候选项上限、条件与天气同页、文字旋转、Lua 入口和 Lua 独立页。Lua 入口允许表盘运行脚本，Lua 独立页表示固件能从原生热区打开另一个脚本页。`targets --project 路径` 按主屏 `media`、工程设备或画布声明筛选。构建时再核对控件和素材。资源目标与模拟器预设的对应关系见[设备清单](DEVICES.md)，实测范围见[表盘验证记录](WATCHFACE-VALIDATION.md)。
-- 在 Windows 使用 EasyFace 时添加 `--compiler easyface --tool-path C:\EasyFace\Compiler.exe`，仅适用于 `.fprj`。工具由用户合法取得。若同目录存在 `adb.exe` 会拒绝运行。临时工程保留同目录的其他样式和 AOD 目录，交由 EasyFace 识别。复制时跳过旧产物、独立子工程和 adb，清除子进程 PATH 后按 `Compiler.exe -b 工程文件 输出目录 输出文件名 ID` 调用。对已知头部布局使用用户给出的 1 到 10 位十进制 ID 并读回验证。工程引用的素材应位于入口目录内。
+- 默认使用内置 Rust 编译器。Windows 上可为 `.fprj` 显式选择 [EasyFace](#easyface)，构建时加 `--compiler easyface`。临时工程保留同目录的其他样式和 AOD 目录，交由 EasyFace 识别。复制时跳过旧产物、独立子工程和 adb，清除子进程 PATH 后按 `Compiler.exe -b 工程文件 输出目录 输出文件名 ID` 调用。对已知头部布局使用用户给出的 1 到 10 位十进制 ID 并读回验证。工程引用的素材应位于入口目录内。
+
+### 表盘素材与 LVGL 图片
+
+```sh
+velalab watchface sources --target xmb10
+velalab watchface workouts --target xmb11 --json
+velalab watchface glyphs digits.ttf --size 48 --chars 0123456789 --color FFD061FF -o images/clock
+velalab lvgl encode icon.png --target xmb10 -o icon.bin
+velalab lvgl encode frames -f i8 --container v8-rle -o encoded
+velalab lvgl inspect icon.bin
+velalab lvgl decode icon.bin -o preview.png
+velalab lvgl transcode encoded/000.rle -o expanded.bin
+velalab inspect dist/main.face --details
+```
+
+`sources` 和 `workouts` 省略目标时列出全集。`glyphs` 接受 TTF 或 OTF，默认字号 40 像素，默认字符为 `0123456789-`，默认白色。`--json` 可同时读取基线和位图列表。
+
+`lvgl encode` 接受 PNG、JPEG、BMP 或目录。可用 `--target` 选择目标的原生透明格式，也可手动指定 `--format`、`--container` 和 `--helper-palette`。默认使用 i8 和 v8。容器可选 `v8`、`v8-rle`、`v9`、`v9-rle`、`v9-lz4`，RLE 输出用 `.rle`，其余用 `.bin`。批量转换保留相对目录结构。
 
 ### 快应用工程
 
@@ -98,57 +135,76 @@ velalab toolchain update quickapp
 velalab toolchain remove quickapp@2.0.5
 ```
 
-- `check`、`install`、`update` 省略类型时使用当前工程，也可用 `--project` 指定工程。类型后加 `@版本` 选择具体版本。用 `check easyface --tool-path 路径` 检查外部编译器。内置表盘编译器随 VelaLab 更新。
+- `check`、`install`、`update` 省略类型时使用当前工程，也可用 `--project` 指定工程。类型后加 `@版本` 选择具体版本。内置表盘编译器随 VelaLab 更新。
 - 共享 AIoT Toolkit 和 Canopus SDK 按版本独立存放。更新保留其他版本，移除只处理对应的受管版本。Canopus 的更新和移除不清理公用宿主编译器。存放位置见[程序与数据目录](BUILD.md#程序与数据目录)。
 - 快应用首次默认安装 Toolkit 2.0.5 和 JSC 1.0.8。没有指定版本时使用已安装的最高受管版本。受管 JSC 只在启用时加载。外部 Toolkit 按自己的规则加载 JSC。显式检查会核对工程声明的依赖版本范围和 JSC 可执行文件，不执行工程配置脚本。脚本动态启用且未声明的依赖由实际构建判断。VelaLab 不修改外部工具或向工程写入依赖。
 - 在 `velalab.json` 用 `"toolkit": "2.0.5"` 固定版本，或用 `"toolkitPath": "node_modules/aiot-toolkit"` 选择外部包。Canopus 使用 `sdk`、`sdkPath` 和 `target`。配置文件中的路径相对于工程根目录。命令行显式指定的版本或路径会取代工程的工具选择。
-- `toolchain check` 会实际加载构建器，并检查工程声明的依赖。成功后会区分内置、受管和外部工具，列出版本及所选路径。如果调试和发布都使用自定义命令，且未另选工具，检查会说明依赖由命令管理，不执行脚本。安装共享工具和常规构建都不要求先装齐所有开发依赖。
+- 检查快应用时，`toolchain check` 会实际加载构建器，并检查工程声明的依赖。成功后会区分内置、受管和外部工具，列出版本及所选路径。通过 `CANOPUS_ROOT` 选择的 SDK 属于外部工具。`toolchain update canopus` 始终更新并检查受管 SDK，保留外部 SDK 和原有构建选择。如果调试和发布都使用自定义命令，且未另选工具，检查会说明依赖由命令管理，不执行脚本。安装共享工具和常规构建都不要求先装齐所有开发依赖。
+
+### EasyFace
+
+在 Windows 上，先解压自己取得的 EasyFace 工具包。`--from` 指向直接包含 `Compiler.exe` 的目录。导入会复制编译器和配套文件，跳过可能触发自动上传的 `adb.exe`，原目录保持不变。
+
+```powershell
+velalab toolchain install easyface --from "D:\EasyFace"
+velalab toolchain list
+velalab toolchain check easyface
+velalab build examples/watchface/pulse/Pulse.fprj --compiler easyface --id 0012345678
+```
+
+- 版本取自 `Compiler.exe` 的文件版本。多个版本可共存，默认按数值选择最高版本。`check` 检查所选文件和版本，不执行编译。
+- 用 `velalab toolchain check easyface@4.23.0.0` 检查指定版本。构建时用 `--compiler easyface --tool-version 4.23.0.0` 固定版本，缺失时直接报错。
+- 新版本用 `install easyface --from` 导入，不联网更新，也不覆盖已有版本。用 `velalab toolchain remove easyface@4.23.0.0` 删除受管副本。仅安装一个版本时可省略 `@版本`。
+- 临时使用外部编译器可运行 `velalab toolchain check easyface --tool-path "D:\EasyFace\Compiler.exe"`，构建时加 `--compiler easyface --tool-path "D:\EasyFace\Compiler.exe"`。外部编译器同目录存在 `adb.exe` 时会拒绝运行，可改用上面的导入方式。
 
 ## 模拟器与设备
 
 | 命令 | 用途 |
 |---|---|
 | `emulator presets` | 列出预设、常用别名、[屏幕宽高、形状与圆角半径](DEVICES.md#屏幕形状与遮罩)及固件。R 的单位是像素，首个固件为默认版本 |
-| `emulator list` | 列出已有实例、固件与运行状态 |
-| `emulator create 预设 名称` | 从原厂全量 OTA 创建独立实例，不预装快应用。可指定 `n67@3.1.190`，或用 `xmb9p` 选标准版。可加 `--ota 文件` 使用本地原厂全量固件 |
-| `emulator config 名称` | 查看调试服务与开发初始化设置。关机时可修改，下次开机生效 |
-| `emulator delete 名称` | 删除已停止的实例及其存档 |
+| `emulator list` | 列出实例标识、显示名称、设备、固件与运行状态 |
+| `emulator create 预设 标识` | 从原厂全量 OTA 创建独立实例，不预装快应用。可指定 `n67@3.1.190`，或用 `xmb9p` 选标准版。可加 `--ota 文件` 使用本地原厂全量固件 |
+| `emulator config 标识` | 查看名称、调试服务与开发初始化设置。关机时可修改 |
+| `emulator delete 标识` | 删除已停止的实例及其存档 |
 
-仅创建时的预设参数接受 AstroBox 别名。设备操作始终指定实例名。更多创建选项见[构建说明](BUILD.md)。
+仅创建时的预设参数接受 AstroBox 别名。设备操作始终指定实例标识。标识用作目录名，长度为 1 到 48 个字符，首字符为英文字母或数字，其余还可用下划线和短横线。创建或配置时可用 `--display-name "小米手环 9"` 指定显示名称，未指定时沿用标识。改名不改变命令或存档位置。更多创建选项见[构建说明](BUILD.md)。
 
 创建或配置实例时，用 `--debug-service enabled` 启用[设备调试服务](GUEST_TOOLS.md)。可另加 `--setup zh_CN` 授权首次虚拟配对自动确认、跳过教程并同步语言。已有配对保留原语言。只传 `--setup` 不会启用服务。停用保留设置，重新启用时无需再传语言。用 `--clear-setup` 取消开发初始化授权，用 `--debug-service removed` 移除服务及其设置。
 
 ```sh
-velalab emulator create n67@3.1.190 dev1 --debug-service enabled --setup zh_CN
+velalab emulator create n67@3.1.190 dev1 --display-name "小米手环 9 Pro" --debug-service enabled --setup zh_CN
 velalab emulator config dev1
 velalab emulator config dev1 --debug-service disabled
 velalab emulator config dev1 --debug-service enabled
 ```
 
-下面每行都加 `velalab device 名称` 前缀。
+下面每行都加 `velalab device 标识` 前缀。
 
 | 操作 | 说明 |
 |---|---|
 | `start`、`stop`、`restart` | 默认等待固件启动就绪，启动或重启可加 `--no-wait` 提前返回、加 `--debug` 在本次启动开放本机 GDB 和串口。停止或重启可加 `--force` 处理无响应实例 |
-| `status` | 运行会话、复位代次、最近退出、屏幕状态（熄灭、息屏表盘或点亮）、连接与校时、服务配置与响应、宿主占用和故障摘要。缺失项目分别说明原因 |
-| `status --details` | 增加本次调试端口、CPU 寄存器、运行时钟、内存池等明细 |
+| `status` | 运行时显示屏幕、连接、校时、调试服务、宿主占用和故障摘要。停机后显示上次运行、退出原因和保存的配置。启动与退出时间按宿主本地时区显示 |
+| `status --details` | 显示会话标识和退出详情。运行中另查复位代次、调试端口、CPU 寄存器、时制、运行时钟和内存池 |
 | `status --tasks`、`status --storage /data`、`status --challenge 123` | 额外查看任务和栈、指定路径的文件系统空间或调试服务的整数回显。可组合使用 |
-| `logs [-n 数量]` | 查看串口、模拟器和蓝牙输出。每类默认 40 行 |
+| `logs [-n 数量]` | 查看串口、模拟器和蓝牙输出，标注当前或已结束的会话。每类默认 40 行 |
 | `logs --source 分类 [-n 数量] [--errors] [--follow]` | 固件日志，可选 `quickapp`、`navigation`、`system`。取最近 1 至 500 条，默认 40 条。可筛选异常或持续读取 |
 | `files ls [路径]`、`files stat 路径`、`files mkdir 路径`、`files mv 路径 新路径`、`files rm 路径` | 管理运行中设备的目录和文件。移动不覆盖已有条目，删除目录要求为空 |
 | `files get 设备路径 本地文件`、`files put 本地文件 设备路径 [--replace]` | 下载到新文件，上传显式指定替换才允许覆盖 |
 | `shell [命令]`、`gdb` | 需要调试服务和本次以 `--debug` 启动。前者打开交互终端或执行一条命令，后者输出会话专用的 GDB 命令文件 |
 | `shell --serial "uname -a"` | 通过本次调试启动的串口执行单条命令。无需调试服务，须有实时 NSH 提示符 |
-| `widget-tree [--details] [--watch] [--at X Y]` | 查看交互状态和裁剪前坐标。`--at` 只显示矩形覆盖坐标的节点，`--watch` 随整页变化更新。三个选项可单独使用 |
-| `hardware`、`hardware 子命令` | 停机时显示可设置的输入、单位和范围。运行时另显示当前读数与采样数，可用子命令设置输入。`× 3` 表示三轴分别适用该范围。GNSS 只显示有无信号。详见[传感器](SENSORS.md) |
+| `widget-tree [--details] [--watch] [--at X Y]` | 查看交互状态和裁剪前的逻辑坐标。屏幕旋转后请对照截图换算触点。`--at` 只显示矩形覆盖坐标的节点，`--watch` 随整页变化更新。三个选项可单独使用 |
+| `hardware`、`hardware 子命令` | 停机时显示可设置的输入、单位和范围。运行时另显示挂载的外设、当前读数与采样数，可用子命令设置输入。`× 3` 表示三轴分别适用该范围。GNSS 只显示有无信号。详见[传感器](SENSORS.md) |
 | `screenshot [文件]`、`widget-tree` | 保存实时 PNG 或查看当前控件层次。省略文件时写入实例目录的 `screenshot.png`。`--raw` 保留完整矩形画布 |
 | `wake`、`tap X Y`、`swipe X Y X2 Y2` | 亮屏、点按或滑动。后两者可加 `--duration 毫秒` 指定时长，或加 `--raw` 放开屏幕轮廓限制 |
 | `button 按键`、`crown 步数` | 按实体键或旋转表冠。按键可加 `--duration 毫秒`，表冠可用负数 |
-| `set-time 时间` | 本地时间如 `09:30`、`"2026-12-31 23:58:00"` 或带偏移的 RFC 3339。仅给时分时使用电脑当天日期 |
+| `settings list`、`settings get 键`、`settings set 键 值` | 查看[固件系统设置](#设备设置和时制)的取值范围、读数和保存结果 |
+| `hardware display`、`hardware haptic`、`hardware optical` | 查看[面板、马达和光学传感器](#外设和音频)状态 |
+| `audio status`、`feed`、`clear`、`capture`、`export` | [麦克风输入和播放捕获](#外设和音频) |
+| `set-time 时间 [--hour-cycle 12或24]` | 本地时间如 `09:30`、`"2026-12-31 23:58:00"` 或带偏移的 RFC 3339。仅给时分时使用电脑当天日期 |
 | `interconnect peer 包名 状态` | 模拟该包在手机端的状态，可选 `connected`、`disconnected`、`uninstalled` |
 | `interconnect send 包名 文本`、`interconnect send 包名 --file 文件` | 通过内置伴侣发送 UTF-8 文本或文件原始字节 |
 | `interconnect messages [包名] [--cursor 会话:序号] [--follow]` | 查看本次运行的双向消息，加 `--follow` 持续接收 |
-| `companion astrobox`、`companion builtin` | 唤起本机 AstroBox 接管虚拟蓝牙，或在外部断开后切回内置伴侣 |
+| `companion builtin`、`disconnect`、`astrobox` | 连接、断开内置伴侣，或交给本机 AstroBox。用 [伴侣命令](#模拟手机操作) 发通知、推送天气和读取设备上报 |
 | `quickapp install 文件`、`watchface install 文件`、`canopus install 文件` | 安装对应资源。只有安装支持用逗号分隔多个实例，如 `velalab device lab9,lab10 quickapp install demo.rpk` |
 | `quickapp install 文件 --if-changed`、`watchface install 文件 --if-changed` | 在线核对 RPK 或二进制表盘内容，相同则跳过安装，安装后复核 |
 | `quickapp list [包名]` | 按包名合并安装登记、程序文件、任务和最近页面。分列显示程序版本与登记版本 |
@@ -162,11 +218,77 @@ velalab emulator config dev1 --debug-service enabled
 | `canopus enable ID`、`canopus disable ID`、`canopus activate ID` | 启用、禁用和激活模块 |
 | `canopus rollback ID`、`canopus cancel-pending ID`、`canopus remove ID` | 回退、取消待生效的切换或移除模块 |
 
-查询资源时不会主动连接、配对或唤醒设备。安装、启动应用或手动校时也不会重连。需要切回内置伴侣时使用 `velalab device <实例名> companion builtin`。未连接内置伴侣时，快应用列表仍显示调试服务能读到的部分，缺失证据显示为未知。指定包名时即使缺少登记和程序清单，也会显示查到的同名任务。任务列显示是否在运行，前台、后台和页面事件只表示最近记录。停止或重启中途失败时，会列出已完成的操作。
+查询资源时不会主动连接、配对或唤醒设备。安装、启动应用或手动校时也不会重连。需要切回内置伴侣时使用 `velalab device <实例标识> companion builtin`。未连接内置伴侣时，快应用列表仍显示调试服务能读到的部分，缺失证据显示为未知。指定包名时即使缺少登记和程序清单，也会显示查到的同名任务。任务列显示是否在运行，前台、后台和页面事件只表示最近记录。停止或重启中途失败时，会列出已完成的操作。
 
 每次开机后，模拟器在后台连接并自动校时一次。普通启动返回后，首次使用仍可能等待屏幕上的配对确认。此时可以截图、点按和查询状态。启用 Guest Tools 时，默认启动会核对原生应答。若授权开发初始化，还会等校时请求入队，读取固件保存的语言和时区。`--no-wait` 可提前返回。`start --timeout 120` 和 `restart --timeout 120` 将本次等待上限设为 120 秒。超时会结束这次等待，后台继续启动、连接和校时。可用 `status` 或 `logs` 查看进度。手动设时会等开机校时结束，所有时间按宿主机时区显示。后续重连不再校时。模拟器退出时释放连接，保留配对。
 
-开机和手动校时只发送时间和宿主时区，省略 12/24 小时制字段。`status` 显示最近入队的校时请求，手动校时会保留本次开机的自动校时错误。设备没有提供校时完成回执，核对实际显示请查看表盘。CLI 正常输出文本或表格，失败向标准错误输出原因并返回非零。多台安装按设备报告结果，任一失败则整体返回非零。
+开机和手动校时使用宿主时区。省略 `--hour-cycle` 时，沿用 Guest Tools 读到的[设备时制](SYSTEM_SETTINGS.md#12-和-24-小时制)。未启用服务或属性尚未建立时省略该字段。`status` 显示最近入队的校时请求，手动校时会保留本次开机的自动校时错误。设备没有提供校时完成回执，核对实际显示请查看表盘。CLI 正常输出文本或表格，失败向标准错误输出原因并返回非零。多台安装按设备报告结果，任一失败则整体返回非零。
+
+### 设备设置和时制
+
+`emulator config` 管理存档选项。`device … settings list` 按实例固件列出支持的键、读写权限和范围，关机时也可用。`get` 和 `set` 需要启用 Guest Tools 并以 `--debug` 启动。
+
+```sh
+velalab device lab9 settings list
+velalab device lab9 settings get screen-timeout
+velalab device lab9 settings set screen-timeout 20s
+velalab device lab9 settings set auto-brightness off
+velalab device lab9 settings set brightness 180
+velalab device lab9 settings set quiet-hours 22:00-07:00
+velalab device lab9 set-time 09:30 --hour-cycle 24
+velalab device lab9 status --details
+```
+
+开关用 `on`、`off`，档位和亮度用整数。`screen-timeout`、`return-home` 可用 `20s`、`20000ms` 或毫秒整数，支持自动息屏时可用 `automatic`。时段按设备本地时间，可跨日。`--details` 通过 Guest Tools 读取已发布的 12/24 小时时制。
+
+`get` 和 `set` 显示设置名和读数，时长带 `s` 或 `ms`。运行值与已发布的属性一致时合并显示，不一致或单项读取失败时分别列出。两项都读取失败时 `get` 以非零状态退出。
+
+`set` 写入一次，等待运行值和属性值都匹配。支持主动提交的固件会提交设置库中**全部待写项**。输出区分已确认保存、已请求但未确认、由固件自行保存。后两种情况立即停机可能丢失变更。发布或提交失败时报告错误，保留最后一次读数，不再补写。详见[系统设置实测](SYSTEM_SETTINGS.md)。
+
+### 外设和音频
+
+`hardware` 列出当前外设。`display` 返回面板可见性、原始亮度码和控制器统计。`haptic` 返回振动状态、波形、持续时间和拒绝原因。`optical` 返回光学通道、水位和溢出。以下命令按机型能力选用。
+
+```sh
+velalab device lab9 hardware display
+velalab device lab9 hardware haptic
+velalab device lab9 hardware optical
+velalab device lab9 hardware optical signal 25 12000 12200 12400 12200
+velalab device lab9 hardware optical clear
+velalab device watch audio status
+velalab device watch audio feed voice.wav
+velalab device watch audio feed voice.pcm --rate 16000 --channels 1 --bits 16
+velalab device watch audio clear
+velalab device watch audio capture internal-dac on
+# 在设备上播放后关闭捕获，导出保留的窗口
+velalab device watch audio capture internal-dac off
+velalab device watch audio export internal-dac playback.wav
+```
+
+`optical signal 频率 样本…` 循环输入 24 位 ADC 计数，频率单位 Hz。`optical enqueue 转换字…` 提交按当前时隙和接收器标记的 32 位十进制整数。两种输入互斥，`clear` 只停止循环，保留队列。
+
+`audio feed` 将完整文件提交给麦克风队列，设备决定何时消费。`clear` 清空尚未消费的输入。`.wav` 使用 16、24 或 32 位整数 PCM，自动读取格式。其他扩展名使用交错的小端原始 PCM，16 位占 2 字节，24 和 32 位占 4 字节，不重采样。输出端口有 `internal-dac` 和可选的 `speaker-i2s`，独立开启捕获。每次 `capture 端口 on` 会替换该端口原有的捕获记录，`off` 停止捕获并保留数据。`export` 保存当前窗口到新文件，按扩展名选择格式，不覆盖同名文件。
+
+### 模拟手机操作
+
+```sh
+velalab device lab9 companion request battery
+velalab device lab9 companion events --follow
+velalab device lab9 companion notify --title "测试" --text "你好"
+velalab device lab9 companion withdraw velalab 1
+velalab device lab9 companion configure app-layout grid
+velalab device lab9 companion configure sync-dnd on
+velalab device lab9 companion configure phone-dnd off
+velalab device lab9 companion configure notifications --auto-screen on --only-lockscreen off --only-wear on
+velalab device lab9 companion weather add shanghai 上海
+velalab device lab9 companion weather send weather.json
+velalab device lab9 companion weather set-config celsius --alerts on
+```
+
+- `builtin`、`disconnect`、`astrobox` 分别连接、断开内置伴侣或交给外部。普通命令不会主动连接。`notify` 支持 `--source`、`--id`、`--app-name`、`--subtitle`、`--time`。默认来源和编号为 `velalab`、`1`，默认使用当前宿主时间，撤回时指定相同来源和编号。
+- `request --help` 列出电量、佩戴、存储和应用排列等查询。发送后只报告入队和连接代次。`events [--cursor 会话:序号] [--follow]` 读取上报，`--follow` 持续观察至 Ctrl+C。上报按类型显示，保留时间、事件游标、连接代次、服务和命令号。上报可能交错到达，注意连接代次和历史缺口。
+- `request app-order` 后，从最新的“应用顺序”事件行复制游标，按表格下标执行 `reorder-apps 会话:序号 下标…`。下标从 0 开始，必须提供完整排列，用后重新查询。
+- `weather locations`、`weather config` 请求地点和温标。`weather remove 地点编号 名称` 删除地点。`weather send` 的 JSON 文件内容为 [MCP 天气示例](EMULATOR-MCP.md#手机侧操作)中的 `weather` 对象。详见[虚拟伴侣联调](COMPANION_DEBUG.md)。
 
 ### 截图与触控范围
 
@@ -240,7 +362,7 @@ velalab inspect "out/lab_water-1.0.0-$target.canopus" --target "$target"
 
 - Canopus SDK 的选择顺序为 `--tool-path`、环境变量 `CANOPUS_ROOT`、VelaLab 受管版本。前两项应指向含 `sdk/c` 与 `targets` 的 SDK 根目录，路径无效时直接报错。工具路径优先显式 `CC`、`LD`、`AR`、`CARGO`、`RUSTC`，再查受管工具和 PATH。
 - 默认受管 SDK 为 `0.2.1+cc4eb43`。检查或安装指定版本时使用 `canopus@0.2.1+e311190`，初始化、目标查询或构建时使用 `--tool-version 0.2.1+e311190`。也可通过 `--tool-path` 指定相同的本地 SDK。
-- 只有一个可选固件时可直接构建。有多项时应从 `targets` 选择完整的固件目标。部署到指定实例前，先核对 `device 名称 canopus status` 报告的目标。逗号分隔多个完整目标可构建多目标包，安装时只选择与设备完全一致的一项。
+- 只有一个可选固件时可直接构建。有多项时应从 `targets` 选择完整的固件目标。部署到指定实例前，先核对 `device 标识 canopus status` 报告的目标。逗号分隔多个完整目标可构建多目标包，安装时只选择与设备完全一致的一项。
 - `inspect` 无需 SDK。它读取原生 TAR，包括上游的多目标包，检查 CMI2、哈希、ARM ELF、模块描述符、有效资源和翻译。指定目标时仅对选中的 ELF 和生效资源附加详细解析。CLI 显示模块 ID、可用的版本信息和固件目标。设备更新以 CMI2 里的整数版本码为准。
 - 四个编号含义不同。`target_pack_revision` 对应 SDK 目标包，`module_abi` 为其目标接口，`canopus_abi` 为公共模块 ABI，`framework_revision` 来自正在运行的 Supervisor。安装前先匹配完整 `target_id`。设备未向 CQD1 提供固件哈希，CMI2 中的固件哈希由设备在暂存时核对。
 - Rust 的 `CanopusInfo.locale_or_scan_summary` 原样保留 CQD1 偏移 32 的数值。b12b70d 的 Supervisor 在此写扫描摘要，e311190 与 cc4eb43 写语言编号，无法仅凭相同的框架修订号认定其含义。
@@ -265,7 +387,7 @@ CLI 区分内容相同已跳过、已确认、已接收但还未确认、需要�
 
 CLI 的批量安装先绑定各实例当前的运行会话，再检查资源类型与文件并保留同一份字节，再逐个安装到指定实例。重复实例和无效产物在发送前拒绝，单台失败不阻止后续设备。每台设备的安装和读回均在同一管理请求及蓝牙会话锁内执行。快应用安装后要读到唯一匹配包名和版本的应用。同名多条会报错，旧版本或未列出返回 `status=accepted`，同时显示目标版本和实际读回的情况。
 
-表盘安装必须读回指定 ID，有版本时也必须匹配。设备省略版本时仍返回真实条目，无法确认更新已替换旧版本。`Session::install_resource` 的表盘记录和 `Session::watchfaces` 使用同一个 `Watchface` 类型，`version_code` 来自设备。若未报告唯一的当前表盘，列表的 `current` 为 `null`。切换必须读回选中，卸载必须读回目标已消失。固件可能自行选中新安装的表盘，模拟器不追加切换命令。
+表盘安装必须读回指定 ID，有版本时也必须匹配。设备省略版本时仍返回真实条目，无法确认更新已替换旧版本。`Session::install_resource` 的表盘记录和 `Session::watchfaces` 使用同一个 `Watchface` 类型，`version_code` 来自设备。若未报告唯一的当前表盘，列表的 `current` 为 `null`。切换必须读回选中，卸载必须读回目标已消失。安装回显中的选择状态取自设备读回的 `current`，与安装确认状态分开显示。模拟器不追加切换命令。
 
 Canopus 通过 CPC2 分块传输。安装前须取得 Supervisor 的完整 `target_id` 并在包内精确匹配。查询失败、目标缺失或不匹配时停止，不从机型推断。若 Supervisor 报告 `safe_mode=true`，在传输任何原生包数据前拒绝安装。其他管理操作仍由 Supervisor 分别裁决。模块请求返回 `Rejected`、`Disallowed`、`Failed` 时，CLI 报错，模拟器 MCP 的 `structuredContent` 保留 `accepted=false`、`confirmed=false` 和小写 `result`。`supervisor` 为可选的 CQD1 快照，其 `error_code` 是 Supervisor 最近错误码。`Failed` 时还尝试查询 `observed`，其中 `activation_error` 为模块自己的有符号错误码。诊断中断不抹掉原回执，纯通信超时不推断设备拒绝。原生安装保留 AstroBox 的分块校验、逐块确认与失败清理。安装和管理命令的最终请求都保留原始回执。`result` 为 `accepted`、`queued` 或 `running` 时不依据旧记录确认成功，`reboot_required=null`。只有 `completed` 和 `reboot_required` 进入成功确认。正常回执的 `observed` 是实际模块记录，尚未回读或已移除时为 `null`。
 
@@ -284,7 +406,7 @@ Rust 客户端可从 `anyhow::Error` 用 `downcast_ref::<velalab_emulator::insta
 
 ## 接入模拟器 MCP
 
-将客户端的命令设为 `libexec/velalab-emulator-mcp` 的绝对路径，Windows 上加 `.exe`。默认使用 stdio。附加参数 `--http 17867` 可在 `http://127.0.0.1:17867/mcp` 提供本地 Streamable HTTP。完整工具和参数见 [模拟器 MCP 工具目录](EMULATOR-MCP.md)。
+将客户端的命令设为 `velalab-mcp`，或填 `bin/velalab-mcp` 的绝对路径，Windows 上加 `.exe`。默认使用 stdio。附加参数 `--http 17867` 可在 `http://127.0.0.1:17867/mcp` 提供本地 Streamable HTTP。完整工具和参数见 [模拟器 MCP 工具目录](EMULATOR-MCP.md)。
 
 在终端运行 `velalab build /work/app` 构建快应用。将输出的 RPK 路径传给 `device_quickapp` 的 `install` 操作。指定一个已启动并配对的实例。以下是 `tools/call` 的 `params`。
 

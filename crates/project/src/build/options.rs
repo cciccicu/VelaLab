@@ -2,7 +2,7 @@
 use super::BuildRequest;
 use crate::{
     ProjectKind, SelectionError, select_project_async,
-    toolchain::{self, CanopusTarget, ToolchainRequest},
+    toolchain::{self, CanopusTarget, Provider, ToolchainRequest},
 };
 use anyhow::{Result, bail, ensure};
 use std::path::PathBuf;
@@ -32,21 +32,25 @@ impl BuildOptions {
         let mut target = self.target;
         let mut watchface_id = self.watchface_id;
         let provider = match kind {
-            ProjectKind::QuickApp => "aiot",
+            ProjectKind::QuickApp => Provider::Aiot,
             ProjectKind::Canopus => {
                 target = target.or_else(|| config.and_then(|c| c.target.clone()));
-                "canopus"
+                Provider::Canopus
             }
             ProjectKind::Watchface => {
                 watchface_id = watchface_id.or_else(|| project.watchface_id.clone());
                 ensure!(watchface_id.is_some(), SelectionError::MissingWatchfaceId);
                 target = target.or_else(|| config.and_then(|c| c.target.clone()));
-                self.watchface_compiler.as_deref().unwrap_or("rust")
+                match self.watchface_compiler.as_deref() {
+                    None | Some("rust") => Provider::Rust,
+                    Some("easyface") => Provider::EasyFace,
+                    Some(name) => bail!("未知表盘编译器 {name}"),
+                }
             }
         };
         let toolchain = ToolchainRequest {
             project,
-            provider: provider.into(),
+            provider,
             version: self.tool_version,
             path: self.tool_path,
         };
@@ -75,6 +79,8 @@ impl BuildOptions {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(untagged)]
 pub enum Targets {
     Watchface(Vec<TargetCapabilities>),
     Canopus(Vec<CanopusTarget>),
@@ -120,23 +126,20 @@ pub async fn targets(
             if let Some(project) = project {
                 let request = ToolchainRequest {
                     project,
-                    provider: "canopus".into(),
+                    provider: Provider::Canopus,
                     version,
                     path: tool_path,
                 };
                 Ok(Targets::Canopus(request.canopus_targets().await?))
             } else {
-                let status =
+                let report =
                     toolchain::check_canopus_sdk("c", version.as_deref(), tool_path.as_deref())
                         .await?;
-                let ids = status
-                    .canopus
-                    .map(|sdk| sdk.sdk_target_ids)
-                    .unwrap_or_default();
+                let ids = report.details.sdk_target_ids;
                 ensure!(
                     !ids.is_empty(),
                     "未找到可用的 Canopus SDK 目标。{}",
-                    status.missing.join("，")
+                    report.status.missing.join("，")
                 );
                 Ok(Targets::CanopusSdk(ids))
             }

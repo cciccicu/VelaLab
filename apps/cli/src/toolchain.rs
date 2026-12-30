@@ -1,7 +1,10 @@
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use clap::{Args, Subcommand};
 use std::path::PathBuf;
-use velalab_project::toolchain::manage::{self, Operation};
+use velalab_project::toolchain::{
+    Source,
+    manage::{self, Operation},
+};
 
 #[derive(Subcommand)]
 pub enum Toolchain {
@@ -19,8 +22,16 @@ pub enum Toolchain {
     },
     /// 安装所需工具，省略类型时读取当前工程
     Install {
-        /// quickapp、canopus 或内置的 watchface，可加 @版本
+        /// quickapp、canopus、easyface 或内置的 watchface，可加 @版本
         tool: Option<String>,
+        /// 导入 EasyFace 的本地目录，保留源文件，跳过 adb.exe
+        #[arg(
+            long,
+            value_name = "目录",
+            requires = "tool",
+            conflicts_with = "tool_path"
+        )]
+        from: Option<PathBuf>,
         /// 使用已有 Canopus SDK 安装编译环境
         #[arg(long)]
         tool_path: Option<PathBuf>,
@@ -36,7 +47,7 @@ pub enum Toolchain {
     },
     /// 移除一个受管工具，多个版本时请指定版本
     Remove {
-        /// quickapp 或 canopus，可加 @版本
+        /// quickapp、canopus 或 easyface，可加 @版本
         tool: String,
     },
 }
@@ -113,23 +124,38 @@ impl Selection {
             self.language.as_deref(),
         )
         .await?;
-        report.require_ready()?;
-        if report.custom_build {
-            println!("quickapp  调试和发布均使用自定义命令，工具和依赖由命令自行管理");
-            return Ok(());
+        if let Err(error) = report.require_ready() {
+            if operation == Operation::Check
+                && report.status.source == Source::Managed
+                && report.status.path.is_none()
+            {
+                let spec = version.map(|v| format!("@{v}")).unwrap_or_default();
+                let from = if report.kind == "easyface" {
+                    " --from <目录>"
+                } else {
+                    ""
+                };
+                bail!(
+                    "{error}\n可使用 velalab toolchain install {}{spec}{from}",
+                    report.kind
+                );
+            }
+            return Err(error);
         }
+        let source = match report.status.source {
+            Source::Custom => {
+                println!("quickapp  调试和发布均使用自定义命令，工具和依赖由命令自行管理");
+                return Ok(());
+            }
+            Source::Builtin => "内置",
+            Source::External => "外部",
+            Source::Managed => "受管",
+        };
         let mut version = report.status.version.unwrap_or_default();
-        if let Some(commit) = report.status.canopus.and_then(|d| d.sdk_commit) {
+        if let Some(commit) = report.canopus.and_then(|d| d.sdk_commit) {
             version.push('+');
             version.extend(commit.chars().take(7));
         }
-        let source = if report.kind == "watchface" {
-            "内置"
-        } else if report.external {
-            "外部"
-        } else {
-            "受管"
-        };
         println!("{} {version}  {source}  已就绪", report.kind);
         if let Some(path) = report.status.path {
             println!("工具路径  {}", path.display());
@@ -151,7 +177,20 @@ impl Toolchain {
                 tool,
                 selection,
                 tool_path,
-            } => selection.run(Operation::Install, tool, tool_path).await,
+                from,
+            } => {
+                let easyface = tool
+                    .as_deref()
+                    .is_some_and(|s| s.split('@').next() == Some("easyface"));
+                ensure!(from.is_none() || easyface, "--from 仅适用于 easyface");
+                ensure!(
+                    !easyface || tool_path.is_none(),
+                    "导入 EasyFace 请用 --from 指定目录"
+                );
+                selection
+                    .run(Operation::Install, tool, from.or(tool_path))
+                    .await
+            }
             Self::Update { tool, selection } => selection.run(Operation::Update, tool, None).await,
             Self::Remove { tool } => remove(&tool),
         }

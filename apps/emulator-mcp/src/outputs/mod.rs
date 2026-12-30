@@ -66,17 +66,23 @@ fn model() -> Value {
             ("corner_radius", integer()),
             ("buttons", array(string())),
             ("crown", boolean()),
-            ("hardware", array(typed::<emulator::HardwareCapability>())),
             ("watchface_target", string()),
             ("experimental", boolean()),
         ],
-        &[("quick_app_note", string())],
+        &[
+            ("hardware", array(typed::<emulator::HardwareCapability>())),
+            (
+                "quick_app_notes",
+                typed::<std::collections::BTreeMap<String, String>>(),
+            ),
+        ],
     )
 }
 
 fn instance_fields() -> Vec<(&'static str, Value)> {
     vec![
         ("instance", string()),
+        ("display_name", string()),
         ("model_name", string()),
         ("model", string()),
         ("version", string()),
@@ -94,7 +100,6 @@ fn status(started: bool) -> Value {
         &[("error", error.clone())],
     );
     fields.extend([
-        ("instance_id",string()),
         ("session",nullable(string())),
         ("debug",boolean()),
         ("boot", nullable(boot)),
@@ -140,6 +145,10 @@ fn status(started: bool) -> Value {
             ),
         ]);
         optional.extend([
+            (
+                "hour_cycle",
+                nullable(json!({"type":"integer","enum":[12,24]})),
+            ),
             ("tasks", nullable(typed::<emulator::guest::GuestTasks>())),
             (
                 "storage",
@@ -222,6 +231,8 @@ fn device(name: &str) -> Option<Value> {
                 [
                     object(
                         &[
+                            ("session", string()),
+                            ("running", boolean()),
                             ("firmware", string()),
                             ("emulator", string()),
                             ("bluetooth", string()),
@@ -248,7 +259,6 @@ fn device(name: &str) -> Option<Value> {
         }
         "device_enable_app_events" => fields.push(("requested", boolean())),
         "device_screenshot" => fields.extend([
-            ("path", string()),
             ("screen", dimensions(2)),
             ("captured", string()),
             ("raw", boolean()),
@@ -278,14 +288,130 @@ fn device(name: &str) -> Option<Value> {
                         &[],
                     ),
                     object(&[("accepted", boolean())], &[]),
+                    object(
+                        &[("peripherals", typed::<emulator::hardware::Peripherals>())],
+                        &[],
+                    ),
+                    object(
+                        &[("display", typed::<emulator::hardware::DisplayStatus>())],
+                        &[],
+                    ),
+                    object(
+                        &[("haptic", typed::<emulator::hardware::HapticStatus>())],
+                        &[],
+                    ),
+                    object(
+                        &[(
+                            "optical",
+                            typed::<emulator::hardware::optical::OpticalStatus>(),
+                        )],
+                        &[],
+                    ),
+                ],
+            ));
+        }
+        "device_audio" => {
+            use emulator::hardware::audio::{AudioCursor, PcmFormat};
+            use velalab_device_io::audio::Port;
+            return Some(variants(
+                &fields,
+                [
+                    object(&[("audio", typed::<crate::audio::Status>())], &[]),
+                    object(
+                        &[
+                            ("queued_bytes", integer()),
+                            ("format", typed::<PcmFormat>()),
+                        ],
+                        &[],
+                    ),
+                    object(&[("cleared", boolean())], &[]),
+                    object(&[("port", typed::<Port>()), ("capture", boolean())], &[]),
+                    object(
+                        &[
+                            ("port", typed::<Port>()),
+                            ("local", string()),
+                            ("pcm_bytes", integer()),
+                            ("format", typed::<PcmFormat>()),
+                            ("first", typed::<AudioCursor>()),
+                            ("next", typed::<AudioCursor>()),
+                            ("lost_frames", integer()),
+                        ],
+                        &[],
+                    ),
+                ],
+            ));
+        }
+        "device_settings" => {
+            use velalab_device_io::settings::{Key, Value as Input};
+            let domain = object(
+                &[(
+                    "kind",
+                    json!({"enum":["switch","mode","brightness","milliseconds","local_time_window"]}),
+                )],
+                &[
+                    ("min", integer()),
+                    ("max", integer()),
+                    ("automatic", boolean()),
+                    ("choices", array(integer())),
+                ],
+            );
+            let entry = object(
+                &[
+                    ("key", typed::<Key>()),
+                    ("writable", boolean()),
+                    ("values", domain),
+                ],
+                &[],
+            );
+            return Some(variants(
+                &fields,
+                [
+                    object(
+                        &[
+                            ("entries", array(entry)),
+                            (
+                                "save_mode",
+                                json!({"enum":["submit_all","firmware_managed"]}),
+                            ),
+                        ],
+                        &[],
+                    ),
+                    object(
+                        &[
+                            ("key", typed::<Key>()),
+                            ("live", nullable(typed::<Input>())),
+                            ("published", nullable(typed::<Input>())),
+                            (
+                                "issues",
+                                typed::<std::collections::BTreeMap<String, emulator::OperationError>>(
+                                ),
+                            ),
+                        ],
+                        &[(
+                            "save",
+                            json!({"enum":["confirmed","submitted","firmware_managed"]}),
+                        )],
+                    ),
                 ],
             ));
         }
         "device_set_time" => fields.push(("time_sent", string())),
-        "device_switch_companion" => fields.push((
-            "bluetooth",
-            json!({"type":"string","enum":["astrobox","connected"]}),
-        )),
+        "device_companion" => {
+            return Some(variants(
+                &fields,
+                [
+                    object(
+                        &[(
+                            "bluetooth",
+                            json!({"type":"string","enum":["connected","disconnected","astrobox"]}),
+                        )],
+                        &[],
+                    ),
+                    object(&[("queued", typed::<emulator::phone::Queued>())], &[]),
+                    typed::<crate::companion::events::Batch>(),
+                ],
+            ));
+        }
         "device_interconnect" => {
             return Some(variants(
                 &fields,

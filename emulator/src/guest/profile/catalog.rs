@@ -2,11 +2,13 @@
 //! startup volume, ABI and pairing controls have all been verified.
 //! Instruction addresses are even. They are never probed at boot.
 use super::{
-    Imports, Layout,
+    Confirmation, Imports, Layout,
     LogControl::{Builtin, Mask},
     LogReader::{Ring, Saved},
     Logging, Pairing, Profile,
 };
+
+use super::super::controls::catalog as preferences;
 
 const RING: Logging = Logging {
     reader: Ring,
@@ -43,67 +45,10 @@ const PSRAM_WINDOW: Layout = Layout {
 
 use super::super::abi::TaskApi::{Create, Spawn};
 
-const CAPSULE_192: Pairing = Pairing {
-    cancel: [96, 46],
-    accept: [96, 444],
-    expected: 0x032d5aeb,
-    dark: false,
-};
-const CAPSULE_212: Pairing = Pairing {
-    cancel: [106, 46],
-    accept: [106, 474],
-    expected: 0x705a06da,
-    dark: false,
-};
-const RECT_336: Pairing = Pairing {
-    cancel: [86, 436],
-    accept: [250, 436],
-    expected: 0xe42a8257,
-    dark: false,
-};
-const RECT_432: Pairing = Pairing {
-    cancel: [122, 458],
-    accept: [310, 458],
-    expected: 0xe42a8257,
-    dark: false,
-};
-const RECT_432_BLUE: Pairing = Pairing {
-    expected: 0x31c3fe02,
-    ..RECT_432
-};
 const ROUND_466: Pairing = Pairing {
     cancel: [158, 382],
     accept: [310, 382],
     expected: 0x56859082,
-    dark: false,
-};
-const ROUND_466_DARK: Pairing = Pairing {
-    cancel: [159, 382],
-    accept: [309, 382],
-    expected: 0x96869016,
-    dark: true,
-};
-const RECT_336_LARGE: Pairing = Pairing {
-    cancel: [84, 432],
-    accept: [252, 432],
-    expected: 0xf73dda9a,
-    dark: false,
-};
-const CAPSULE_212_TALL: Pairing = Pairing {
-    cancel: [106, 49],
-    accept: [106, 477],
-    expected: 0x4481fd84,
-    dark: false,
-};
-const ROUND_466_LIGHT: Pairing = Pairing {
-    expected: 0xab006e54,
-    ..ROUND_466
-};
-const ROUND_480: Pairing = Pairing {
-    cancel: [165, 396],
-    accept: [315, 396],
-    expected: 0xe6e2bb9e,
-    dark: false,
 };
 
 #[rustfmt::skip]
@@ -111,7 +56,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
     Some(match (board, version) {
         ("n66" | "n66nfc", "3.1.32") => Profile {
             sha256: "9c02dab4020b2cc9666ee7d34cf27d311b76aadcec519a38361bbcbd94c53264",
-            nor: Some(0x100000), layout: STAT24, pairing: Some(CAPSULE_192), log: saved(Some(0x0c227070)),
+            confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c46b688, finish: 0x0c324490 },
+            controls: &preferences::N66_32,
+            nor: Some(0x100000), layout: STAT24, log: saved(Some(0x0c227070)),
             imports: Imports {
                 task: Create(0xc13ef48), usleep: 0xc1688d0, clock_gettime: 0xc13b1d8, errno: 0xc15f0c8,
                 open: 0xc3942a0, read: 0xc393466, write: 0xc39349e, close: 0xc39025c,
@@ -124,7 +71,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o66" | "o66nfc", "3.1.33") => Profile {
             sha256: "f8d5e314c6297e43d24078c5dc1f3b7205612d9a49f8d29d2ec45a2f959b9df7",
-            nor: Some(0xa0000), layout: STAT24, pairing: Some(CAPSULE_212), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 1, pending: 0x0c472a28, finish: 0x0c34b4a8 },
+            controls: &preferences::O66,
+            nor: Some(0xa0000), layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0xc0ed0a0), usleep: 0xc11ed98, clock_gettime: 0xc0ea200, errno: 0xc112e00,
                 open: 0xc39547c, read: 0xc3955dc, write: 0xc395ac6, close: 0xc394d10,
@@ -137,7 +86,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("n67", "3.1.190") => Profile {
             sha256: "3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f",
-            nor: Some(0x80000), layout: STAT24, pairing: Some(RECT_336), log: saved(Some(0x0c152114)),
+            confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c45b5e8, finish: 0x0c303d58 },
+            controls: &preferences::N67,
+            nor: Some(0x80000), layout: STAT24, log: saved(Some(0x0c152114)),
             imports: Imports {
                 task: Create(0xc0c0010), usleep: 0xc0ee82c, clock_gettime: 0xc0bb094, errno: 0xc0e4120,
                 open: 0xc37e30c, read: 0xc37f458, write: 0xc37f0fc, close: 0xc37dba4,
@@ -150,7 +101,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("n62", "4.8.0") => Profile {
             sha256: "30ad2cbebc0b12849441e135508b7488899000c15eed6a85dd46c286c8559646",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c6c4274, finish: 0x2c5a1748 },
+            controls: &preferences::N62,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0x2c32c314), usleep: 0x2c347fa4, clock_gettime: 0x2c329f64, errno: 0x2c338300,
                 open: 0x2c5ffc74, read: 0x2c5ff000, write: 0x2c5ff590, close: 0x2c5f939c,
@@ -163,7 +116,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("p65", "3.100.043") => Profile {
             sha256: "a19b601477569765103eaf468b937bd8026b4d68ffa5c896bde222a79e475858",
-            nor: Some(0xc0000), layout: STAT24, pairing: Some(RECT_432_BLUE), log: RING,
+            confirmation: Confirmation::Framework { create: 0x0c0f1918, confirm: 0x0c0f9048, delete: 0x0c0f19b4 },
+            controls: &preferences::P65,
+            nor: Some(0xc0000), layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0xc4c8b78), usleep: 0xc5098b0, clock_gettime: 0xc4c205c, errno: 0xc4f793c,
                 open: 0xc8bef00, read: 0xc8beaf0, write: 0xc8be040, close: 0xc8bdba8,
@@ -178,7 +133,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         // starve both the console and the mailbox on single-threaded TCG.
         ("q63", "4.101.020") => Profile {
             sha256: "b85ea1f94d907805b8af1e4b52329ef977c1833399a181b337caf74b15dcccc7",
-            nor: None, layout: Layout { priority: 104, ..STAT32 }, pairing: Some(ROUND_466_DARK), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x11093aac, finish: 0x10d7ff98 },
+            controls: &preferences::Q63,
+            nor: None, layout: Layout { priority: 104, ..STAT32 }, log: RING,
             imports: Imports {
                 task: Create(0x10872d8c), usleep: 0x10859a70, clock_gettime: 0x1086d5c0, errno: 0x1084a7bc,
                 open: 0x10847de0, read: 0x108483b8, write: 0x1084906e, close: 0x1083c55c,
@@ -191,7 +148,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o65m", "3.110.078") => Profile {
             sha256: "5854008a0df5e2d2a04e0dc1187403bcbf56c7b0254d6c5d589cbb311457f400",
-            nor: None, layout: STAT24, pairing: Some(RECT_432), log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
+            confirmation: Confirmation::Framework { create: 0x610d425c, confirm: 0x610d513c, delete: 0x610d42f8 },
+            controls: &preferences::O65M_078,
+            nor: None, layout: STAT24, log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
             imports: Imports {
                 task: Create(0x605c87a4), usleep: 0x6060bb18, clock_gettime: 0x605c0474, errno: 0x605f5e94,
                 open: 0x60b75ffc, read: 0x60b766cc, write: 0x60b77a04, close: 0x60b728b4,
@@ -204,7 +163,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("n66" | "n66nfc", "3.1.35") => Profile {
             sha256: "03e838857f68a98688173053c19990571c44a561cbb90d92a7fa798c85a32522",
-            nor: Some(0x100000), layout: STAT24, pairing: Some(CAPSULE_192), log: saved(Some(0x0c2260f8)),
+            confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c46b800, finish: 0x0c324470 },
+            controls: &preferences::N66_35,
+            nor: Some(0x100000), layout: STAT24, log: saved(Some(0x0c2260f8)),
             imports: Imports {
                 task: Create(0xc13ef3c), usleep: 0xc1688c0, clock_gettime: 0xc13b1cc, errno: 0xc15f0b8,
                 open: 0xc394420, read: 0xc3935e6, write: 0xc39361e, close: 0xc3903dc,
@@ -217,7 +178,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("n67gl", "2.1.59") => Profile {
             sha256: "70e6ec72112965e496c00df811f433737fe62335e96c6d6cf2e5fd575132ab61",
-            nor: Some(0x80000), layout: STAT24, pairing: Some(RECT_336), log: saved(None),
+            confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c3f6d44, finish: 0x0c2c0dd4 },
+            controls: &preferences::N67GL,
+            nor: Some(0x80000), layout: STAT24, log: saved(None),
             imports: Imports {
                 task: Create(0xc0bfb54), usleep: 0xc0eb044, clock_gettime: 0xc0bbe60, errno: 0xc0dfb6c,
                 open: 0xc31ea9c, read: 0xc31ba10, write: 0xc31adb4, close: 0xc313de4,
@@ -230,7 +193,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("p67", "3.101.043") => Profile {
             sha256: "519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec",
-            nor: Some(0xc0000), layout: STAT32, pairing: Some(RECT_336_LARGE), log: Logging { enable_info: Some(Mask(0x0c1f0ce0)), ..RING },
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x0ca998d4, finish: 0x0c5e4158 },
+            controls: &preferences::P67,
+            nor: Some(0xc0000), layout: STAT32, log: Logging { enable_info: Some(Mask(0x0c1f0ce0)), ..RING },
             imports: Imports {
                 task: Create(0xc208ad8), usleep: 0xc1f5d0c, clock_gettime: 0xc201fe0, errno: 0xc1e45bc,
                 open: 0xc1d0a98, read: 0xc1d129c, write: 0xc1d2640, close: 0xc1b9e48,
@@ -243,7 +208,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("q66" | "q66nfc", "4.100.179") => Profile {
             sha256: "307adabe0ff61c77be73d045a8260e279cddd131c7a535a2678eb34199278a2b",
-            nor: Some(0xc0000), layout: STAT32, pairing: Some(CAPSULE_212_TALL), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x0c6aaec8, finish: 0x0c5e317c },
+            controls: &preferences::Q66_179,
+            nor: Some(0xc0000), layout: STAT32, log: RING,
             imports: Imports {
                 task: Create(0xc358870), usleep: 0xc34cb8c, clock_gettime: 0xc34d4dc, errno: 0xc349488,
                 open: 0xc342c1c, read: 0xc33d74c, write: 0xc33dc16, close: 0xc33818c,
@@ -256,7 +223,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("q66nfc" | "q66", "4.100.211") => Profile {
             sha256: "88b17bc5b6f7942985b59421ff0521ca37d14d51b388f0d8ad1ec2932e61126b",
-            nor: Some(0xc0000), layout: STAT32, pairing: Some(CAPSULE_212_TALL), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x0c6b92dc, finish: 0x0c5e5e74 },
+            controls: &preferences::Q66_211,
+            nor: Some(0xc0000), layout: STAT32, log: RING,
             imports: Imports {
                 task: Create(0xc358024), usleep: 0xc34cc3c, clock_gettime: 0xc34d58c, errno: 0xc349538,
                 open: 0xc342c98, read: 0xc33ff54, write: 0xc3404ce, close: 0xc3382c8,
@@ -269,7 +238,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o65m", "3.110.075") => Profile {
             sha256: "34483d1796430a60148b204188cf52f6951ecefff7d4c5f31a0705b0901b0597",
-            nor: None, layout: STAT24, pairing: Some(RECT_432), log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
+            confirmation: Confirmation::Framework { create: 0x610d42fc, confirm: 0x610d51dc, delete: 0x610d4398 },
+            controls: &preferences::O65M_075,
+            nor: None, layout: STAT24, log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
             imports: Imports {
                 task: Create(0x605c87a4), usleep: 0x6060bb18, clock_gettime: 0x605c0474, errno: 0x605f5e94,
                 open: 0x60b7600c, read: 0x60b7676c, write: 0x60b77aa4, close: 0x60b728c4,
@@ -282,7 +253,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o65m", "3.110.029") => Profile {
             sha256: "5855970beb89ab811ee841ffb4d61bb414cc018a1a50350d245fd73a12031bb6",
-            nor: None, layout: STAT24, pairing: Some(RECT_432), log: Logging { enable_info: Some(Mask(0x6060650c)), ..RING },
+            confirmation: Confirmation::Framework { create: 0x610ca86c, confirm: 0x610cb74c, delete: 0x610ca908 },
+            controls: &preferences::O65M_029,
+            nor: None, layout: STAT24, log: Logging { enable_info: Some(Mask(0x6060650c)), ..RING },
             imports: Imports {
                 task: Create(0x605c87a4), usleep: 0x6060ba98, clock_gettime: 0x605c0474, errno: 0x605f5e14,
                 open: 0x60b7015c, read: 0x60b7082c, write: 0x60b71b64, close: 0x60b6ca14,
@@ -295,7 +268,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("n62car", "5.3.0") => Profile {
             sha256: "4f92fd88a7b3c8f8e22aa36c8c060faef241800b9bdcd53b37d1f9552d44a48c",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c70f2f4, finish: 0x2c5c6ec4 },
+            controls: &preferences::N62CAR,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0x2c335f54), usleep: 0x2c34c31c, clock_gettime: 0x2c332948, errno: 0x2c341a50,
                 open: 0x2c627604, read: 0x2c625bb0, write: 0x2c626140, close: 0x2c61f788,
@@ -308,7 +283,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("n62cg", "5.4.0") => Profile {
             sha256: "fb5d9798d685718947b3a60a338ca1aa0821309ead033f417c3617148651ac47",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c70f14c, finish: 0x2c5c545c },
+            controls: &preferences::N62CG,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0x2c335f74), usleep: 0x2c34c33c, clock_gettime: 0x2c332968, errno: 0x2c341a70,
                 open: 0x2c626064, read: 0x2c625de6, write: 0x2c625e20, close: 0x2c623054,
@@ -321,7 +298,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("n62lte", "4.7.0") => Profile {
             sha256: "ae71d608a3a55b75b2e6c296927b2d3b086e281a042517162bb42fd2bb6e2eed",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c70f3bc, finish: 0x2c5c6eb4 },
+            controls: &preferences::N62LTE,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0x2c335f74), usleep: 0x2c34c33c, clock_gettime: 0x2c332968, errno: 0x2c341a70,
                 open: 0x2c6275fc, read: 0x2c625ba8, write: 0x2c626138, close: 0x2c61f780,
@@ -334,7 +313,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o62", "3.201.79") => Profile {
             sha256: "cfcfe7de7c320c7188977a211fbf145af7b9122274502a5d2f31426eb89f81df",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c64197c, finish: 0x2c4ef148 },
+            controls: &preferences::O62,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0x2c1f3518), usleep: 0x2c20dc10, clock_gettime: 0x2c1f1000, errno: 0x2c1fefec,
                 open: 0x2c55d838, read: 0x2c55d5e0, write: 0x2c55d61a, close: 0x2c55af94,
@@ -347,7 +328,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o62lte", "3.202.79") => Profile {
             sha256: "19c3b196413213acdb4d9fab7d902fcf5e3bae0f4dc17759d6368981c98c0703",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c6c2314, finish: 0x2c540274 },
+            controls: &preferences::O62LTE,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0x2c1fe7a0), usleep: 0x2c20f1ac, clock_gettime: 0x2c1f9b54, errno: 0x2c204de4,
                 open: 0x2c5b7584, read: 0x2c5b7304, write: 0x2c5b733e, close: 0x2c5b4a40,
@@ -360,7 +343,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o63", "3.100.032") => Profile {
             sha256: "a75f4f5b3a4e89adebdea3b1e0a9c7ea9091fcd1621db74656dcff353e7406c7",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c63bec4, finish: 0x2c4e38b0 },
+            controls: &preferences::O63,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0x2c1f2058), usleep: 0x2c20bde4, clock_gettime: 0x2c1efb80, errno: 0x2c1fdd34,
                 open: 0x2c54f440, read: 0x2c54f1e8, write: 0x2c54f222, close: 0x2c54d3bc,
@@ -373,7 +358,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("p65gl", "3.200.085") => Profile {
             sha256: "8efdd1867126c7ed4a674e0a0ce5f44d92d53b19da2e5acc532c5752cb0bd98b",
-            nor: Some(0xc0000), layout: STAT24, pairing: Some(RECT_432_BLUE), log: RING,
+            confirmation: Confirmation::Framework { create: 0x0c0efcfc, confirm: 0x0c0f6f68, delete: 0x0c0efd98 },
+            controls: &preferences::P65GL,
+            nor: Some(0xc0000), layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0xc4b6d50), usleep: 0xc4f79f8, clock_gettime: 0xc4b0994, errno: 0xc4e5adc,
                 open: 0xc8acd90, read: 0xc8ac698, write: 0xc8ad1c8, close: 0xc8ab4a0,
@@ -386,7 +373,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o62gl", "5.4.2") => Profile {
             sha256: "44eaac5831cbae612ead1e371e26a5c142965605a8065605ec0db701a50b3c82",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466), log: RING,
+            confirmation: Confirmation::Framework { create: 0x2c883694, confirm: 0x2c884544, delete: 0x2c883708 },
+            controls: &preferences::O62GL,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Create(0x2c1ef53c), usleep: 0x2c21ac10, clock_gettime: 0x2c1e906c, errno: 0x2c20761c,
                 open: 0x2c664564, read: 0x2c664bb4, write: 0x2c665eac, close: 0x2c661284,
@@ -399,7 +388,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("n62s", "3.111.032") => Profile {
             sha256: "86a8580db2f603101de017607b509b1968c10122c62c33323684bc13a54b9158",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c7a3d48, finish: 0x2c642bac },
+            controls: &preferences::N62S,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Spawn(0x2c8b53b0), usleep: 0x2c356348, clock_gettime: 0x2c339ce0, errno: 0x2c34a0cc,
                 open: 0x2c6a74c4, read: 0x2c6a7738, write: 0x2c6ae7f8, close: 0x2c6a6c2c,
@@ -412,7 +403,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o65", "3.100.105") => Profile {
             sha256: "1e510ba5d1cfa5ff49e58aeb89ffcc39fe9742ac1331929c314ad69ee21f3174",
-            nor: Some(0x80000), layout: STAT24, pairing: Some(RECT_432_BLUE), log: Logging { enable_info: Some(Builtin(0x0c300a98)), ..RING },
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x0c64ef04, finish: 0x0c4f03cc },
+            controls: &preferences::O65,
+            nor: Some(0x80000), layout: STAT24, log: Logging { enable_info: Some(Builtin(0x0c300a98)), ..RING },
             imports: Imports {
                 task: Spawn(0xc6d96c8), usleep: 0xc284088, clock_gettime: 0xc25b2c0, errno: 0xc2781c8,
                 open: 0xc55b498, read: 0xc55b230, write: 0xc55b270, close: 0xc55a660,
@@ -425,7 +418,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("o62m", "3.1.115") => Profile {
             sha256: "c60ec97e12de3959b03a5963f05ade29f7843af835e83a528d4ef1b55f3d6428",
-            nor: None, layout: STAT24, pairing: Some(ROUND_466_LIGHT), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x60b1f6b4, finish: 0x6094aa1c },
+            controls: &preferences::O62M,
+            nor: None, layout: STAT24, log: RING,
             imports: Imports {
                 task: Spawn(0x605d084c), usleep: 0x605e4474, clock_gettime: 0x605c7e24, errno: 0x605d384c,
                 open: 0x609c27b4, read: 0x609c2a34, write: 0x609c3390, close: 0x609c1e88,
@@ -438,7 +433,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("n62w", "2.6.0") => Profile {
             sha256: "0e946be972597db779a3fc980fd3a553d037a8078cb97637ddd17b3e608cf709",
-            nor: None, layout: PSRAM_WINDOW, pairing: Some(ROUND_466), log: saved(None),
+            confirmation: Confirmation::Screen(ROUND_466),
+            controls: &preferences::N62W,
+            nor: None, layout: PSRAM_WINDOW, log: saved(None),
             imports: Imports {
                 task: Create(0x2c327a2c), usleep: 0x2c34e698, clock_gettime: 0x2c321b0c, errno: 0x2c33cc5c,
                 open: 0x2c6a126c, read: 0x2c6a17d0, write: 0x2c6a2934, close: 0x2c69e5a8,
@@ -451,7 +448,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("p62", "4.103.055") => Profile {
             sha256: "bdcb435f793d536f8eaf7397f72ce04d6bd1eac0efa82ecf199bc25d2026ff37",
-            nor: None, layout: NUTTX_12_7, pairing: Some(ROUND_480), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x10af0cb4, finish: 0x10a5329c },
+            controls: &preferences::P62,
+            nor: None, layout: NUTTX_12_7, log: RING,
             imports: Imports {
                 task: Create(0x10be61fc), usleep: 0x10bc688c, clock_gettime: 0x10be26bc, errno: 0x10bb3ad0,
                 open: 0x10bbd6e0, read: 0x10bbb640, write: 0x10bbba80, close: 0x10bb3af0,
@@ -464,7 +463,9 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
         },
         ("p62lte", "4.113.071") => Profile {
             sha256: "bfcd1a26547e0c367e3b5117666efc9b2ff3044703bd994a451abc6601f9ffdc",
-            nor: None, layout: NUTTX_12_7, pairing: Some(ROUND_480), log: RING,
+            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x10bd6494, finish: 0x10b1d324 },
+            controls: &preferences::P62LTE,
+            nor: None, layout: NUTTX_12_7, log: RING,
             imports: Imports {
                 task: Create(0x10cc8b20), usleep: 0x10ca9668, clock_gettime: 0x10cc5454, errno: 0x10c927e0,
                 open: 0x10ca2c80, read: 0x10ca02f4, write: 0x10ca10fa, close: 0x10c9d976,

@@ -10,22 +10,6 @@ use tokio::io::{AsyncBufReadExt, Lines};
 pub use companion::interconnect::{Batch, Cursor, Direction, Message, Payload, PeerState};
 
 impl Session {
-    /// Opens the OS URL handler. This does not confirm an AstroBox connection.
-    pub async fn open_astrobox(&self) -> Result<()> {
-        let Outcome::AstroBoxOpened = self.radio(Operation::OpenAstroBox).await? else {
-            bail!("AstroBox 接管响应无效");
-        };
-        Ok(())
-    }
-
-    /// Call after disconnecting the external peer.
-    pub async fn resume_companion(&self) -> Result<()> {
-        let Outcome::Connection { connected: true } = self.radio(Operation::Connect).await? else {
-            bail!("内置伴侣未连接");
-        };
-        Ok(())
-    }
-
     /// Advertise the simulated phone application's state for this link only.
     pub async fn set_interconnect_peer(&self, package: &str, state: PeerState) -> Result<()> {
         let op = Operation::SetPeer {

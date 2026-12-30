@@ -1,6 +1,7 @@
 .local/
 target/
 /bin/
+/screenshots/
 /libexec/
 instances/
 /cloud-tasks/

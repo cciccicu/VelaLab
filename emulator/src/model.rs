@@ -1,5 +1,5 @@
-//! Device identity and firmware selection. Each board owns its entire preset.
-use crate::InstanceIdentity;
+//! Each board lists supported releases in default-first order.
+use crate::{Firmware, InstanceIdentity, firmware::catalog};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -37,35 +37,76 @@ pub enum ScreenShape {
     Round,
 }
 
+/// Some receivers ship with the program installed from the vendor volume.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GnssReceiver {
+    Uart,
+    /// The AP chooses a receiver by factory name and reads its version over UART.
+    UartWithChip {
+        chip: &'static str,
+        program: &'static str,
+    },
+    UartWithFlash(&'static str),
+    Spi(&'static str),
+}
+
 /// Sensors connected to this board. Power and platform inputs are independent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SensorSet {
-    PowerOnly,
-    Imu,
-    ImuAndEnvironment { barometer: bool },
+pub(crate) struct SensorSet {
+    pub(crate) gnss: Option<GnssReceiver>,
+    pub(crate) imu: bool,
+    pub(crate) compass: bool,
+    pub(crate) light: bool,
+    pub(crate) barometer: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BootGate {
-    /// The UI is up by the time the radio is available.
-    Scan,
-    /// The radio starts while a static logo is visible.
-    NextFrame,
-    /// A burst of animation frames continues after the radio becomes available.
-    AnimationEnd,
-    /// Linux TCG can keep a static logo on screen through radio startup.
-    ActivePage,
-}
-
-// The firmware can open the radio before OR after the dial's last transfer.
-// Preserve the native Windows timing rules and avoid requiring a Windows
-// disk-backed RAM snapshot as part of startup.
-const fn panel_gate(native: BootGate) -> BootGate {
-    if cfg!(target_os = "linux") {
-        BootGate::ActivePage
-    } else {
-        native
+impl SensorSet {
+    pub(crate) const NONE: Self = Self {
+        gnss: None,
+        imu: false,
+        compass: false,
+        light: false,
+        barometer: false,
+    };
+    pub(crate) const fn with_gnss(self, receiver: GnssReceiver) -> Self {
+        Self {
+            gnss: Some(receiver),
+            ..self
+        }
     }
+    pub(crate) const IMU: Self = Self {
+        imu: true,
+        ..Self::NONE
+    };
+    pub(crate) const IMU_LIGHT: Self = Self {
+        light: true,
+        ..Self::IMU
+    };
+    pub(crate) const NINE_AXIS: Self = Self {
+        compass: true,
+        ..Self::IMU
+    };
+    pub(crate) const NINE_AXIS_LIGHT: Self = Self {
+        light: true,
+        ..Self::NINE_AXIS
+    };
+    pub(crate) const ENVIRONMENT: Self = Self {
+        barometer: true,
+        ..Self::NINE_AXIS_LIGHT
+    };
+}
+
+/// Serialized boards use an instruction clock on Linux and on XRING.
+/// The shift is log2 nanoseconds per instruction across all virtual CPUs.
+/// Wall timers and the firmware's RTC are independent of this budget.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Tcg {
+    Parallel,
+    Single { shift: u8 },
+}
+
+impl Tcg {
+    const SINGLE: Self = Self::Single { shift: 4 };
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -120,22 +161,6 @@ pub(crate) enum Factory {
     },
 }
 
-/// LVGL layout of the tested AP build. This can change independently of
-/// board wiring, panel geometry and the AstroBox resource family.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum WidgetAbi {
-    V8 {
-        names: bool,
-        wire_width: bool,
-    },
-    /// Offset in lv_obj_spec_attr_t, lv_spangroup_t size, lv_span_t stride.
-    V9 {
-        attr_count: u32,
-        span_size: u32,
-        span_entry: u32,
-    },
-}
-
 #[derive(Debug)]
 pub(crate) enum Nfc {
     Thn31,
@@ -151,35 +176,6 @@ pub(crate) struct XringBoard {
     pub gnss: &'static str,
     pub touch: &'static str,
     pub nfc: Nfc,
-}
-
-#[derive(Debug)]
-pub struct Firmware {
-    pub version: &'static str,
-    pub url: &'static str,
-}
-
-/// Only a verified firmware revision can disable a quick-app operation.
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum QuickAppNote {
-    NoService(&'static str),
-    LaunchCrash(&'static str),
-}
-
-impl std::fmt::Display for QuickAppNote {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NoService(v) => write!(
-                f,
-                "固件 {v} 未提供可用的快应用服务，无法查询、安装、卸载或启动快应用"
-            ),
-            Self::LaunchCrash(v) => write!(
-                f,
-                "固件 {v} 初始化快应用界面时会崩溃重启，已禁用快应用启动命令。仍可查询、安装或卸载快应用"
-            ),
-        }
-    }
 }
 
 // The first entry is the explicitly chosen default, never inferred by sorting.
@@ -229,16 +225,8 @@ pub struct Model {
     pub wake: WakeMethod,
     pub storage: Storage,
     pub boot_seconds: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub quick_app_note: Option<QuickAppNote>,
-    /// Stock scanner configuration relative to /data.
-    #[serde(skip)]
-    pub(crate) quick_app_config: &'static str,
-    #[serde(skip)]
-    pub(crate) widgets: WidgetAbi,
+    /// Images required by the QEMU machine on every boot.
     pub firmware_files: &'static [&'static str],
-    #[serde(skip)]
-    pub(crate) required_images: &'static [&'static str],
     #[serde(skip)]
     pub(crate) factory: Factory,
     #[serde(skip)]
@@ -246,11 +234,7 @@ pub struct Model {
     #[serde(skip)]
     pub(crate) xring: Option<XringBoard>,
     #[serde(skip)]
-    pub(crate) splash_crc: &'static [u32],
-    #[serde(skip)]
-    pub(crate) boot_gate: BootGate,
-    #[serde(skip)]
-    pub(crate) single_thread_tcg: bool,
+    pub(crate) tcg: Tcg,
 }
 
 // Cold flash formatting and the first app database import can take minutes
@@ -278,18 +262,21 @@ boards!(
 );
 
 impl Model {
+    /// Relative to the vendor or resource volume of the selected firmware.
+    pub(crate) fn gnss_program(&self) -> Option<&'static str> {
+        use GnssReceiver::*;
+        match self.sensors.gnss? {
+            Uart => None,
+            UartWithChip { program, .. } | UartWithFlash(program) | Spi(program) => Some(program),
+        }
+    }
+
     pub(crate) fn is_xring(&self) -> bool {
         self.platform == Platform::Xring
     }
 
     pub fn from_identity(config: &InstanceIdentity) -> Result<&'static Self> {
-        let selected = Self::select(&config.board, Some(&config.version))?;
-        ensure!(
-            selected.model.product == config.product,
-            "{} 的固件产品标识不匹配",
-            config.board
-        );
-        Ok(selected.model)
+        Ok(Selection::from_identity(config)?.model)
     }
 
     pub(crate) fn select(board: &str, version: Option<&str>) -> Result<Selection> {
@@ -316,8 +303,8 @@ impl Model {
         matches!(self.storage, Storage::IndexedYaffs { .. })
     }
 
-    pub(crate) fn images(&self) -> &'static [&'static str] {
-        match self.storage {
+    pub(crate) fn images(&self) -> impl Iterator<Item = &'static str> {
+        let storage: &[&str] = match self.storage {
             Storage::XringEmmc { .. } => &["emmc.img", "xring.nvram"],
             Storage::Emmc {
                 modem_nor: true, ..
@@ -325,7 +312,11 @@ impl Model {
             Storage::Emmc { .. } => &["sensor-nor.img", "emmc.img"],
             Storage::DualNorEmmc { .. } => &["nor.img", "bth-nor.img", "emmc.img"],
             _ => &["nor.img", "nand.img"],
-        }
+        };
+        storage
+            .iter()
+            .copied()
+            .chain(self.gnss_program().map(|_| crate::peripheral::GNSS_IMAGE))
     }
 
     pub(crate) fn machine(&self) -> String {
@@ -343,9 +334,19 @@ impl Model {
 }
 
 impl Selection {
+    pub(crate) fn from_identity(config: &InstanceIdentity) -> Result<Self> {
+        let selected = Model::select(&config.board, Some(&config.version))?;
+        ensure!(
+            selected.model.product == config.product,
+            "{} 的固件产品标识不匹配",
+            config.board
+        );
+        Ok(selected)
+    }
+
     pub(crate) fn config(&self, firmware: String, mac: String) -> InstanceIdentity {
         InstanceIdentity {
-            instance_id: uuid::Uuid::new_v4(),
+            display_name: None,
             board: self.model.board.into(),
             product: self.model.product.into(),
             version: self.firmware.version.into(),

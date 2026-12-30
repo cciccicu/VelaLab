@@ -15,7 +15,8 @@ pub enum Emulator {
         /// 小米设备代号或 AstroBox 资源 ID，可指定固件版本
         #[arg(value_name = "PRESET[@VERSION]")]
         preset: String,
-        name: String,
+        /// 实例标识，供命令和存档目录使用，例如 band10
+        instance: String,
         /// 指定本地原厂全量固件
         #[arg(long)]
         ota: Option<PathBuf>,
@@ -24,7 +25,7 @@ pub enum Emulator {
     },
     /// 查看实例配置。停机后可修改，未指定的设置保持原值
     Config {
-        name: String,
+        instance: String,
         #[command(flatten)]
         config: Settings,
         /// 清除开发初始化授权
@@ -32,11 +33,14 @@ pub enum Emulator {
         clear_setup: bool,
     },
     /// 删除已停止的实例和它的全部存档
-    Delete { name: String },
+    Delete { instance: String },
 }
 
 #[derive(Args)]
 pub struct Settings {
+    /// 显示名称，可包含中文和空格，改名不改变实例标识
+    #[arg(long)]
+    display_name: Option<String>,
     /// 启用、停用或移除设备调试服务。停用保留配置
     #[arg(long, value_parser=["enabled","disabled","removed"])]
     debug_service: Option<String>,
@@ -48,6 +52,7 @@ pub struct Settings {
 impl Settings {
     fn update(self, clear_setup: bool) -> ConfigUpdate {
         ConfigUpdate {
+            display_name: self.display_name,
             debug_service: self.debug_service.map(|state| match state.as_str() {
                 "enabled" => DebugService::Enabled,
                 "disabled" => DebugService::Disabled,
@@ -65,13 +70,26 @@ impl Settings {
     }
 }
 
-pub fn print_config(config: DeviceConfig) {
+pub fn device_name(d: &emulator::DeviceInfo) -> String {
+    if d.display_name == d.model_name {
+        d.display_name.clone()
+    } else {
+        format!("{} · {}", d.display_name, d.model_name)
+    }
+}
+
+fn print_config(config: DeviceConfig) {
+    println!("设备名称  {}", config.display_name);
+    print_setup(config);
+}
+
+pub fn print_setup(config: DeviceConfig) {
     let service = match config.debug_service {
         DebugService::Enabled => "已启用",
         DebugService::Disabled => "已停用",
         DebugService::Removed => "未安装",
     };
-    println!("调试服务配置  {service}");
+    println!("调试服务  {service}（已保存配置）");
     match config.development_setup {
         Some(setup) => println!(
             "开发初始化  自动确认首次虚拟配对，跳过教程，语言 {}",
@@ -147,14 +165,14 @@ impl Emulator {
                             ),
                             m.versions
                                 .iter()
-                                .map(|v| match m.quick_app_note {
-                                    Some(QuickAppNote::NoService(ver)) if ver == v.version => {
-                                        format!("{ver}（无快应用服务）")
+                                .map(|v| match v.quick_app_note {
+                                    Some(QuickAppNote::NoService) => {
+                                        format!("{}（无快应用服务）", v.version)
                                     }
-                                    Some(QuickAppNote::LaunchCrash(ver)) if ver == v.version => {
-                                        format!("{ver}（快应用无法启动）")
+                                    Some(QuickAppNote::LaunchCrash) => {
+                                        format!("{}（快应用无法启动）", v.version)
                                     }
-                                    _ => v.version.to_owned(),
+                                    None => v.version.to_owned(),
                                 })
                                 .collect::<Vec<_>>()
                                 .join(", "),
@@ -163,7 +181,7 @@ impl Emulator {
                     .collect(),
             )?,
             Self::List => crate::table(
-                &["名称", "预设", "设备", "固件", "状态"],
+                &["实例标识", "名称 / 机型", "预设", "固件", "状态"],
                 local_host()?
                     .devices()?
                     .into_iter()
@@ -180,10 +198,11 @@ impl Emulator {
                                 ];
                             }
                         };
+                        let name = device_name(&d);
                         vec![
                             d.instance,
+                            name,
                             d.model,
-                            d.model_name.into(),
                             d.version,
                             if d.pid.is_some() {
                                 "运行中"
@@ -197,7 +216,7 @@ impl Emulator {
             )?,
             Self::Create {
                 preset,
-                name,
+                instance,
                 ota,
                 config,
             } => {
@@ -205,26 +224,30 @@ impl Emulator {
                 let host = local_host()?;
                 let settings = config.update(false);
                 let cfg = host
-                    .create(board, version, &name, ota.as_deref(), settings)
+                    .create(board, version, &instance, ota.as_deref(), settings)
                     .await?;
-                println!("已创建 {name}  {board}  固件 {}", cfg.version);
+                println!("已创建 {instance}  {board}  固件 {}", cfg.version);
             }
             Self::Config {
-                name,
+                instance,
                 config,
                 clear_setup,
             } => {
-                let d = local_host()?.device(&name)?;
-                if !clear_setup && config.debug_service.is_none() && config.setup.is_none() {
+                let d = local_host()?.device(&instance)?;
+                if !clear_setup
+                    && config.display_name.is_none()
+                    && config.debug_service.is_none()
+                    && config.setup.is_none()
+                {
                     print_config(d.config()?);
                 } else {
                     print_config(d.update_config(config.update(clear_setup))?);
-                    println!("配置已保存，下次开机生效");
+                    println!("配置已保存");
                 }
             }
-            Self::Delete { name } => {
-                local_host()?.device(&name)?.delete()?;
-                println!("已删除 {name}");
+            Self::Delete { instance } => {
+                local_host()?.device(&instance)?.delete()?;
+                println!("已删除 {instance}");
             }
         }
         Ok(())

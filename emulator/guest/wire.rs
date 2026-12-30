@@ -2,14 +2,16 @@
 pub const MAGIC: u32 = 0x32544c56;
 pub const HEADER: usize = 6 * 4;
 pub const CAPACITY: usize = 16384;
-pub const ABI_OFFSET: usize = 0x3e00;
+pub const ABI_OFFSET: usize = 0x3c00;
 pub const ROM_SIZE: usize = 0x4000;
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 pub const ZONE_SIZE: usize = 64;
 pub const INFO_WORDS: usize = 12;
 pub const DEBUG: u32 = 1;
 pub const SETUP: u32 = 2;
 pub const INDEPENDENT_KMSG: u32 = 4;
+pub const LAUNCHER_GUIDE: u32 = 8;
+pub const LAUNCHER_KEY: &core::ffi::CStr = c"persist.launcher.guide";
 
 // Catch stale host/service builds before calling even the first import.
 // This is a build identifier, not an authenticity check. Ignore CRLF.
@@ -24,7 +26,10 @@ const fn tag(mut h: u32, bytes: &[u8]) -> u32 {
     h
 }
 pub const ABI_TAG: u32 = tag(
-    tag(2166136261, include_bytes!("abi.rs")),
+    tag(
+        tag(2166136261, include_bytes!("abi.rs")),
+        include_bytes!("preferences.rs"),
+    ),
     include_bytes!("wire.rs"),
 );
 
@@ -61,4 +66,10 @@ operations! {
     Kmsg = 15,
     SyncLog = 16,
     AppEvents = 17,
+    Preference = 18,
+    CommitPreferences = 19,
+    SetupConfirmation = 20,
+    SetupPending = 21,
+    SetupReady = 22,
+    ClockFormat = 23,
 }

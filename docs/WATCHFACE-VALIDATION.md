@@ -14,7 +14,8 @@ cargo clippy --locked -p velalab-watchface --all-targets -- -D warnings
 cargo test --locked -p velalab-watchface
 cargo test --locked --release -p velalab-images -p velalab-project -p velalab-cli
 cargo check --locked --target x86_64-pc-windows-msvc "${packages[@]}" --all-targets
-wf=libexec/velalab-watchface
+cargo build --locked -p velalab-watchface --bin velalab-watchface
+wf=${CARGO_TARGET_DIR:-target}/debug/velalab-watchface
 d=$(bash compilers/watchface/fixtures/prepare.sh)
 python3 compilers/watchface/fixtures/check.py "$wf" "$d"
 python3 compilers/watchface/fixtures/projects.py bin/velalab "$wf"
@@ -75,7 +76,8 @@ cargo fmt "${packages[@]}" -- --check
 cargo test --locked "${packages[@]}"
 cargo check --locked --target x86_64-pc-windows-msvc "${packages[@]}" --tests
 d=$(bash compilers/watchface/fixtures/prepare.sh)
-python3 compilers/watchface/fixtures/check.py libexec/velalab-watchface "$d"
+cargo build --locked -p velalab-watchface --bin velalab-watchface
+python3 compilers/watchface/fixtures/check.py "${CARGO_TARGET_DIR:-target}/debug/velalab-watchface" "$d"
 ```
 
 - 四个包共 296 项通过。按现有标记跳过 4 项，分别依赖外部表盘对照集（两项）、EasyFace 原始和发布文件对、完整 Canopus SDK 与交叉编译工具。Windows x64 只做了目标类型检查，未在 Windows 链接或运行。编译器的 Clippy 检查包含测试，按错误处理警告，放行 Rust 1.101 新提示的 `chunks_exact_to_as_chunks`。
@@ -175,7 +177,8 @@ Linux x86-64，Rust 1.95，分支 `agent/watchface-compiler-v1`。18 个[编译�
 bash scripts/build-linux.sh --release --fetch
 cargo test --locked -p velalab-watchface -p velalab-images -p velalab-project -p velalab-cli
 v=bin/velalab
-wf=libexec/velalab-watchface
+cargo build --locked -p velalab-watchface --bin velalab-watchface
+wf=${CARGO_TARGET_DIR:-target}/debug/velalab-watchface
 "$v" targets --project examples/watchface/layers
 "$v" build examples/watchface/layers -o output/layers
 "$wf" compile -p examples/watchface/layers/Layers.vwf --target xmb10 \

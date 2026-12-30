@@ -14,6 +14,7 @@ pub struct OverviewOptions {
     pub tasks: bool,
     pub registers: bool,
     pub gdb_script: bool,
+    pub hour_cycle: bool,
     pub storage: Option<String>,
 }
 
@@ -30,6 +31,8 @@ pub struct HostResources {
 pub struct Overview {
     pub status: Status,
     pub gdb_script: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hour_cycle: Option<crate::HourCycle>,
     pub config: Option<DeviceConfig>,
     pub resources: Option<HostResources>,
     pub diagnostics: Option<GuestDiagnostics>,
@@ -84,6 +87,7 @@ impl Device {
         let mut resources = None;
         let mut diagnostics = None;
         let mut gdb_script = None;
+        let mut hour_cycle = None;
         let mut tasks = None;
         let mut storage = None;
         let faults = if status.session.is_some() {
@@ -104,6 +108,10 @@ impl Device {
             if session.active()?.endpoints.guest.is_some() {
                 diagnostics = observe(&mut issues, "diagnostics", session.diagnostics().await);
             }
+            if options.hour_cycle {
+                hour_cycle =
+                    observe(&mut issues, "hour_cycle", session.hour_cycle().await).flatten();
+            }
             if options.tasks {
                 tasks = observe(&mut issues, "tasks", session.tasks().await);
             }
@@ -117,6 +125,7 @@ impl Device {
                 (options.storage.is_some(), "storage"),
                 (options.registers, "registers"),
                 (options.gdb_script, "gdb_script"),
+                (options.hour_cycle, "hour_cycle"),
             ] {
                 if requested {
                     issues.insert(
@@ -129,6 +138,7 @@ impl Device {
         Ok(Overview {
             status,
             gdb_script,
+            hour_cycle,
             config,
             resources,
             diagnostics,

@@ -2,18 +2,14 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "n62lte",
-    sensors: SensorSet::PowerOnly,
+    sensors: SensorSet::ENVIRONMENT.with_gnss(GnssReceiver::Spi("gps/gnss_CM4.bin")),
     name: "小米 Watch S3 eSIM",
     model_number: "M2311W1",
     astrobox_id: "xmws3",
     product: "mijia.watch.n62lte",
-    versions: &[Firmware {
-        version: "4.7.0",
-        url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-mijia.watch.n62lte-v4.7.0-9d394a83/mijia.watch.n62lte_v4.7.0_full_87c451e6.bin",
-    }],
+    versions: &[catalog::N62LTE_4_7_0],
     platform: Platform::Bes,
     xring: None,
-    splash_crc: &[],
     chip: "best1600",
     screen: [466, 466],
     shape: ScreenShape::Round,
@@ -34,16 +30,7 @@ pub(super) const PRESET: Model = Model {
         persist_board_id: false,
     },
     firmware_files: &["vela_ap.bin", "vela_tee.bin"],
-    required_images: &["ota.sh"],
-    widgets: WidgetAbi::V9 {
-        attr_count: 44,
-        span_size: 84,
-        span_entry: 24,
-    },
     boot_seconds: boot_limit(120),
-    boot_gate: panel_gate(BootGate::NextFrame),
-    single_thread_tcg: true,
+    tcg: Tcg::SINGLE,
     experimental: false,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

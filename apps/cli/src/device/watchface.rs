@@ -5,11 +5,11 @@ use emulator::install::ResourceKind;
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// 安装表盘
+    /// 安装表盘并显示设备报告的选择状态。固件已自动选中时无需再切换
     Install(Install),
     /// 查看表盘和当前选择
     List,
-    /// 切换表盘
+    /// 手动切换到已安装的表盘，使用完整编号，保留前导零
     Set { id: String },
     /// 卸载表盘
     Remove { id: String },

@@ -15,6 +15,7 @@ tempfile.workspace = true
 tokio.workspace = true
 velalab-canopus.workspace = true
 velalab-images.workspace = true
+velalab-quickapp.workspace = true
 velalab-toolchain.workspace = true
 velalab-watchface.workspace = true
 walkdir.workspace = true

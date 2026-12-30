@@ -5,23 +5,26 @@ use std::io::Write;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum LogSource {
+    /// 快应用控制台、脚本异常和调用栈
     Quickapp,
     /// 系统视图、快应用状态和页面路由
     Navigation,
+    /// 全部系统日志
     System,
 }
 
 #[derive(Args)]
 pub struct Options {
-    /// 按分类读取固件日志，省略时查看串口、模拟器和蓝牙输出
-    #[arg(long, value_enum)]
+    /// 按分类读取固件日志，省略时查看最近一次运行的串口、模拟器和蓝牙输出
+    #[arg(long, value_enum, value_name = "分类")]
     source: Option<LogSource>,
-    /// 从运行中的固件持续读新日志，需要 Guest Tools
+    /// 持续读取新日志，需指定 --source 并启用设备调试服务
     #[arg(long, short = 'f', requires = "source")]
     follow: bool,
-    /// 固件错误级别、断言和 JS 异常
+    /// 只看固件错误、断言和脚本异常，需指定 --source
     #[arg(long, requires = "source")]
     errors: bool,
+    /// 每个来源最多返回的记录数，范围 1 到 500
     #[arg(short = 'n', long, default_value_t = 40)]
     lines: usize,
 }
@@ -36,6 +39,12 @@ impl Options {
         } = self;
         let Some(source) = source else {
             let logs = d.logs(lines)?;
+            let label = if logs.running {
+                "当前运行"
+            } else {
+                "上次运行 · 已结束"
+            };
+            writeln!(std::io::stdout(), "【{label}  {}】", logs.session)?;
             for (title, body) in [
                 ("设备", logs.uart),
                 ("模拟器", logs.qemu),

@@ -2,24 +2,14 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "n66",
-    sensors: SensorSet::Imu,
+    sensors: SensorSet::IMU,
     name: "小米手环 9",
     model_number: "M2345B1",
     astrobox_id: "xmb9",
     product: "miwear.watch.n66cn",
-    versions: &[
-        Firmware {
-            version: "3.1.32",
-            url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.n66cn-v3.1.32-8f14b979/miwear.watch.n66cn_v3.1.32_full_489f2050.bin",
-        },
-        Firmware {
-            version: "3.1.35",
-            url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.n66nfc-v3.1.35-ae4d18d6/miwear.watch.n66nfc_v3.1.35_full_7e4e76d4.bin",
-        },
-    ],
+    versions: &[catalog::N66_3_1_32, catalog::N66_3_1_35],
     platform: Platform::Bes,
     xring: None,
-    splash_crc: &[0x0cfa_5b2d],
     chip: "best1503",
     screen: [192, 490],
     shape: ScreenShape::Pill,
@@ -35,15 +25,7 @@ pub(super) const PRESET: Model = Model {
     },
     factory: Factory::RawInfo,
     firmware_files: &["vela_ap.bin"],
-    required_images: &[],
-    widgets: WidgetAbi::V8 {
-        names: false,
-        wire_width: false,
-    },
     boot_seconds: boot_limit(60),
-    boot_gate: panel_gate(BootGate::AnimationEnd),
-    single_thread_tcg: false,
+    tcg: Tcg::Parallel,
     experimental: false,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

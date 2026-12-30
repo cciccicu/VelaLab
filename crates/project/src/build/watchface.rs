@@ -22,7 +22,7 @@ pub(super) async fn build(
         .transpose()?;
     let name = Path::new(source.file_name().context("表盘入口路径无效")?).with_extension("face");
     let output = out.join(&name);
-    let path = if request.toolchain.provider == "rust" {
+    let path = if request.toolchain.provider == crate::toolchain::Provider::Rust {
         // The compiler publishes the finished artifact atomically.
         let input = CompileRequest {
             project: source.clone(),
@@ -48,7 +48,7 @@ pub(super) async fn build(
         let file = project::absolute(staging.path())?.join(name);
         easyface(
             source,
-            compiler.context("需要显式指定 Compiler.exe")?,
+            compiler.context("未找到 EasyFace 编译器")?,
             &file,
             id,
         )
@@ -133,7 +133,7 @@ async fn easyface(source: &Path, compiler: &Path, file: &Path, id: &str) -> Resu
     let dir = output.join("project");
     copy_project(source, &dir)?;
     let fprj = dir.join(source.file_name().context("缺少表盘工程文件名")?);
-    toolchain::guard_easyface(compiler)?;
+    toolchain::easyface::guard(compiler)?;
     let mut cmd = toolchain::process::command(compiler, &dir);
     // Resolve DLLs beside Compiler.exe and via Windows' system directories.
     // Do not expose a host's Android SDK platform-tools through PATH.
@@ -211,7 +211,7 @@ mod tests {
             fs::write(root.join(name), b"source").unwrap();
         }
         let source = root.join("one.fprj");
-        assert!(toolchain::guard_easyface(&root.join("Compiler.exe")).is_err());
+        assert!(toolchain::easyface::guard(&root.join("Compiler.exe")).is_err());
         assert!(copy_project(&source, &root.join("inside")).is_err());
         copy_project(&source, &dest).unwrap();
         for name in ["one.fprj", "two.FPRJ", "image.png", "output"] {

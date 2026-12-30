@@ -1,7 +1,18 @@
 //! Physical quantities shared by device presets, writes and readings.
-use crate::{ErrorCode, Model, RawHardware, Session, model::SensorSet};
+use crate::{ErrorCode, Model, RawHardware, Session};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+
+pub mod audio;
+pub(crate) mod io;
+pub mod optical;
+mod output;
+
+pub use io::Peripherals;
+pub use output::{
+    DisplayStatus, DpuStatus, HapticEffect, HapticError, HapticStatus, LcdcStatus, PanelTransfer,
+    Region,
+};
 
 /// Simulated WGS84 coordinates and motion at one receiver epoch.
 /// A sample is repeated until changed. No access to the host location.
@@ -201,25 +212,24 @@ impl<G> HardwareValue<G> {
     }
 }
 
-impl SensorSet {
-    pub(crate) fn inputs(self) -> &'static [HardwareCapability] {
-        match self {
-            Self::PowerOnly => &[],
-            Self::Imu => &[ACCEL, GYRO],
-            Self::ImuAndEnvironment { barometer: false } => &[ACCEL, GYRO, MAG, MOTION, LIGHT],
-            Self::ImuAndEnvironment { barometer: true } => &[ACCEL, GYRO, MAG, MOTION, LIGHT, BARO],
-        }
-    }
-}
-
 impl Model {
     fn hardware_inputs(&self) -> impl Iterator<Item = HardwareCapability> {
         let platform: &[HardwareCapability] = if self.is_xring() {
             &[BATTERY, POWER, TEMPERATURE, GNSS]
+        } else if self.sensors.gnss.is_some() {
+            &[LEVEL, POWER, GNSS]
         } else {
             &[LEVEL, POWER]
         };
-        platform.iter().chain(self.sensors.inputs()).copied()
+        let sensors = self.sensors;
+        platform
+            .iter()
+            .copied()
+            .chain(sensors.imu.then_some([ACCEL, GYRO]).into_iter().flatten())
+            .chain(sensors.compass.then_some(MAG))
+            .chain((sensors.imu && sensors.compass).then_some(MOTION))
+            .chain(sensors.light.then_some(LIGHT))
+            .chain(sensors.barometer.then_some(BARO))
     }
 
     fn supports(&self, input: HardwareCapability) -> bool {
@@ -307,15 +317,16 @@ impl Session {
                 samples,
             })
         };
-        let motion = match self.raw_hardware().await? {
+        let (motion, gnss) = match self.raw_hardware().await? {
             RawHardware::Bes {
                 battery_percent,
                 power_connected,
+                gnss,
                 readings,
             } => {
                 add(BatteryLevel(battery_percent), None);
                 add(Power(power_connected), None);
-                readings
+                (readings, gnss)
             }
             RawHardware::Xring {
                 battery_mv,
@@ -323,8 +334,7 @@ impl Session {
                 power_connected,
                 pvt_input,
                 pvt_samples,
-                gnss_signal,
-                gnss_samples,
+                gnss,
                 readings,
                 ..
             } => {
@@ -337,15 +347,17 @@ impl Session {
                 );
                 add(Power(power_connected), None);
                 add(Temperature(pvt_input), Some(pvt_samples));
-                add(
-                    Gnss(GnssSignal {
-                        signal: gnss_signal,
-                    }),
-                    Some(gnss_samples),
-                );
-                Some(readings)
+                (Some(readings), Some(gnss))
             }
         };
+        if let Some(receiver) = gnss {
+            add(
+                Gnss(GnssSignal {
+                    signal: receiver.signal,
+                }),
+                Some(receiver.samples),
+            );
+        }
         if let Some(m) = motion {
             // imu_samples includes gyroscope activity; it is not an accelerometer counter.
             let mg = m.acceleration_mg;
@@ -364,5 +376,84 @@ impl Session {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::MODELS;
+
+    #[test]
+    fn board_input_and_validation_share_the_same_coordinates() {
+        use HardwareValue::*;
+
+        for model in MODELS {
+            let kinds = model
+                .hardware()
+                .into_iter()
+                .map(|c| c.kind)
+                .collect::<Vec<_>>();
+            let has = |kind| kinds.contains(&kind);
+            assert_eq!(
+                has("motion"),
+                has("acceleration") && has("gyroscope") && has("magnetic")
+            );
+            assert_ne!(has("battery_level"), has("battery"));
+            for value in [
+                HardwareInput::Acceleration([-16000, 0, 16000]),
+                Gyroscope([-2000000, 0, 2000000]),
+                Magnetic([-4912000, 0, 4912000]),
+                Motion {
+                    mg: [0; 3],
+                    mdps: [0; 3],
+                    nt: [0; 3],
+                },
+                Light([0, u16::MAX]),
+                Barometer {
+                    pa: 30000,
+                    centi_c: -4000,
+                },
+                Barometer {
+                    pa: 110000,
+                    centi_c: 8500,
+                },
+                BatteryLevel(100),
+                Power(true),
+                Battery {
+                    mv: 3200,
+                    load_ma: 600,
+                },
+                Temperature(1023),
+                Gnss(None),
+            ] {
+                assert_eq!(
+                    value.validate(model).is_ok(),
+                    has(value.capability().kind),
+                    "{} {value:?}",
+                    model.board
+                );
+            }
+            if model.sensors.barometer {
+                assert!(has("motion") && has("light") && has("barometer"));
+                for value in [
+                    HardwareInput::Motion {
+                        mg: [0; 3],
+                        mdps: [0; 3],
+                        nt: [0, 0, 4912001],
+                    },
+                    Barometer {
+                        pa: 29999,
+                        centi_c: 0,
+                    },
+                    Barometer {
+                        pa: 110000,
+                        centi_c: 8501,
+                    },
+                ] {
+                    assert!(value.validate(model).is_err(), "{} {value:?}", model.board);
+                }
+            }
+        }
     }
 }

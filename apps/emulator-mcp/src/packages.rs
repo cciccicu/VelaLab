@@ -91,7 +91,9 @@ enum QuickApp {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Watchface {
     List {},
+    /// 安装后读取 watchface.current。固件已自动选中时无需再调用 select。
     Install(Install),
+    /// 手动切换到已安装的表盘，使用完整 id 并保留前导零。
     Select {
         id: String,
     },
@@ -220,7 +222,7 @@ impl Server {
         .await
     }
 
-    /// 查看当前表盘、安装表盘、按完整 id 切换或卸载。保留 id 前导零。current 为 null 表示当前选择未知。
+    /// 列出、安装、切换或卸载表盘。安装回执的 watchface.current 为 true 表示已选中，false 表示未选中，null 表示未知。仅在需要手动切换时调用 select。保留 id 前导零。
     #[tool(annotations(destructive_hint = true))]
     async fn device_watchface(
         &self,

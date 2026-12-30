@@ -1,6 +1,6 @@
 //! Observe firmware readiness without waking or changing the guest.
 use super::{Probe, ScreenState, modified, tail_since};
-use crate::{Device, model::BootGate, worker};
+use crate::{Device, firmware::layout::BootGate, worker};
 use anyhow::{Context, Result, bail, ensure};
 use std::{fs, path::Path, time::Duration};
 use tokio::time::{Instant, sleep};
@@ -19,11 +19,22 @@ struct BootProgress {
 #[derive(Debug, PartialEq)]
 enum BootStep<'a> {
     Wait(&'a str),
+    CheckService,
     CheckPage,
     Ready,
 }
 
 impl BootProgress {
+    fn native_step(p: &Probe) -> BootStep<'static> {
+        if p.qmp != "running" {
+            BootStep::Wait("QEMU 运行")
+        } else if !p.bt_page_scan {
+            BootStep::Wait("蓝牙开放连接")
+        } else {
+            BootStep::CheckService
+        }
+    }
+
     fn step(&mut self, gate: BootGate, p: &Probe) -> BootStep<'_> {
         use BootStep::{CheckPage, Ready, Wait};
         if p.last_frame.is_none() {
@@ -172,7 +183,12 @@ impl Device {
     pub(crate) fn boot_wait_limit(&self, sync: bool) -> Duration {
         let mut limit = Duration::from_secs(self.model.boot_seconds);
         if sync {
-            limit += companion::CONNECT_TIMEOUT + companion::Operation::BootSync(None).timeout();
+            limit += companion::CONNECT_TIMEOUT
+                + companion::Operation::BootSync {
+                    locale: None,
+                    twelve_hour: None,
+                }
+                .timeout();
             if self.model.is_xring() {
                 limit += crate::xring::CONTROLLER_TIMEOUT;
             }
@@ -187,7 +203,12 @@ impl Device {
         service: &worker::Service,
         logs: &Path,
         after_reset: bool,
+        setup: Option<&crate::Session>,
     ) -> Result<()> {
+        let native = match setup {
+            Some(session) if session.native_setup()? => Some(session),
+            _ => None,
+        };
         let mut boot = BootProgress::default();
         let mut phase = String::new();
         let uart_path = self.uart(logs);
@@ -212,8 +233,19 @@ impl Device {
                     );
                 }
             }
-            let gate = self.model.boot_gate;
-            let waiting = match boot.step(gate, &probe) {
+            let step = if native.is_some() {
+                BootProgress::native_step(&probe)
+            } else {
+                boot.step(self.firmware.layout.boot_gate, &probe)
+            };
+            let waiting = match step {
+                BootStep::CheckService => {
+                    let session = native.context("缺少开发初始化会话")?;
+                    if session.setup_ready().await? {
+                        return Ok(());
+                    }
+                    "原厂系统服务就绪"
+                }
                 BootStep::Ready => return Ok(()),
                 BootStep::Wait(reason) => reason,
                 BootStep::CheckPage => {
@@ -244,6 +276,25 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_boot_waits_for_the_radio_and_system_service_without_a_frame() {
+        use BootStep::{CheckService, Wait};
+        let mut p = Probe {
+            qmp: "running".into(),
+            panel_visible: false,
+            last_frame: None,
+            xring: None,
+            bt_page_scan: false,
+        };
+        assert_eq!(BootProgress::native_step(&p), Wait("蓝牙开放连接"));
+        p.bt_page_scan = true;
+        assert_eq!(BootProgress::native_step(&p), CheckService);
+        p.xring = Some(crate::XringDiagnostics::default());
+        assert_eq!(BootProgress::native_step(&p), CheckService);
+        p.qmp = "paused".into();
+        assert_eq!(BootProgress::native_step(&p), Wait("QEMU 运行"));
+    }
 
     #[test]
     fn xring_page_and_scan_must_coincide() {

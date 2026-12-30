@@ -59,7 +59,7 @@ struct Shell {
 
 #[tool_router(router=file_tools,vis="pub(super)")]
 impl Server {
-    /// 分页浏览目录、查询属性、传输文件、新建目录、移动或删除单个文件或空目录。local 为服务端绝对路径，仅上传可选 replace 覆盖。移动传完整目标路径 to。
+    /// 需设备调试服务。分页浏览目录、查询属性、传输文件、建目录、移动或删除文件及空目录。local 为服务端绝对路径。上传覆盖须传 replace:true，移动传完整目标路径 to。
     #[tool(annotations(destructive_hint = true))]
     async fn device_files(&self, Parameters(p): Parameters<Files>) -> CallToolResult {
         self.on_session(&p.instance, |d| async move {

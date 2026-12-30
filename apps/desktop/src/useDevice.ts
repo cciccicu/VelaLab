@@ -1,0 +1,217 @@
+import { readHardware, batteryLabel, type Reading } from './sensors'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Channel, invoke } from '@tauri-apps/api/core'
+import { modelLabel, type Catalogue, type Device, type Status } from './api'
+
+type Update = { status?: Status; error?: string }
+export type Notice = { text: string; bad: boolean }
+export type Binding = { device: Device; key: string }
+export type FrameSink = { last?: ArrayBuffer; draw?: (data: ArrayBuffer) => void }
+
+export function useDevice(hardwareVisible: boolean) {
+  const [catalogue, setCatalogue] = useState<Catalogue>({ items: [], models: [], issues: [] })
+  const [selection, setSelection] = useState<Binding>()
+  const [loaded, setLoaded] = useState(false)
+  const [busy, setBusy] = useState('')
+  const [status, setStatus] = useState<Status>()
+  const [token, setToken] = useState('')
+  const [notice, setNotice] = useState<Notice>()
+  const [readings, setReadings] = useState<Reading[]>([])
+  const [hardwareError, setHardwareError] = useState('')
+  const sample = useRef(0)
+  const frame = useRef<FrameSink>({})
+  const [frameError, setFrameError] = useState('')
+  const [frameAttempt, setFrameAttempt] = useState(0)
+  const fail = useCallback((e: unknown) => setNotice({ bad: true, text: String(e) }), [])
+  const tell = useCallback((text: string) => setNotice({ bad: false, text }), [])
+  const current = selection?.device
+  const instance = current?.instance || ''
+  const running = status?.running ?? !!current?.pid
+  const model = catalogue.models.find((m) => m.id === current?.model)
+
+  const select = useCallback((device?: Device) => {
+    setNotice(undefined)
+    setStatus(undefined)
+    setToken('')
+    sample.current++
+    setReadings([])
+    setHardwareError('')
+    frame.current = {}
+    setFrameError('')
+    setSelection(device && { device, key: crypto.randomUUID() })
+  }, [])
+
+  async function refresh(requested = instance, force = false) {
+    const list = await invoke<Catalogue>('catalogue')
+    for (const model of list.models) model.name = modelLabel(model.name, model.id)
+    for (const item of list.items) item.model_name = modelLabel(item.model_name, item.model)
+    const target =
+      list.items.find((d) => d.instance === requested) ?? list.items.find((d) => d.pid) ?? list.items[0]
+    setCatalogue(list)
+    // Reopen stopped devices on refresh. A newly created device may reuse the same key.
+    if (force || !target?.pid || target.instance !== instance || target.pid !== current?.pid) select(target)
+    if (list.issues.length) fail(list.issues.join(' · '))
+  }
+  useEffect(() => {
+    void refresh()
+      .catch(fail)
+      .finally(() => setLoaded(true))
+  }, [])
+
+  useEffect(() => {
+    let live = true
+    const updates = new Channel<Update>()
+    const key = selection?.key || ''
+    let sessionId: string | null | undefined
+    let ended = false
+    updates.onmessage = ({ status: next, error }) => {
+      if (!live) return
+      if (next) {
+        if (sessionId === undefined) sessionId = next.session
+        if (!next.running || next.session !== sessionId) {
+          ended = true
+          setToken('')
+          sample.current++
+          setReadings([])
+          setHardwareError('')
+        }
+        setStatus(next)
+      }
+      if (error) fail(error)
+    }
+    if (selection || loaded)
+      void invoke('bind', { instance, token: key, running: !!current?.pid, updates })
+        .then(() => {
+          if (live && current?.pid && !ended) setToken(key)
+        })
+        .catch((e) => {
+          if (live) fail(e)
+        })
+    return () => {
+      live = false
+    }
+  }, [selection])
+
+  useEffect(() => {
+    if (!token) return
+    let live = true
+    let first = true
+    const sink = frame.current
+    const frames = new Channel<ArrayBuffer>()
+    const errors = new Channel<string>()
+    const onError = (error: unknown) => {
+      if (live) setFrameError(String(error))
+    }
+    errors.onmessage = onError
+    frames.onmessage = (data) => {
+      if (!live) return
+      if (first) {
+        first = false
+        setFrameError('')
+      }
+      sink.last = data
+      sink.draw?.(data)
+    }
+    void invoke('watch_frames', { token, frames, errors }).catch(onError)
+    return () => {
+      live = false
+    }
+  }, [token, frameAttempt])
+
+  const refreshHardware = useCallback(async () => {
+    const id = ++sample.current
+    try {
+      const rows = await readHardware(token)
+      if (id === sample.current) {
+        setReadings(rows)
+        setHardwareError('')
+      }
+      return rows
+    } catch (e) {
+      if (id === sample.current) setHardwareError(String(e))
+      throw e
+    }
+  }, [token])
+
+  useEffect(() => {
+    if (!token) return
+    let live = true
+    let timer: number
+    async function poll() {
+      // Read once for the status bar and hardware panel. Errors are shown in both.
+      await refreshHardware().catch(() => undefined)
+      if (live) timer = window.setTimeout(poll, hardwareVisible ? 1500 : 5000)
+    }
+    void poll()
+    return () => {
+      live = false
+      clearTimeout(timer)
+      sample.current++
+    }
+  }, [token, hardwareVisible, refreshHardware])
+
+  useEffect(() => {
+    if (!notice || notice.bad) return
+    const timer = setTimeout(() => setNotice(undefined), 4200)
+    return () => clearTimeout(timer)
+  }, [notice])
+  async function power(action: string, batteryLevel?: number) {
+    setBusy(action)
+    setNotice(undefined)
+    try {
+      if (action !== 'connect') {
+        try {
+          await invoke('power', { instance, action, batteryLevel })
+        } catch (e) {
+          // A battery write can fail after the old session has already ended.
+          if (batteryLevel != null) await refresh(instance, true)
+          throw e
+        }
+      }
+      await refresh(instance, true)
+      if (batteryLevel != null) tell('已在启动时写入模拟电量 ' + batteryLevel + '%')
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy('')
+    }
+  }
+  const operate = (action: string, raw = false, screenshotDir?: string) => {
+    const sink = frame.current
+    void invoke<string>('operate', { token, action, raw, screenshotDir })
+      .then((path) => {
+        if (path && sink === frame.current) tell('截图已保存到 ' + path)
+      })
+      .catch((e) => {
+        if (sink === frame.current) fail(e)
+      })
+  }
+  return {
+    catalogue,
+    current,
+    instance,
+    running,
+    status,
+    token,
+    model,
+    loaded,
+    busy,
+    battery: token && (hardwareError ? '读取失败' : batteryLabel(readings)),
+    readings,
+    hardwareError,
+    refreshHardware,
+    notice,
+    setNotice,
+    fail,
+    tell,
+    refresh,
+    select,
+    power,
+    operate,
+    frame: frame.current,
+    frameError,
+    reconnectFrames: () => setFrameAttempt((n) => n + 1),
+    key: selection?.key || '',
+  }
+}
+export type Controller = ReturnType<typeof useDevice>

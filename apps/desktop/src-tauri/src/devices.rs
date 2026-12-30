@@ -1,0 +1,212 @@
+use crate::{HOST, device, session};
+use emulator::{
+    Button, ConfigUpdate, DebugService, DevelopmentSetup, MODELS, Platform, SetupChange,
+    StartOptions,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::path::Path;
+
+#[tauri::command]
+pub fn catalogue() -> Result<Value, String> {
+    let mut issues = Vec::new();
+    let mut items = Vec::new();
+    for result in HOST.get().unwrap().devices().map_err(crate::message)? {
+        match result {
+            Ok(info) => items.push(info),
+            Err(e) => issues.push(format!("{} · {}", e.instance, e.error)),
+        }
+    }
+    let models: Vec<_> = MODELS
+        .iter()
+        .map(|m| {
+            json!({
+                "id":m.board, "name":m.name, "experimental":m.experimental, "buttons":m.buttons,
+                "crown":m.crown, "xring":m.platform==Platform::Xring,
+                "radius":m.corner_radius, "screen":m.screen,
+                "versions":m.versions.iter().map(|v|v.version).collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    Ok(json!({"items":items,"models":models,"issues":issues}))
+}
+
+#[derive(Deserialize)]
+pub struct Settings {
+    display_name: String,
+    service: DebugService,
+    language: Option<String>,
+}
+
+impl Settings {
+    fn update(self) -> ConfigUpdate {
+        ConfigUpdate {
+            display_name: Some(self.display_name),
+            debug_service: Some(self.service),
+            development_setup: match (self.service, self.language) {
+                (DebugService::Removed, _) => SetupChange::Clear,
+                (DebugService::Disabled, _) => SetupChange::Keep,
+                (_, Some(language)) => SetupChange::Set(DevelopmentSetup { language }),
+                (_, None) => SetupChange::Clear,
+            },
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn create_device(
+    instance: String,
+    model: String,
+    version: String,
+    ota: Option<String>,
+    settings: Settings,
+) -> Result<(), String> {
+    HOST.get()
+        .unwrap()
+        .create(
+            &model,
+            Some(&version),
+            &instance,
+            ota.as_deref().map(Path::new),
+            settings.update(),
+        )
+        .await
+        .map_err(crate::message)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn configure(
+    instance: String,
+    settings: Option<Settings>,
+) -> Result<emulator::DeviceConfig, String> {
+    let d = device(&instance)?;
+    match settings {
+        Some(c) => d.update_config(c.update()),
+        None => d.config(),
+    }
+    .map_err(crate::message)
+}
+
+#[tauri::command]
+pub async fn power(
+    instance: String,
+    action: String,
+    battery_level: Option<u8>,
+) -> Result<(), String> {
+    let d = device(&instance)?;
+    change_power(d, &action, battery_level)
+        .await
+        .map_err(crate::message)
+}
+
+async fn change_power(
+    d: emulator::Device,
+    action: &str,
+    battery_level: Option<u8>,
+) -> anyhow::Result<()> {
+    let options = StartOptions {
+        wait: false,
+        wait_timeout: None,
+        debug: true,
+    };
+    match action {
+        "start" | "restart" => {
+            let started = if action == "start" {
+                d.start(options).await?
+            } else {
+                d.restart(false, options).await?
+            };
+            if let Some(level) = battery_level {
+                // Write at QEMU readiness, before waiting for the GUI or the companion.
+                let s = d.session()?;
+                anyhow::ensure!(
+                    Some(s.id()) == started.status.session.as_deref(),
+                    "设备运行会话已改变"
+                );
+                s.set_hardware(emulator::HardwareInput::BatteryLevel(level))
+                    .await?;
+            }
+            Ok(())
+        }
+        "stop" | "force" => d.stop(action == "force").await.map(|_| ()),
+        "delete" => d.delete(),
+        _ => anyhow::bail!("未知设备操作"),
+    }
+}
+
+#[tauri::command]
+pub async fn operate(
+    window: tauri::Window,
+    token: String,
+    action: String,
+    raw: bool,
+    screenshot_dir: Option<String>,
+) -> Result<String, String> {
+    let s = session(&token)?.with_raw_screen(raw);
+    match action.as_str() {
+        "wake" => {
+            s.wake().await.map_err(crate::message)?;
+        }
+        "capture" => {
+            let frame = s.frame().await.map_err(crate::message)?;
+            let name = format!(
+                "{}-{}.png",
+                s.device().instance(),
+                chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")
+            );
+            let path = match screenshot_dir {
+                Some(dir) => Path::new(&dir).join(name),
+                None => {
+                    let file = rfd::AsyncFileDialog::new()
+                        .set_parent(&window)
+                        .add_filter("PNG 图片", &["png"])
+                        .set_file_name(name)
+                        .save_file()
+                        .await;
+                    let Some(file) = file else {
+                        return Ok(String::new());
+                    };
+                    file.path().to_owned()
+                }
+            };
+            std::fs::write(&path, frame.png().map_err(crate::message)?)
+                .map_err(|e| format!("保存截图到 {} 失败 · {e}", path.display()))?;
+            return Ok(path.display().to_string());
+        }
+        "home" | "down" | "sport" => {
+            let key = match action.as_str() {
+                "home" => Button::Home,
+                "down" => Button::Down,
+                _ => Button::Sport,
+            };
+            s.button(key, 100).await.map_err(crate::message)?;
+        }
+        _ => return Err("未知操作".into()),
+    }
+    Ok(String::new())
+}
+
+#[tauri::command]
+pub async fn pick_folder(window: tauri::Window) -> Option<String> {
+    rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .pick_folder()
+        .await
+        .map(|file| file.path().display().to_string())
+}
+
+#[tauri::command]
+pub async fn pick_file(window: tauri::Window, save: bool) -> Result<Option<String>, String> {
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        let dialog = rfd::FileDialog::new().set_parent(&window);
+        if save {
+            dialog.save_file()
+        } else {
+            dialog.pick_file()
+        }
+    })
+    .await
+    .map_err(crate::message)?;
+    Ok(selected.map(|path| path.display().to_string()))
+}

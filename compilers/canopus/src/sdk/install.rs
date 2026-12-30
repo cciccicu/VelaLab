@@ -1,6 +1,6 @@
 //! The only Canopus path allowed to provision tools. Per-user, pinned,
 //! no symlink privileges, no changes to PATH or rustup's default toolchain.
-use super::{Details, LLVM, Snapshot, TRIPLE, executable, managed, process, tools_dir};
+use super::{Details, LLVM, Snapshot, TRIPLE, executable, managed, process, tool_dir};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -214,7 +214,7 @@ async fn llvm() -> Result<()> {
     } else {
         anyhow::bail!("此宿主请自行提供支持 ARM 的 clang、ld.lld 和 llvm-ar")
     };
-    let dest = tools_dir()?.join("llvm").join(LLVM);
+    let dest = tool_dir("llvm", LLVM)?;
     let temp = stage(&dest)?;
     let prefix = format!("ATfE-{LLVM}-{platform}-x86_64");
     let name = format!("{prefix}.{suffix}");
@@ -268,7 +268,7 @@ pub(super) async fn host(cwd: &Path, rust: bool) -> Result<()> {
     }
     if rust && details.rust_target.is_none() && !absent("RUSTC") {
         ensure!(
-            env::var_os("RUSTC").is_none() && !tools_dir()?.join("rust").join(super::RUST).exists(),
+            env::var_os("RUSTC").is_none() && !tool_dir("rust", super::RUST)?.exists(),
             "请为指定的 RUSTC 准备 {TRIPLE}，不会修改其他 rustup 工具链"
         );
         ensure!(
@@ -289,7 +289,7 @@ pub(super) async fn host(cwd: &Path, rust: bool) -> Result<()> {
 async fn windows_rust() -> Result<()> {
     use super::RUST;
     const HOST: &str = "x86_64-pc-windows-gnu";
-    let dest = tools_dir()?.join("rust").join(RUST);
+    let dest = tool_dir("rust", RUST)?;
     let temp = stage(&dest)?;
     let root = temp.path().join("toolchain");
     fs::create_dir(&root)?;

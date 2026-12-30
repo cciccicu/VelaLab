@@ -17,7 +17,7 @@ VelaLab 是暂定名。目标是让开发者在同一个工作区完成 **Vela �
 
 [Rust 库](RUST.md)按能力划分。项目识别、环境检查、工具安装、编译、部署和运行分别提供接口。**调用方决定操作顺序。** 例如，编译只返回产物，启动已安装的快应用只需要设备和包名。一键构建并运行由调用方显式组合，也可以把一次构建的产物分别部署到多台设备。
 
-[CLI](../apps/cli/) 和 [模拟器 MCP](../apps/emulator-mcp/) 各自定义参数和输出，共用模拟器接口。CLI 还直接调用工程库。[工程库](../crates/project/)调用工具链和两个编译器。[模拟器](../emulator/)负责实例、安装和运行。每台运行中的设备由一个 `velalab-emulator` 进程管理，编译和检查产物无需启动该进程。
+[CLI](../apps/cli/) 和 [模拟器 MCP](../apps/emulator-mcp/) 各自定义参数和输出，共用模拟器接口。CLI 通过[工程库](../crates/project/)调用[快应用构建适配](../compilers/quickapp/)、[Canopus 构建库](../compilers/canopus/)和[表盘编译器](../compilers/watchface/)。[模拟器](../emulator/)负责实例、安装和运行。每台运行中的设备由一个 `velalab-emulator` 进程管理，编译和检查产物无需启动该进程。
 
 **VS Code 插件是面向开发者的完整工作环境。** 打开工作区后识别其中的三类项目。多个项目并存时，根据当前文件定位所属项目，目标不明确时由用户选择。提供环境检查与一键安装、创建项目、构建打包、选择设备、运行和调试。先让常用操作连贯，再按实际需要补编辑辅助。
 
@@ -29,7 +29,7 @@ VelaLab 是暂定名。目标是让开发者在同一个工作区完成 **Vela �
 
 **文档和 Skills 分开维护。** [开发文档](../docs/)供人查阅，解释各类工程、命令、机型差异与限制。[Skills](../skills/) 目录暂时留空，等开发流程稳定后再整理。
 
-**Desktop 是独立模拟器窗口。** 采用 Rust + Slint，显示设备画面、接收触摸和按键、查看实例状态。按 [Desktop 接口约定](RUST.md#desktop-接口约定)接入。实例列表使用 `Device`，窗口绑定一个 `Session`。底层实现的调整应保留窗口所用的公开接口和会话语义。
+**[Desktop](DESKTOP.md) 是独立模拟器窗口。** 已用 Tauri 2、React 和 TypeScript 接入实例管理、实时画面、触摸和按键、设备状态以及可停靠的调试工具。按 [Desktop 接口约定](RUST.md#desktop-接口约定)接入。实例列表使用 `Device`，窗口绑定一个 `Session`。底层实现的调整应保留窗口所用的公开接口和会话语义。
 
 ## 三类项目怎样构建和验证
 
@@ -37,7 +37,7 @@ VelaLab 是暂定名。目标是让开发者在同一个工作区完成 **Vela �
 |---|---|---|
 | Vela 快应用 | 保留官方 UX、JS、CSS、清单与签名结构。默认通过 [AIoT Toolkit](https://iot.mi.com/vela/quickapp/zh/tools/toolkit/start.html) 的 `VelaUxBuilder` 生成 RPK。自定义命令由工程显式指定。 | 安装后读回包名和版本，启动后查看实际页面、输入响应和日志。 |
 | Canopus | 识别 `Canopus.toml`，根据机型和固件选择匹配的 SDK，用 [Canopus 工具链](https://abox.run/docs/canopus-dev/getting-started) 构建 `.canopus`。 | 先确认设备端的 Supervisor 或 Manager 正在运行且支持 CPC2，再验证模块安装、启用和状态读回。需要重启时明确提示。 |
-| 表盘 | 选择[自主 Rust 编译器](../compilers/watchface/README.md)构建 [VWF（`.vwf`）](WATCHFACE-SOURCE.md)、`.fprj`、Vela XML 或 GMF 工程。Windows 上也能显式选择 EasyFace `Compiler.exe` 编译 `.fprj`。 | 读回 ID 和版本，核对当前表盘、画面、交互及数据刷新。 |
+| 表盘 | 选择[自主 Rust 编译器](../compilers/watchface/README.md)构建 [VWF（`.vwf`）](WATCHFACE-SOURCE.md)、`.fprj`、Vela XML 或 GMF 工程。Windows 上也可[导入并选择 EasyFace](CLI.md#easyface) 编译 `.fprj`。 | 读回 ID 和版本，核对当前表盘、画面、交互及数据刷新。 |
 
 新工程用 `velalab.json` 声明类型。快应用默认共享按版本安装的 [Toolkit 和 JSC](BUILD.md#程序与数据目录)，无需 npm 工程。已有官方工程可以直接打开。只有显式指定时才使用外部工具或自定义命令，失败后直接报告错误。见[工程配置与构建](CLI.md#快应用工程)。
 
@@ -57,7 +57,7 @@ VelaLab 是暂定名。目标是让开发者在同一个工作区完成 **Vela �
 
 1. **验证设备端行为。** 补齐缺少的固件和应用服务验证，继续核对表盘显示、交互、控件树和 Canopus 模块在不同设备上的实际效果。
 2. **完善日常开发流程。** 用实际工程验证从环境准备到设备运行的操作，按真实需求补 CLI 和模拟器 MCP。
-3. **接入图形交互。** 复用工程库和模拟器实现 VS Code 完整开发流程和 Slint 模拟器窗口，共享构建、蓝牙和实例管理能力。
+3. **接入图形交互。** 独立模拟器窗口已接入。接下来用工程库和模拟器实现 VS Code 开发流程，共享构建、蓝牙和实例管理能力。
 4. **整理 Skills。** 根据已验证的任务和排障经验，编写 AI 使用 CLI 和模拟器 MCP 的工作流。
 
 暂缓完整 DevTools、JavaScript 断点和官方模拟器兼容模式。若以后引入兼容模式，应由用户显式选择，并说明官方模拟器的稳定性限制。OPPO、vivo 等额外编译目标仅作为后续实验，保留 Vela 源码直接交给 AIoT Toolkit 的默认路径。

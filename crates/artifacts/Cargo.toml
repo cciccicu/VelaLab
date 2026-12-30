@@ -8,6 +8,7 @@ description = "Offline package inspection for Xiaomi wearable applications, modu
 license = "AGPL-3.0-only"
 
 [dependencies]
+velalab-watchface-format.workspace = true
 anyhow.workspace = true
 dunce.workspace = true
 hex = "0.4"

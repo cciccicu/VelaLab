@@ -6,6 +6,7 @@ use super::{
     images::Images,
     source::{self, SDK_CRATES, official_repo, sdk_crate_version},
 };
+use crate::sdk::Details;
 use anyhow::{Context, Result, ensure};
 use canopus_core::model::TargetPack;
 use std::{
@@ -14,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use tokio::process::Command;
-use velalab_toolchain::{CanopusDetails, process};
+use velalab_toolchain::process;
 
 const ARM: [&str; 4] = [
     "--target=arm-none-eabi",
@@ -46,7 +47,7 @@ struct RustManifest {
 
 pub(super) async fn cargo_command(
     plan: &Plan,
-    tools: &CanopusDetails,
+    tools: &Details,
     root: &Path,
     manifest: &Path,
 ) -> Result<Command> {
@@ -382,7 +383,7 @@ impl Plan {
         maps
     }
 
-    fn cc(&self, tools: &CanopusDetails, target: &TargetPack) -> Result<Command> {
+    fn cc(&self, tools: &Details, target: &TargetPack) -> Result<Command> {
         let mut cmd = process::command(tools.tool("CC")?, &self.project.root);
         cmd.args(ARM).args([
             "-ffreestanding",
@@ -417,7 +418,7 @@ impl Plan {
 
     pub async fn compile(
         &self,
-        tools: &CanopusDetails,
+        tools: &Details,
         target: &TargetPack,
         stage: &Path,
         sources: &Sources,
@@ -498,7 +499,7 @@ impl Plan {
 
     async fn staticlib(
         &self,
-        tools: &CanopusDetails,
+        tools: &Details,
         pack: &TargetPack,
         stage: &Path,
         rust: &RustManifest,

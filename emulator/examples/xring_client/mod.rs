@@ -12,9 +12,7 @@ pub struct Client {
 
 impl Client {
     pub fn open(name: &str) -> Result<Self> {
-        let root = env::var_os("VELALAB_INSTANCES")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("instances"));
+        let root = velalab_paths::instances()?;
         let host = Host::new(env::current_exe()?, "qemu-system-arm", &root);
         Ok(Self {
             session: host.device(name)?.session()?,

@@ -2,6 +2,8 @@
 
 从 [VelaLab VWF（`.vwf`）](../../docs/WATCHFACE-SOURCE.md)、EasyFace `.fprj`、Vela 表盘 `manifest.xml` 或 GMF `wfDef.json` 生成小米 Vela 表盘。在 Linux、Windows 上共用同一个 Rust 库。生成表盘不需要运行 Windows 编译器、模拟器、Python 或外部图片转换工具。VelaLab 仍可在 Windows 显式选择 EasyFace。
 
+日常开发用[主 CLI](../../docs/CLI.md#表盘素材与-lvgl-图片)的 `velalab build`、`inspect`、`unpack`、`watchface` 和 `lvgl`。下面的 `velalab-watchface` 只供编译器开发和独立验证，需从源码单独构建，不随 VelaLab 安装。
+
 ## 先做一个能运行的表盘
 
 以下命令从 VelaLab 工程根目录执行，Rust 1.95 或更新版本。先编译手环 10 的 Mint 自定义字体时钟。下载工程时保留 `fonts` 和 `images`。
@@ -24,9 +26,9 @@ bin/velalab build examples/watchface/mint --output output/host
 bin/velalab inspect output/host/Mint.face
 ```
 
-新建工程时，在准备好的目录中执行 `velalab init watchface --target xmb11`。它会生成 `main.vwf` 和预览图。源码包含安装 ID、动态时钟和息屏，`velalab.json` 只记录类型和默认目标。省略目标时默认使用 `xmb10`。之后在该目录运行 `velalab build` 即可，`--target` 和 `--id` 可临时覆盖默认值。同一目录可以有多份独立的 `.vwf`，请指定要构建的文件，如 `velalab build Sky.vwf`。默认产物为 `dist/Sky.face`。Windows 上可给 `build` 传入 `--compiler easyface --tool-path <Compiler.exe路径>`，用于支持 EasyFace 的 `.fprj` 工程。
+新建工程时，在准备好的目录中执行 `velalab init watchface --target xmb11`。它会生成 `main.vwf` 和预览图。源码包含安装 ID、动态时钟和息屏，`velalab.json` 只记录类型和默认目标。省略目标时默认使用 `xmb10`。之后在该目录运行 `velalab build` 即可，`--target` 和 `--id` 可临时覆盖默认值。同一目录可以有多份独立的 `.vwf`，请指定要构建的文件，如 `velalab build Sky.vwf`。默认产物为 `dist/Sky.face`。Windows 上可用 `velalab toolchain install easyface --from <目录>` [导入 EasyFace](../../docs/CLI.md#easyface)。导入后，编译 `.fprj` 时加 `--compiler easyface` 即可。
 
-在 Windows 上可使用 `target\release\velalab-watchface.exe` 或构建脚本生成的 `libexec\velalab-watchface.exe`。设置过 `CARGO_TARGET_DIR` 时相应调整路径。解包目录需要是新目录。查看 `manifest.json` 可定位预览、页面、控件、资源编号、帧和文件偏移。解包不还原原始工程。`inspect` 检查结构，不能代替设备安装和动态验证。
+在 Windows 上可使用 `target\release\velalab-watchface.exe`。设置过 `CARGO_TARGET_DIR` 时相应调整路径。解包目录需要是新目录。查看 `manifest.json` 可定位预览、页面、控件、资源编号、帧和文件偏移。解包不还原原始工程。`inspect` 检查结构，不能代替设备安装和动态验证。
 
 - `--target` 是 [资源 ID](PROFILES.md)，例如 `xmb11`。`DeviceType` 是 EasyFace 的创作格式。相同尺寸的设备可能有不同能力。
 - `--id` 是用来安装的 1 至 12 位十进制字符串，保留开头的零。为自己的作品选择不冲突的 ID。发布更新时保持同一 ID，并增大 `version`（FPRJ 的 `v:version`）。更换格式时也要核对新旧版本号。

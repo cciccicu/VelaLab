@@ -8,25 +8,25 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 |---|---|---|
 | ![手环 9 原厂表盘](docs/screens/n66-face.png) | ![手环 10 Pro 原厂表盘](docs/screens/p67-face.png) | ![Watch S5 原厂表盘](docs/screens/q63-face.png) |
 
-[构建与创建实例](docs/BUILD.md) · [机型与固件](docs/DEVICES.md) · [CLI](docs/CLI.md) · [模拟器 MCP](docs/EMULATOR-MCP.md) · [Rust 接口](docs/RUST.md) · [实测记录](docs/RESULTS.md) · [项目规划](docs/PLAN.md)
+[构建与创建实例](docs/BUILD.md) · [机型与固件](docs/DEVICES.md) · [Desktop](docs/DESKTOP.md) · [CLI](docs/CLI.md) · [模拟器 MCP](docs/EMULATOR-MCP.md) · [Python SDK](sdk/python/README.md) · [Rust 接口](docs/RUST.md) · [实测记录](docs/RESULTS.md) · [项目规划](docs/PLAN.md)
 
 ## 项目目标
 
-让开发者在 VS Code 里打开项目就能准备环境、构建、安装和调试。AI 可直接阅读源码和工程配置，用 CLI 构建，再用模拟器 MCP 或 CLI 在设备上验证。VS Code 插件和 Slint 模拟器窗口仍在规划中。Skills 留到开发流程稳定后再整理。各部分的进度与先后顺序见[项目规划](docs/PLAN.md)。
+让开发者在 VS Code 里打开项目就能准备环境、构建、安装和调试。AI 可直接阅读源码和工程配置，用 CLI 构建，再用模拟器 MCP 或 CLI 在设备上验证。独立的 [Desktop](docs/DESKTOP.md) 用 Tauri 2 和 React 显示实时画面，支持交互终端、控件检查和设备调试。VS Code 插件仍在规划中。Skills 留到开发流程稳定后再整理。各部分的进度与先后顺序见[项目规划](docs/PLAN.md)。
 
 ## 已确定的方向
 
 1. **原厂固件优先。** 使用对应型号的完整 OTA 包构建虚拟设备。按机型需要加载 AP、资源、存储分区及其他处理器镜像。保留原始固件，运行产生的可写状态按实例隔离。首要目标是运行原厂系统，单独预览 RPK 不能证明设备模拟成功。
 2. **在 [qemu-miwear 的 VelaLab 分支](https://github.com/cciccicu/qemu-miwear/tree/velalab) 维护硬件模拟。** 复用上游芯片和外设模型。VelaLab 直接从原厂全量 OTA 生成每个实例的设备镜像和虚拟伴侣配置。
 3. **AI 可以独立操作。** 在无 GUI 环境下，AI 也能通过 CLI 构建工程，通过模拟器 MCP 或 CLI 管理实例和调试设备。编译、安装和启动是独立操作，调用方决定何时执行。
-4. **通过真实画面判断结果。** 截图来自虚拟屏幕，坐标按设备实际像素解释。输入已发出与页面已发生预期变化要分开报告。`device <实例名> widget-tree` 可从宿主读取当前页面的控件树，调试无需向快应用注入代码。
+4. **通过真实画面判断结果。** 截图来自虚拟屏幕，坐标按设备实际像素解释。输入已发出与页面已发生预期变化要分开报告。`device <实例标识> widget-tree` 可从宿主读取当前页面的控件树，调试无需向快应用注入代码。
 5. **故障可诊断、可恢复。** 即使固件卡死，宿主仍能查看日志、诊断和停止指定实例，其他设备继续运行。默认保留现场，由调用者决定是否重启。
 
-**[Rust 公共 API、CLI 和模拟器 MCP 已冻结](docs/DESIGN.md#接口冻结)。** 开发和审查时遵循[底层设计原则](docs/DESIGN.md)，保持操作前提、副作用和回执含义不变。
+**[Rust 公共 API、CLI 和模拟器 MCP 的接口冻结只约束云端 Agent](docs/DESIGN.md#接口冻结)。** 本地开发可按任务需要调整接口，遵循[底层设计原则](docs/DESIGN.md)，同步更新调用方与文档。
 
 ## 从哪里开始
 
-首次使用先按[构建与创建实例](docs/BUILD.md)准备程序。以下命令在项目根目录的 PowerShell 中执行。Linux 下使用 `./bin/velalab` 和对应的文件路径。
+首次使用先按[构建与创建实例](docs/BUILD.md)准备程序。需要图形窗口时，构建时加 `-Desktop`，然后打开 `bin/velalab-desktop.exe`。以下命令在项目根目录的 PowerShell 中执行。Linux 下使用 `./bin/velalab` 和对应的文件路径。
 
 ```powershell
 .\bin\velalab.exe emulator presets
@@ -78,7 +78,7 @@ Start-Sleep -Seconds 2
 .\bin\velalab.exe device band10 stop
 ```
 
-对照两帧中的原生秒值和脚本计数。`widget-tree` 只读当前亮屏页面。位图中的文字可用截图确认。传统 FPRJ 示例见 [Pulse](examples/watchface/pulse/Pulse.fprj)，其他工程格式见[独立表盘编译器](compilers/watchface/README.md)，各目标已运行的工程和限制见[表盘验证记录](docs/WATCHFACE-VALIDATION.md)。
+对照两帧中的原生秒值和脚本计数。`widget-tree` 只读当前亮屏页面。位图中的文字可用截图确认。传统 FPRJ 示例见 [Pulse](examples/watchface/pulse/Pulse.fprj)，默认用内置编译器，也可在 Windows 上[导入并选用 EasyFace](docs/CLI.md#easyface)。其他工程格式见[独立表盘编译器](compilers/watchface/README.md)，各目标已运行的工程和限制见[表盘验证记录](docs/WATCHFACE-VALIDATION.md)。
 
 ### 其他工程
 
@@ -120,13 +120,27 @@ Start-Sleep -Seconds 2
 
 调试快应用时，`logs --source quickapp` 和模拟器 MCP 的 `device_logs` 在调试服务运行时读取实时 Console 和异常栈，未启用服务或停机后读取保存的记录。系统日志用 `--source system`，开机串口和宿主输出则省略 `--source`。调试原厂系统可按需[开启 GDB 和 NSH 串口](docs/CLI.md#调试固件)。支持的[传感器和供电输入](docs/SENSORS.md)随设备而异。
 
-`status` 显示运行状态、屏幕、蓝牙和最近一次校时结果，设备无响应时会提示。截图只读取实时画面。运行日志和退出原因在 `instances\实例名\runs\会话号`。决定强制恢复时执行 `.\bin\velalab.exe device lab9 restart --force`，或用 `device lab9 stop --force` 仅结束进程。模拟器不会自动重启或抹除存档。
+`status` 显示运行状态、屏幕、蓝牙和最近一次校时结果，设备无响应时会提示。截图只读取实时画面。运行日志和退出原因在[用户数据目录](docs/BUILD.md#程序与数据目录)的 `instances\实例标识\runs\会话号`。决定强制恢复时执行 `.\bin\velalab.exe device lab9 restart --force`，或用 `device lab9 stop --force` 仅结束进程。模拟器不会自动重启或抹除存档。
+
+### Python 自动化
+
+[Python SDK](sdk/python/README.md) 直接调用 Rust 模拟器库，可接手已有实例。在安装好 SDK 并将 `bin/` 加入 PATH 后，可读取运行中设备的状态和画面。
+
+```python
+from velalab import Host
+
+session = Host().device("lab9").session()
+print(session.status().screen_state, session.peripherals())
+print(session.frame())
+```
+
+同步方法和 `.aio` 异步方法共用同一会话。订阅画面、安装应用、读写设置、模拟传感器和收发伴侣消息等用法见 [Python API 参考](sdk/python/API.md)。
 
 ### 接入 AI
 
-建议在单独的 PowerShell 窗口运行 `.\libexec\velalab-emulator-mcp.exe --http 17867`，把 MCP 客户端的 Streamable HTTP 地址设为 `http://127.0.0.1:17867/mcp`，本机回环连接应直连。客户端断开后实例仍能运行。服务仅在本机监听。按 Ctrl+C 停用服务，实例可用 `device <实例名> stop` 关机。
+建议在单独的 PowerShell 窗口运行 `.\bin\velalab-mcp.exe --http 17867`，把 MCP 客户端的 Streamable HTTP 地址设为 `http://127.0.0.1:17867/mcp`，本机回环连接应直连。客户端断开后实例仍能运行。服务仅在本机监听。按 Ctrl+C 停用服务，实例可用 `device <实例标识> stop` 关机。
 
-也支持 stdio。客户端的命令填 `libexec\velalab-emulator-mcp.exe` 的绝对路径，无需参数。部分 Windows 客户端在结束 stdio 会话时会结束它创建的整个进程树。需要跨会话保留运行中设备时，使用上面的独立 HTTP 服务，或先从 CLI 启动实例。
+也支持 stdio。客户端的命令填 `velalab-mcp`，无需参数。若客户端没有继承 PATH，填 `bin\velalab-mcp.exe` 的绝对路径。部分 Windows 客户端在结束 stdio 会话时会结束它创建的整个进程树。需要跨会话保留运行中设备时，使用上面的独立 HTTP 服务，或先从 CLI 启动实例。
 
 通过 `emulator_models` 查看设备代号和可选固件，再将 `{"action":"create","model":"o66","version":"3.1.33","instance":"band10"}` 传给 `emulator_instances`。省略 `version` 时使用默认固件。调用 `device_lifecycle` 并指定 `action="start"` 启动实例。`device_screenshot` 直接返回 PNG 和元数据。路径由服务端解释，建议使用绝对路径。完整示例见 [模拟器 MCP 工具目录](docs/EMULATOR-MCP.md)。
 
@@ -135,19 +149,23 @@ Start-Sleep -Seconds 2
 | 目录 | 职责 |
 |---|---|
 | [apps/cli/](apps/cli/) · [apps/emulator-mcp/](apps/emulator-mcp/) | 分别处理终端命令和 [模拟器 MCP 工具](apps/emulator-mcp/src/)，直接调用共享 Rust 库 |
-| [apps/desktop/](apps/desktop/) · [apps/vscode/](apps/vscode/) | 分别为独立模拟器窗口和 VS Code 开发环境预留 |
+| [apps/desktop/](apps/desktop/) | [独立模拟器窗口](docs/DESKTOP.md)，设备管理、实时操作与调试 |
+| [apps/vscode/](apps/vscode/) | 为 VS Code 开发环境预留 |
+| [sdk/python/](sdk/python/) | 模拟器 Python SDK、原生绑定、类型声明和[调用示例](sdk/python/examples/) |
 | [emulator/](emulator/) | 设备预设、固件解析、实例管理、安装与读回、画面和输入，包含[蓝牙伴侣](emulator/companion/) |
 | [third_party/](third_party/) | [AstroBox 版本与补丁](third_party/astrobox/) 及 [QEMU 源码维护说明](third_party/README.md#qemu) |
-| [compilers/watchface/](compilers/watchface/) | Rust 表盘编译器、资源目标和独立程序 |
+| [compilers/quickapp/](compilers/quickapp/) | 快应用构建、AIoT Toolkit 和 JSC 管理 |
+| [compilers/watchface/](compilers/watchface/) | 内置 Rust 表盘编译器和资源目标，含专项验证用的独立入口 |
 | [compilers/canopus/](compilers/canopus/) | Canopus SDK、模板、固件目标选择、C 和 Rust 编译与打包 |
 | [crates/project/](crates/project/) | [初始化](crates/project/src/init.rs)和识别三类工程，按调用方指定的工具和目标[构建](crates/project/src/build/) |
-| [crates/toolchain/](crates/toolchain/) | 检查和准备宿主工具，调用 AIoT Toolkit、Cargo 等外部程序 |
+| [crates/toolchain/](crates/toolchain/) | 宿主工具检查、EasyFace 版本管理、Cargo 工作区定位和子进程管理 |
+| [crates/paths/](crates/paths/) | 用户数据、实例、固件缓存和受管工具链的路径 |
 | [crates/artifacts/](crates/artifacts/) · [crates/images/](crates/images/) | 分别负责离线产物校验和 PNG、LVGL、RLE 图像处理 |
 | [docs/](docs/) | 面向开发者的操作说明、接口参考与实测记录 |
 | [skills/](skills/) | 预留给后续整理的 AI 工作流 |
 | [examples/](examples/) · [scripts/](scripts/) | 示例工程与 Windows、Linux 构建脚本 |
 
-以上是源码目录。构建产物的布局见[程序与数据目录](docs/BUILD.md#程序与数据目录)。只需把 `bin/` 加入 PATH。
+以上是源码目录。构建产物的布局见[程序与数据目录](docs/BUILD.md#程序与数据目录)。只需把 `bin/` 加入 PATH。开发时可将 `VELALAB_HOME` 设为仓库下 `.local/home` 的绝对路径，隔离开发实例、下载缓存和工具链。
 
 QEMU 模拟芯片和外设，Rust 模拟器库按机型准备镜像与启动参数。每台运行中的设备有独立的 `velalab-emulator` 管理进程、QEMU 进程、Flash、日志和回环端口。管理进程持有虚拟蓝牙会话，从本地 RFB 读取屏幕，通过 QMP 控制输入、查询状态和退出。桌面端可以从[同一套 Rust 接口](docs/RUST.md)订阅画面和状态。
 

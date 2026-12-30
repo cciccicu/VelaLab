@@ -1,0 +1,217 @@
+use crate::{device, message};
+use emulator::{Device, Session, Touch};
+use serde_json::{Value, json};
+use std::sync::Mutex;
+use tauri::{
+    async_runtime::{JoinHandle, spawn},
+    ipc::{Channel, InvokeResponseBody},
+};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Input {
+    Down { xy: [u16; 2], raw: bool },
+    Move { xy: [u16; 2] },
+    Up,
+    Wheel { steps: i16 },
+}
+
+// A window owns one subscription to a device, and at most one live session.
+// A new binding invalidates work submitted by the old UI, even for the same name.
+struct Binding {
+    token: String,
+    session: Option<Session>,
+    input: UnboundedSender<Input>,
+    status: JoinHandle<()>,
+    frames: Option<JoinHandle<()>>,
+}
+impl Drop for Binding {
+    fn drop(&mut self) {
+        self.status.abort();
+        if let Some(frames) = &self.frames {
+            frames.abort();
+        }
+    }
+}
+static ACTIVE: Mutex<Option<Binding>> = Mutex::new(None);
+
+pub fn session(token: &str) -> Result<Session, String> {
+    ACTIVE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|a| a.token == token)
+        .and_then(|a| a.session.clone())
+        .ok_or_else(|| "设备未连接或运行会话已结束".into())
+}
+
+pub fn close() {
+    ACTIVE.lock().unwrap().take();
+    crate::terminal::shutdown();
+}
+
+#[tauri::command]
+pub fn bind(
+    instance: String,
+    token: String,
+    running: bool,
+    updates: Channel<Value>,
+) -> Result<(), String> {
+    close();
+    if instance.is_empty() {
+        return Ok(());
+    }
+    let d = device(&instance)?;
+    let s = if running {
+        Some(d.session().map_err(message)?)
+    } else {
+        None
+    };
+    let (input, events) = mpsc::unbounded_channel();
+    if let Some(session) = s.as_ref() {
+        spawn(input_loop(session.clone(), events, updates.clone()));
+    }
+    let status = spawn(async move {
+        if let Err(e) = observe(d, &updates).await {
+            let _ = updates.send(json!({"error":e}));
+        }
+    });
+    *ACTIVE.lock().unwrap() = Some(Binding {
+        token,
+        session: s,
+        input,
+        status,
+        frames: None,
+    });
+    Ok(())
+}
+
+async fn observe(device: Device, updates: &Channel<Value>) -> Result<(), String> {
+    let mut stream = device.subscribe_status().await.map_err(message)?;
+    loop {
+        {
+            let value = stream.borrow_and_update();
+            let s = value.as_ref().map_err(message)?;
+            let panel = s.probe.as_ref().map(|p| p.screen_state());
+            let error = s
+                .qmp_error
+                .as_ref()
+                .or(s.worker_error.as_ref())
+                .map(ToString::to_string);
+            if updates
+                .send(json!({"status":{
+                    "started":s.started,"session":s.session,"running":s.device.pid.is_some(),
+                    "panel":panel,"bluetooth":s.bluetooth,"boot":s.boot,"fault":error,
+                    "generation":s.boot_generation, "debug":s.debug.is_some()
+                }}))
+                .is_err()
+            {
+                break;
+            }
+        }
+        if stream.changed().await.is_err() {
+            break;
+        }
+    }
+    Ok(())
+}
+
+// Replacing the screen stream must not interrupt input, status or terminals.
+#[tauri::command]
+pub fn watch_frames(
+    token: String,
+    frames: Channel<InvokeResponseBody>,
+    errors: Channel<String>,
+) -> Result<(), String> {
+    let mut guard = ACTIVE.lock().unwrap();
+    let binding = guard
+        .as_mut()
+        .filter(|b| b.token == token)
+        .ok_or("设备连接已改变")?;
+    let session = binding.session.clone().ok_or("设备未运行")?;
+    if let Some(previous) = binding.frames.take() {
+        previous.abort();
+    }
+    binding.frames = Some(spawn(async move {
+        if let Err(error) = show_frames(session, frames).await {
+            let _ = errors.send(error);
+        }
+    }));
+    Ok(())
+}
+
+async fn show_frames(session: Session, frames: Channel<InvokeResponseBody>) -> Result<(), String> {
+    let mut stream = session.subscribe_frames().await.map_err(message)?;
+    loop {
+        let data = stream
+            .borrow_and_update()
+            .as_ref()
+            .map_err(message)?
+            .rgb
+            .to_vec();
+        frames
+            .send(InvokeResponseBody::Raw(data))
+            .map_err(message)?;
+        stream
+            .changed()
+            .await
+            .map_err(|_| "画面订阅已结束".to_owned())?;
+    }
+}
+
+#[tauri::command]
+pub fn input(token: String, event: Input) -> Result<(), String> {
+    let guard = ACTIVE.lock().unwrap();
+    let a = guard
+        .as_ref()
+        .filter(|a| a.token == token)
+        .ok_or("设备连接已改变")?;
+    a.input.send(event).map_err(|_| "触摸通道已关闭".into())
+}
+
+async fn input_loop(session: Session, mut events: UnboundedReceiver<Input>, tx: Channel<Value>) {
+    let mut finger: Option<Touch> = None;
+    let mut raw_screen = false;
+    while let Some(event) = events.recv().await {
+        if events.is_closed() {
+            break;
+        }
+        let result = match event {
+            Input::Down { xy, raw } => {
+                raw_screen = raw;
+                session
+                    .clone()
+                    .with_raw_screen(raw)
+                    .touch_down(xy)
+                    .await
+                    .map(|t| finger = Some(t))
+            }
+            Input::Move { mut xy } => {
+                if let Some(t) = &mut finger {
+                    let range = session.model().visible_span(xy[1]);
+                    if !raw_screen && !range.is_empty() {
+                        xy[0] = xy[0].clamp(range.start, range.end - 1)
+                    }
+                    t.move_to(xy).await
+                } else {
+                    continue;
+                }
+            }
+            Input::Up => {
+                if let Some(t) = finger.take() {
+                    t.up().await
+                } else {
+                    continue;
+                }
+            }
+            Input::Wheel { steps } => session.crown(steps).await,
+        };
+        if let Err(e) = result {
+            let _ = tx.send(json!({"error":message(e)}));
+        }
+    }
+    if let Some(t) = finger {
+        let _ = t.up().await;
+    }
+}

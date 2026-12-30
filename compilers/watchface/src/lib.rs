@@ -10,7 +10,7 @@ mod geometry;
 mod glyphs;
 mod locales;
 use velalab_images::{lvgl, picture, rle};
-mod package;
+use velalab_watchface_format::{package, xml};
 mod profiles;
 mod raster_font;
 mod runtime;
@@ -18,7 +18,6 @@ mod scale;
 mod sources;
 mod typography;
 mod workouts;
-mod xml;
 
 pub use artifacts::{compile_pair, inspect_details, unpack};
 pub use engine::{

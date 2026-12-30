@@ -19,28 +19,63 @@ rustup target add thumbv7m-none-eabi
 .\scripts\build.ps1 -Guest
 ```
 
+构建 [Desktop](DESKTOP.md) 请准备 Node.js 和 npm（本机使用 Node.js 24）、WebView2 Runtime，以及上文的 ARM 目标。`-Desktop` 会一起构建 Guest Tools，安装 `apps/desktop` 的前端依赖，再把前端资源嵌入 Windows 程序。无图形界面的默认构建无需这些前端依赖。
+
+```powershell
+.\scripts\build.ps1 -Desktop
+.\bin\velalab-desktop.exe
+```
+
 ## 程序与数据目录
 
-从源码构建时，项目根目录也是本地运行根目录。分发时保留 `bin/` 和 `libexec/` 的相对位置。只有 `bin/` 需要加入 PATH。
+从源码构建时，仓库根目录就是程序根目录。分发时保留 `bin/` 和 `libexec/` 的相对位置，只把 `bin/` 加入 PATH。Linux 程序名去掉 `.exe`。
 
-| 相对路径 | 内容 | 用法 |
-|---|---|---|
-| `bin/velalab.exe` | [命令行](../apps/cli/) | 例如 `velalab emulator list` |
-| `libexec/velalab-emulator.exe` | [模拟器管理进程](../emulator/src/main.rs) | 每个运行中的实例独立启动一个，随设备退出 |
-| `libexec/qemu/` | QEMU、动态库与键盘映射 | 由管理进程启动 `qemu-system-arm.exe` |
-| `libexec/velalab-guest.elf` | 可选的[原生服务](../emulator/guest/main.rs) | 跨机型共用。宿主读取可装载段，调试符号供 GDB 使用 |
-| `libexec/velalab-emulator-mcp.exe` | [模拟器 MCP](../apps/emulator-mcp/) | 配置绝对路径，默认使用 stdio，加 `--http 17867` 启用本机 HTTP |
-| `libexec/velalab-watchface.exe` | [独立表盘编译器](../compilers/watchface/README.md) | 可直接调用 `compile`、`inspect` 或 `unpack` |
+| 程序相对路径 | 用途 |
+|---|---|
+| `bin/velalab.exe` | [命令行](CLI.md)，内置快应用构建适配、Canopus 构建逻辑和表盘编译器 |
+| `bin/velalab-desktop.exe` | 可选的 [Desktop](DESKTOP.md)，可从终端运行 `velalab-desktop` |
+| `bin/velalab-mcp.exe` | [模拟器 MCP](EMULATOR-MCP.md)，默认使用 stdio，可加 `--http 17867` |
+| `libexec/velalab-emulator.exe` | [模拟器管理进程](../emulator/src/main.rs)，每个运行中的实例独立启动一个 |
+| `libexec/qemu/` | QEMU、动态库与键盘映射，由管理进程启动 |
+| `libexec/velalab-guest.elf` | 可选的[原生服务](../emulator/guest/main.rs)，跨机型共用 |
 
-运行时默认在根目录下的 `instances/` 保存实例，在 `.local/firmware/` 缓存 OTA。两者均为本机数据。设置 `VELALAB_INSTANCES` 可指定其他存档根目录，`VELALAB_QEMU` 可指定 QEMU 可执行文件。构建缓存和上游源码也位于 `.local/`，无需加入 PATH。
+Windows 的用户数据根目录默认为 `%LOCALAPPDATA%\velalab`。Linux 使用 `$XDG_DATA_HOME/velalab`，通常为 `~/.local/share/velalab`。设置 `VELALAB_HOME` 可用**绝对路径**指定整个数据根目录。CLI、Desktop、MCP 和 Python SDK 使用同一个规则。
 
-`velalab toolchain list` 列出受管工具版本。共享工具存放在 Windows 的 `%LOCALAPPDATA%\velalab` 或 Linux 的 `$XDG_DATA_HOME/velalab`（通常为 `~/.local/share/velalab`）。其中 `toolchains/quickapp/<版本>/` 一起保存 AIoT Toolkit 和 JSC，`canopus/` 保存 [Canopus SDK 和编译工具](CANOPUS.md#工具来源与离线构建)。
+| 数据相对路径 | 内容 |
+|---|---|
+| `instances/<实例标识>/` | 设备镜像、配置、存档和每次运行的日志 |
+| `cache/firmware/` | 按下载文件名缓存的完整 OTA |
+| `toolchains/quickapp/<版本>/` | AIoT Toolkit 和 JSC |
+| `toolchains/easyface/<文件版本>/` | Windows 上[本地导入的 EasyFace](CLI.md#easyface) 编译器及配套文件 |
+| `toolchains/canopus/sdk/<版本>/` | [Canopus SDK](CANOPUS.md#工具来源与离线构建) 和固件目标定义 |
+| `toolchains/canopus/llvm/<版本>/<平台>/`、`toolchains/canopus/rust/<版本>/<平台>/` | 按需安装的宿主编译工具，平台例如 `windows-x86_64` |
+
+开发时在仓库根目录执行以下命令，当前终端启动的各个客户端就会使用独立的数据目录。
+
+```powershell
+$env:VELALAB_HOME = Join-Path $PWD '.local/home'
+$env:PATH = "$(Join-Path $PWD 'bin');$env:PATH"
+```
+
+```bash
+export VELALAB_HOME="$PWD/.local/home"
+export PATH="$PWD/bin:$PATH"
+```
+
+从其他终端、IDE 或 MCP 客户端启动时，要为相应进程设置相同的 `VELALAB_HOME` 才能共用开发实例。未设置时使用默认用户目录，Debug 和 Release 都遵循这一规则。`velalab toolchain list` 显示当前目录下的受管版本。`VELALAB_QEMU` 可指定外部 QEMU。编译 VelaLab 自身的缓存和第三方源码仍保存在仓库的 `.local/`。
+
+更新模拟器时请一起构建 QEMU、宿主和 Guest Tools。以下实例需要新版创建流程准备的镜像，使用旧存档时请另建实例，原存档不会自动改写。
+
+- BES Watch S3、S4 系列、Watch S5 41mm、REDMI Watch 6 国内版与国际版、手环 10 Pro 从完整 OTA 提取独立的 `bes-gnss.bin`。手环 10 Pro 和 Watch S5 41mm 还会写入定位芯片的工厂信息。
+- REDMI Watch 6 的两版固件还需要在 NOR 中写入音频处理器镜像。详见[硬件输入与实测](SENSORS.md)。
 
 首次准备好 `.local/AstroBox-NG` 后，可以在 [Cargo 工作区](../Cargo.toml) 单独检查[模拟器库](../emulator/Cargo.toml)，复用构建缓存。
 
 ```powershell
 cargo check --locked -p velalab-emulator --lib --target-dir .local/companion-target
 ```
+
+[Python SDK](../sdk/python/README.md#从源码构建与验证) 是可选的 Cargo 工作区成员，不随宿主默认构建。在 `sdk/python/` 使用 maturin 进行开发安装或独立构建 wheel。SDK 使用相同的模拟器库，连接设备需要相配套的宿主和 QEMU。
 
 ## Windows QEMU
 
@@ -94,7 +129,7 @@ bash scripts/build-linux.sh --release --guest --qemu-source ../qemu-miwear
 
 ## 新建开发设备
 
-从[预设表](DEVICES.md)中选择小米设备代号。创建时传入预设和一个未占用的实例名。这里以手环 10 为例，创建后用实例名启动。后续可将 README 示例中的 `band10` 替换为 `dev10`。
+从[预设表](DEVICES.md)中选择小米设备代号。创建时传入预设和一个未占用的实例标识。可用 `--display-name "小米手环 10"` 设置名称。创建后仍用标识启动。后续可将 README 示例中的 `band10` 替换为 `dev10`。
 
 ```powershell
 .\bin\velalab.exe emulator create o66 dev10
@@ -105,17 +140,17 @@ bash scripts/build-linux.sh --release --guest --qemu-source ../qemu-miwear
 
 ### 选择固件
 
-`emulator create <预设[@版本]> <实例名>` 省略版本时，使用 `emulator presets` 中该预设列出的第一个固件。CLI 也接受 [AstroBox 资源 ID](DEVICES.md#cli-预设别名) 作为预设别名。例如，以下两条命令分别用手环 11 的标准版和 NFC 版创建不同实例，固件都指定为 4.100.211。
+`emulator create <预设[@版本]> <实例标识>` 省略版本时，使用 `emulator presets` 中该预设列出的第一个固件。CLI 也接受 [AstroBox 资源 ID](DEVICES.md#cli-预设别名) 作为预设别名。例如，以下两条命令分别用手环 11 的标准版和 NFC 版创建不同实例，固件都指定为 4.100.211。
 
 ```powershell
 .\bin\velalab.exe emulator create xmb11@4.100.211 band11
 .\bin\velalab.exe emulator create q66nfc@4.100.211 band11nfc
 ```
 
-默认先在 `.local/firmware/` 查找对应文件。未命中时调用系统 `curl` 下载预设指定的完整 OTA，按下载地址末尾的文件名缓存。已有全量包时用 `--ota` 直接读取本地文件，不联网。指定版本须与包内版本匹配。
+默认先在用户数据目录的 `cache/firmware/` 查找对应文件。未命中时调用系统 `curl` 下载预设指定的完整 OTA，按下载地址末尾的文件名缓存。已有全量包时用 `--ota` 直接读取本地文件，不联网。指定版本须与包内版本匹配。
 
 ```powershell
-$ota = '.local\firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
+$ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 .\bin\velalab.exe emulator create o66nfc@3.1.33 dev10nfc --ota $ota
 ```
 
@@ -134,13 +169,13 @@ $ota = '.local\firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 ### 新实例的快应用
 
-新实例不预装快应用。系统设置、运动、健康等原生功能保留。需要的快应用可用 `velalab device 实例名 quickapp install 文件.rpk` 单独安装，重启后保留。
+新实例不预装快应用。系统设置、运动、健康等原生功能保留。需要的快应用可用 `velalab device 实例标识 quickapp install 文件.rpk` 单独安装，重启后保留。
 
 创建时在新实例的用户数据中写入当前固件的快应用扫描版本。固件不会把内置 RPK 当作升级内容重新安装。原始 OTA、只读资源分区和已有实例的数据保持不变。
 
 ### 首次连接
 
-固件就绪后模拟器自动连接虚拟蓝牙。普通实例的 `start` 无需等到配对完成即可返回。在首次使用的实例上，查看截图，核对 AstroBox 的配对请求并点勾。若创建时或停机后用 `emulator config <实例名>` 指定了 `--debug-service enabled --setup zh_CN`，则已授权本实例的开发初始化。此时管理进程会确认识别到的首次虚拟配对框。默认的 `start` 还会核对原生应答，在校时后读回固件保存的语言和时区。仅首次虚拟配对时发送初始语言，之后开机保留设备上的语言设置。新实例只传 `--debug-service enabled` 时保留手动确认。停用后再启用会保留之前的初始化设置，可用 `--clear-setup` 取消授权。
+固件就绪后模拟器自动连接虚拟蓝牙。普通实例的 `start` 无需等到配对完成即可返回。在首次使用的实例上，查看截图，核对 AstroBox 的配对请求并点勾。若创建时或停机后用 `emulator config <实例标识>` 指定了 `--debug-service enabled --setup zh_CN`，则已授权本实例的开发初始化。此时管理进程会确认识别到的首次虚拟配对框。默认的 `start` 还会核对原生应答，在校时后读回固件保存的语言和时区。仅首次虚拟配对时发送初始语言，之后开机保留设备上的语言设置。新实例只传 `--debug-service enabled` 时保留手动确认。停用后再启用会保留之前的初始化设置，可用 `--clear-setup` 取消授权。
 
 ```powershell
 .\bin\velalab.exe device dev10 wake

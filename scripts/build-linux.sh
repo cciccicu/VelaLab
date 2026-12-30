@@ -195,12 +195,11 @@ if [[ $mode != --rust-only ]]; then
 fi
 
 target=${CARGO_TARGET_DIR:-$root/.local/linux-target}
-cargo build --locked --bins -j "$jobs" "${profile_args[@]}" --target-dir "$target"
+cargo build --locked --bin velalab --bin velalab-mcp --bin velalab-emulator -j "$jobs" "${profile_args[@]}" --target-dir "$target"
 mkdir -p bin libexec
 publish_file 755 "$target/$profile/velalab" bin/velalab
-for program in velalab-emulator velalab-emulator-mcp velalab-watchface; do
-    publish_file 755 "$target/$profile/$program" "libexec/$program"
-done
+publish_file 755 "$target/$profile/velalab-mcp" bin/velalab-mcp
+publish_file 755 "$target/$profile/velalab-emulator" libexec/velalab-emulator
 if "$guest"; then
     rustc @emulator/guest/build.args -o "$target/$profile/velalab-guest.elf"
     publish_file 644 "$target/$profile/velalab-guest.elf" libexec/velalab-guest.elf

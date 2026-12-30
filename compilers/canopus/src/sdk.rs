@@ -9,9 +9,9 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
 };
-use velalab_toolchain::{
-    CanopusDetails as Details, CanopusTool as Tool, ToolchainStatus, paths, process, status,
-};
+use velalab_toolchain::{Source, ToolchainStatus, paths, process, status};
+mod details;
+pub use details::{Details, Tool};
 
 mod install;
 
@@ -65,16 +65,12 @@ fn snapshot(version: Option<&str>) -> Result<&'static Snapshot> {
 // sdk/rust under a module's Cargo.toml makes Cargo resolve workspace.*
 // against the module, even though the SDK has its own workspace.
 fn home() -> Result<PathBuf> {
-    if let Some(value) = env::var_os("VELALAB_CANOPUS_HOME") {
-        let path = PathBuf::from(value);
-        ensure!(path.is_absolute(), "VELALAB_CANOPUS_HOME 必须是绝对路径");
-        return Ok(path);
-    }
-    Ok(paths::app_data()?.join("canopus"))
+    Ok(velalab_paths::toolchains()?.join("canopus"))
 }
 
-fn tools_dir() -> Result<PathBuf> {
-    Ok(home()?.join(format!("{}-{}", env::consts::OS, env::consts::ARCH)))
+fn tool_dir(name: &str, version: &str) -> Result<PathBuf> {
+    let host = format!("{}-{}", env::consts::OS, env::consts::ARCH);
+    Ok(home()?.join(name).join(version).join(host))
 }
 
 fn is_sdk(path: &Path) -> bool {
@@ -144,32 +140,51 @@ pub fn remove_managed(version: &str) -> Result<()> {
 
 /// Install the bundled SDK revision alongside older ones. External SDKs and
 /// user-supplied compiler paths are never replaced.
-pub async fn update_managed(version: Option<&str>) -> Result<PathBuf> {
+pub async fn update_managed(
+    version: Option<&str>,
+    entry: Option<&Path>,
+    language: &str,
+) -> Result<Report> {
+    let module = entry.map(Module::from_entry).transpose()?;
+    let (root, input) = match &module {
+        Some(module) => (module.root.clone(), Input::Module(module, None)),
+        None => (env::current_dir()?, Input::language(language)?),
+    };
     let installed = managed_versions()?;
     ensure!(
         !installed.is_empty(),
         "尚无受管 Canopus SDK，请先安装 Canopus 工具链"
     );
-    let _lock = paths::writer(&paths::absolute(&home()?)?)?;
     let snap = snapshot(version)?;
-    if !installed.contains(&snap.id) {
-        install::sdk(version, snap).await?;
+    {
+        let _lock = paths::writer(&paths::absolute(&home()?)?)?;
+        if !installed.contains(&snap.id) {
+            install::sdk(version, snap).await?;
+        }
     }
-    managed(version)
+    // Report the revision just updated, even if normal builds use CANOPUS_ROOT.
+    Ok(inspect(&root, input, version, None).await?.report)
 }
 
 fn sdk(version: Option<&str>, path: Option<&Path>) -> Result<Option<PathBuf>> {
-    let managed = managed(version)?;
-    if let Some(dir) = path
-        .map(PathBuf::from)
+    let root = external_root(path);
+    locate_sdk(version, root.as_deref())
+}
+
+fn external_root(path: Option<&Path>) -> Option<PathBuf> {
+    path.map(PathBuf::from)
         .or_else(|| env::var_os("CANOPUS_ROOT").map(PathBuf::from))
-    {
+}
+
+fn locate_sdk(version: Option<&str>, root: Option<&Path>) -> Result<Option<PathBuf>> {
+    let managed = managed(version)?;
+    if let Some(dir) = root {
         ensure!(
-            is_sdk(&dir),
+            is_sdk(dir),
             "{} 不是有效 Canopus SDK，请指定包含 sdk/c 与 targets 的 SDK 根目录",
             dir.display()
         );
-        return paths::absolute(&dir).map(Some);
+        return paths::absolute(dir).map(Some);
     }
     if !managed.try_exists()? {
         return Ok(None);
@@ -284,9 +299,9 @@ fn find(var: &str, name: &str) -> Result<PathBuf> {
             .with_context(|| format!("显式指定的 {var}={value:?} 不可执行"))?
     } else {
         let distribution = if matches!(var, "CC" | "LD" | "AR") {
-            tools_dir()?.join("llvm").join(LLVM)
+            tool_dir("llvm", LLVM)?
         } else {
-            tools_dir()?.join("rust").join(RUST)
+            tool_dir("rust", RUST)?
         };
         let managed = distribution.join("bin").join(&file);
         if distribution.try_exists()? {
@@ -407,14 +422,11 @@ async fn host(cwd: &Path, rust: bool, details: &mut Details, missing: &mut Vec<S
     // rust-lld. Use it only with our own Windows GNU distribution.
     #[cfg(all(windows, target_arch = "x86_64"))]
     if let Some(tool) = details.tools.get("RUSTC")
-        && let Ok(dir) = tools_dir()
-        && tool.path.starts_with(dir.join("rust").join(RUST))
+        && let Ok(dir) = tool_dir("rust", RUST)
+        && tool.path.starts_with(&dir)
         && env::var_os("CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER").is_none()
     {
-        let path = dir
-            .join("rust")
-            .join(RUST)
-            .join("lib/rustlib/x86_64-pc-windows-gnu/bin/rust-lld.exe");
+        let path = dir.join("lib/rustlib/x86_64-pc-windows-gnu/bin/rust-lld.exe");
         match process::probe(&path, cwd, &["-flavor", "gnu", "--version"]).await {
             Ok(version) if version.starts_with("LLD ") => {
                 details
@@ -543,8 +555,15 @@ impl Input<'_> {
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Report {
+    #[serde(flatten)]
+    pub status: ToolchainStatus,
+    pub details: Details,
+}
+
 struct Inspection {
-    status: ToolchainStatus,
+    report: Report,
     build: Option<(Plan, Sources)>,
 }
 
@@ -552,7 +571,7 @@ async fn inspect(
     root: &Path,
     input: Input<'_>,
     version: Option<&str>,
-    path: Option<&Path>,
+    external: Option<&Path>,
 ) -> Result<Inspection> {
     let mut missing = vec![];
     let mut details = Details {
@@ -560,7 +579,12 @@ async fn inspect(
         canopus_abi: format!("{}.{}", artifacts::ABI_MAJOR, artifacts::ABI_MINOR),
         ..Default::default()
     };
-    let dir = match sdk(version, path) {
+    let source = if external.is_some() {
+        Source::External
+    } else {
+        Source::Managed
+    };
+    let dir = match locate_sdk(version, external) {
         Ok(Some(dir)) => Some(dir),
         Ok(None) => {
             missing.push("缺少 Canopus SDK，请安装 Canopus 工具链或指定 SDK 根目录".into());
@@ -616,10 +640,11 @@ async fn inspect(
         }
     };
     host(root, rust, &mut details, &mut missing).await;
-    let mut result = status(dir, Some(API_VERSION.to_owned()), missing);
-    result.canopus = Some(details);
     Ok(Inspection {
-        status: result,
+        report: Report {
+            status: status(source, dir, Some(API_VERSION.to_owned()), missing),
+            details,
+        },
         build,
     })
 }
@@ -652,28 +677,27 @@ async fn inspect_module(req: Request<'_>, selection: Option<&str>) -> Result<Ins
         &module.root,
         Input::Module(&module, selection),
         req.version,
-        req.path,
+        external_root(req.path).as_deref(),
     )
     .await
 }
 
-pub async fn check(req: Request<'_>) -> Result<ToolchainStatus> {
-    Ok(inspect_module(req, None).await?.status)
+pub async fn check(req: Request<'_>) -> Result<Report> {
+    Ok(inspect_module(req, None).await?.report)
 }
 
 pub(crate) async fn prepare(req: Request<'_>, selection: &str) -> Result<(Plan, Sources, Details)> {
-    let Inspection { status, build } = inspect_module(req, Some(selection)).await?;
+    let Inspection {
+        report: Report { status, details },
+        build,
+    } = inspect_module(req, Some(selection)).await?;
     ensure!(
         status.ready,
         "工具链未就绪，请先检查或显式安装。{}",
         status.missing.join("；")
     );
     let (plan, sources) = build.context("缺少 Canopus 构建计划")?;
-    Ok((
-        plan,
-        sources,
-        status.canopus.context("缺少 Canopus 工具检测结果")?,
-    ))
+    Ok((plan, sources, details))
 }
 
 pub async fn install(req: Request<'_>) -> Result<()> {
@@ -693,11 +717,16 @@ pub async fn check_canopus_sdk(
     language: &str,
     version: Option<&str>,
     path: Option<&Path>,
-) -> Result<ToolchainStatus> {
+) -> Result<Report> {
     let input = Input::language(language)?;
-    Ok(inspect(&env::current_dir()?, input, version, path)
-        .await?
-        .status)
+    Ok(inspect(
+        &env::current_dir()?,
+        input,
+        version,
+        external_root(path).as_deref(),
+    )
+    .await?
+    .report)
 }
 
 /// Explicit installation for an empty workspace. Uses the same per-user lock
@@ -706,13 +735,18 @@ pub async fn install_canopus_sdk(
     language: &str,
     version: Option<&str>,
     path: Option<&Path>,
-) -> Result<ToolchainStatus> {
+) -> Result<Report> {
     let cwd = env::current_dir()?;
     let input = Input::language(language)?;
-    let current = inspect(&cwd, input, version, path).await?.status;
-    if current.ready {
+    let external = external_root(path);
+    let current = inspect(&cwd, input, version, external.as_deref())
+        .await?
+        .report;
+    if current.status.ready {
         return Ok(current);
     }
     provision(&cwd, input, version, path).await?;
-    Ok(inspect(&cwd, input, version, path).await?.status)
+    Ok(inspect(&cwd, input, version, external.as_deref())
+        .await?
+        .report)
 }

@@ -1,0 +1,10 @@
+[package]
+name = "velalab-paths"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Shared VelaLab user data locations"
+
+[dependencies]
+anyhow.workspace = true

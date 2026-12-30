@@ -19,14 +19,14 @@ use tokio::{
 };
 
 pub(super) struct Service {
-    model: &'static crate::Model,
-    session: String,
+    session: crate::Session,
     radio: Radio,
     setup: Option<String>,
     startup: watch::Sender<Startup>,
     probe: Mutex<qmp::Endpoint>,
     input: Mutex<qmp::Endpoint>,
     inspector: Inspector,
+    peripherals: tokio::sync::OnceCell<crate::hardware::Peripherals>,
 }
 
 impl Service {
@@ -49,13 +49,29 @@ impl Service {
         OperationError::changed().into()
     }
 
-    async fn radio(&self, op: Operation, generation: u64) -> Result<Outcome> {
+    async fn radio(&self, mut op: Operation, generation: u64) -> Result<Outcome> {
+        // Preserve the watch's clock style when the caller only supplied
+        // an instant. Read it in this boot generation after readiness. The
+        // radio still owns the error for a disconnected manual request.
+        let format = match &mut op {
+            Operation::BootSync { twelve_hour, .. } => Some(twelve_hour),
+            Operation::SetTime { twelve_hour, .. } if self.connected() => Some(twelve_hour),
+            _ => None,
+        };
+        if let Some(flag) = format
+            && flag.is_none()
+        {
+            *flag = self
+                .until_reset(generation, self.session.clock_format())
+                .await?;
+        }
+
         let transfer = matches!(op, Operation::Connect | Operation::OpenAstroBox);
         self.radio
             .run_after(
                 op,
                 async {
-                    if self.model.is_xring() {
+                    if self.session.model().is_xring() {
                         crate::xring::controller_ready(&self.probe).await?;
                     } else if transfer {
                         // A new peer can displace the existing one. Only hand back a free port.
@@ -80,7 +96,7 @@ impl Service {
 
     // A reset belongs to the same QEMU process but starts a new firmware boot.
     // Cancel old work and never let its result overwrite the new generation.
-    async fn observe_boots(&self, device: &Device, logs: &Path) {
+    async fn observe_boots(&self, logs: &Path) {
         loop {
             let generation = self.startup.borrow().generation;
             let reset = self.reset_error(generation);
@@ -88,7 +104,7 @@ impl Service {
             tokio::select! {
                 biased;
                 _ = &mut reset => continue,
-                _ = self.initialize(device, logs, generation) => {}
+                _ = self.initialize(logs, generation) => {}
             }
             reset.await;
         }
@@ -104,32 +120,35 @@ impl Service {
         })
     }
 
-    async fn initialize(&self, device: &Device, logs: &Path, generation: u64) {
+    async fn initialize(&self, logs: &Path, generation: u64) {
         if generation != 0 {
             self.radio.reset().await;
         }
-        if let Err(e) = device.wait_for_firmware(self, logs, generation != 0).await {
+        let setup = self.setup.as_ref().map(|_| &self.session);
+        if let Err(e) = self
+            .session
+            .device()
+            .wait_for_firmware(self, logs, generation != 0, setup)
+            .await
+        {
             let error = OperationError::new(e, ErrorCode::BootFailed);
             eprintln!("固件启动检查失败，{error}");
             self.update(generation, |s| s.boot = BootState::Failed { error });
             return;
         }
-        // The screen must already be available to confirm first pairing.
+        // Publish firmware readiness before opening the first companion link.
         if !self.update(generation, |s| s.boot = BootState::Ready) {
             return;
         }
-        let sync = self.radio(Operation::BootSync(self.setup.clone()), generation);
-        tokio::pin!(sync);
-        let result = if self.setup.is_some() {
-            tokio::select! {
-                outcome = &mut sync => outcome,
-                consent = crate::guest::setup::confirm_pairing(device.bind_session(self.session.clone()), &self.radio) => {
-                    if let Err(e)=consent {
-                        eprintln!("未能提交开发配对确认，可在设备上确认，{e:#}");
-                    }
-                    sync.await
-                }
-            }
+        let sync = self.radio(
+            Operation::BootSync {
+                locale: self.setup.clone(),
+                twelve_hour: None,
+            },
+            generation,
+        );
+        let result = if let Some(session) = setup {
+            crate::guest::setup::with_confirmation(session, &self.radio, &self.probe, sync).await
         } else {
             eprintln!("正在连接设备，若出现配对请求请在设备上确认");
             sync.await
@@ -191,7 +210,7 @@ impl Service {
         timeout(Duration::from_secs(timeout_secs.into()), async {
             let mut endpoint = self.probe.lock().await;
             let mut monitor = endpoint.take().await?;
-            let result = monitor.probe(self.model).await?;
+            let result = monitor.probe(self.session.model()).await?;
             endpoint.release(monitor);
             Ok(result)
         })
@@ -237,9 +256,9 @@ impl Service {
                 if i != 0 {
                     tokio::time::sleep(crate::input::CROWN_INTERVAL).await;
                 }
-                let step = if self.model.is_xring() {
+                let step = if self.session.model().is_xring() {
                     crate::sensors::Physical::Crown(steps.signum() * 32)
-                        .submit(self.model, &mut monitor)
+                        .submit(self.session.model(), &mut monitor)
                         .await
                         .map(|_| ())
                 } else {
@@ -286,7 +305,7 @@ impl Service {
 
     async fn touch(&self, generation: u64, stream: &mut Channel, start: [u16; 2]) -> Result<()> {
         let mut endpoint = self.input.try_lock().context("设备正在处理另一个触摸")?;
-        let screen = self.model.screen;
+        let screen = self.session.model().screen;
         let deadline = Instant::now() + IO_TIMEOUT;
         let mut monitor = timeout_at(deadline, endpoint.take())
             .await
@@ -323,7 +342,7 @@ impl Service {
         let (session, req): (String, Request) = timeout(IO_TIMEOUT, receive(io))
             .await
             .context("等待管理请求超时")??;
-        ensure!(session == self.session, OperationError::changed());
+        ensure!(session == self.session.id(), OperationError::changed());
         let generation = match &req {
             Request::Radio(op) if op.is_query() => self.startup.borrow().generation,
             Request::WaitBoot | Request::Radio(_) => self.wait_ready(io, &req).await?,
@@ -348,7 +367,7 @@ impl Service {
                 crate::interconnect::serve(
                     io,
                     &self.radio,
-                    &self.session,
+                    self.session.id(),
                     package.as_deref(),
                     after,
                     follow,
@@ -408,13 +427,36 @@ impl Service {
                 self.until_reset(generation, self.crown(steps)).await?;
                 send(io, Ok::<_, OperationError>(())).await
             }
+            Request::Peripheral(op) => {
+                // PCM and sensor streaming must work while a touch is held.
+                let data = timeout(
+                    IO_TIMEOUT,
+                    self.until_reset(generation, async {
+                        let mut endpoint = self.probe.lock().await;
+                        let mut q = endpoint.take().await?;
+                        let model = self.session.model();
+                        let devices = self
+                            .peripherals
+                            .get_or_try_init(|| {
+                                crate::hardware::Peripherals::discover(model, &mut q)
+                            })
+                            .await?;
+                        let result = op.submit(model, devices, &mut q).await?;
+                        endpoint.release(q);
+                        Ok(result)
+                    }),
+                )
+                .await
+                .context("外设请求超时")??;
+                send(io, Ok::<_, OperationError>((generation, data))).await
+            }
             Request::Physical(event) => {
                 let mut endpoint = self.input.try_lock().context("设备正在处理其他输入")?;
                 let result = timeout(
                     IO_TIMEOUT,
                     self.until_reset(generation, async {
                         let mut q = endpoint.take().await?;
-                        let result = event.submit(self.model, &mut q).await?;
+                        let result = event.submit(self.session.model(), &mut q).await?;
                         endpoint.release(q);
                         Ok::<_, anyhow::Error>(result)
                     }),
@@ -478,10 +520,15 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     }
     if d.model.is_xring() {
         cmd.args(crate::xring::QEMU_ARGS);
+    } else if d.model.gnss_program().is_some() {
+        cmd.arg("-drive").arg(format!(
+            "if=none,id=bes-gnss,format=raw,readonly=on,file={}",
+            crate::peripheral::GNSS_IMAGE
+        ));
     }
     cmd.args([
         "-global",
-        &format!("driver=bes.btss,property=bdaddr,value={}", d.config.mac),
+        &format!("driver=bes.btss,property=bdaddr,value={}", d.identity().mac),
         "-chardev",
         // Like the companion end, send the controller's short HCI
         // replies promptly, without waiting for a previous TCP ACK.
@@ -489,11 +536,11 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
         "-global",
         "driver=bes.btss,property=chardev,value=bt",
     ]);
-    if d.model.single_thread_tcg {
+    if let crate::model::Tcg::Single { shift } = d.model.tcg {
         cmd.args(["-accel", "tcg,thread=single"]);
         // Host scheduling must not advance guest timers during boot.
         if d.model.is_xring() || cfg!(target_os = "linux") {
-            cmd.args(["-icount", "shift=4"]);
+            cmd.arg("-icount").arg(format!("shift={shift}"));
         }
     }
     // Match bes_btss.c's two timing constraints on Linux TCG. AppBringUp
@@ -546,7 +593,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     let mut child = cmd.spawn().context("启动 QEMU 失败")?;
     let pid = child.id().context("QEMU 已退出")?;
     let created = process_time(pid)?.context("QEMU 启动后立即退出")? as f64;
-    let (monitor, vnc, sockets) = timeout(Duration::from_secs(10), async {
+    let (monitor, vnc, sockets) = timeout(d.boot_wait_limit(false), async {
         let mut monitor =
             qmp::Monitor::init(child.stdout.take().unwrap(), child.stdin.take().unwrap()).await?;
         let vnc = monitor.execute("query-vnc", serde_json::json!({})).await?;
@@ -562,7 +609,11 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     .await
     .context("QEMU 初始化超时")??;
     let port = |name: &str| qmp::socket_port(&sockets, name);
-    let radio = Radio::new(d.config.mac.clone(), d.path.join("companion"), port("bt")?)?;
+    let radio = Radio::new(
+        d.identity().mac.clone(),
+        d.path.join("companion"),
+        port("bt")?,
+    )?;
     let guest = settings.as_ref().map(|_| port("tools")).transpose()?;
     let debug = if debug {
         Some(crate::DebugPorts {
@@ -573,13 +624,13 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
         None
     };
     let state = Arc::new(Service {
-        model: d.model,
-        session: session.to_string(),
+        session: d.bind_session(session.to_owned()),
         radio,
         setup: settings.and_then(|s| s.setup),
         startup: watch::channel(Startup::new(0)).0,
         probe: Mutex::new(qmp::Endpoint::new(port("probe")?)),
         input: Mutex::new(qmp::Endpoint::new(port("input")?)),
+        peripherals: tokio::sync::OnceCell::new(),
         inspector: Inspector::new(&d, port("inspect")?, vnc),
     });
     let watch = Arc::clone(&state);
@@ -613,7 +664,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     File::create(logs.join("ready"))?;
     let startup = state.clone();
     let startup_logs = logs.clone();
-    tokio::spawn(async move { startup.observe_boots(&d, &startup_logs).await });
+    tokio::spawn(async move { startup.observe_boots(&startup_logs).await });
     let result = loop {
         tokio::select! {
             result=child.wait()=>break result?,

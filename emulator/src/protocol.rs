@@ -63,6 +63,7 @@ pub(crate) enum Request {
     Button(crate::Button, u32, Option<u64>),
     Crown(i16, Option<u64>),
     Physical(crate::sensors::Physical),
+    Peripheral(crate::hardware::io::Operation),
     Down([u16; 2], Option<u64>),
 }
 #[derive(Serialize, Deserialize)]
@@ -128,7 +129,7 @@ pub(crate) async fn open(run: &Run, req: Request) -> Result<Channel> {
     send(&mut io, (&run.session, req)).await?;
     Ok(io)
 }
-async fn request<T: DeserializeOwned>(run: &Run, req: Request) -> Result<T> {
+pub(crate) async fn request<T: DeserializeOwned>(run: &Run, req: Request) -> Result<T> {
     response(&mut open(run, req).await?).await
 }
 

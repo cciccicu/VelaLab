@@ -1,0 +1,23 @@
+[package]
+name = "velalab-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Python bindings for the VelaLab emulator"
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+emulator.workspace = true
+pyo3 = { version = "0.30", features = ["abi3-py310", "generate-import-lib", "multiple-pymethods"] }
+pyo3-async-runtimes = { version = "0.30", features = ["tokio-runtime"] }
+pythonize = "0.30"
+serde.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }

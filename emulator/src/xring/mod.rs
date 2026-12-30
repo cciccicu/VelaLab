@@ -2,7 +2,6 @@
 //! partitions. Their H4 UART shares the isolated virtual Bluetooth controller.
 mod input;
 mod ota;
-mod peripheral;
 mod radio;
 
 pub(crate) use ota::{RPMB, display_memory, import, validate_ap};

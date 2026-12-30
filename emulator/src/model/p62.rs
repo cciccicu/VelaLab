@@ -2,18 +2,14 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "p62",
-    sensors: SensorSet::ImuAndEnvironment { barometer: true },
+    sensors: SensorSet::ENVIRONMENT,
     name: "小米 Watch S5 46mm",
     model_number: "M2530W1",
     astrobox_id: "xmws5",
     product: "miwear.watch.p62",
-    versions: &[Firmware {
-        version: "4.103.055",
-        url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.p62-v4.103.055-34d58218/miwear.watch.p62_v4.103.055_full_477156f2.bin",
-    }],
+    versions: &[catalog::P62_4_103_055],
     platform: Platform::Bes,
     xring: None,
-    splash_crc: &[],
     chip: "best1700",
     screen: [480, 480],
     shape: ScreenShape::Round,
@@ -34,16 +30,7 @@ pub(super) const PRESET: Model = Model {
         persist_board_id: false,
     },
     firmware_files: &["vela_ap.bin", "vela_tee.bin", "vela_sensor.bin"],
-    required_images: &["ota.sh", "vela_ota.bin"],
-    widgets: WidgetAbi::V9 {
-        attr_count: 52,
-        span_size: 104,
-        span_entry: 36,
-    },
     boot_seconds: boot_limit(120),
-    boot_gate: panel_gate(BootGate::NextFrame),
-    single_thread_tcg: true,
+    tcg: Tcg::SINGLE,
     experimental: false,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

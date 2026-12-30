@@ -2,18 +2,14 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "n67",
-    sensors: SensorSet::Imu,
+    sensors: SensorSet::IMU_LIGHT,
     name: "小米手环 9 Pro",
     model_number: "M2401B1",
     astrobox_id: "xmb9p",
     product: "miwear.watch.n67cn",
-    versions: &[Firmware {
-        version: "3.1.190",
-        url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.n67cn-v3.1.190-5a75fc0d/miwear.watch.n67cn_v3.1.190_full_77174e6a.bin",
-    }],
+    versions: &[catalog::N67_3_1_190],
     platform: Platform::Bes,
     xring: None,
-    splash_crc: &[0xf8f3_a093, 0xdd61_bd19, 0xcd47_87be],
     chip: "best1503",
     screen: [336, 480],
     shape: ScreenShape::RoundedRect,
@@ -29,15 +25,7 @@ pub(super) const PRESET: Model = Model {
     },
     factory: Factory::SerFlash,
     firmware_files: &["vela_ap.bin"],
-    required_images: &[],
-    widgets: WidgetAbi::V8 {
-        names: true,
-        wire_width: false,
-    },
     boot_seconds: boot_limit(60),
-    boot_gate: panel_gate(BootGate::NextFrame),
-    single_thread_tcg: false,
+    tcg: Tcg::Parallel,
     experimental: false,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

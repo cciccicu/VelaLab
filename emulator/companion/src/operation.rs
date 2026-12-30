@@ -2,7 +2,7 @@
 //! Commands and replies on the supervisor link, dispatched after connection.
 use crate::{
     CanopusInfo, Deployment, Module, ModuleFailure, ReadbackFailure, Watchface, apps, clock,
-    device, interconnect, modules, receipt::Progress, watchfaces,
+    device, interconnect, modules, phone, receipt::Progress, watchfaces,
 };
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset, Local};
@@ -16,6 +16,10 @@ pub enum Operation {
     Connect,
     Disconnect,
     OpenAstroBox,
+    Phone(Box<phone::Command>),
+    PhoneEvents {
+        after: u64,
+    },
     SetPeer {
         package: String,
         state: interconnect::PeerState,
@@ -38,8 +42,14 @@ pub enum Operation {
         page: String,
     },
     /// Open the link, then sample the host clock and apply the first-pair locale.
-    BootSync(Option<String>),
-    SetTime(DateTime<FixedOffset>),
+    BootSync {
+        locale: Option<String>,
+        twelve_hour: Option<bool>,
+    },
+    SetTime {
+        time: DateTime<FixedOffset>,
+        twelve_hour: Option<bool>,
+    },
     Watchfaces,
     InstallWatchface {
         path: PathBuf,
@@ -82,6 +92,13 @@ pub struct App {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
     AstroBoxOpened,
+    PhoneQueued {
+        before: u64,
+        link: u64,
+    },
+    PhoneEvents {
+        batch: phone::Batch,
+    },
     PeerStateQueued,
     MessageQueued {
         id: u64,
@@ -136,7 +153,11 @@ impl Operation {
     pub fn is_query(&self) -> bool {
         matches!(
             self,
-            Self::Apps | Self::Watchfaces | Self::CanopusInfo | Self::CanopusModules
+            Self::Apps
+                | Self::Watchfaces
+                | Self::CanopusInfo
+                | Self::CanopusModules
+                | Self::PhoneEvents { .. }
         )
     }
 
@@ -172,11 +193,17 @@ pub(super) async fn execute(
     op: Operation,
     progress: &mut Progress,
     messages: &watch::Sender<interconnect::History>,
+    phone: &phone::Inbox,
 ) -> Result<Outcome> {
     match op {
         Operation::Connect => Ok(Outcome::Connection { connected: true }),
-        Operation::Disconnect | Operation::OpenAstroBox => {
+        Operation::Disconnect | Operation::OpenAstroBox | Operation::PhoneEvents { .. } => {
             unreachable!("handled by the session owner")
+        }
+        Operation::Phone(command) => {
+            let (before, link) = phone.cursor();
+            command.enqueue(addr, phone).await?;
+            Ok(Outcome::PhoneQueued { before, link })
         }
         Operation::SetPeer { package, state } => {
             interconnect::set_peer(addr, package, state).await?;
@@ -246,7 +273,12 @@ pub(super) async fn execute(
             // The launch command is queued and has no guest acknowledgement.
             Ok(Outcome::LaunchQueued)
         }
-        Operation::BootSync(locale) => clock::sync_time(addr, Local::now(), locale).await,
-        Operation::SetTime(time) => clock::sync_time(addr, time.with_timezone(&Local), None).await,
+        Operation::BootSync {
+            locale,
+            twelve_hour,
+        } => clock::sync_time(addr, Local::now(), locale, twelve_hour).await,
+        Operation::SetTime { time, twelve_hour } => {
+            clock::sync_time(addr, time.with_timezone(&Local), None, twelve_hour).await
+        }
     }
 }

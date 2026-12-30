@@ -26,9 +26,8 @@ pub(crate) struct GuestSettings {
 }
 impl GuestSettings {
     pub(crate) fn validate(&self, board: &str, version: &str) -> Result<()> {
-        let profile = profile(board, version)?;
+        profile(board, version)?;
         if let Some(locale) = &self.setup {
-            ensure!(profile.pairing.is_some(), "当前固件尚未验证自动配对确认");
             ensure!(
                 matches!(
                     locale.as_bytes(),
@@ -45,6 +44,17 @@ fn remove(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
         _ => Ok(()),
+    }
+}
+
+// Only look for the reviewed tutorial key in a digest-verified stock AP.
+fn setup_flags(ap: &[u8]) -> u32 {
+    if memchr::memmem::find_iter(ap, LAUNCHER_KEY.to_bytes_with_nul())
+        .any(|at| at == 0 || ap[at - 1] == 0)
+    {
+        SETUP | LAUNCHER_GUIDE
+    } else {
+        SETUP
     }
 }
 
@@ -66,7 +76,10 @@ fn service(d: &Device, profile: &Profile, flags: u32) -> Result<Vec<u8>> {
             .log
             .imports()
             .map(|(_, p)| p.map_or(0, |addr| addr | 1)),
-    ) {
+    )
+    .chain(profile.confirmation.imports(flags))
+    .chain(super::controls::bindings(profile, flags).words())
+    {
         rom.extend(value.to_le_bytes());
     }
     ensure!(
@@ -125,6 +138,10 @@ fn prepare_nor(
 impl Device {
     pub(crate) fn guest_settings(&self) -> Result<Option<GuestSettings>> {
         self.check_identity()?;
+        self.read_guest_settings()
+    }
+
+    pub(crate) fn read_guest_settings(&self) -> Result<Option<GuestSettings>> {
         let path = self.path.join(SETTINGS);
         if path.try_exists()? {
             Ok(Some(read_json(&path)?))
@@ -134,7 +151,7 @@ impl Device {
     }
 
     pub(super) fn guest_profile(&self) -> Result<Profile> {
-        profile(&self.config.board, &self.config.version)
+        profile(&self.identity().board, &self.identity().version)
     }
 
     pub(crate) fn stage_guest(&self, settings: Option<GuestSettings>) -> Result<()> {
@@ -172,14 +189,14 @@ impl Device {
         let profile = self.guest_profile()?;
         let enable = settings.enabled;
         let mut flags = if debug { DEBUG } else { 0 };
-        if settings.setup.is_some() {
-            flags |= SETUP;
-        }
         if matches!(profile.log.reader, LogReader::Ring) {
             flags |= INDEPENDENT_KMSG;
         }
         let mut ap = fs::read(self.path.join(STOCK_KERNEL))?;
         profile.verify(&ap)?;
+        if settings.setup.is_some() {
+            flags |= setup_flags(&ap);
+        }
         let (at, volume) = romfs::extended(&ap, profile.layout.rom)?;
         let rom = self.path.join(ROM);
         let kernel = self.path.join(KERNEL);
@@ -227,6 +244,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn launcher_tutorial_is_optional_and_needs_the_complete_key() {
+        assert_eq!(setup_flags(b"old.persist.launcher.guide\0"), SETUP);
+        assert_eq!(setup_flags(b"persist.launcher.guide.more\0"), SETUP);
+        assert_eq!(setup_flags(b"persist.launcher.guide"), SETUP);
+        assert_eq!(
+            setup_flags(b"\0persist.launcher.guide\0"),
+            SETUP | LAUNCHER_GUIDE
+        );
+    }
+
+    #[test]
     fn seed_then_restore_only_the_known_volume() -> Result<()> {
         let ap = vec![0x5a; 4096];
         let mut nor = vec![0xff; 8192];
@@ -270,6 +298,7 @@ mod tests {
             development_setup: crate::SetupChange::Set(crate::DevelopmentSetup {
                 language: "zh_CN".into(),
             }),
+            ..Default::default()
         };
         assert!(d.update_config(settings.clone()).is_err());
         assert!(d.guest_settings()?.is_none());

@@ -7,6 +7,8 @@
 
 已登记的原生服务、虚拟配对确认、快应用和日志源按不同能力验证，见[Guest Tools 实测表](GUEST_RESULTS.md)。
 
+[机型定义](../emulator/src/model/)维护硬件参数和可选版本的顺序。[固件清单](../emulator/src/firmware/catalog.rs)按版本指定下载地址、快应用限制和[固件布局](../emulator/src/firmware/layout.rs)。多个机型可以使用同一版本的固件，仍各自指定默认版本。
+
 ## CLI 预设别名
 
 仅 CLI 的 `emulator create` 预设参数接受 16 个 AstroBox ID 作为小米设备代号的别名。一个 ID 对应多款设备时按下表选定标准款，其余 ID 直接对应各自的唯一预设。指定版本仍在选定预设内查找。例如 `xmb9@3.1.35` 选中 `n66`，要创建 NFC 版请用 `n66nfc`。

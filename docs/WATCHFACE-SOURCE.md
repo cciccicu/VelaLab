@@ -13,7 +13,7 @@ velalab build .
 velalab inspect dist/main.face
 ```
 
-新建的 `main.vwf` 内含安装 ID、系统时钟和息屏，封面放在 `images/cover.png`。省略 `--id` 时会生成一个九位数字 ID 并写入源码，以后构建沿用这个值。改动后重新构建，用 [CLI](CLI.md) 安装到已配对的实例。也可在仓库根目录直接执行 `velalab build examples/watchface/mint`。独立编译器读取文件时显式传入 `--id` 和 `--target`。
+新建的 `main.vwf` 内含安装 ID、系统时钟和息屏，封面放在 `images/cover.png`。省略 `--id` 时会生成一个九位数字 ID 并写入源码，以后构建沿用这个值。改动后重新构建，用 [CLI](CLI.md) 安装到已配对的实例。也可在仓库根目录直接执行 `velalab build examples/watchface/mint`。用 `velalab inspect dist/main.face --details` 查看编译后的表盘结构。
 
 | 想做的表盘 | 可直接修改的工程 |
 | --- | --- |
@@ -164,7 +164,7 @@ velalab inspect dist/main.face
 
 ## 数据与字体
 
-用 `velalab-watchface sources --target xmws5 --pretty` 查当前目标可编译的字段。省略目标会列出全集。设备还要有相应传感器输入、授权或同步数据。跨目标工程用 `media` 选择内容。
+用 `velalab watchface sources --target xmws5 --json` 查当前目标可编译的字段。省略目标会列出全集。设备还要有相应传感器输入、授权或同步数据。跨目标工程用 `media` 选择内容。
 
 只关心某个读数时，可以直接按它的名字选择。以下两个分支都能用在节点的 `media` 和样式表的 `@media`。同一目标的可选字段与 `sources --target` 一致，名称区分大小写，省略 `@`、花括号和格式。拼错字段会报错。
 
@@ -186,7 +186,7 @@ velalab inspect dist/main.face
 
 训练卡片用 `<panel action="trainingstatus">` 打开原厂页。Watch S5 内置图集的体能状态 0–4 对应占位、下降、保持、提升、过度。训练负荷等级 0–3 对应占位、低于、符合、超出。没有记录时这两个字段仍可能返回有效的 0，`missing` 只处理实际缺失。状态词可以用 `<frame>--</frame>` 为零值单独留位。`recovery_hours` 与 `recovery_time` 是两种不同的原厂字段。建议三个训练读数放在常驻区，按[固件记录](WATCHFACE-FIRMWARE.md#训练状态和恢复时长)核对设备与数据。
 
-`text` 的内容是一行文字，去掉首尾排版空白，保留中间空格。花括号只包字段和可选格式，字段名取自 `velalab-watchface sources` 的别名去掉开头的 `@`。复用[数据源表](../compilers/watchface/src/sources.rs)及其类型，区分大小写。禁止在字段中求值或执行脚本。
+`text` 的内容是一行文字，去掉首尾排版空白，保留中间空格。花括号只包字段和可选格式，字段名取自 `velalab watchface sources` 的别名去掉开头的 `@`。复用[数据源表](../compilers/watchface/src/sources.rs)及其类型，区分大小写。禁止在字段中求值或执行脚本。
 
 | 源码内容 | 编译语义 |
 | --- | --- |
@@ -248,7 +248,7 @@ velalab inspect dist/main.face
 
 - 坐标与尺寸用 `px`、`%` 或[视口单位与长度算式](#视口单位与长度算式)，零可省略单位。百分比按父框相应轴计算，`translate` 按自身宽高计算。先算尺寸，再算位置和位移，累加父级偏移，输出时取最近整数，半像素向远离零的方向取整。居中用 `left: 50%; top: 50%; translate: -50% -50%`。字号和字距计算后取整，颜色写 `#RRGGBB` 或 `#RGB`，如 `#f3a` 等同于 `#ff33aa`，调色板也按展开后的颜色查重。透明度单独设置。`rect`、`path`、`text`、`arc-text` 可加 `opacity: 0.5`。
 - 样式选择器支持单个标签、`.class`、`#id`。可用逗号列出多个。控件可带多个空格分隔的 class。id 在本次构建中唯一，用于源码定位、样式选择和位图引用。逐属性比较，行内 `style` 优先于 ID、类、标签，同级后写覆盖先写，最后才取继承值或默认值。需用 `@media` 调整的属性宜放在样式表。
-- `@media` 调整属性，节点的 `media` 决定是否输出该节点及子树。两处用同一个条件解析器。支持 `width`、`height` 及其 `min-`、`max-` 形式，单位为像素，边界包含等号。还支持 `(shape: pill)`、`(shape: rounded-rect)`、`(shape: round)` 和 `(target: xmb10)`，多个条件用 `and`，逗号表示或。可用 `(supports: linked_options)`、`(lacks: weather_icon)` 等匹配 `velalab-watchface targets` 中的布尔字段。数量用 `(min-branches: 33)`、`(min-choices: 20)`、`(min-positions: 4)` 查询原生条件分支、编辑候选和位置上限，单位为个。形状和能力来自[目标配置](../compilers/watchface/PROFILES.md)。
+- `@media` 调整属性，节点的 `media` 决定是否输出该节点及子树。两处用同一个条件解析器。支持 `width`、`height` 及其 `min-`、`max-` 形式，单位为像素，边界包含等号。还支持 `(shape: pill)`、`(shape: rounded-rect)`、`(shape: round)` 和 `(target: xmb10)`，多个条件用 `and`，逗号表示或。可用 `(supports: linked_options)`、`(lacks: weather_icon)` 等匹配 `velalab targets watchface --json` 中的布尔字段。数量用 `(min-branches: 33)`、`(min-choices: 20)`、`(min-positions: 4)` 查询原生条件分支、编辑候选和位置上限，单位为个。形状和能力来自[目标配置](../compilers/watchface/PROFILES.md)。
 - `media` 可用于页面和页内节点。先解析文档和条件，再选节点、匹配样式、解析有效引用、检查目标能力。页面配对和名称唯一性按选中结果判断。未选中的树不读资源，也不占运行时控件。屏幕尺寸条件针对整块屏幕，`media` 不能读取电量或步数。相同尺寸也可能有不同能力，例如 `xmb9p` 和 `xmb10p`，最终由目标能力表决定。
 
 ### 视口单位与长度算式
@@ -823,7 +823,7 @@ velalab inspect dist/main.face
 
 ### 按运动项目选择入口
 
-单写 `action="workout"` 打开列表。`workout:cycling` 与 `workout:6` 都直接打开户外骑行。查询 `velalab-watchface workouts --target xmb11 --pretty` 可得该目标接受的 `name` 和 `id`。不指定目标时列出全集。登山用 `climbing`（4），徒步用 `hiking`（15），跳水用 `diving`（110），浮潜用 `snorkeling`（112）。具体行为由设备决定。例如游戏（811）在一款 S5 固件上会直接进入计时，请给按钮标明用途。
+单写 `action="workout"` 打开列表。`workout:cycling` 与 `workout:6` 都直接打开户外骑行。查询 `velalab watchface workouts --target xmb11 --json` 可得该目标接受的 `name` 和 `id`。不指定目标时列出全集。登山用 `climbing`（4），徒步用 `hiking`（15），跳水用 `diving`（110），浮潜用 `snorkeling`（112）。具体行为由设备决定。例如游戏（811）在一款 S5 固件上会直接进入计时，请给按钮标明用途。
 
 `(supports: workout_shortcuts)` 表示能带运动参数。要确定具体项目，用 `(workout: 项目)` 或 `(lacks-workout: 项目)`，支持名称和十进制编号。无此运动时可以换成另一种运动或普通列表。节点和 CSS 使用相同的测试。见[跨设备运动入口](../compilers/watchface/fixtures/workouts.xml)。
 

@@ -72,9 +72,15 @@ pub(super) fn build(
         for name in volumes.iter().copied().chain(factory).chain(recovery) {
             let file = format!("vela_{name}.bin");
             let part = images.open(zip, &file, u64::from(gib) << 30)?;
-            let offset = add(name, part.size())?;
+            let bytes = part.size();
+            let offset = add(name, bytes)?;
             disk.seek(SeekFrom::Start(offset))?;
             part.copy_to(&mut *disk, name != "sensor")?;
+            if name == "vendor"
+                && let Some(program) = model.gnss_program()
+            {
+                crate::peripheral::vendor_gnss(dir, offset, bytes, program)?;
+            }
         }
         for &(name, mib) in WRITABLE {
             let name = match (name, model.storage) {

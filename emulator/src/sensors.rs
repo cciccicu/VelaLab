@@ -41,6 +41,8 @@ pub enum RawHardware {
     Bes {
         battery_percent: u8,
         power_connected: bool,
+        #[serde(flatten)]
+        gnss: Option<GnssReading>,
         readings: Option<MotionReadings>,
     },
     Xring {
@@ -50,8 +52,8 @@ pub enum RawHardware {
         charger_active: bool,
         pvt_input: u16,
         pvt_samples: u64,
-        gnss_signal: bool,
-        gnss_samples: u64,
+        #[serde(flatten)]
+        gnss: GnssReading,
         readings: MotionReadings,
     },
 }
@@ -101,6 +103,15 @@ impl HardwareInput {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+pub struct GnssReading {
+    #[serde(rename = "gnss_signal")]
+    pub signal: bool,
+    #[serde(rename = "gnss_samples")]
+    pub samples: u64,
+}
+
 impl RawHardware {
     async fn read(model: &Model, q: &mut qmp::Socket) -> Result<Self> {
         let get = |name: &str| ("qom-get", json!({"path":"/machine","property":name}));
@@ -114,8 +125,8 @@ impl RawHardware {
                 charger_active: bool,
                 pvt_input: u16,
                 pvt_samples: u64,
-                gnss_signal: bool,
-                gnss_samples: u64,
+                #[serde(flatten)]
+                gnss: GnssReading,
                 #[serde(flatten)]
                 readings: MotionReadings,
             }
@@ -131,28 +142,40 @@ impl RawHardware {
                 charger_active: s.charger_active,
                 pvt_input: s.pvt_input,
                 pvt_samples: s.pvt_samples,
-                gnss_signal: s.gnss_signal,
-                gnss_samples: s.gnss_samples,
+                gnss: s.gnss,
                 readings: s.readings,
             })
         } else {
             let power = [get(BATTERY_LEVEL), get(CHARGING)];
-            let (percent, connected, readings) = if !model.sensors.inputs().is_empty() {
-                let [level, charging] = power;
-                let [p, c, s] = q.commands([level, charging, get("sensor-status")]).await?;
-                (
-                    p,
-                    c,
-                    Some(serde_json::from_value(s).context("BES 传感器状态格式无效")?),
-                )
-            } else {
-                let [p, c] = q.commands(power).await?;
-                (p, c, None)
-            };
+            let (percent, connected, readings, receiver) =
+                if model.sensors.imu || model.sensors.gnss.is_some() {
+                    let [level, charging] = power;
+                    let [p, c, s] = q.commands([level, charging, get("sensor-status")]).await?;
+                    (
+                        p,
+                        c,
+                        model
+                            .sensors
+                            .imu
+                            .then(|| MotionReadings::deserialize(&s))
+                            .transpose()
+                            .context("BES 传感器状态格式无效")?,
+                        model
+                            .sensors
+                            .gnss
+                            .map(|_| GnssReading::deserialize(&s))
+                            .transpose()
+                            .context("BES 缺少 GNSS 接收器状态，请检查 QEMU 版本与外设程序")?,
+                    )
+                } else {
+                    let [p, c] = q.commands(power).await?;
+                    (p, c, None, None)
+                };
             Ok(Self::Bes {
                 battery_percent: serde_json::from_value(percent)?,
                 power_connected: serde_json::from_value(connected)?,
                 readings,
+                gnss: receiver,
             })
         }
     }
@@ -222,8 +245,52 @@ mod tests {
     use crate::GnssFix;
 
     #[test]
+    fn bes_receiver_round_trips_with_the_raw_reading() -> Result<()> {
+        let raw = RawHardware::Bes {
+            battery_percent: 81,
+            power_connected: true,
+            readings: None,
+            gnss: Some(GnssReading {
+                signal: false,
+                samples: 23,
+            }),
+        };
+        let bytes = serde_json::to_vec(&raw)?;
+        let decoded: RawHardware = serde_json::from_slice(&bytes)?;
+        assert!(matches!(
+            decoded,
+            RawHardware::Bes {
+                gnss: Some(GnssReading {
+                    signal: false,
+                    samples: 23
+                }),
+                ..
+            }
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn gnss_input_units_and_bounds() -> Result<()> {
-        let model = Model::find("o62m")?;
+        for board in [
+            "o62m", "o65m", "o65", "p65", "p65gl", "n62", "n62lte", "n62car", "n62cg", "n62s",
+            "n62w", "o62", "o62gl", "o62lte", "o63", "q63", "p67",
+        ] {
+            check_gnss_input(Model::find(board)?)?;
+        }
+        assert!(
+            HardwareInput::Gnss(None)
+                .property(Model::find("n66")?)
+                .is_err()
+        );
+        Ok(())
+    }
+
+    fn check_gnss_input(model: &Model) -> Result<()> {
+        assert_eq!(
+            HardwareInput::Gnss(None).property(model)?,
+            ("gnss-fix", json!([]))
+        );
         let fix = GnssFix {
             latitude_udeg: -90_000_000,
             longitude_udeg: 180_000_000,

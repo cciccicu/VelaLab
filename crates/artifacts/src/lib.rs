@@ -12,7 +12,7 @@ use std::{
 };
 
 pub use native::{ABI_MAJOR, ABI_MINOR, RESOURCE_MAX, valid_module_id};
-pub use watchface::{Face, valid_face_id, watchface};
+pub use velalab_watchface_format::{Face, valid_face_id, watchface};
 
 /// Flat resource names as accepted by the Supervisor
 /// (canopus_supervisor_upload.c, CANOPUS_FS_NAME_MAX).
@@ -137,7 +137,6 @@ pub fn rpk(data: &[u8]) -> Result<RpkInfo> {
 
 mod elf;
 mod native;
-mod watchface;
 pub use native::{
     NativeManifest, NativeTarget, native, native_header, prepare_native, unsupported_container,
 };

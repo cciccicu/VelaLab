@@ -2,18 +2,14 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "o66nfc",
-    sensors: SensorSet::Imu,
+    sensors: SensorSet::IMU,
     name: "小米手环 10 NFC",
     model_number: "M2456B1",
     astrobox_id: "xmb10nfc",
     product: "miwear.watch.o66nfc",
-    versions: &[Firmware {
-        version: "3.1.33",
-        url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.o66nfc-v3.1.33-492e2be8/miwear.watch.o66nfc_v3.1.33_full_1426746f.bin",
-    }],
+    versions: &[catalog::O66NFC_3_1_33],
     platform: Platform::Bes,
     xring: None,
-    splash_crc: &[0xdff1_f0a7],
     chip: "best1503",
     screen: [212, 520],
     shape: ScreenShape::Pill,
@@ -29,16 +25,7 @@ pub(super) const PRESET: Model = Model {
     },
     factory: Factory::RawInfo,
     firmware_files: &["vela_ap.bin"],
-    required_images: &[],
-    widgets: WidgetAbi::V9 {
-        attr_count: 44,
-        span_size: 84,
-        span_entry: 24,
-    },
     boot_seconds: boot_limit(60),
-    boot_gate: panel_gate(BootGate::AnimationEnd),
-    single_thread_tcg: false,
+    tcg: Tcg::Parallel,
     experimental: false,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

@@ -15,6 +15,15 @@ pub struct Firmware {
     pub offline_log: Option<extern "C" fn(i32, *mut *mut u8) -> i32>,
     pub setlogmask: Option<unsafe extern "C" fn(i32) -> i32>,
     pub setlogmask_main: Option<unsafe extern "C" fn(i32, *mut *mut u8) -> i32>,
+    pub pairing_topic: u32,
+    pub pairing_br_edr: u32,
+    pub pending_reminder: Option<unsafe extern "C" fn(u32) -> *const u8>,
+    pub finish_pair_req: Option<unsafe extern "C" fn(bool)>,
+    pub bluetooth_create_instance: Option<unsafe extern "C" fn() -> *mut u8>,
+    pub bt_device_set_pairing_confirmation:
+        Option<unsafe extern "C" fn(*mut u8, *mut u8, u8, bool) -> i32>,
+    pub bluetooth_delete_instance: Option<unsafe extern "C" fn(*mut u8)>,
+    pub preferences: super::preferences::Bindings,
     pub zone: [u8; super::wire::ZONE_SIZE],
 }
 

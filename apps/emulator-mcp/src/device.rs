@@ -27,7 +27,7 @@ enum Lifecycle {
         /// 仅 wait 为 true 时可指定，超时后后台继续启动。
         #[schemars(range(min = 1))]
         timeout_seconds: Option<u64>,
-        /// 仅本次启动开放本地调试端口，允许已启用调试服务的设备使用 Shell。
+        /// 仅本次开放 GDB 和串口。配合已启用的调试服务可使用 device_shell 和读写系统设置。
         #[serde(default)]
         debug: bool,
     },
@@ -43,6 +43,7 @@ enum Lifecycle {
         wait: bool,
         #[schemars(range(min = 1))]
         timeout_seconds: Option<u64>,
+        /// 仅本次开放调试端口。重启后需要 Shell 或读写系统设置时仍须传 true。
         #[serde(default)]
         debug: bool,
     },
@@ -62,13 +63,14 @@ enum Detail {
     Tasks,
     Registers,
     DebugConnection,
+    HourCycle,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct StatusQuery {
     instance: String,
-    /// 额外查询任务表、寄存器、调试连接。
+    /// 额外查询任务表、寄存器、调试连接或设备 12/24 小时时制。
     #[serde(default)]
     include: Vec<Detail>,
     /// 额外查询的挂载点，如 /data。
@@ -105,7 +107,6 @@ fn started(result: Started) -> Result<Value> {
 
 fn status(s: &Status) -> Result<Value> {
     let mut out = instances::summary(&s.device)?;
-    out["instance_id"] = json!(s.device.instance_id);
     out["session"] = json!(s.session);
     out["debug"] = json!(s.debug.is_some());
     out["boot"] = json!(s.boot);
@@ -131,7 +132,7 @@ fn status(s: &Status) -> Result<Value> {
 
 #[tool_router(router = device_tools, vis = "pub(super)")]
 impl Server {
-    /// 开机、停机或重启。开机或重启默认等待固件就绪，自动连接并校时一次。超时不停止启动，失联时可强制停机。
+    /// 开机、停机或重启。默认等待固件就绪，自动连接并校时一次，超时仍在后台启动。使用 Shell 或读写系统设置需启用调试服务并在本次启动传 debug:true。
     #[tool(annotations(destructive_hint = true))]
     async fn device_lifecycle(
         &self,
@@ -162,7 +163,7 @@ impl Server {
         .await
     }
 
-    /// 查看实例、固件、启动、显示、蓝牙、校时、调试配置、资源和故障摘要。无法读取的部分见 issues。
+    /// 查看运行、屏幕、蓝牙、校时、资源和故障摘要。running 为 false 时 session 和故障记录属于上次运行。config 是保存的配置，debug 表示本次调试端口是否开放。缺失原因见 issues。
     #[tool(annotations(read_only_hint = true))]
     async fn device_status(&self, Parameters(p): Parameters<StatusQuery>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
@@ -171,6 +172,7 @@ impl Server {
                 .overview(emulator::OverviewOptions {
                     tasks: p.include.contains(&Detail::Tasks),
                     registers: p.include.contains(&Detail::Registers),
+                    hour_cycle: p.include.contains(&Detail::HourCycle),
                     storage: p.storage,
                     gdb_script: p.include.contains(&Detail::DebugConnection),
                 })
@@ -182,6 +184,9 @@ impl Server {
                     out["debug_connection"]["gdb_script"] = json!(script);
                 }
             }
+            if p.include.contains(&Detail::HourCycle) {
+                out["hour_cycle"] = json!(view.hour_cycle.map(u8::from));
+            }
             out["config"] = json!(view.config);
             out["resources"] = json!(view.resources);
             out["diagnostics"] = json!(view.diagnostics);
@@ -192,13 +197,17 @@ impl Server {
             if with_storage {
                 out["storage"] = json!(view.storage);
             }
-            out["issues"] = json!(view.issues);
+            let mut issues = view.issues;
+            if let Some(error) = issues.remove("gdb_script") {
+                issues.insert("debug_connection".into(), error);
+            }
+            out["issues"] = json!(issues);
             Ok(out)
         })
         .await
     }
 
-    /// 读取设备、模拟器和蓝牙日志，或指定 source 读取分类日志。实时记录用 cursor 续读，留意 gap、truncated。
+    /// 默认读取最近一次运行的串口、模拟器和蓝牙日志，running 为 false 表示历史记录。指定 source 读取分类日志，live 为 true 时可用 cursor 续读，留意 gap 和 truncated。
     #[tool(annotations(read_only_hint = true))]
     async fn device_logs(&self, Parameters(p): Parameters<Logs>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
@@ -214,8 +223,12 @@ impl Server {
                 p.cursor.is_none() && !p.errors_only,
                 emulator::ErrorCode::InvalidArgument.with_message("续读或筛选错误需要指定 source")
             );
-            let logs = tokio::task::spawn_blocking(move || d.logs(p.lines)).await??;
-            Ok(json!({"firmware":logs.uart,"emulator":logs.qemu,"bluetooth":logs.companion}))
+            tokio::task::spawn_blocking(move || {
+                let logs = d.logs(p.lines)?;
+                Ok(json!({"session":logs.session,"running":logs.running,
+                    "firmware":logs.uart,"emulator":logs.qemu,"bluetooth":logs.companion}))
+            })
+            .await?
         })
         .await
     }

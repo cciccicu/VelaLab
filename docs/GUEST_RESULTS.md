@@ -185,7 +185,7 @@ len magic id op status arg
 
 ### 应用数据和独立 MCP
 
-在 v7 开发阶段通过 `libexec/velalab-emulator-mcp` 的标准输入输出调用[已有及新增接口](EMULATOR-MCP.md)。在以下全新实例上用本地临时 DataPad 逐文件验证，未提交测试包。这组测试在调试启动后通过原厂 `setlogmask i` 开启 INFO 日志。
+在 v7 开发阶段通过模拟器 MCP 的标准输入输出调用[已有及新增接口](EMULATOR-MCP.md)。在以下全新实例上用本地临时 DataPad 逐文件验证，未提交测试包。这组测试在调试启动后通过原厂 `setlogmask i` 开启 INFO 日志。
 
 - 手环系列为 `n66@3.1.32`、`o66@3.1.33`、`n67@3.1.190`、`p67@3.101.043`、`q66@4.100.211`。
 - 手表为 `n62@4.8.0`、`o62m@3.1.115`、`o65m@3.110.078`、`p62@4.103.055`、`p62lte@4.113.071`、`p65gl@3.200.085`。
@@ -390,7 +390,7 @@ cargo run --release --locked -p velalab-emulator --example guest_matrix -- \
 
 ```bash
 bash scripts/test-guest-rom.sh
-cargo test --locked -p velalab-emulator -p velalab-cli -p velalab-emulator-mcp -p velalab-companion
+cargo test --locked -p velalab-emulator -p velalab-cli -p velalab-mcp -p velalab-companion
 cargo test --locked -p velalab-emulator --example guest_port
 cargo test --locked -p velalab-emulator --lib foreign_volume_never_publishes_a_recovery_marker -- --ignored
 cargo check --locked --bins --target x86_64-pc-windows-msvc

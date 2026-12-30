@@ -4,7 +4,9 @@ pub(super) mod manifest;
 pub(crate) mod nand;
 mod nor;
 
-use crate::{InstanceIdentity, Storage, development::Binding, model::Selection, write_json};
+use crate::{
+    InstanceIdentity, Storage, StoredInstance, development::Binding, model::Selection, write_json,
+};
 use anyhow::{Context, Result, bail, ensure};
 use memchr::memmem::{find, find_iter};
 use std::{
@@ -23,7 +25,7 @@ const MAX_NAND: u64 = 512 << 20;
 
 pub(super) fn prepare(
     dest: &Path,
-    prepare: impl FnOnce(&Path) -> Result<InstanceIdentity>,
+    prepare: impl FnOnce(&Path) -> Result<StoredInstance>,
 ) -> Result<(tempfile::TempDir, InstanceIdentity)> {
     if dest.try_exists()? {
         return Err(crate::InstanceError::AlreadyExists)
@@ -41,7 +43,7 @@ pub(super) fn prepare(
     let tmp = builder.prefix(".creating-").tempdir_in(root)?;
     let config = prepare(tmp.path())?;
     write_json(&tmp.path().join("device.json"), &config)?;
-    Ok((tmp, config))
+    Ok((tmp, config.identity))
 }
 
 pub(super) fn publish(tmp: tempfile::TempDir, dest: &Path) -> Result<()> {
@@ -83,13 +85,13 @@ fn initial_data(selected: Selection, binding: &Binding) -> Result<BTreeMap<&'sta
     // The stock scanner imports bundled RPKs on a firmware version change.
     // Seed only the version on a fresh volume. The guest owns the app database.
     files.insert(
-        selected.model.quick_app_config,
+        selected.firmware.layout.quick_app_config,
         serde_json::to_vec(&serde_json::json!({"fw.version": selected.firmware.version}))?,
     );
     Ok(files)
 }
 
-pub(super) fn from_ota(dir: &Path, source: &Path, selected: Selection) -> Result<InstanceIdentity> {
+pub(super) fn from_ota(dir: &Path, source: &Path, selected: Selection) -> Result<StoredInstance> {
     let binding = Binding::generate()?;
     let mut file = File::open(source).with_context(|| source.display().to_string())?;
     let mut magic = [0u8; 4];
@@ -102,7 +104,7 @@ pub(super) fn from_ota(dir: &Path, source: &Path, selected: Selection) -> Result
         _ => bail!("不支持的 OTA 格式，请使用与预设匹配的原厂全量固件"),
     };
     binding.write_companion(dir).context("创建虚拟伴侣")?;
-    Ok(config)
+    Ok(StoredInstance::new(config))
 }
 
 // The caller selects one board before import. A shared AP can contain several
@@ -176,6 +178,29 @@ pub(crate) fn read_entry<R: Read + Seek>(
     Ok(bytes)
 }
 
+/// Check every required member, including those not needed after provisioning.
+/// The OTA installer is never executed. The media CPU boots from its own NOR
+/// partition on the watch layout, separate from the AP and factory record.
+fn install_auxiliary(
+    dir: &Path,
+    zip: &mut ZipArchive<File>,
+    images: &manifest::Images,
+    selected: Selection,
+) -> Result<()> {
+    for &name in selected.firmware.layout.required_images {
+        match (selected.model.factory, name) {
+            (crate::model::Factory::WatchRecord, "vela_audio.bin") => {
+                let audio = images.open(zip, name, nor::WATCH_AUDIO_SIZE)?;
+                nor::watch_audio(dir, audio)?;
+            }
+            _ => images
+                .open(zip, name, MAX_IMAGE)?
+                .copy_to(&mut std::io::sink(), false)?,
+        }
+    }
+    Ok(())
+}
+
 fn archive(
     dir: &Path,
     mut zip: ZipArchive<File>,
@@ -196,8 +221,8 @@ fn archive(
         return crate::xring::import(dir, &mut zip, &ap, firmware, selected, &data);
     }
     fs::write(dir.join(AP), &ap)?;
-    let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
     if let Storage::Yaffs { pages, magic } = model.storage {
+        let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
         let (count, used) =
             manifest::yaffs(&mut zip, magic, selected.firmware.version, &ap, dir, pages)?;
         nand::data(dir, &data, pages)?;
@@ -205,7 +230,13 @@ fn archive(
         config.system_pages = Some(used);
         return Ok(config);
     }
-    let images = manifest::Images::load(&mut zip, model, &ap)?;
+    let images = manifest::Images::load(&mut zip, &ap)?;
+    // Factory records may describe a peripheral preloaded from vendor.
+    if let Storage::DualNorEmmc { gib, .. } | Storage::Emmc { gib, .. } = model.storage {
+        emmc::build(dir, &mut zip, &images, gib, model, &data)?;
+    }
+    let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
+    install_auxiliary(dir, &mut zip, &images, selected)?;
     for &name in model.firmware_files {
         if name != AP {
             images
@@ -216,20 +247,19 @@ fn archive(
     match model.storage {
         Storage::Resource { pages } => {
             let entry = images.open(&mut zip, "vela_resource.bin", u64::from(pages) * 2048)?;
-            config.system_pages = Some(nand::resource(dir, entry, pages)?);
+            let used = nand::resource(dir, entry, pages)?;
+            if let Some(program) = model.gnss_program() {
+                crate::peripheral::resource_gnss(dir, used, program)?;
+            }
+            config.system_pages = Some(used);
             nand::data(dir, &data, pages)?;
         }
         Storage::DualNorEmmc {
-            gib,
-            sensor,
-            recovery,
-            ..
+            sensor, recovery, ..
         } => {
             nor::coprocessors(dir, &mut zip, &images, &ap, sensor, recovery)?;
-            emmc::build(dir, &mut zip, &images, gib, model, &data)?;
         }
-        Storage::Emmc { gib, modem_nor, .. } => {
-            emmc::build(dir, &mut zip, &images, gib, model, &data)?;
+        Storage::Emmc { modem_nor, .. } => {
             if modem_nor {
                 // Empty loader partition. The AP performs the download
                 // from /vendor/modem at boot via UART1.

@@ -1,0 +1,19 @@
+[package]
+name = "velalab-device-io"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "File formats and input values for VelaLab device clients"
+
+[features]
+api = ["dep:schemars", "emulator/api"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+emulator.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+hound = "3.5"
+schemars = { workspace = true, optional = true, features = ["chrono04"] }
+serde.workspace = true

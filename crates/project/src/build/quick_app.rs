@@ -8,7 +8,8 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use velalab_toolchain::{aiot, paths, process};
+use velalab_quickapp as aiot;
+use velalab_toolchain::{paths, process};
 
 pub(super) async fn build(request: &BuildRequest) -> Result<Artifact> {
     let project = &request.toolchain.project;

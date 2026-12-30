@@ -20,9 +20,12 @@ fn tools_expose_typed_inputs_defaults_and_outputs() {
         ("device_canopus", 8),
         ("device_files", 7),
         ("device_interconnect", 3),
-        ("device_hardware", 2),
+        ("device_hardware", 9),
+        ("device_settings", 3),
+        ("device_audio", 5),
+        ("device_companion", 15),
     ];
-    assert_eq!(tools.len(), 19);
+    assert_eq!(tools.len(), 21);
     for tool in &tools {
         let output = tool.output_schema.as_ref().unwrap();
         assert_eq!(output["type"], "object", "{}", tool.name);

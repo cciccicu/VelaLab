@@ -7,7 +7,7 @@ use std::{
     env,
     f64::consts::{FRAC_PI_2, PI, TAU},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 use tokio::time::{sleep, timeout};
@@ -156,9 +156,7 @@ async fn main() -> Result<()> {
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| anyhow::anyhow!("用法 xring_orientation <实例> <新输出目录>"))?;
-    let root = env::var_os("VELALAB_INSTANCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("instances"));
+    let root = velalab_paths::instances()?;
     let host = Host::new(env::current_exe()?, "qemu-system-arm", root);
     let device = host.device(&name)?;
     let session = device.session()?;

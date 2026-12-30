@@ -146,9 +146,7 @@ async fn main() -> Result<()> {
         .collect::<Vec<_>>()
         .try_into()
         .map_err(|_| anyhow::anyhow!("用法 xring_display <实例> aod|double <新目录>"))?;
-    let root = env::var_os("VELALAB_INSTANCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("instances"));
+    let root = velalab_paths::instances()?;
     let device = Host::new(env::current_exe()?, "qemu-system-arm", root).device(&name)?;
     let session = device.session()?;
     ensure!(matches!(mode.as_str(), "aod" | "double"), "未知模式 {mode}");

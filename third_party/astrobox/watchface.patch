@@ -1,0 +1,119 @@
+diff --git a/src/device/xiaomi/components/install.rs b/src/device/xiaomi/components/install.rs
+index 05bd877..c95cb80 100644
+--- a/src/device/xiaomi/components/install.rs
++++ b/src/device/xiaomi/components/install.rs
+@@ -116,28 +116,39 @@ impl InstallSystem {
+         if crate::device::canopus::package::is_canopus_archive(&file_data) {
+             bail_site!("native .canopus packages require Canopus CPC2 staging, never MASS installation");
+         }
+-        let owner = self.owner_id.clone();
+-
+         let mut file_data = file_data;
++        let id;
++        let watchface = if let MassDataType::Watchface = r#type {
++            let res_config = with_device_component_mut::<XiaomiDevice, ResConfig, _>(
++                self.owner_id.clone(), |dev| dev.config.res.clone(),
++            )
++            .map_err(|err| anyhow_site!("failed to access resource config: {:?}", err))?;
++            if let Some(new_id) = watchface_id {
++                resutils::set_watchface_id_vec(&mut file_data, &res_config, new_id)
++                    .map_err(|err| anyhow_site!("failed to set watchface id: {}", err))?;
++            }
++            id = resolve_watchface_install_id(&file_data, &res_config, watchface_id)?;
++            Some((id.as_str(), watchface_version(&file_data)))
++        } else {
++            None
++        };
++        self.start_install(r#type, file_data, None, package_name, progress_cb, watchface)
++    }
+
+-        // 如果提供了新的watchface_id且是表盘类型，先修改文件中的ID（支持 .bin 与 .mwz 压缩包）
+-        if let (MassDataType::Watchface, Some(new_id)) = (r#type, watchface_id) {
+-            let res_config =
+-                with_device_component_mut::<XiaomiDevice, ResConfig, _>(owner.clone(), |dev| {
+-                    dev.config.res.clone()
+-                })
+-                .map_err(|err| anyhow_site!("failed to access resource config: {:?}", err))?;
+-            resutils::set_watchface_id_vec(&mut file_data, &res_config, new_id)
+-                .map_err(|err| anyhow_site!("failed to set watchface id: {}", err))?;
+-        }
+-
++    /// Forward a pre-inspected package unchanged, including its original MWZ container.
++    pub fn send_inspected_watchface(
++        &mut self,
++        file_data: Vec<u8>,
++        id: &str,
++        version_code: u32,
++    ) -> Result<InstallFuture> {
+         self.start_install(
+-            r#type,
++            MassDataType::Watchface,
+             file_data,
+             None,
+-            package_name,
+-            progress_cb,
+-            watchface_id,
++            None,
++            Arc::new(|_| {}),
++            Some((id, version_code)),
+         )
+     }
+
+@@ -163,13 +174,14 @@ impl InstallSystem {
+         id: &str,
+         progress: Arc<dyn Fn(SendMassCallbackData) + Send + Sync>,
+     ) -> Result<InstallFuture> {
++        let version = watchface_version(&header);
+         self.start_install(
+             MassDataType::Watchface,
+             header,
+             Some(source),
+             None,
+             progress,
+-            Some(id),
++            Some((id, version)),
+         )
+     }
+
+@@ -180,7 +192,7 @@ impl InstallSystem {
+         source: Option<MassSource>,
+         package_name: Option<&str>,
+         progress_cb: Arc<dyn Fn(SendMassCallbackData) + Send + Sync>,
+-        watchface_id: Option<&str>,
++        watchface: Option<(&str, u32)>,
+     ) -> Result<InstallFuture> {
+         let owner = self.owner_id.clone();
+         let (prepare_tx, prepare_rx) = oneshot::channel::<Result<PrepareAck>>();
+@@ -217,18 +229,11 @@ impl InstallSystem {
+         let req_result: Result<WearPacket> = (|| {
+             Ok(match r#type {
+                 MassDataType::Watchface => {
+-                    let res_config = with_device_component_mut::<XiaomiDevice, ResConfig, _>(
+-                        owner.clone(),
+-                        |dev| dev.config.res.clone(),
+-                    )
+-                    .map_err(|err| anyhow_site!("failed to access resource config: {:?}", err))?;
+-                    let id = resolve_watchface_install_id(&file_data, &res_config, watchface_id)?;
+-                    let version_code = resutils::get_watchface_version_code(&file_data);
+-                    log::info!("[Install] watchface {id} package version_code={version_code:?}");
++                    let (id, version_code) = watchface.context("missing watchface metadata")?;
+                     build_watchface_install_request(
+-                        &id,
++                        id,
+                         source.as_ref().map_or(file_data.len(), |s| s.len),
+-                        version_code.unwrap_or(FALLBACK_WATCHFACE_VERSION_CODE),
++                        version_code,
+                     )
+                 }
+                 MassDataType::Firmare => build_firmware_install_request(
+@@ -609,6 +614,10 @@ fn resolve_watchface_install_id(
+ /// 读不出表盘包版本时报给手环的版本号：1.0.0（官方表盘工具的默认版本）。
+ const FALLBACK_WATCHFACE_VERSION_CODE: u32 = 0x01_00_00;
+
++fn watchface_version(data: &[u8]) -> u32 {
++    resutils::get_watchface_version_code(data).unwrap_or(FALLBACK_WATCHFACE_VERSION_CODE)
++}
++
+ /// `version_code` 必须是表盘包自己的版本（见 [`resutils::get_watchface_version_code`]）：
+ /// 手环只拿它和已装同 ID 表盘的版本比大小，严格更大才允许原地覆盖。以前这里写死 1.0.0，
+ /// 而绝大多数表盘装上后在手环上记的也是 1.0.0 及以上，于是任何同 ID 的更新都被判成

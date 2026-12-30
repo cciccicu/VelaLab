@@ -9,8 +9,9 @@ pub(super) struct Profile {
     pub nor: Option<usize>,
     pub layout: Layout,
     pub imports: Imports,
-    pub pairing: Option<Pairing>,
+    pub confirmation: Confirmation,
     pub log: Logging,
+    pub controls: &'static super::controls::Bindings,
 }
 
 #[derive(Clone, Copy)]
@@ -71,12 +72,54 @@ pub(super) struct Layout {
     pub ram: u32,
 }
 
+/// Exactly one verified confirmation route for each AP image.
+#[derive(Clone, Copy)]
+pub(super) enum Confirmation {
+    Screen(Pairing),
+    System {
+        topic: u32,
+        br_edr: u32,
+        pending: u32,
+        finish: u32,
+    },
+    Framework {
+        create: u32,
+        confirm: u32,
+        delete: u32,
+    },
+}
+
+impl Confirmation {
+    pub fn native(self) -> bool {
+        !matches!(self, Self::Screen(_))
+    }
+
+    pub fn imports(self, flags: u32) -> [u32; 7] {
+        if flags & super::wire::SETUP == 0 {
+            return [0; 7];
+        }
+        match self {
+            Self::System {
+                topic,
+                br_edr,
+                pending,
+                finish,
+            } => [topic, br_edr, pending | 1, finish | 1, 0, 0, 0],
+            Self::Framework {
+                create,
+                confirm,
+                delete,
+            } => [0, 0, 0, 0, create | 1, confirm | 1, delete | 1],
+            Self::Screen(_) => [0; 7],
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Pairing {
     pub cancel: [u16; 2],
     pub accept: [u16; 2],
     pub expected: u32,
-    pub dark: bool,
 }
 
 mod catalog;
@@ -151,11 +194,48 @@ mod tests {
                 {
                     assert!(entry > 0 && entry & 1 == 0);
                 }
+                // --debug alone does not authorize paired initialization.
+                use super::super::wire::{DEBUG, SETUP};
+                for flags in [0, DEBUG] {
+                    assert_eq!(profile.confirmation.imports(flags), [0; 7]);
+                }
+                let expected = match profile.confirmation {
+                    Confirmation::System {
+                        topic,
+                        br_edr,
+                        pending,
+                        finish,
+                    } => {
+                        assert!(pending > 0 && finish > 0);
+                        assert!(matches!(topic, 0x0022_0006 | 0x0022_0007));
+                        assert!(br_edr <= 1);
+                        [topic, br_edr, pending, finish, 0, 0, 0]
+                    }
+                    Confirmation::Framework {
+                        create,
+                        confirm,
+                        delete,
+                    } => {
+                        assert!(create > 0 && confirm > 0 && delete > 0);
+                        [0, 0, 0, 0, create, confirm, delete]
+                    }
+                    Confirmation::Screen(_) => [0; 7],
+                };
+                assert!(expected[2..].iter().all(|a| a & 1 == 0));
+                let mut expected = expected;
+                for address in &mut expected[2..] {
+                    if *address != 0 {
+                        *address |= 1;
+                    }
+                }
+                for flags in [SETUP, SETUP | DEBUG] {
+                    assert_eq!(profile.confirmation.imports(flags), expected);
+                }
                 let layout = profile.layout;
                 assert_eq!(layout.rom as usize % super::super::wire::ROM_SIZE, 0);
                 assert!(matches!(layout.stat_size, 24 | 32));
                 assert!(layout.priority > 0);
-                if let Some(pairing) = profile.pairing {
+                if let Confirmation::Screen(pairing) = profile.confirmation {
                     assert_ne!(pairing.accept, pairing.cancel);
                     for [x, y] in [pairing.cancel, pairing.accept] {
                         assert!((24..=board.screen[0] - 24).contains(&x));

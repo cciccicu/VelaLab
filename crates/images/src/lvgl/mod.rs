@@ -90,7 +90,7 @@ impl Options {
 
     pub fn encode(self, path: &Path) -> Result<Vec<u8>> {
         if self.container == Container::V8Rle {
-            ensure!(self.format == Format::I8, "LVGL v8 的 --rle 需要 -f i8");
+            ensure!(self.format == Format::I8, "LVGL v8 的 RLE 压缩仅支持 I8 格式");
         }
         let bytes = files::read(path, files::MAX_PNG)?;
         let pic = Picture::decode(&bytes)?;

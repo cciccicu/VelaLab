@@ -12,7 +12,7 @@ AstroBox 改动以补丁保存在此目录。QEMU 硬件模拟在独立仓库维
 
 ## AstroBox
 
-Windows 和 Linux 共用 [revisions.txt](astrobox/revisions.txt)。每行依次列出模块仓库后缀、固定提交和按应用顺序排列的补丁文件名。Core 使用 [headless](astrobox/headless.patch) 和 [canopus](astrobox/canopus.patch)。[sync](astrobox/sync.patch) 允许省略小时制，向调用方传递校时和语言请求的入队错误。[interconnect](astrobox/interconnect.patch) 按包名维护手机侧状态。Pb 使用 [time](astrobox/time.patch)。
+Windows 和 Linux 共用 [revisions.txt](astrobox/revisions.txt)。每行依次列出模块仓库后缀、固定提交和按应用顺序排列的补丁文件名。Core 使用 [headless](astrobox/headless.patch) 和 [canopus](astrobox/canopus.patch)。[sync](astrobox/sync.patch) 允许省略小时制，向调用方传递校时和语言请求的入队错误。[interconnect](astrobox/interconnect.patch) 按包名维护手机侧状态。[watchface](astrobox/watchface.patch) 将 VelaLab 已解析的表盘 ID 和版本传给安装请求，原样发送二进制或 MWZ。Pb 使用 [time](astrobox/time.patch)。
 
 Bluetooth 仅使用上游的 `src/emu/codec.rs` 和 `src/emu/session.rs`。[伴侣构建脚本](../emulator/companion/build.rs)将它们原样复制到 Cargo 的 `OUT_DIR` 中编译，让宿主源码格式化与上游检出相互独立。蓝牙桌面界面、系统蓝牙适配器和 Tauri 依赖均不参加构建。
 

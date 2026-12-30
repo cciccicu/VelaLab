@@ -1,16 +1,23 @@
 [workspace]
 members = [
     "apps/cli",
+    "apps/desktop/src-tauri",
     "apps/emulator-mcp",
+    "sdk/python",
     "emulator",
     "emulator/companion",
     "compilers/canopus",
+    "compilers/quickapp",
     "compilers/watchface",
+    "crates/paths",
     "crates/project",
     "crates/toolchain",
     "crates/artifacts",
+    "crates/watchface-format",
     "crates/images",
+    "crates/device-io",
 ]
+default-members = ["apps/cli", "apps/emulator-mcp", "emulator", "emulator/companion", "compilers/*", "crates/*"]
 exclude = [".local"]
 resolver = "3"
 
@@ -34,10 +41,14 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 artifacts = { package = "velalab-artifacts", path = "crates/artifacts" }
 emulator = { package = "velalab-emulator", path = "emulator" }
+velalab-device-io = { path = "crates/device-io" }
 velalab-images = { path = "crates/images" }
+velalab-paths = { path = "crates/paths" }
 velalab-project = { path = "crates/project" }
 velalab-toolchain = { path = "crates/toolchain" }
 velalab-canopus = { path = "compilers/canopus" }
+velalab-quickapp = { path = "compilers/quickapp" }
+velalab-watchface-format = { path = "crates/watchface-format" }
 velalab-watchface = { path = "compilers/watchface" }
 corelib = { path = ".local/AstroBox-NG/src-tauri/modules/core", default-features = false }
 dunce = "1"

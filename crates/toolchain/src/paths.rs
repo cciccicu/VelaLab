@@ -9,22 +9,6 @@ pub fn absolute(path: &Path) -> Result<PathBuf> {
     dunce::canonicalize(path).with_context(|| format!("无法访问 {}", path.display()))
 }
 
-pub fn app_data() -> Result<PathBuf> {
-    #[cfg(windows)]
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|path| path.join("AppData/Local")));
-    #[cfg(not(windows))]
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::home_dir().map(|path| path.join(".local/share")));
-    Ok(base
-        .filter(|p| p.is_absolute())
-        .context("无法确定用户数据目录")?
-        .join("velalab"))
-}
-
 /// npm scripts and Canopus share intermediate directories within a project.
 /// Exclude concurrent writers across processes. No lock file is
 /// written to the source tree. Closing the handle releases the lock on failure.

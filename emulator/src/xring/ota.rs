@@ -290,7 +290,7 @@ pub(crate) fn import(
         .iter()
         .find(|p| p.name == "vendor")
         .context("缺少 vendor 卷")?;
-    let peripherals = super::peripheral::provision(dir, board, vendor.offset, vendor.image_bytes)
+    let peripherals = crate::peripheral::xring(dir, board, vendor.offset, vendor.image_bytes)
         .with_context(|| format!("{} 从 vendor 准备外设镜像", model.board))?;
     write_json(
         &dir.join("xring.json"),

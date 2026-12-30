@@ -333,7 +333,7 @@ async fn sdk_probe_without_project_and_pre_ci18_diagnostic() -> Result<()> {
             .is_err()
     );
     let status = sdk::check_canopus_sdk("c", None, Some(&sdk)).await?;
-    let details = status.canopus.unwrap();
+    let details = status.details;
     assert_eq!(details.sdk_target_ids, [PRO, BAND11]);
     assert!(details.sdk_versions.iter().any(|s| s == "0.2.1+b12b70d"));
     assert_eq!(fs::read_dir(t.path())?.count(), 1);

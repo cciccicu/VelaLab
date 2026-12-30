@@ -463,6 +463,7 @@ async fn main() -> Result<()> {
                             language: "zh_CN".into(),
                         })
                     },
+                    ..Default::default()
                 },
             )
             .await

@@ -1,7 +1,10 @@
 mod device;
+mod help;
 mod instances;
+mod lvgl;
 mod project;
 mod toolchain;
+mod watchface;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
@@ -9,7 +12,10 @@ use std::process::ExitCode;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Parser)]
-#[command(name = "velalab", version, about = "VelaLab 穿戴设备开发工具")]
+#[command(
+    name = "velalab", bin_name = "velalab", version, subcommand_value_name = "命令",
+    override_help = help::HOME, mut_subcommands = help::localize
+)]
 struct Cli {
     #[command(subcommand)]
     action: Action,
@@ -17,38 +23,62 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// 在当前目录初始化工程
-    #[command(subcommand)]
+    /// 在当前目录创建工程，已有同名文件不会被覆盖
+    #[command(
+        subcommand,
+        after_help = help::INIT
+    )]
     Init(project::Init),
-    /// 构建一个工程，默认使用当前目录
+    /// 构建当前目录或指定工程，输出构建产物的路径
+    #[command(
+        after_help = help::BUILD
+    )]
     Build(project::Build),
-    /// 列出表盘或 Canopus 编译目标
+    /// 列出表盘或 Canopus 模块的编译目标
+    #[command(
+        after_help = help::TARGETS
+    )]
     Targets(project::Targets),
-    /// 查看工程或安装包信息
+    /// 查找工程入口，或查看快应用、表盘及模块安装包的信息
+    #[command(after_help = help::INSPECT)]
     Inspect(project::Inspect),
-    /// 解包表盘
+    /// 将表盘中的图片、脚本和清单解包到新目录
+    #[command(after_help = help::UNPACK)]
     Unpack(project::Unpack),
-    /// 管理开发环境
-    #[command(subcommand)]
+    /// 查询表盘数据源和运动跳转，生成字体图片
+    #[command(after_help = help::WATCHFACE_TOOLS)]
+    Watchface(watchface::Tools),
+    /// 编码、解码、转码和检查 LVGL 图片
+    #[command(after_help = help::LVGL)]
+    Lvgl(lvgl::Tools),
+    /// 检查和管理各类工程需要的编译工具
+    #[command(
+        subcommand,
+        after_help = help::TOOLCHAIN
+    )]
     Toolchain(toolchain::Toolchain),
-    /// 查看预设，管理模拟器实例
-    #[command(subcommand)]
+    /// 查看可用机型和固件，创建、配置或删除模拟器实例
+    #[command(
+        subcommand,
+        after_help = help::EMULATOR
+    )]
     Emulator(instances::Emulator),
-    /// 操作指定实例，安装时可用逗号分隔多个名称
-    #[command(mut_subcommands = device_help)]
+    /// 控制模拟器、管理设备上的应用和资源、查看调试信息
+    #[command(mut_subcommands = device_help, after_help = help::DEVICE)]
     Device {
-        name: String,
+        /// 用 velalab emulator list 查看实例标识。安装时可用逗号分隔多个标识
+        instance: String,
         #[command(subcommand)]
         action: device::Action,
     },
 }
 
 // clap only carries required positional arguments into the immediate child's usage.
-// Preserve the instance name when a resource command builds its own subcommands.
+// Preserve the instance key when a resource command builds its own subcommands.
 fn device_help(command: clap::Command) -> clap::Command {
     command.defer(|mut resource| {
         if let Some((parent, name)) = resource.get_bin_name().and_then(|n| n.rsplit_once(' ')) {
-            resource.set_bin_name(format!("{parent} <NAME> {name}"));
+            resource.set_bin_name(format!("{parent} <实例> {name}"));
         }
         resource
     })
@@ -68,11 +98,21 @@ impl Action {
             Self::Targets(args) => args.run().await,
             Self::Inspect(args) => args.run(),
             Self::Unpack(args) => args.run(),
+            Self::Watchface(args) => args.run(),
+            Self::Lvgl(args) => args.run(),
             Self::Toolchain(action) => action.run().await,
             Self::Emulator(action) => action.run().await,
-            Self::Device { name, action } => action.run(&name).await,
+            Self::Device { instance, action } => action.run(&instance).await,
         }
     }
+}
+
+fn json(value: &impl serde::Serialize) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer_pretty(&mut out, value)?;
+    writeln!(out)?;
+    Ok(())
 }
 
 fn table(headers: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
@@ -103,7 +143,15 @@ fn table(headers: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
-    match Cli::parse().action.run().await {
+    if std::env::args_os().len() == 1 {
+        println!("{}", help::HOME);
+        return ExitCode::SUCCESS;
+    }
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => return help::display(error),
+    };
+    match cli.action.run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("错误　{e:#}");
@@ -138,15 +186,16 @@ mod tests {
                     .any(|m| m.board == board && m.astrobox_id == model.astrobox_id)
             );
         }
-        let Action::Emulator(Emulator::Create { preset, name, .. }) =
-            Cli::try_parse_from(["velalab", "emulator", "create", "xmws4@3.201.79", "xmb9"])
-                .unwrap()
-                .action
+        let Action::Emulator(Emulator::Create {
+            preset, instance, ..
+        }) = Cli::try_parse_from(["velalab", "emulator", "create", "xmws4@3.201.79", "xmb9"])
+            .unwrap()
+            .action
         else {
             panic!()
         };
         assert_eq!(parse_preset(&preset).unwrap(), ("o62", Some("3.201.79")));
-        assert_eq!(name, "xmb9");
+        assert_eq!(instance, "xmb9");
     }
 
     #[test]

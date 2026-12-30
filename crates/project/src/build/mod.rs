@@ -34,7 +34,7 @@ pub struct Artifact {
 pub async fn build(request: &BuildRequest) -> Result<Vec<Artifact>> {
     let mut request = request.clone();
     request.toolchain = toolchain::validate(request.toolchain).await?;
-    if request.toolchain.project.kind != ProjectKind::QuickApp {
+    if request.toolchain.project.kind == ProjectKind::Canopus {
         request.toolchain = request.toolchain.with_defaults();
     }
     let lock = project::writer(&request.toolchain.project.root)?;
@@ -74,9 +74,11 @@ async fn build_resolved(request: &BuildRequest, lock: File) -> Result<Artifact> 
         None => request.toolchain.project.root.join("dist"),
     };
     if kind == ProjectKind::Watchface {
-        let status = toolchain::check_resolved(&request.toolchain).await?;
-        ensure!(status.ready, "{}", status.missing.join("；"));
-        return watchface::build(request, &out, status.path.as_deref(), lock).await;
+        let report =
+            toolchain::manage::for_project(toolchain::manage::Operation::Check, &request.toolchain)
+                .await?;
+        report.require_ready()?;
+        return watchface::build(request, &out, report.status.path.as_deref(), lock).await;
     }
     let selection = request
         .target

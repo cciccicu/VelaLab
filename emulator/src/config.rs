@@ -21,18 +21,20 @@ pub struct DevelopmentSetup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 pub struct DeviceConfig {
+    pub display_name: String,
     pub debug_service: DebugService,
     pub development_setup: Option<DevelopmentSetup>,
 }
 
-impl From<Option<GuestSettings>> for DeviceConfig {
-    fn from(settings: Option<GuestSettings>) -> Self {
+impl DeviceConfig {
+    fn new(display_name: &str, settings: Option<GuestSettings>) -> Self {
         let debug_service = match &settings {
             None => DebugService::Removed,
             Some(s) if s.enabled => DebugService::Enabled,
             Some(_) => DebugService::Disabled,
         };
         Self {
+            display_name: display_name.to_owned(),
             debug_service,
             development_setup: settings
                 .and_then(|s| s.setup)
@@ -52,18 +54,30 @@ pub enum SetupChange {
 
 #[derive(Debug, Default, Clone)]
 pub struct ConfigUpdate {
+    /// Omit to keep the current name. The instance key stays unchanged.
+    pub display_name: Option<String>,
     pub debug_service: Option<DebugService>,
     pub development_setup: SetupChange,
 }
 
 impl ConfigUpdate {
-    pub(crate) fn apply(self, current: Option<GuestSettings>) -> Result<Option<GuestSettings>> {
+    pub(crate) fn apply(
+        self,
+        current: Option<GuestSettings>,
+    ) -> Result<(Option<String>, Option<GuestSettings>)> {
+        let name = self.display_name.map(|s| s.trim().to_owned());
+        if let Some(name) = &name {
+            ensure!(
+                !name.is_empty() && !name.contains(char::is_control),
+                crate::ErrorCode::InvalidArgument.with_message("设备名称不能为空或包含控制字符")
+            );
+        }
         if self.debug_service == Some(DebugService::Removed) {
             ensure!(
                 !matches!(self.development_setup, SetupChange::Set(_)),
                 "移除调试服务时不能同时设置开发初始化"
             );
-            return Ok(None);
+            return Ok((name, None));
         }
         let mut settings = current;
         if let Some(state) = self.debug_service {
@@ -80,26 +94,37 @@ impl ConfigUpdate {
                 settings.get_or_insert_default().setup = Some(setup.language)
             }
         }
-        Ok(settings)
+        Ok((name, settings))
     }
 }
 
 impl Device {
     pub fn config(&self) -> Result<DeviceConfig> {
-        Ok(self.guest_settings()?.into())
+        let device = self.check_identity()?;
+        Ok(DeviceConfig::new(
+            device.display_name(),
+            device.read_guest_settings()?,
+        ))
     }
 
     pub fn update_config(&self, update: ConfigUpdate) -> Result<DeviceConfig> {
         let _lifecycle = self.lifecycle_lock()?;
         let _startup = self.startup_lock()?;
-        let current = self.guest_settings()?;
-        let settings = update.apply(current.clone())?;
+        let mut device = self.check_identity()?;
+        let current = device.read_guest_settings()?;
+        let (name, settings) = update.apply(current.clone())?;
         if settings != current {
             if let Some(s) = &settings {
-                s.validate(&self.config.board, &self.config.version)?;
+                s.validate(&self.identity().board, &self.identity().version)?;
             }
             self.stage_guest(settings.clone())?;
         }
-        Ok(settings.into())
+        if let Some(name) = name
+            && name != device.display_name()
+        {
+            device.config.identity.display_name = Some(name);
+            crate::write_json(&self.path.join("device.json"), &device.config)?;
+        }
+        Ok(DeviceConfig::new(device.display_name(), settings))
     }
 }

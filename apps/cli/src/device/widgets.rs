@@ -8,7 +8,7 @@ pub struct Options {
     /// 显示 LVGL 显示层、交互标志和裁剪前坐标
     #[arg(long)]
     details: bool,
-    /// 仅显示裁剪后矩形包含该屏幕像素的控件，不发送触摸
+    /// 仅显示裁剪后矩形包含该页面逻辑坐标的控件，不发送触摸
     #[arg(long, num_args = 2, value_names = ["X", "Y"])]
     at: Vec<u16>,
     /// 持续采样，页面内容变化时输出，Ctrl+C 结束
@@ -30,7 +30,12 @@ impl Options {
                 tree.retain_at([*x, *y])?;
             }
             if details || watch {
-                println!("【{:?}  {}】", tree.layer, tree.revision);
+                let layer = match tree.layer {
+                    emulator::WidgetLayer::Active => "当前页面",
+                    emulator::WidgetLayer::Top => "顶层",
+                    emulator::WidgetLayer::System => "系统层",
+                };
+                println!("【{layer}  {}】", tree.revision);
             }
             let mut depths = HashMap::new();
             for n in tree.nodes {

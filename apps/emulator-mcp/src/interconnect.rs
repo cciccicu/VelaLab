@@ -10,20 +10,6 @@ use serde::Deserialize;
 use serde_json::json;
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-enum Target {
-    Astrobox,
-    Builtin,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SetCompanion {
-    instance: String,
-    target: Target,
-}
-
-#[derive(Deserialize, JsonSchema)]
 #[serde(untagged, deny_unknown_fields)]
 enum Payload {
     Text { text: String },
@@ -33,7 +19,7 @@ enum Payload {
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Interconnect {
-    /// 仅当前内置伴侣连接生效。uninstalled 只模拟手机侧未安装的状态。
+    /// 必须传 package 和 state。仅本次内置伴侣连接生效，uninstalled 只模拟手机侧未安装。
     SetPeer(Peer),
     /// 从内置伴侣向快应用发送数据。text 和 base64 二选一。
     #[schemars(extend("not" = {"required":["text","base64"]}))]
@@ -63,28 +49,6 @@ struct Messages {
 
 #[tool_router(router = interconnect_tools, vis = "pub(super)")]
 impl Server {
-    /// astrobox 释放内置伴侣并打开本机 AstroBox，连接结果由外部确认。在 AstroBox 断开后用 builtin 切回。
-    #[tool(annotations(destructive_hint = false))]
-    async fn device_switch_companion(
-        &self,
-        Parameters(p): Parameters<SetCompanion>,
-    ) -> CallToolResult {
-        self.on_session(&p.instance, |session| async move {
-            let state = match p.target {
-                Target::Astrobox => {
-                    session.open_astrobox().await?;
-                    "astrobox"
-                }
-                Target::Builtin => {
-                    session.resume_companion().await?;
-                    "connected"
-                }
-            };
-            Ok(json!({"bluetooth":state}))
-        })
-        .await
-    }
-
     /// 使用内置伴侣发送 Interconnect 消息、读取双向记录或设置指定包的手机端状态。queued 和 queued_state 表示本地入队。
     #[tool(annotations(destructive_hint = false))]
     async fn device_interconnect(

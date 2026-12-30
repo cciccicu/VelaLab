@@ -13,10 +13,8 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-use velalab_toolchain::{
-    aiot::json,
-    paths::{absolute, excluded_dir, writer},
-};
+use velalab_quickapp::json;
+use velalab_toolchain::paths::{absolute, excluded_dir, writer};
 use velalab_watchface::{EntryFormat, project_device_type as device_type};
 use walkdir::WalkDir;
 
@@ -408,15 +406,24 @@ pub async fn select_project_async(path: PathBuf) -> Result<Project> {
     tokio::task::spawn_blocking(move || select_project(&path)).await?
 }
 
-/// Open either a raw watchface or a distribution ZIP in a new directory.
-pub fn unpack_watchface(path: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
+fn watchface_package(path: &Path) -> Result<bool> {
     use std::io::Read;
-    let out = output.unwrap_or_else(|| path.with_extension(""));
     let mut header = [0; 4];
     fs::File::open(path)
         .with_context(|| format!("无法读取 {}", path.display()))?
         .read_exact(&mut header)?;
-    velalab_watchface::unpack(path, &out, header == *b"PK\x03\x04")?;
+    Ok(header == *b"PK\x03\x04")
+}
+
+/// Read a raw or packaged watchface manifest without extracting its resources.
+pub fn inspect_watchface(path: &Path) -> Result<serde_json::Value> {
+    velalab_watchface::inspect_details(path, watchface_package(path)?)
+}
+
+/// Open either a raw watchface or a distribution ZIP in a new directory.
+pub fn unpack_watchface(path: &Path, output: Option<PathBuf>) -> Result<PathBuf> {
+    let out = output.unwrap_or_else(|| path.with_extension(""));
+    velalab_watchface::unpack(path, &out, watchface_package(path)?)?;
     Ok(out)
 }
 

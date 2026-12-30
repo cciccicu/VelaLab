@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-const PAGE: usize = 2048;
+pub(crate) const PAGE: usize = 2048;
 pub(crate) const STRIDE: usize = PAGE + 64;
 pub(crate) const CHUNK: usize = PAGE - 16;
 const NAND_PAGES: usize = 4096 * 64;

@@ -2,7 +2,7 @@
 //! OTA revisions in MODELS. Display addresses are always discovered live.
 //! See lv_hal_disp.h (8), lv_display_private.h (9), lv_obj[_private].h.
 use super::memory::Snapshot;
-use crate::{Model, model::WidgetAbi};
+use crate::firmware::layout::WidgetAbi;
 use anyhow::{Context, Result, ensure};
 use memchr::memmem;
 
@@ -21,11 +21,10 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    pub fn of(model: &Model) -> Self {
-        let [w, h] = model.screen;
+    pub fn of([w, h]: [u16; 2], widgets: WidgetAbi) -> Self {
         let panel = [0, 0, i32::from(w) - 1, i32::from(h) - 1];
         let mut raster = panel;
-        match model.widgets {
+        match widgets {
             WidgetAbi::V8 { names, wire_width } => {
                 if wire_width {
                     raster[2] = i32::from(w.next_multiple_of(16)) - 1;

@@ -1,0 +1,162 @@
+.dock {
+  position: relative;
+  container: tools / size;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg);
+}
+[data-position='right'][data-mode='open'] .dock {
+  min-width: 360px;
+  max-width: calc(100% - 325px);
+  border-left: 1px solid var(--line);
+}
+[data-position='bottom'][data-mode='open'] .dock {
+  min-height: 215px;
+  max-height: calc(100% - 280px);
+  border-top: 1px solid var(--line);
+}
+[data-mode='full'] .dock {
+  flex: 1;
+}
+.grip {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+[data-position='right'] .grip {
+  inset: 0 auto 0 -4px;
+  width: 7px;
+  cursor: ew-resize;
+}
+[data-position='bottom'] .grip {
+  inset: -4px 0 auto;
+  height: 7px;
+  cursor: ns-resize;
+}
+.grip:is(:hover, :active)::before {
+  content: '';
+  display: block;
+  position: absolute;
+  inset: 0 2px;
+  background: var(--border);
+}
+[data-position='bottom'] .grip::before {
+  inset: 2px 0;
+}
+.tabs {
+  position: relative;
+  z-index: 2;
+  height: 43px;
+  flex: none;
+  padding: 0 9px;
+  border-bottom: 1px solid var(--line);
+}
+.tabs button.icon {
+  width: 28px;
+  height: 28px;
+}
+.tabs .action-menu {
+  display: none;
+}
+.tool-tab {
+  position: relative;
+  flex: none;
+  font-size: 13px;
+  color: var(--muted);
+  border-radius: 7px;
+  height: 30px;
+  margin-inline: 1px;
+  padding-inline: 8px;
+}
+.tool-tab[aria-pressed='true'] {
+  color: var(--fg);
+  font-weight: 600;
+}
+.tool-tab[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 7px -7px;
+  height: 2px;
+  border-radius: 3px;
+  background: currentColor;
+}
+.tool-area {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.tool-page {
+  height: 100%;
+  overflow: auto;
+  min-height: 0;
+}
+.section-picker {
+  display: none;
+}
+@container tools (max-width: 575px) {
+  .tool-page :is(.vl-diag, .vl-hardware) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .tool-page :is(.vl-diag, .vl-hardware) > nav {
+    display: none;
+  }
+  .section-picker {
+    display: block;
+    flex: 1;
+  }
+  .vl-diag form,
+  .vl-hardware .hw-actions {
+    flex-wrap: wrap;
+  }
+  .vl-diag form strong:not(.action-unit),
+  .vl-hardware header strong {
+    display: none;
+  }
+  .vl-diag form .section-picker {
+    min-width: 140px;
+  }
+  .vl-diag form > input,
+  .vl-diag form .action-unit {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .vl-hardware header {
+    justify-content: flex-end;
+    margin-bottom: 12px;
+  }
+  .vl-hardware section {
+    padding: 10px 14px 12px;
+  }
+}
+@container tools (max-width: 755px) {
+  .tabs .action-menu {
+    display: flex;
+  }
+  .tool-tab:nth-child(n + 8):not([aria-pressed='true']) {
+    display: none;
+  }
+}
+@container tools (max-width: 665px) {
+  .tool-tab:nth-child(n + 6):not([aria-pressed='true']) {
+    display: none;
+  }
+}
+@container tools (max-width: 555px) {
+  .tool-tab:nth-child(n + 5):not([aria-pressed='true']) {
+    display: none;
+  }
+}
+@container tools (max-width: 440px) {
+  .tool-tab:nth-child(n + 4):not([aria-pressed='true']) {
+    display: none;
+  }
+}
+@container tools (max-width: 398px) {
+  .tool-tab:nth-child(n + 3):not([aria-pressed='true']) {
+    display: none;
+  }
+}

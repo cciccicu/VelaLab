@@ -1,11 +1,12 @@
 //! Select development tools before a project exists or infer them from an entry.
-use super::{ToolchainRequest, ToolchainStatus};
-use crate::{ProjectKind, select_project_async};
-use anyhow::{Result, bail, ensure};
+use super::{Provider, Source, ToolchainRequest, ToolchainStatus};
+use crate::{Project, select_project_async};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use velalab_canopus::sdk;
-use velalab_toolchain::{aiot, easyface, status};
+use velalab_quickapp as aiot;
+use velalab_toolchain::{easyface, status};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Operation {
@@ -25,11 +26,12 @@ pub struct Installed {
 fn managed_versions(kind: &str) -> Result<Vec<String>> {
     match kind {
         "quickapp" => aiot::managed::versions(),
+        "easyface" => easyface::versions(),
         "canopus" => Ok(sdk::managed_versions()?
             .into_iter()
             .map(str::to_owned)
             .collect()),
-        _ => bail!("仅可管理 quickapp 和 canopus 的受管版本"),
+        _ => bail!("仅可管理 quickapp、canopus 和 easyface 的受管版本"),
     }
 }
 
@@ -53,6 +55,12 @@ pub fn list() -> Result<Vec<Installed>> {
             versions: vec![env!("CARGO_PKG_VERSION").into()],
             builtin: true,
         },
+        Installed {
+            kind: "easyface",
+            name: "EasyFace",
+            versions: managed_versions("easyface")?,
+            builtin: false,
+        },
     ])
 }
 
@@ -70,6 +78,7 @@ pub fn remove(kind: &str, version: Option<&str>) -> Result<String> {
     match kind {
         "quickapp" => aiot::managed::remove(id)?,
         "canopus" => sdk::remove_managed(id)?,
+        "easyface" => easyface::remove(id)?,
         _ => unreachable!(),
     }
     Ok(id.to_owned())
@@ -77,9 +86,9 @@ pub fn remove(kind: &str, version: Option<&str>) -> Result<String> {
 
 #[derive(Serialize)]
 pub struct Report {
-    pub kind: String,
-    pub custom_build: bool,
-    pub external: bool,
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub canopus: Option<sdk::Details>,
     #[serde(flatten)]
     pub status: ToolchainStatus,
 }
@@ -108,120 +117,156 @@ pub async fn run(
         Some(entry) => Some(select_project_async(entry).await?),
         None => None,
     };
-    let actual = project.as_ref().map(|p| p.kind);
     let kind = kind
-        .or_else(|| actual.map(|k| k.as_str()))
+        .or_else(|| project.as_ref().map(|p| p.kind.as_str()))
         .ok_or(crate::SelectionError::MissingKind)?;
-    let expected = match kind {
-        "quickapp" => ProjectKind::QuickApp,
-        "watchface" | "easyface" => ProjectKind::Watchface,
-        "canopus" => ProjectKind::Canopus,
+    let provider = match kind {
+        "quickapp" => Provider::Aiot,
+        "watchface" => Provider::Rust,
+        "easyface" => Provider::EasyFace,
+        "canopus" => Provider::Canopus,
         _ => bail!("未知类型 {kind}，请使用 quickapp、watchface、canopus 或 easyface"),
     };
-    ensure!(
-        actual.is_none_or(|k| k == expected),
-        "所选工程与 {kind} 不匹配"
-    );
-    if let Some(lang) = language {
+    if let Some(p) = &project {
+        provider.validate(p)?;
+    }
+    if language.is_some() {
         ensure!(
-            kind == "canopus" && project.is_none(),
+            provider == Provider::Canopus && project.is_none(),
             "仅未指定工程的 canopus 可选择语言"
         );
-        ensure!(
-            matches!(lang, "c" | "rust"),
-            "Canopus 编译语言应为 c 或 rust"
-        );
     }
-    if kind == "quickapp"
-        && project
-            .as_ref()
-            .is_some_and(crate::Project::custom_build_only)
-        && version.is_none()
-        && path.is_none()
-    {
+    execute(
+        operation,
+        provider,
+        project.as_ref(),
+        version,
+        path,
+        language,
+    )
+    .await
+}
+
+pub(crate) async fn for_project(
+    operation: Operation,
+    request: &ToolchainRequest,
+) -> Result<Report> {
+    execute(
+        operation,
+        request.provider,
+        Some(&request.project),
+        request.version.as_deref(),
+        request.path.as_deref(),
+        None,
+    )
+    .await
+    .with_context(|| {
+        format!(
+            "{} 工具链（{}）",
+            request.provider.kind(),
+            request.project.entry.display()
+        )
+    })
+}
+
+async fn execute(
+    operation: Operation,
+    provider: Provider,
+    project: Option<&Project>,
+    version: Option<&str>,
+    path: Option<&Path>,
+    language: Option<&str>,
+) -> Result<Report> {
+    let kind = provider.kind();
+    if project.is_some_and(Project::custom_build_only) && version.is_none() && path.is_none() {
         ensure!(
             operation == Operation::Check,
             "工程使用自定义命令。如需管理共享 Toolkit，请单独指定 quickapp 类型并省略工程路径"
         );
         return Ok(Report {
-            kind: kind.to_owned(),
-            custom_build: true,
-            external: false,
-            status: status(None, None, vec![]),
+            kind,
+            canopus: None,
+            status: status(Source::Custom, None, None, vec![]),
         });
     }
     let (version, path) = crate::config::tools(
-        project.as_ref(),
+        project,
         version.map(str::to_owned),
         path.map(Path::to_owned),
     );
     let version = version.as_deref();
     let path = path.as_deref();
-    ensure!(
-        operation != Operation::Update || path.is_none(),
-        "不能更新指定路径的外部工具"
-    );
-    let status = match kind {
-        "quickapp" => {
-            if operation == Operation::Check {
-                aiot::check_toolkit(project.as_ref().map(|p| p.root.as_path()), version, path)
-                    .await?
+    let _lock = if operation == Operation::Check {
+        None
+    } else {
+        project.map(|p| crate::writer(&p.root)).transpose()?
+    };
+    let mut canopus = None;
+    let status = match provider {
+        Provider::Aiot => {
+            let root = if operation == Operation::Check {
+                project.map(|p| p.root.as_path())
             } else {
                 ensure!(path.is_none(), "不能覆盖外部 Toolkit，请单独检查已有工具");
                 aiot::managed::install(version, operation == Operation::Update).await?;
-                aiot::check_toolkit(None, version, None).await?
-            }
-        }
-        "canopus" => {
-            let selected = if operation == Operation::Update {
-                Some(sdk::update_managed(version).await?)
-            } else {
-                path.map(Path::to_owned)
+                None
             };
-            if let Some(project) = project {
-                let req = ToolchainRequest {
-                    project,
-                    provider: "canopus".into(),
-                    version: version.map(str::to_owned),
-                    path: selected,
-                };
-                if operation == Operation::Install {
-                    super::install(&req).await?
-                } else {
-                    super::check(&req).await?
-                }
-            } else {
-                let lang = language.unwrap_or("c");
-                if operation == Operation::Install {
-                    sdk::install_canopus_sdk(lang, version, selected.as_deref()).await?
-                } else {
-                    sdk::check_canopus_sdk(lang, version, selected.as_deref()).await?
-                }
-            }
+            aiot::check_toolkit(root, version, path).await?
         }
-        "watchface" => {
+        Provider::Canopus => {
+            let lang = language.unwrap_or("c");
+            let report = if operation == Operation::Update {
+                sdk::update_managed(version, project.map(|p| p.entry.as_path()), lang).await?
+            } else if let Some(project) = project {
+                let req = sdk::Request {
+                    entry: &project.entry,
+                    version,
+                    path,
+                };
+                let current = sdk::check(req).await?;
+                if operation == Operation::Install && !current.status.ready {
+                    sdk::install(req).await?;
+                    sdk::check(req).await?
+                } else {
+                    current
+                }
+            } else if operation == Operation::Install {
+                sdk::install_canopus_sdk(lang, version, path).await?
+            } else {
+                sdk::check_canopus_sdk(lang, version, path).await?
+            };
+            canopus = Some(report.details);
+            report.status
+        }
+        Provider::Rust => {
             let installed = env!("CARGO_PKG_VERSION");
             ensure!(
-                path.is_none()
-                    && version.is_none_or(|v| v == installed)
-                    && operation != Operation::Update,
+                operation != Operation::Update,
                 "内置表盘编译器 {installed} 随 VelaLab 更新"
             );
-            status(None, Some(installed.into()), vec![])
+            let mut missing = Vec::new();
+            if path.is_some() {
+                missing.push("内置表盘编译器不接受外部路径".into());
+            }
+            if version.is_some_and(|v| v != installed) {
+                missing.push(format!(
+                    "内置表盘编译器版本为 {installed}，请使用匹配版本的 VelaLab"
+                ));
+            }
+            status(Source::Builtin, None, Some(installed.into()), missing)
         }
-        "easyface" => {
-            ensure!(
-                operation == Operation::Check,
-                "EasyFace 由用户提供，请指定 Compiler.exe 路径进行检查"
-            );
-            easyface(version, path)?
-        }
-        _ => unreachable!(),
+        Provider::EasyFace => match operation {
+            Operation::Check => easyface::check(version, path)?,
+            Operation::Install => {
+                let source = path.context("请指定包含 Compiler.exe 的 EasyFace 源目录")?;
+                easyface::install(version, source).await?
+            }
+            Operation::Update => bail!("EasyFace 使用本地导入，请指定新版本目录进行安装"),
+        },
     };
     Ok(Report {
-        kind: kind.to_owned(),
-        custom_build: false,
-        external: kind == "easyface" || path.is_some(),
+        kind,
+        canopus,
         status,
     })
 }

@@ -52,7 +52,7 @@ impl Lab {
 
     pub(super) fn invoke(&self, args: &[&str]) -> Result<()> {
         let output = Command::new(&self.cli)
-            .env("VELALAB_INSTANCES", self.temp.path().join("instances"))
+            .env("VELALAB_HOME", self.temp.path())
             .args(args)
             .output()
             .with_context(|| format!("执行 {}", args[0]))?;

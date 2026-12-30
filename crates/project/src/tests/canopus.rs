@@ -63,7 +63,7 @@ async fn real_build_and_preflight() -> Result<()> {
         let source = fs::read(&project.entry)?;
         let tools = ToolchainRequest {
             project: project.clone(),
-            provider: "canopus".into(),
+            provider: toolchain::Provider::Canopus,
             path: None,
             version: None,
         };
@@ -73,9 +73,9 @@ async fn real_build_and_preflight() -> Result<()> {
                 .iter()
                 .any(|row| row.target_id == target)
         );
-        let status = toolchain::check(&tools).await?;
-        assert!(status.ready, "{:?}", status.missing);
-        let ids = &status.canopus.as_ref().unwrap().sdk_target_ids;
+        let report = toolchain::check(&tools).await?;
+        assert!(report.status.ready, "{:?}", report.status.missing);
+        let ids = &report.canopus.as_ref().unwrap().sdk_target_ids;
         assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(ids.iter().any(|id| id == target));
         assert!(ids.iter().any(|id| id == PRO));
@@ -232,7 +232,7 @@ async fn real_build_and_preflight() -> Result<()> {
             fs::write(&member, &contents)?;
             // The previous standalone build left a member Cargo.lock. Cargo
             // uses the parent lock from now on, including in offline mode.
-            let cargo = status.canopus.as_ref().unwrap().tool("CARGO")?;
+            let cargo = report.canopus.as_ref().unwrap().tool("CARGO")?;
             let located =
                 velalab_toolchain::cargo::workspace_manifest(cargo, &dir, &member).await?;
             assert_eq!(dunce::canonicalize(located)?, dunce::canonicalize(&parent)?);
@@ -244,7 +244,7 @@ async fn real_build_and_preflight() -> Result<()> {
             assert_eq!(fs::read_to_string(&member)?, contents);
             assert_eq!(fs::read_to_string(&parent)?, inherited);
             fs::write(&parent, inherited.replace("=0.2.1", "=0.2.0"))?;
-            let status = toolchain::check(&req.toolchain).await?;
+            let status = toolchain::check(&req.toolchain).await?.status;
             assert!(!status.ready);
             assert!(status.missing.iter().any(|s| s.contains("=0.2.1")));
             fs::remove_file(parent)?;

@@ -57,6 +57,7 @@ pub(crate) async fn controller_ready(probe: &Mutex<Endpoint>) -> Result<u16> {
     let mut progress = None;
     timeout(CONTROLLER_TIMEOUT, async {
         let mut scan = PageScan::default();
+        let mut first = true;
         loop {
             let mut endpoint = probe.lock().await;
             let mut q = endpoint.take().await?;
@@ -64,15 +65,22 @@ pub(crate) async fn controller_ready(probe: &Mutex<Endpoint>) -> Result<u16> {
             ensure!(p.qmp == "running", "XRING 设备未运行");
             let hw = p.xring.context("缺少 XRING 时钟")?;
             progress = Some((hw.virtual_ms, p.bt_page_scan));
-            if scan.stable(
+            let ready = scan.stable(
                 p.bt_page_scan,
                 hw.virtual_ms,
                 hw.hci_last_page_ms,
                 hw.hci_page_interval_ms,
-            ) {
+            );
+            // A connected peer normally suppresses page scan. Diagnose an
+            // occupied H4 socket immediately, then recheck just before use.
+            if first || ready {
                 let devices = q.execute("query-chardev", json!({})).await?;
-                endpoint.release(q);
-                break crate::qmp::socket_port(&devices, "bt");
+                let port = crate::qmp::socket_port(&devices, "bt");
+                if ready || port.is_err() {
+                    endpoint.release(q);
+                    break port;
+                }
+                first = false;
             }
             // Keep status queries available throughout the controller wait.
             endpoint.release(q);

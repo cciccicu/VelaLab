@@ -44,7 +44,8 @@
 从仓库根目录运行。使用 Python 3.8 以上版本的标准库，输入是一份[准备脚本](prepare.sh)生成的临时工程。不要在保留过旧输入的目录上检查新版本。
 
 ```bash
-wf=libexec/velalab-watchface
+cargo build --locked -p velalab-watchface --bin velalab-watchface
+wf=${CARGO_TARGET_DIR:-target}/debug/velalab-watchface
 d=$(bash compilers/watchface/fixtures/prepare.sh)
 python3 compilers/watchface/fixtures/check.py "$wf" "$d" --target xmb11
 # 省略 --target 检查整个目标表
@@ -58,7 +59,8 @@ python3 compilers/watchface/fixtures/check.py "$wf" "$d"
 用同一版的主命令和独立编译器检查[仓库示例](../README.md#从项目开始)以及 `init watchface` 产生的模板。只使用 Python 标准库和临时目录。
 
 ```bash
-python3 compilers/watchface/fixtures/projects.py bin/velalab libexec/velalab-watchface
+cargo build --locked -p velalab-watchface --bin velalab-watchface
+python3 compilers/watchface/fixtures/projects.py bin/velalab "${CARGO_TARGET_DIR:-target}/debug/velalab-watchface"
 ```
 
 [脚本](projects.py)对 VWF、FPRJ、Vela XML、GMF 分别用 `targets --project` 查候选，再核对两条构建路径的文件字节、安装 ID 和回读长度。VWF 由工程构建读取源码 ID，其他格式指定带前导零的测试 ID。模板在空目录中初始化，再执行无参数的 `build`，核对 `dist/main.face`。
@@ -73,7 +75,8 @@ python3 compilers/watchface/fixtures/projects.py bin/velalab libexec/velalab-wat
 
 ```bash
 v=bin/velalab
-wf=libexec/velalab-watchface
+cargo build --locked -p velalab-watchface --bin velalab-watchface
+wf=${CARGO_TARGET_DIR:-target}/debug/velalab-watchface
 d=$(bash compilers/watchface/fixtures/prepare.sh)
 echo "$d"
 "$wf" targets

@@ -32,7 +32,7 @@ struct Tree {
     instance: String,
     /// 仅保留文本包含此字符串的控件
     text: Option<String>,
-    /// 等待整页条件满足后，仅输出矩形包含屏幕像素 [x,y] 的节点。不会点击。
+    /// 等待整页条件满足后，仅输出矩形包含页面逻辑坐标 [x,y] 的节点。不会点击。
     at: Option<[u16; 2]>,
     /// 上次完整控件树的 revision。等待内容变化，需指定 timeout_ms。
     after: Option<String>,
@@ -53,6 +53,9 @@ struct SetTime {
     instance: String,
     /// HH:MM、YYYY-MM-DD HH:MM:SS 或带偏移的 RFC 3339。设备沿用宿主机时区。
     time: String,
+    /// 12 或 24。省略时沿用可读取的固件偏好。
+    #[schemars(extend("enum" = [12,24]))]
+    hour_cycle: Option<u8>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -62,6 +65,27 @@ enum Hardware {
     /// value 为必填项，GNSS 显式传 null 表示撤去信号。
     #[serde(deserialize_with = "sensor_update")]
     Set(emulator::HardwareInput),
+    /// 当前运行挂载的外设。
+    Peripherals {},
+    /// 面板状态、亮度原始码和传输计数。
+    Display {},
+    /// 振动计数、最近的波形和最近的拒绝原因。
+    Haptic {},
+    /// 当前光学通道、读取量和队列。
+    Optical {},
+    /// 循环提供无符号 24 位 ADC 样本，设备自行添加通道标记。
+    OpticalSignal {
+        rate_hz: u32,
+        #[schemars(length(min = 1))]
+        samples: Vec<u32>,
+    },
+    /// 手动提交已带时隙和接收器标记的 32 位转换字。
+    OpticalEnqueue {
+        #[schemars(length(min = 1))]
+        words: Vec<u32>,
+    },
+    /// 停止光学循环输入，保留队列。
+    OpticalClear {},
 }
 
 // Serde's adjacent tag would otherwise accept an absent value for Gnss(None).
@@ -111,31 +135,35 @@ fn interaction_result(
 
 #[tool_router(router = interaction_tools,vis = "pub(super)")]
 impl Server {
-    /// 获取设备实时 PNG 画面和尺寸。屏幕轮廓外默认透明，坐标与设备像素一致。熄屏时可用 device_interact 唤醒。
+    /// 读取实时画面，直接返回 PNG、像素尺寸与采集时间，不写文件。屏幕轮廓外默认透明。熄屏时可用 device_interact 唤醒。
     #[tool(annotations(read_only_hint = true))]
     async fn device_screenshot(&self, Parameters(p): Parameters<Screenshot>) -> CallToolResult {
         let shot = async {
-            self.host
+            let frame = self
+                .host
                 .device(&p.instance)?
                 .session()?
                 .with_raw_screen(p.raw)
-                .screenshot(None)
-                .await
+                .frame()
+                .await?;
+            let png = frame.png()?;
+            let mut result = CallToolResult::structured(json!({
+                "instance":p.instance,"screen":frame.model.screen,
+                "captured":frame.captured,"raw":p.raw
+            }));
+            result
+                .content
+                .push(ContentBlock::image(STANDARD.encode(png), "image/png"));
+            Ok(result)
         }
         .await;
         match shot {
-            Ok(shot) => {
-                let mut result = CallToolResult::structured(json!(shot));
-                result
-                    .content
-                    .push(ContentBlock::image(STANDARD.encode(&shot.png), "image/png"));
-                result
-            }
+            Ok(result) => result,
             Err(e) => device_reply(&p.instance, Err(e), "screenshot_failed"),
         }
     }
 
-    /// 读取当前页面控件，可等待指定文本出现。bounds 为 [左,上,右,下] 像素，节点 ID 仅当次有效。
+    /// 读取页面控件或等待文本出现。节点 ID 仅当次有效。bounds 为页面逻辑像素 [左,上,右,下]，旋转屏幕后请对照截图换算触点。
     #[tool(annotations(read_only_hint = true))]
     async fn device_widget_tree(&self, Parameters(p): Parameters<Tree>) -> CallToolResult {
         if p.limit == 0
@@ -190,7 +218,7 @@ impl Server {
         }
     }
 
-    /// 在同一次开机中按顺序操作，delay 等待宿主毫秒数。失败即停，sent 只统计确认发出的输入动作。failed_delivery 为 unknown 时须先观察设备。
+    /// 按顺序操作设备，触点用截图像素，delay 按宿主时间等待毫秒数。失败即停。sent 只统计已发出的输入，页面变化需另行观察，尤其是 failed_delivery 为 unknown 时。
     #[tool(annotations(destructive_hint = false))]
     async fn device_interact(&self, Parameters(p): Parameters<Inputs>) -> CallToolResult {
         let outcome = match self.host.device(&p.instance).and_then(|d| d.session()) {
@@ -200,7 +228,7 @@ impl Server {
         interaction_result(&p.instance, outcome)
     }
 
-    /// get 查看当前 value、采样数和可写格式 input（单位、范围、分量数）。set 传 type 和 value。GNSS 只读回有无信号，写入坐标或 null。accepted 表示硬件已接受，采样和应用响应由固件决定。
+    /// 查询运行中外设或模拟输入。get 查看读数、采样数和输入规格，set 传 type 和 value。GNSS 写坐标或 null，只读回有无信号。accepted 表示硬件已接收，固件采样和应用响应需另行确认。
     #[tool(annotations(destructive_hint = false))]
     async fn device_hardware(
         &self,
@@ -209,6 +237,22 @@ impl Server {
         self.on_session(&p.instance, |session| async move {
             Ok(match p.action {
                 Hardware::Get {} => json!({"hardware":session.hardware().await?}),
+                Hardware::Peripherals {} => json!({"peripherals":session.peripherals().await?}),
+                Hardware::Display {} => json!({"display":session.display_status().await?}),
+                Hardware::Haptic {} => json!({"haptic":session.haptic_status().await?}),
+                Hardware::Optical {} => json!({"optical":session.optical().status().await?}),
+                Hardware::OpticalSignal { rate_hz, samples } => {
+                    session.optical().set_signal(rate_hz, &samples).await?;
+                    json!({"accepted":true})
+                }
+                Hardware::OpticalEnqueue { words } => {
+                    session.optical().enqueue_samples(&words).await?;
+                    json!({"accepted":true})
+                }
+                Hardware::OpticalClear {} => {
+                    session.optical().clear_signal().await?;
+                    json!({"accepted":true})
+                }
                 Hardware::Set(input) => {
                     session.set_hardware(input).await?;
                     json!({"accepted":true})
@@ -218,11 +262,18 @@ impl Server {
         .await
     }
 
-    /// 请求设置时间和宿主时区，保留设备的 12/24 小时显示偏好。返回值表示已入队，下次开机重新同步宿主时间。
+    /// 请求设置时间和宿主时区，可指定 12/24 小时制。返回值表示已入队，下次开机重新同步宿主时间。
     #[tool(annotations(destructive_hint = false))]
     async fn device_set_time(&self, Parameters(p): Parameters<SetTime>) -> CallToolResult {
         self.on_session(&p.instance, |d| async move {
-            let time = d.set_time(parse_time(&p.time)?).await?;
+            let time = d
+                .set_time(
+                    parse_time(&p.time)?,
+                    p.hour_cycle
+                        .map(emulator::HourCycle::try_from)
+                        .transpose()?,
+                )
+                .await?;
             Ok(json!({"time_sent":time}))
         })
         .await

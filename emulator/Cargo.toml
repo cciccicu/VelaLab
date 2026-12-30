@@ -12,6 +12,7 @@ api = ["dep:schemars", "companion/api"]
 
 [dependencies]
 artifacts.workspace = true
+velalab-paths.workspace = true
 dunce.workspace = true
 anyhow.workspace = true
 base64.workspace = true

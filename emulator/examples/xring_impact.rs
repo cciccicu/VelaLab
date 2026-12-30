@@ -4,7 +4,7 @@
 //! This example never installs an app, edits guest data, or supplies a score.
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{env, path::PathBuf, time::Duration};
+use std::{env, time::Duration};
 use tokio::time::{sleep, timeout};
 use velalab_emulator::{HardwareInput, Host, Session, WidgetTree, XringDiagnostics};
 
@@ -86,9 +86,7 @@ async fn main() -> Result<()> {
         .map_err(|_| anyhow::anyhow!("用法 xring_impact <实例> <峰值 mg>"))?;
     let peak: i16 = peak.parse().context("峰值 mg")?;
     ensure!((0..=8000).contains(&peak), "实验范围为 0 到 8000 mg");
-    let root = env::var_os("VELALAB_INSTANCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("instances"));
+    let root = velalab_paths::instances()?;
     let host = Host::new(env::current_exe()?, "qemu-system-arm", root);
     let device = host.device(&name)?;
     ensure!(device.model().board == "o65m", "请使用 REDMI Watch 5 eSIM");

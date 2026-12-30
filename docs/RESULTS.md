@@ -2,6 +2,14 @@
 
 以下按项目和运行环境记录观察结果。原厂固件运行于 qemu-miwear，所有交互都通过模拟器接口完成。实际穿戴设备、实体蓝牙与传感器不在验证范围内。
 
+## 调试增强分支 · Linux x86_64 · 2026-12-29 至 30 日
+
+以下结果由[调试增强分支](https://github.com/cciccicu/VelaLab/blob/77828daf2863753179ab0c7c147168bb1a81b2c1/DELIVERY.md)使用当时的 [QEMU 补丁](https://github.com/cciccicu/VelaLab/blob/77828daf2863753179ab0c7c147168bb1a81b2c1/handoff/qemu/README.md)取得。本页后续章节保留当时的构建版本和操作方式。
+
+- [无界面首启和冷启动重连](DEVELOPMENT_SETUP.md)按固件列出原生确认、语言和残留提醒。
+- [原厂系统设置](SYSTEM_SETTINGS.md)分别记录运行值、发布、持久化和实际效果。[设置目录](SETTINGS_CATALOG.md)按机型列出各键与取值。
+- [硬件调试](SENSORS.md)和[虚拟伴侣](COMPANION_DEBUG.md)区分硬件计数、固件回调和最终界面。
+
 ## 原生 Guest Tools · Linux x86_64 · 2026-12-28
 
 见[原厂实例逐项实测](GUEST_RESULTS.md)。按精确的预设和固件版本区分开机与往返、初始化、日志、应用和资源测量。复现入口见[使用说明](GUEST_TOOLS.md)。

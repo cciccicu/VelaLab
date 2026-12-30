@@ -1,0 +1,42 @@
+[build-system]
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[project]
+name = "velalab"
+dynamic = ["version"]
+description = "Typed Python client for VelaLab's headless wearable emulator"
+requires-python = ">=3.10"
+readme = "README.md"
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Repository = "https://github.com/cciccicu/VelaLab"
+
+[tool.maturin]
+module-name = "velalab._native"
+python-source = "."
+strip = true
+locked = true
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Python 3.10 has no typing.Self. Keep the installed package dependency-free.
+ignore = ["PYI019"]
+
+[tool.mypy]
+strict = true
+python_version = "3.10"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

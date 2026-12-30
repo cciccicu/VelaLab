@@ -7,28 +7,6 @@ use emulator::{
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, ValueEnum)]
-pub enum Target {
-    Astrobox,
-    Builtin,
-}
-
-impl Target {
-    pub async fn switch(self, session: &Session) -> Result<()> {
-        match self {
-            Self::Astrobox => {
-                session.open_astrobox().await?;
-                println!("已请求 AstroBox 接管，请在 Mirage Connect 查看连接结果");
-            }
-            Self::Builtin => {
-                session.resume_companion().await?;
-                println!("内置伴侣已连接");
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, ValueEnum)]
 pub enum Peer {
     Connected,
     Disconnected,
@@ -41,9 +19,12 @@ pub enum Command {
     Peer { package: String, state: Peer },
     /// 发送 UTF-8 文本或文件原始字节
     Send {
+        /// 接收消息的快应用包名
         package: String,
+        /// 直接发送的文本，和 --file 二选一
         #[arg(required_unless_present = "file", conflicts_with = "file")]
         text: Option<String>,
+        /// 读取本地文件并发送原始字节
         #[arg(long)]
         file: Option<PathBuf>,
     },
@@ -53,6 +34,7 @@ pub enum Command {
         /// 上次输出的续读位置，格式为 会话:序号
         #[arg(long, value_parser = parse_cursor)]
         cursor: Option<Cursor>,
+        /// 持续显示新消息，按 Ctrl+C 结束
         #[arg(long)]
         follow: bool,
     },

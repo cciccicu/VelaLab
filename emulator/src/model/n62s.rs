@@ -2,25 +2,21 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "n62s",
-    sensors: SensorSet::PowerOnly,
+    sensors: SensorSet::ENVIRONMENT.with_gnss(GnssReceiver::Spi("gps/gnss_CM4.bin")),
     name: "小米 Watch S4 Sport",
     model_number: "M2312W1",
     astrobox_id: "xmws4",
     product: "mijia.watch.n62s",
-    versions: &[Firmware {
-        version: "3.111.032",
-        url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-mijia.watch.n62s-v3.111.032-76c1801b/mijia.watch.n62s_v3.111.032_full_a9933b68.bin",
-    }],
+    versions: &[catalog::N62S_3_111_032],
     platform: Platform::Bes,
     xring: None,
-    splash_crc: &[],
     chip: "best1600",
     screen: [466, 466],
     shape: ScreenShape::Round,
     corner_radius: 233,
     uart: 0,
     buttons: &[Button::Home, Button::Down, Button::Sport],
-    crown: false,
+    crown: true,
     wake: WakeMethod::Home,
     board_id: None,
     storage: Storage::DualNorEmmc {
@@ -34,16 +30,9 @@ pub(super) const PRESET: Model = Model {
         persist_board_id: false,
     },
     firmware_files: &["vela_ap.bin", "vela_tee.bin"],
-    required_images: &["ota.sh"],
-    widgets: WidgetAbi::V9 {
-        attr_count: 44,
-        span_size: 84,
-        span_entry: 24,
-    },
     boot_seconds: boot_limit(120),
-    boot_gate: panel_gate(BootGate::NextFrame),
-    single_thread_tcg: true,
+    // 100 Hz compass traffic fills both 8-entry sensor RPMsg rings
+    // during a fresh boot with a 62.5 MIPS aggregate CPU budget.
+    tcg: Tcg::Single { shift: 3 },
     experimental: false,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

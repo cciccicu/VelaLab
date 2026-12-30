@@ -1,6 +1,7 @@
 //! Resolve the installed emulator worker and runtime files for local clients.
-use crate::{Device, DeviceInfo, Host, InstanceError, InstanceIdentity, Model, read_json, worker};
+use crate::{Device, DeviceInfo, Host, InstanceError, StoredInstance, read_json, worker};
 use anyhow::{Context, Result, ensure};
+use clap::Parser;
 use serde::Serialize;
 use std::fs;
 use std::{
@@ -35,11 +36,15 @@ fn isolate_pipes() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Programs in bin/ and libexec/ use the same installation root.
-pub fn local_host() -> Result<Host> {
+fn local_executable() -> Result<PathBuf> {
     #[cfg(windows)]
     isolate_pipes()?;
-    let exe = env::current_exe()?;
+    Ok(env::current_exe()?)
+}
+
+/// Resolve the installation from bin/, and the user's data independently.
+pub fn local_host() -> Result<Host> {
+    let exe = local_executable()?;
     let bin = exe.parent().context("无法确定程序目录")?;
     let root = bin.parent().context("无法确定 VelaLab 根目录")?;
     Host::at_root(root)
@@ -49,9 +54,6 @@ impl Host {
     /// Explicit root for embedding applications outside the VelaLab installation.
     pub fn at_root(root: &Path) -> Result<Self> {
         let libexec = root.join("libexec");
-        let instances = env::var_os("VELALAB_INSTANCES")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("instances"));
         let qemu = env::var_os("VELALAB_QEMU")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
@@ -62,7 +64,7 @@ impl Host {
         Ok(Host::new(
             libexec.join(format!("velalab-emulator{}", env::consts::EXE_SUFFIX)),
             std::path::absolute(qemu)?,
-            std::path::absolute(instances)?,
+            velalab_paths::instances()?,
         ))
     }
 }
@@ -103,7 +105,7 @@ impl Host {
 
     pub fn device(&self, name: &str) -> Result<Device> {
         let path = self.path(name)?;
-        let config: InstanceIdentity = read_json(&path.join("device.json")).map_err(|e| {
+        let config: StoredInstance = read_json(&path.join("device.json")).map_err(|e| {
             if e.downcast_ref::<std::io::Error>()
                 .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
             {
@@ -112,13 +114,14 @@ impl Host {
                 e
             }
         })?;
-        let model = Model::from_identity(&config)?;
+        let selected = crate::model::Selection::from_identity(&config.identity)?;
         Ok(Device {
             host: self.clone(),
             name: name.to_owned(),
             path,
             config,
-            model,
+            model: selected.model,
+            firmware: selected.firmware,
         })
     }
 
@@ -154,19 +157,34 @@ impl Host {
     }
 
     #[doc(hidden)]
-    pub async fn run_worker(
-        &self,
-        name: &str,
-        instance_id: uuid::Uuid,
-        session: &str,
-        debug: bool,
-    ) -> Result<()> {
+    pub async fn run_worker() -> Result<()> {
+        #[derive(Parser)]
+        #[command(version, about = "VelaLab 实例管理进程，由启动设备的操作自动创建")]
+        struct Worker {
+            instance: String,
+            #[arg(hide = true)]
+            instance_id: uuid::Uuid,
+            session: String,
+            #[arg(long)]
+            instances: PathBuf,
+            #[arg(long)]
+            qemu: PathBuf,
+            #[arg(long)]
+            debug: bool,
+        }
+
+        let args = Worker::parse();
+        let session = &args.session;
         ensure!(
             !session.is_empty() && session.bytes().all(|b| b.is_ascii_digit() || b == b'-'),
             "运行编号无效"
         );
-        let d = self.device(name)?;
-        ensure!(d.config.instance_id == instance_id, InstanceError::Replaced);
-        worker::run(d, session, debug).await
+        let host = Self::new(local_executable()?, args.qemu, args.instances);
+        let d = host.device(&args.instance)?;
+        ensure!(
+            d.config.instance_id == args.instance_id,
+            InstanceError::Replaced
+        );
+        worker::run(d, session, args.debug).await
     }
 }

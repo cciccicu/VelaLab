@@ -2,15 +2,12 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "o62m",
-    sensors: SensorSet::ImuAndEnvironment { barometer: true },
+    sensors: SensorSet::ENVIRONMENT,
     name: "小米 Watch S4 15 周年版",
     model_number: "M2426W1",
     astrobox_id: "xmws4xring",
     product: "mijia.watch.o62m",
-    versions: &[Firmware {
-        version: "3.1.115",
-        url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-mijia.watch.o62m-v3.1.115-8b1b0682/mijia.watch.o62m_v3.1.115_full_02222e2c.bin",
-    }],
+    versions: &[catalog::O62M_3_1_115],
     platform: Platform::Xring,
     xring: Some(XringBoard {
         romfs: &[
@@ -34,11 +31,10 @@ pub(super) const PRESET: Model = Model {
             ("nv", 32),
         ],
         nv_prefix: "c00/",
-        gnss: "gnss_CM4.bin",
+        gnss: "gps/gnss_CM4.bin",
         touch: "hyn_o62m_9217_fw.bin",
         nfc: Nfc::Sn220,
     }),
-    splash_crc: &[0xcc26_bcdb],
     chip: "xring-t1",
     screen: [466, 466],
     shape: ScreenShape::Round,
@@ -58,16 +54,7 @@ pub(super) const PRESET: Model = Model {
         "xring-touch.bin",
         "xring-nfc.bin",
     ],
-    required_images: &[],
-    widgets: WidgetAbi::V9 {
-        attr_count: 44,
-        span_size: 84,
-        span_entry: 24,
-    },
     boot_seconds: if cfg!(windows) { 480 } else { 180 },
-    boot_gate: BootGate::ActivePage,
-    single_thread_tcg: true,
+    tcg: Tcg::SINGLE,
     experimental: true,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

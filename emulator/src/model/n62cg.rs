@@ -2,18 +2,14 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "n62cg",
-    sensors: SensorSet::PowerOnly,
+    sensors: SensorSet::ENVIRONMENT.with_gnss(GnssReceiver::Spi("gps/gnss_CM4.bin")),
     name: "小米 Watch S3 SU7 限定版 (N62CG)",
     model_number: "M2311W1",
     astrobox_id: "xmws3",
     product: "mijia.watch.n62cg",
-    versions: &[Firmware {
-        version: "5.4.0",
-        url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-mijia.watch.n62cg-v5.4.0-5db870f7/mijia.watch.n62cg_v5.4.0_full_49a84696.bin",
-    }],
+    versions: &[catalog::N62CG_5_4_0],
     platform: Platform::Bes,
     xring: None,
-    splash_crc: &[],
     chip: "best1600",
     screen: [466, 466],
     shape: ScreenShape::Round,
@@ -34,16 +30,7 @@ pub(super) const PRESET: Model = Model {
         persist_board_id: false,
     },
     firmware_files: &["vela_ap.bin", "vela_tee.bin"],
-    required_images: &["ota.sh"],
-    widgets: WidgetAbi::V9 {
-        attr_count: 44,
-        span_size: 84,
-        span_entry: 24,
-    },
     boot_seconds: boot_limit(120),
-    boot_gate: panel_gate(BootGate::NextFrame),
-    single_thread_tcg: true,
+    tcg: Tcg::SINGLE,
     experimental: false,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

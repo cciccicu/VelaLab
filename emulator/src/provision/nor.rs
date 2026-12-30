@@ -1,6 +1,10 @@
-//! Per-instance synthetic factory identity and development settings.
+//! Per-instance factory identity, development settings and NOR partitions.
 use super::{put, words};
-use crate::{Model, Storage, development::Binding, model::Factory};
+use crate::{
+    Model, Storage,
+    development::Binding,
+    model::{Factory, GnssReceiver},
+};
 use anyhow::{Context, Result, ensure};
 use crc::{CRC_16_XMODEM, CRC_32_ISO_HDLC, Crc};
 use std::{fs, path::Path};
@@ -79,6 +83,17 @@ pub(super) fn create(dir: &Path, model: &Model, binding: &Binding) -> Result<Str
                 if persist_board_id {
                     props.push_str(&format!("persist.boardid={id}\n"));
                 }
+            }
+            match model.sensors.gnss {
+                Some(GnssReceiver::UartWithChip { chip, .. }) => {
+                    props.push_str(&format!("ro.factory.gnss.chip={chip}\n"));
+                }
+                Some(GnssReceiver::UartWithFlash(_)) => {
+                    let bytes = fs::read(dir.join(crate::peripheral::GNSS_IMAGE))?;
+                    let version = crate::peripheral::ag3335_version(&bytes)?;
+                    props.push_str(&format!("persist.gnss_firmware={version}\n"));
+                }
+                _ => {}
             }
             binding.append_factory(&mut props);
             littlefs(
@@ -169,6 +184,35 @@ fn littlefs(part: &mut [u8], props: &[u8], sensor: bool) -> Result<()> {
         data.extend((!CRC.checksum(&data)).to_le_bytes());
         put(page, 0, &data);
     }
+    Ok(())
+}
+
+// The two BEST1502P builds report 384 8 KiB erase blocks at block 1664
+// in /proc/partitions. Their AP partition tables call it "audio". The
+// address at the end of this image is not a NOR address.
+const WATCH_AUDIO_OFFSET: u64 = 0xd0_0000;
+pub(super) const WATCH_AUDIO_SIZE: u64 = 3 << 20;
+
+pub(super) fn watch_audio(dir: &Path, image: super::manifest::Image<'_>) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+
+    let mut flash = fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join("nor.img"))?;
+    ensure!(
+        flash.metadata()?.len() == WATCH_AUDIO_OFFSET + WATCH_AUDIO_SIZE
+            && image.size() <= WATCH_AUDIO_SIZE,
+        "音频镜像与手表 NOR 分区不匹配"
+    );
+    let mut audio = Vec::with_capacity(image.size() as usize);
+    image.copy_to(&mut audio, false)?;
+    ensure!(
+        audio.starts_with(&0xbe57_ec1cu32.to_le_bytes())
+            && super::find(&audio, b"CHIP=best1502p\nCHIP_ROLE=CP\n").is_some(),
+        "vela_audio.bin 缺少 BEST1502P 音频协处理器镜像头或机型标记"
+    );
+    flash.seek(SeekFrom::Start(WATCH_AUDIO_OFFSET))?;
+    std::io::Write::write_all(&mut flash, &audio)?;
     Ok(())
 }
 

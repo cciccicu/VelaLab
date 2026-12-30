@@ -1,13 +1,55 @@
 //! First-pair consent is separate from the ROM startup mechanism. See
 //! GuestSettings. A development instance has exactly one virtual peer.
 use super::GuestPreferences;
-use super::profile::Pairing;
-use crate::{Frame, Session, screen::Viewer};
+use super::profile::{Confirmation, Pairing};
+use crate::{Frame, Session, qmp, screen::Viewer};
 use anyhow::{Context, Result, ensure};
 use companion::Radio;
+use serde_json::json;
+use tokio::sync::Mutex;
 use tokio::time::{Duration, Instant, sleep};
 
+// Some stock implementations treat an omitted time format in the
+// companion clock packet as "switch to 24h", even on an existing bond.
+fn clock_flag(value: &[u8]) -> Result<Option<bool>> {
+    match value {
+        b"" => Ok(None),
+        b"true" | b"1" => Ok(Some(true)),
+        b"false" | b"0" => Ok(Some(false)),
+        _ => anyhow::bail!("设备时制格式无效，未发送校时请求"),
+    }
+}
+
 impl Session {
+    pub(crate) async fn clock_format(&self) -> Result<Option<bool>> {
+        if self.active()?.endpoints.guest.is_none() {
+            return Ok(None);
+        }
+        let mut client = self.guest().await?;
+        let format = client
+            .exchange(super::wire::Op::ClockFormat, 0, &[])
+            .await?;
+        clock_flag(&format.data)
+    }
+
+    pub(crate) fn native_setup(&self) -> Result<bool> {
+        Ok(self.device.guest_profile()?.confirmation.native())
+    }
+
+    /// Confirm that the actual system task can process a message. No
+    /// assumptions about dial layout, splash images or the screen state.
+    pub(crate) async fn setup_ready(&self) -> Result<bool> {
+        let mut client = self.guest().await?;
+        let response = client
+            .exchange_for(super::wire::Op::SetupReady, 0, &[], PAIR_RPC)
+            .await?;
+        ensure!(
+            response.data.is_empty() && response.arg <= 1,
+            "初始化服务状态无效"
+        );
+        Ok(response.arg == 1)
+    }
+
     /// Only a waiting start joins the native service. Neither polling the
     /// host status nor stopping QEMU ever acquires this channel.
     pub(crate) async fn guest_started(
@@ -63,7 +105,6 @@ fn confirmation(frame: &Frame, pairing: Pairing) -> Option<[u16; 2]> {
     let Pairing {
         cancel,
         accept,
-        dark,
         expected,
     } = pairing;
     const CRC: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC);
@@ -81,7 +122,7 @@ fn confirmation(frame: &Frame, pairing: Pairing) -> Option<[u16; 2]> {
                 .iter_mut()
                 .zip(frame.rgb.get(at..at + 48 * 3)?.chunks_exact(3))
             {
-                *slot = u8::from(if dark { pixel[1] < 128 } else { pixel[1] > 190 });
+                *slot = u8::from(pixel[1] > 190);
             }
             digest.update(&mask);
         }
@@ -96,15 +137,127 @@ fn confirmation_ms(wall: Duration, delta: u32) -> Result<u32> {
     Ok((wall.as_millis() * 120 / u128::from(delta)).clamp(200, 1200) as u32)
 }
 
-pub(crate) async fn confirm_pairing(session: Session, radio: &Radio) -> Result<()> {
-    if !radio.first_pair_attempt().await? {
-        return Ok(());
+// Startup queries may wait on the system loop for up to six device
+// seconds. Leave room for slower Linux TCG hosts.
+const PAIR_RPC: Duration = Duration::from_secs(25);
+
+async fn pending_peer(probe: &Mutex<qmp::Endpoint>) -> Result<String> {
+    let mut endpoint = probe.lock().await;
+    let mut q = endpoint.take().await?;
+    let value = q
+        .execute(
+            "qom-get",
+            json!({
+                "path": "/machine/btss",
+                "property": "pending-just-works-peer"
+            }),
+        )
+        .await?;
+    endpoint.release(q);
+    serde_json::from_value(value).context("控制器配对状态无效")
+}
+
+async fn wait_for_peer(
+    route: Confirmation,
+    session: &Session,
+    radio: &Radio,
+    probe: &Mutex<qmp::Endpoint>,
+) -> Result<(super::Client, [u8; 6])> {
+    // The worker cancels this observer on reset, timeout or completion of
+    // the current connect. It never submits a second answer after an error.
+    loop {
+        let peer = pending_peer(probe).await?;
+        if !peer.is_empty() {
+            let mut client = session.guest().await?;
+            let address = radio
+                .setup_address(&peer)
+                .context("未匹配到当前实例的首次虚拟配对")?;
+            // The GAP event reaches the firmware asynchronously. A missing
+            // request is observable and has no side effects. Never repeat a
+            // submission, including on an ambiguous timeout.
+            if matches!(route, Confirmation::System { .. }) {
+                let response = client
+                    .exchange_for(super::wire::Op::SetupPending, 0, &address, PAIR_RPC)
+                    .await?;
+                ensure!(response.data.is_empty(), "原厂配对状态长度异常");
+                if response.arg == 11 {
+                    drop(client);
+                    sleep(Duration::from_millis(40)).await;
+                    continue;
+                }
+                ensure!(
+                    response.arg == 0,
+                    "系统配对请求与虚拟伴侣不匹配，状态 {}",
+                    response.arg
+                );
+            }
+            ensure!(
+                pending_peer(probe).await? == peer && radio.setup_address(&peer) == Some(address),
+                "配对请求已变化，未提交确认"
+            );
+            return Ok((client, address));
+        }
+        sleep(Duration::from_millis(40)).await;
     }
-    let pairing = session
-        .device
-        .guest_profile()?
-        .pairing
-        .context("当前固件尚未验证自动配对确认")?;
+}
+
+/// Cancel passive observation as soon as the link finishes connecting. Once
+/// submitted, drain the bounded RPC even if SPP finishes before the stock
+/// Bluetooth client has released its resources. Otherwise the next Guest
+/// Tools greeting can race a reply still in flight.
+pub(crate) async fn with_confirmation<T>(
+    session: &Session,
+    radio: &Radio,
+    probe: &Mutex<qmp::Endpoint>,
+    sync: impl Future<Output = T>,
+) -> T {
+    tokio::pin!(sync);
+    let pending = tokio::select! {
+        outcome = &mut sync => return outcome,
+        pending = prepare_confirmation(session, radio, probe) => pending,
+    };
+    let (mut client, address) = match pending {
+        Ok(Some(request)) => request,
+        Ok(None) => return sync.await,
+        Err(error) => {
+            eprintln!("未能提交开发配对确认，可在设备上确认，{error:#}");
+            return sync.await;
+        }
+    };
+    let submit = async move {
+        let response = client
+            .exchange_for(super::wire::Op::SetupConfirmation, 0, &address, PAIR_RPC)
+            .await?;
+        ensure!(response.data.is_empty(), "原厂蓝牙确认响应长度异常");
+        ensure!(
+            response.arg == 0,
+            "原厂服务未接受确认，状态 {}",
+            response.arg as i32
+        );
+        eprintln!("开发初始化已通过原厂配对服务提交本机虚拟配对确认");
+
+        Ok::<_, anyhow::Error>(())
+    };
+    let (answer, outcome) = tokio::join!(biased; submit, sync);
+    if let Err(error) = answer {
+        eprintln!("原厂蓝牙确认未获成功回执，未重复提交，{error:#}");
+    }
+    outcome
+}
+
+async fn prepare_confirmation(
+    session: &Session,
+    radio: &Radio,
+    probe: &Mutex<qmp::Endpoint>,
+) -> Result<Option<(super::Client, [u8; 6])>> {
+    if !radio.first_pair_attempt().await? {
+        return Ok(None);
+    }
+    let profile = session.device.guest_profile()?;
+    let pairing = match profile.confirmation {
+        Confirmation::Screen(pairing) => pairing,
+        route => return wait_for_peer(route, session, radio, probe).await.map(Some),
+    };
     // The worker cancels this stream on reset or when the bounded pairing
     // operation ends. A cold display may take longer than a screenshot.
     let mut viewer = Viewer::open(session.active()?.endpoints.vnc, session.model(), false).await?;
@@ -134,7 +287,7 @@ pub(crate) async fn confirm_pairing(session: Session, radio: &Radio) -> Result<(
             );
             session.tap(pos, duration).await?;
             eprintln!("开发初始化已提交本机虚拟配对确认，按压 {duration} ms");
-            return Ok(());
+            return Ok(None);
         }
     }
 }
@@ -143,6 +296,20 @@ pub(crate) async fn confirm_pairing(session: Session, radio: &Radio) -> Result<(
 mod tests {
     use super::*;
     use crate::Model;
+
+    #[test]
+    fn absent_clock_format_and_explicit_24h_are_distinct() -> Result<()> {
+        assert_eq!(clock_flag(b"")?, None);
+        for raw in [b"true".as_slice(), b"1"] {
+            assert_eq!(clock_flag(raw)?, Some(true));
+        }
+        for raw in [b"false".as_slice(), b"0"] {
+            assert_eq!(clock_flag(raw)?, Some(false));
+        }
+        assert!(clock_flag(b"12:00").is_err());
+        Ok(())
+    }
+
     #[test]
     fn a_slow_clock_needs_a_longer_wall_press() -> Result<()> {
         let wall = Duration::from_millis(200);
@@ -155,14 +322,18 @@ mod tests {
 
     #[test]
     fn no_consent_from_a_background_or_single_button() -> Result<()> {
-        let model = Model::find("n66")?;
-        let pairing = super::super::profile::profile("n66", "3.1.32")?
-            .pairing
-            .unwrap();
-        let mut rgb = vec![0; 192 * 490 * 3];
+        let model = Model::find("n62w")?;
+        let Confirmation::Screen(pairing) =
+            super::super::profile::profile("n62w", "2.6.0")?.confirmation
+        else {
+            panic!("n62w uses the on-screen prompt");
+        };
+        let [width, height] = model.screen.map(usize::from);
+        let [x, y] = pairing.accept.map(usize::from);
+        let mut rgb = vec![0; width * height * 3];
         for color in [0, 255] {
-            for y in 420..468 {
-                rgb[(y * 192 + 72) * 3..(y * 192 + 120) * 3].fill(color);
+            for row in y - 24..y + 24 {
+                rgb[(row * width + x - 24) * 3..(row * width + x + 24) * 3].fill(color);
             }
             assert_eq!(
                 confirmation(

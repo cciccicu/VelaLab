@@ -63,7 +63,7 @@ pub(crate) struct Endpoints {
 }
 #[derive(Serialize, Deserialize, Debug)]
 pub(crate) struct Run {
-    pub instance_id: uuid::Uuid,
+    pub(crate) instance_id: uuid::Uuid,
     pub session: String,
     pub pid: u32,
     pub created: f64,
@@ -92,8 +92,9 @@ pub(crate) fn process_time(pid: u32) -> Result<Option<u64>> {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeviceInfo {
-    pub instance_id: uuid::Uuid,
+    /// Stable ASCII key for paths and automation.
     pub instance: String,
+    pub display_name: String,
     /// Model identifier used at creation, e.g. n66.
     pub model: String,
     pub model_name: &'static str,
@@ -183,6 +184,8 @@ pub struct Stopped {
 #[derive(Debug, Serialize)]
 pub struct Logs {
     pub instance: String,
+    pub session: String,
+    pub running: bool,
     pub path: PathBuf,
     pub qemu: String,
     pub companion: String,
@@ -242,17 +245,21 @@ fn modified(path: &Path) -> Result<Option<String>> {
 }
 
 impl Device {
-    pub(super) fn check_identity(&self) -> Result<()> {
+    pub(super) fn check_identity(&self) -> Result<Device> {
         let current = self.host.device(&self.name)?;
         ensure!(
             self.config.instance_id == current.config.instance_id,
             crate::InstanceError::Replaced
         );
-        Ok(())
+        Ok(current)
     }
 
     fn current(&self) -> Result<Option<Run>> {
         self.check_identity()?;
+        self.read_run()
+    }
+
+    fn read_run(&self) -> Result<Option<Run>> {
         let path = self.path.join("current.json");
         if !path.try_exists()? {
             return Ok(None);
@@ -287,11 +294,11 @@ impl Device {
     }
     pub(super) fn info(&self, pid: Option<u32>) -> DeviceInfo {
         DeviceInfo {
-            instance_id: self.config.instance_id,
             instance: self.name.clone(),
-            model: self.config.board.clone(),
+            display_name: self.display_name().to_owned(),
+            model: self.identity().board.clone(),
             model_name: self.model.name,
-            version: self.config.version.clone(),
+            version: self.identity().version.clone(),
             screen: self.model.screen,
             pid,
         }
@@ -345,6 +352,8 @@ impl Device {
             qemu: tail(&path.join("qemu.log"), lines)?,
             companion: tail(&path.join("companion.log"), lines)?,
             uart: self.uart_tail(&run, lines)?,
+            running: run.alive()?,
+            session: run.session,
             path,
         })
     }
@@ -374,8 +383,9 @@ impl Device {
         self.status_for(None).await
     }
     async fn status_for(&self, session: Option<&str>) -> Result<Status> {
+        let current = self.check_identity()?;
         let mut s = Status {
-            device: self.info(None),
+            device: current.info(None),
             session: None,
             started: None,
             logs: None,
@@ -391,7 +401,7 @@ impl Device {
             qmp_error: None,
             exit: None,
         };
-        let Some(run) = self.current()? else {
+        let Some(run) = current.read_run()? else {
             ensure!(session.is_none(), crate::InstanceError::NotRunning);
             return Ok(s);
         };
@@ -481,11 +491,26 @@ impl Device {
         self.check_identity()?;
         Ok(lock)
     }
-    /// Only a stopped, named instance may be removed. Keep both locks during deletion.
+    /// Only a stopped, named instance may be removed. Keep both locks while removing its data.
     pub fn delete(&self) -> Result<()> {
         let _lifecycle = self.lifecycle_lock()?;
         let _startup = self.startup_lock()?;
-        std::fs::remove_dir_all(&self.path).with_context(|| format!("无法删除实例 {}", self.name))
+        let result = fs::remove_dir_all(&self.path);
+        // Windows may defer unlinking the two lock files until their last
+        // handles close. Once device.json is gone, no new worker can pass
+        // the identity check. Never recurse again after dropping the locks.
+        #[cfg(windows)]
+        let result = match result {
+            Err(e)
+                if e.kind() == ErrorKind::DirectoryNotEmpty
+                    && !self.path.join("device.json").try_exists()? =>
+            {
+                drop((_startup, _lifecycle));
+                fs::remove_dir(&self.path)
+            }
+            result => result,
+        };
+        result.with_context(|| format!("无法删除实例 {}", self.name))
     }
     /// The client may disappear at any time after spawning the supervisor.
     /// A second supervisor must not open these images until the first has
@@ -512,8 +537,9 @@ impl Device {
             .model
             .firmware_files
             .iter()
+            .copied()
             .chain(self.model.images())
-            .chain(&["companion/companion.json"])
+            .chain(["companion/companion.json"])
         {
             let path = self.path.join(name);
             ensure!(path.is_file(), "缺少文件 {}", path.display());
@@ -532,8 +558,10 @@ impl Device {
         cmd.arg(&self.name)
             .arg(self.config.instance_id.to_string())
             .arg(&session)
-            .env("VELALAB_INSTANCES", &self.host.instances)
-            .env("VELALAB_QEMU", &self.host.qemu)
+            .arg("--instances")
+            .arg(&self.host.instances)
+            .arg("--qemu")
+            .arg(&self.host.qemu)
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
@@ -545,7 +573,7 @@ impl Device {
         #[cfg(unix)]
         cmd.process_group(0);
         let mut worker = cmd.spawn().context("启动管理进程失败")?;
-        let until = Instant::now() + Duration::from_secs(12);
+        // The worker owns QEMU initialization and reports failure by exiting.
         loop {
             if let Some(code) = worker.try_wait()? {
                 bail!(
@@ -561,11 +589,6 @@ impl Device {
                 ensure!(run.session == session, "启动记录与当前实例不符");
                 return Ok(run);
             }
-            ensure!(
-                Instant::now() < until,
-                "等待启动超时，日志 {}",
-                dir.display()
-            );
             sleep(Duration::from_millis(50)).await;
         }
     }
@@ -685,7 +708,10 @@ mod tests {
         let dir = host.path(name)?;
         fs::create_dir(&dir)?;
         let config = crate::Model::select("o66", None)?.config("test".into(), String::new());
-        crate::write_json(&dir.join("device.json"), &config)?;
+        crate::write_json(
+            &dir.join("device.json"),
+            &crate::StoredInstance::new(config),
+        )?;
         host.device(name)
     }
 
@@ -762,6 +788,30 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn delete_keeps_both_guards_and_rejects_reused_names() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let host = crate::Host::new("worker", "qemu", root.path());
+        let d = test_device(&host, "band")?;
+        let payload = d.path.join("runs").join("trace");
+        fs::create_dir(d.path.join("runs"))?;
+        fs::write(&payload, b"first")?;
+        for acquire in [Device::lifecycle_lock, Device::startup_lock] {
+            let guard = acquire(&d)?;
+            assert!(d.delete().is_err());
+            assert_eq!(fs::read(&payload)?, b"first");
+            drop(guard);
+        }
+        d.delete()?;
+        assert!(!d.path.try_exists()?);
+
+        let replacement = test_device(&host, "band")?;
+        assert_ne!(d.config.instance_id, replacement.config.instance_id);
+        assert!(d.delete().is_err());
+        replacement.check_identity()?;
+        replacement.delete()
     }
 
     #[test]

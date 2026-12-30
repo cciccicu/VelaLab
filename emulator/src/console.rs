@@ -53,6 +53,10 @@ impl LogEntry {
             self.level.as_deref(),
             Some("ERROR" | "ALERT" | "FATAL" | "CRIT" | "EMERG")
         ) || self.message.starts_with("[jse_dump_obj:")
+            // S3/S4 QuickApp wraps exceptions thrown by lifecycle hooks
+            // without an OS severity, followed by ordinary JS stack lines.
+            || (self.tag.as_deref() == Some("quickapp")
+                && self.message.trim_start().starts_with("===Error:==="))
             || [
                 "Uncaught ",
                 "Unhandled promise",
@@ -298,4 +302,45 @@ pub(crate) fn parse_from(
     }
     ensure!(recognized || data.is_empty(), "未识别出固件日志格式");
     Ok((entries, data.len() - last_header))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lifecycle_error_keeps_location_and_native_frames_across_cursor() -> Result<()> {
+        let prefix = concat!(
+            "[12/29 14:05:45] [103] [ap] [quickapp] ===Error:=== page's lifecycle hook ",
+            "function onShow executed error:  TypeError: not a function\n",
+        );
+        let frames = concat!(
+            "    at start (@aiot/index:204)\n",
+            "    at apply (native)\n",
+            "    at onShow (pages/index.js:220:8)\n",
+        );
+        let log = format!(
+            "{prefix}{frames}[12/29 14:05:46] [103] [INFO] [ap] [quickapp] normal\n\
+             [12/29 14:05:47] [42] [ap] [other] ===Error:=== example\n"
+        );
+        let first = parse(prefix.as_bytes(), LogSource::Quickapp, 1, true)?;
+        assert_eq!(first.len(), 1);
+        let (next, _) = parse_from(log.as_bytes(), LogSource::System, 1, true, prefix.len())?;
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].task, 103);
+        assert_eq!(next[0].level, None);
+        assert_eq!(
+            next[0].message,
+            format!("{}\n{}", first[0].message, frames.trim_end())
+        );
+        let done = parse_from(
+            log.as_bytes(),
+            LogSource::Quickapp,
+            3,
+            true,
+            prefix.len() + frames.len(),
+        )?;
+        assert!(done.0.is_empty());
+        Ok(())
+    }
 }

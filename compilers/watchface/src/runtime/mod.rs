@@ -131,27 +131,8 @@ fn u32_at(data: &[u8], i: usize) -> u32 {
     u32::from_le_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]])
 }
 
-pub fn validate_id(s: &str) -> Result<()> {
-    ensure!(
-        (1..=12).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit()),
-        "表盘 ID 必须是 1 至 12 位十进制数字"
-    );
-    Ok(())
-}
-
-/// The stock Watch S5 stores decimal IDs as C strings. Its default
-/// AOD has ASCII zero padding after the terminator in the 12-byte slot.
-fn header_id(data: &[u8]) -> Result<&str> {
-    let slot = &data[40..104];
-    let end = slot.iter().position(|&b| b == 0).unwrap_or(slot.len());
-    let id = std::str::from_utf8(&slot[..end]).context("表盘 ID 不是有效的 UTF-8")?;
-    validate_id(id)?;
-    ensure!(
-        slot[end..12].iter().all(|&b| b == 0 || b == b'0') && slot[12..].iter().all(|&b| b == 0),
-        "表盘 ID 填充无效"
-    );
-    Ok(id)
-}
+use velalab_watchface_format::header_id;
+pub use velalab_watchface_format::validate_id;
 
 fn text(field: &[u8]) -> Result<&str> {
     let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());

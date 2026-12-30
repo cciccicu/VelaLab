@@ -1,0 +1,161 @@
+.hw-empty {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  height: 100%;
+}
+.vl-hardware {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  height: 100%;
+  font-size: 13px;
+  color: var(--fg);
+}
+.vl-hardware nav,
+.vl-hardware section {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.vl-hardware nav {
+  padding: 6px 8px;
+  border-right: 1px solid var(--line);
+}
+.vl-hardware nav button {
+  display: flex;
+  height: 32px;
+  width: 100%;
+  gap: 9px;
+  justify-content: flex-start;
+  align-items: center;
+  margin: 1px 0;
+  border: 0;
+  font-size: 13px;
+}
+.vl-hardware nav svg {
+  color: var(--muted);
+}
+.vl-hardware nav button[aria-current='true'] {
+  background: var(--hover);
+  font-weight: 600;
+}
+.vl-hardware section {
+  padding: 8px 20px;
+}
+.vl-hardware header,
+.vl-hardware .hw-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.vl-hardware header {
+  margin-bottom: 8px;
+}
+.vl-hardware header .icon {
+  margin-left: auto;
+}
+.vl-hardware fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  max-width: 720px;
+}
+.vl-hardware label:has(> input) {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.vl-hardware label span,
+.vl-hardware header span,
+.vl-hardware .hw-actions span,
+.vl-hardware .hw-feedback {
+  color: var(--muted);
+  font-size: 12px;
+}
+.vl-hardware small {
+  font-size: inherit;
+}
+.vl-hardware .hw-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.vl-hardware input[type='number'] {
+  min-width: 0;
+  width: 100%;
+}
+.vl-hardware form > label {
+  max-width: 270px;
+}
+.vl-hardware .hw-slider {
+  appearance: none;
+  width: calc(100% - 6px);
+  border: none;
+  height: 31px;
+  margin: 0 3px;
+  grid-column: span 2;
+  align-self: end;
+  padding: 0;
+  cursor: pointer;
+}
+.hw-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 5px;
+  background: linear-gradient(to right, var(--fg) var(--level), var(--border) var(--level));
+}
+.hw-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  margin-top: -5px;
+  border: 2px solid var(--fg);
+  background: var(--bg);
+  box-shadow: 0 1px 3px #0002;
+}
+.hw-slider:enabled:hover::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--fg) 10%, transparent);
+}
+.vl-hardware form .hw-actions {
+  margin-top: 12px;
+}
+.vl-hardware .hw-feedback {
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.vl-hardware .hw-feedback span {
+  color: var(--danger);
+}
+.hw-battery {
+  display: grid;
+  gap: 5px;
+  padding-block: 5px 17px;
+  max-width: 480px;
+  line-height: 1.65;
+}
+.vl-hardware .hw-battery small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.hw-power,
+.hw-confirm {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 18px;
+}
+.hw-power .hw-actions {
+  justify-content: space-between;
+}
+.hw-power .hw-actions .primary {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--fg);
+}
+.hw-power .hw-actions .primary:hover:enabled {
+  background: var(--hover);
+  color: var(--fg);
+}
+.hw-confirm p {
+  margin-bottom: 8px;
+}

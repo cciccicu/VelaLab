@@ -2,24 +2,14 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "q66",
-    sensors: SensorSet::Imu,
+    sensors: SensorSet::IMU,
     name: "小米手环 11",
     model_number: "M2616B1",
     astrobox_id: "xmb11",
     product: "miwear.watch.q66cn",
-    versions: &[
-        Firmware {
-            version: "4.100.179",
-            url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.q66cn-v4.100.179-06b04b64/miwear.watch.q66cn_v4.100.179_full_a93678a9.bin",
-        },
-        Firmware {
-            version: "4.100.211",
-            url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.q66nfc-v4.100.211-4ef26795/miwear.watch.q66nfc_v4.100.211_full_ccb3eabf.bin",
-        },
-    ],
+    versions: &[catalog::Q66_4_100_179, catalog::Q66_4_100_211],
     platform: Platform::Bes,
     xring: None,
-    splash_crc: &[0xdff1_f0a7],
     chip: "best1503",
     screen: [212, 520],
     shape: ScreenShape::Pill,
@@ -35,16 +25,7 @@ pub(super) const PRESET: Model = Model {
         persist_board_id: true,
     },
     firmware_files: &["vela_ap.bin"],
-    required_images: &["ota.sh", "vela_ota.bin"],
-    widgets: WidgetAbi::V9 {
-        attr_count: 48,
-        span_size: 100,
-        span_entry: 36,
-    },
     boot_seconds: boot_limit(60),
-    boot_gate: panel_gate(BootGate::Scan),
-    single_thread_tcg: false,
+    tcg: Tcg::Parallel,
     experimental: false,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

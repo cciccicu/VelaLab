@@ -1,4 +1,4 @@
-//! Cache the original OTA under the release filename. Each preset pins its own URL.
+//! Cache the original OTA under the release filename. Each release pins its own URL.
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
@@ -6,6 +6,41 @@ use std::{
     process::Command,
 };
 use tempfile::NamedTempFile;
+
+pub(crate) mod catalog;
+pub(crate) mod layout;
+
+#[derive(Debug, serde::Serialize)]
+pub struct Firmware {
+    pub version: &'static str,
+    pub url: &'static str,
+    pub quick_app_note: Option<QuickAppNote>,
+    #[serde(skip)]
+    pub(crate) layout: &'static layout::Layout,
+}
+
+/// Only a verified firmware revision can disable a quick-app operation.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuickAppNote {
+    NoService,
+    LaunchCrash,
+}
+
+impl std::fmt::Display for QuickAppNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoService => write!(
+                f,
+                "固件未提供可用的快应用服务，无法查询、安装、卸载或启动快应用"
+            ),
+            Self::LaunchCrash => write!(
+                f,
+                "固件初始化快应用界面时会崩溃重启，已禁用快应用启动命令。仍可查询、安装或卸载快应用"
+            ),
+        }
+    }
+}
 
 // An existing cache entry is read in place. New downloads stay private
 // until the OTA importer has successfully consumed them.

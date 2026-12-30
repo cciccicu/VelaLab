@@ -1,7 +1,7 @@
 ENTRY(velalab)
 MEMORY {
-    /* The final 512 bytes are reserved for board-specific firmware imports. */
-    ROM (rx) : ORIGIN = 0x2f000000, LENGTH = 0x3e00
+    /* The final 1024 bytes are reserved for board-specific firmware imports. */
+    ROM (rx) : ORIGIN = 0x2f000000, LENGTH = 0x3c00
 }
 SECTIONS {
     .text : { KEEP(*(.entry)) *(.text .text.*) *(.rodata .rodata.*) } >ROM

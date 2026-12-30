@@ -19,6 +19,8 @@ mod lifecycle;
 mod model;
 mod nsh;
 mod overview;
+mod peripheral;
+pub mod phone;
 mod protocol;
 mod provision;
 mod qmp;
@@ -32,6 +34,8 @@ pub use companion::{App, CanopusInfo, Deployment, Module, State as BluetoothStat
 pub use config::{ConfigUpdate, DebugService, DevelopmentSetup, DeviceConfig, SetupChange};
 pub use console::{LogBatch, LogEntry, LogSource};
 pub use error::{ErrorCode, InstanceError, OperationError};
+pub use firmware::{Firmware, QuickAppNote};
+pub use guest::controls::settings;
 pub use guest::{AppActionError, AppStep, QuickApp, QuickApps, StopOutcome};
 pub use hardware::{GnssFix, HardwareCapability, HardwareInput, HardwareReading};
 pub use host::{DeviceIssue, local_host};
@@ -42,13 +46,12 @@ pub use interaction::{InputAction, InputDelivery, InputStep, InteractionError};
 pub use lifecycle::{
     DebugPorts, DeviceInfo, Exit, Logs, Probe, ScreenState, StartOptions, Started, Status, Stopped,
 };
-pub use model::{
-    Button, Firmware, MODELS, Model, Platform, QuickAppNote, ScreenShape, Storage, WakeMethod,
-};
+pub use model::{Button, MODELS, Model, Platform, ScreenShape, Storage, WakeMethod};
 pub use overview::{HostResources, Overview, OverviewOptions};
 pub use protocol::BootState;
+pub use radio::HourCycle;
 pub use screen::{Frame, Screenshot};
-pub use sensors::{MotionReadings, RawHardware};
+pub use sensors::{GnssReading, MotionReadings, RawHardware};
 pub use xring::Diagnostics as XringDiagnostics;
 
 use anyhow::{Context, Result};
@@ -66,7 +69,9 @@ use tokio::sync::watch;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InstanceIdentity {
-    pub instance_id: uuid::Uuid,
+    /// Optional user-facing label. Never used to locate the instance.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub board: String,
     pub product: String,
     pub version: String,
@@ -76,6 +81,23 @@ pub struct InstanceIdentity {
     pub system_files: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_pages: Option<u32>,
+}
+
+/// Only the on-disk record carries the generation used to reject stale handles.
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredInstance {
+    instance_id: uuid::Uuid,
+    #[serde(flatten)]
+    identity: InstanceIdentity,
+}
+
+impl StoredInstance {
+    fn new(identity: InstanceIdentity) -> Self {
+        Self {
+            instance_id: uuid::Uuid::new_v4(),
+            identity,
+        }
+    }
 }
 
 /// Parse a local wall time, local date and time, or an explicit RFC 3339 instant.
@@ -139,7 +161,7 @@ pub type Subscription<T> = watch::Receiver<Result<T, std::sync::Arc<anyhow::Erro
 
 /// Paths are explicit so that a desktop client can use the same host binary
 /// and disk images as the CLI without invoking a command for each operation.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Host {
     instances: PathBuf,
     executable: PathBuf,
@@ -147,14 +169,34 @@ pub struct Host {
     status_streams: lifecycle::StatusStreams,
 }
 
+impl std::fmt::Debug for Host {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Host")
+            .field("instances", &self.instances)
+            .field("executable", &self.executable)
+            .field("qemu", &self.qemu)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Persistent instance. Use a [Session] for operations on a running system.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Device {
     host: Host,
     path: PathBuf,
     name: String,
-    config: InstanceIdentity,
+    config: StoredInstance,
     model: &'static Model,
+    firmware: &'static Firmware,
+}
+
+impl std::fmt::Debug for Device {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Device")
+            .field("instance", &self.name)
+            .field("identity", self.identity())
+            .finish_non_exhaustive()
+    }
 }
 
 /// A window's view of one running instance. Cloning preserves the binding.
@@ -211,10 +253,19 @@ impl Device {
     pub fn model(&self) -> &'static Model {
         self.model
     }
+    pub fn firmware(&self) -> &'static Firmware {
+        self.firmware
+    }
     pub fn instance(&self) -> &str {
         &self.name
     }
+    fn display_name(&self) -> &str {
+        self.identity()
+            .display_name
+            .as_deref()
+            .unwrap_or(&self.name)
+    }
     pub fn identity(&self) -> &InstanceIdentity {
-        &self.config
+        &self.config.identity
     }
 }

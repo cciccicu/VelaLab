@@ -1,13 +1,17 @@
+mod audio;
 mod canopus;
+mod companion;
 mod files;
 mod hardware;
 mod interconnect;
 mod logs;
 mod quickapp;
+mod settings;
 mod status;
 mod terminal;
 mod watchface;
 mod widgets;
+use crate::help;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand, ValueEnum};
 use emulator::{
@@ -16,6 +20,18 @@ use emulator::{
     local_host, parse_time,
 };
 use std::{collections::BTreeMap, io::Write, path::PathBuf};
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
+}
+
+impl Switch {
+    fn enabled(self) -> bool {
+        matches!(self, Self::On)
+    }
+}
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Button {
@@ -28,30 +44,34 @@ pub enum Button {
 pub enum Action {
     /// 开机，默认等待固件就绪
     Start {
-        /// 本次开机启用本机 GDB 和交互串口
+        /// 本次开放 GDB 和串口，配合已启用的调试服务可使用 shell 和 settings
         #[arg(long)]
         debug: bool,
+        /// 启动请求发出后立即返回，用 status 查看就绪状态
         #[arg(long)]
         no_wait: bool,
-        /// 等待就绪的秒数，超时后后台继续启动
+        /// 等待就绪的秒数，至少为 1，超时后后台继续启动
         #[arg(long, conflicts_with = "no_wait", value_parser = clap::value_parser!(u64).range(1..))]
         timeout: Option<u64>,
     },
     /// 关机，失去响应时可强制停止
     Stop {
+        /// 直接结束模拟器进程，未保存的数据可能丢失
         #[arg(long)]
         force: bool,
     },
     /// 保留存档重启
     Restart {
-        /// 本次开机启用本机 GDB 和交互串口
+        /// 本次开放 GDB 和串口，重启后使用 shell 和 settings 需再次指定
         #[arg(long)]
         debug: bool,
+        /// 先强制结束模拟器进程，未保存的数据可能丢失
         #[arg(long)]
         force: bool,
+        /// 重新启动后立即返回，用 status 查看就绪状态
         #[arg(long)]
         no_wait: bool,
-        /// 等待就绪的秒数，超时后后台继续启动
+        /// 等待就绪的秒数，至少为 1，超时后后台继续启动
         #[arg(long, conflicts_with = "no_wait", value_parser = clap::value_parser!(u64).range(1..))]
         timeout: Option<u64>,
     },
@@ -81,7 +101,7 @@ pub enum Action {
         #[arg(long)]
         raw: bool,
     },
-    /// 查看当前页面的控件层次和像素坐标
+    /// 查看控件层次和页面逻辑坐标。屏幕旋转后请对照截图换算触点
     WidgetTree(widgets::Options),
     /// 唤醒屏幕
     Wake,
@@ -119,25 +139,40 @@ pub enum Action {
         steps: i16,
     },
     /// 设置时间，支持 HH:MM、"YYYY-MM-DD HH:MM:SS" 或带时区的 RFC 3339
-    SetTime { time: String },
-    /// 查看可控传感器和电源输入，指定子命令可修改
+    SetTime {
+        time: String,
+        /// 指定 12 或 24 小时制，省略时保留设备偏好
+        #[arg(long)]
+        hour_cycle: Option<u8>,
+    },
+    /// 查看固件支持的设置，读写时需启用调试服务并以 --debug 启动
+    #[command(subcommand)]
+    Settings(settings::Command),
+    /// 查看硬件输入、单位和范围。运行时可设置传感器或查询显示、振动和光学状态
     Hardware {
         #[command(subcommand)]
         input: Option<hardware::Command>,
     },
-    /// 管理设备上的快应用
+    /// 查看音频状态、向麦克风输入 WAV 或 PCM 文件、捕获和导出播放数据
     #[command(subcommand)]
+    Audio(audio::Command),
+    /// 安装、启动和调试快应用，管理应用数据
+    #[command(
+        subcommand,
+        after_help = help::QUICKAPP
+    )]
     Quickapp(quickapp::Command),
     /// 向快应用发消息或查看本次运行的双向消息
     #[command(subcommand)]
     Interconnect(interconnect::Command),
-    /// 把虚拟蓝牙交给 AstroBox，或在外部断开后切回内置伴侣
-    Companion {
-        #[arg(value_enum)]
-        target: interconnect::Target,
-    },
-    /// 管理设备上的表盘
+    /// 管理内置伴侣、模拟手机操作或交给 AstroBox
     #[command(subcommand)]
+    Companion(companion::Command),
+    /// 安装、查看、切换或卸载表盘
+    #[command(
+        subcommand,
+        after_help = help::WATCHFACE
+    )]
     Watchface(watchface::Command),
     /// 管理设备上的 Canopus 模块
     #[command(subcommand)]
@@ -146,6 +181,7 @@ pub enum Action {
 
 #[derive(Args)]
 pub struct Install {
+    /// 本地安装包路径
     file: PathBuf,
     /// 核对设备上的文件，内容一致时跳过，安装后再次核对
     #[arg(long)]
@@ -177,7 +213,7 @@ impl Target<'_> {
             match d.outcome {
                 Ok(r) => {
                     let status = receipt(r.status, r.details.reboot_required() == Some(true));
-                    let target = match r.details {
+                    let summary = match r.details {
                         InstallDetails::QuickApp {
                             package,
                             version,
@@ -191,16 +227,23 @@ impl Target<'_> {
                                 None => label.push_str("（设备尚未列出）"),
                                 _ => {}
                             }
-                            label
+                            format!("{label}  安装{status}")
                         }
-                        InstallDetails::Watchface(face) => face.id,
-                        InstallDetails::Canopus(module) => module.id,
+                        InstallDetails::Watchface(face) => {
+                            let selection = match face.current {
+                                Some(true) => "已是当前表盘",
+                                Some(false) => "当前未选中",
+                                None => "当前选择未知",
+                            };
+                            format!("表盘 {}  安装{status}  {selection}", face.id)
+                        }
+                        InstallDetails::Canopus(module) => format!("{}  安装{status}", module.id),
                     };
                     let files = r
                         .verification
                         .map(|v| format!("  已核对 {} 个文件 {} B", v.files, v.bytes))
                         .unwrap_or_default();
-                    println!("{}  {target}  安装{status}{files}", d.instance);
+                    println!("{}  {summary}{files}", d.instance);
                 }
                 Err(e) => eprintln!("部署到 {} 失败，{e}", d.instance),
             }
@@ -286,7 +329,7 @@ impl Action {
             Self::Wake => println!(
                 "{}",
                 if target.session()?.wake().await?.sent() {
-                    "已唤醒"
+                    "已发送唤醒输入"
                 } else {
                     "屏幕已点亮，未发送输入"
                 }
@@ -327,15 +370,23 @@ impl Action {
             }
             Self::Crown { steps } => target.session()?.crown(steps).await?,
             Self::Hardware { input } => hardware::run(&target.device()?, input).await?,
-            Self::SetTime { time } => {
+            Self::Audio(command) => command.run(&target.session()?).await?,
+            Self::Settings(command) => command.run(&target.device()?).await?,
+            Self::SetTime { time, hour_cycle } => {
                 println!(
                     "校时请求已入队  {}",
-                    target.session()?.set_time(parse_time(&time)?).await?
+                    target
+                        .session()?
+                        .set_time(
+                            parse_time(&time)?,
+                            hour_cycle.map(emulator::HourCycle::try_from).transpose()?
+                        )
+                        .await?
                 )
             }
             Self::Quickapp(action) => action.run(target).await?,
             Self::Interconnect(action) => action.run(&target.session()?).await?,
-            Self::Companion { target: companion } => companion.switch(&target.session()?).await?,
+            Self::Companion(action) => action.run(&target.session()?).await?,
             Self::Watchface(action) => action.run(target).await?,
             Self::Canopus(action) => action.run(target).await?,
         }
@@ -351,6 +402,7 @@ fn issues(items: BTreeMap<String, emulator::OperationError>) {
             "config" => "调试服务配置",
             "faults" => "故障记录",
             "registers" => "CPU 寄存器",
+            "hour_cycle" => "设备时制",
             "storage" => "文件系统",
             "tasks" => "任务表",
             "registration" => "应用登记",

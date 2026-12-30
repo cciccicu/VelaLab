@@ -1,6 +1,6 @@
 # 模拟器 MCP 接口设计
 
-模拟器 MCP 现有 **19 个工具**。参数和调用示例见[使用手册](EMULATOR-MCP.md)。Rust、CLI 与 MCP 的分工见[接口整理记录](INTERFACE-PLAN.md)。后续研究见[调试能力补强](DEBUGGING-PLAN.md)。
+模拟器 MCP 现有 **21 个工具**。参数和调用示例见[使用手册](EMULATOR-MCP.md)。Rust、CLI 与 MCP 的分工见[接口整理记录](INTERFACE-PLAN.md)。后续研究见[调试能力补强](DEBUGGING-PLAN.md)。
 
 ## 调用规则
 
@@ -15,9 +15,9 @@
 
 | 工具 | 操作或主要参数 | 用途 |
 |---|---|---|
-| `emulator_models` | 可选 `query` | 按机型名称或代号查支持的型号、固件版本、屏幕、可用硬件输入和表盘目标 |
+| `emulator_models` | 可选 `query`、`include_hardware` | 查机型、固件版本、屏幕和表盘目标。硬件输入规格按需展开 |
 | `emulator_instances` | `list`、`create`、`delete` | 列表可按 `query` 筛选。创建传 `instance` 和机型代号 `model`，可选 `version`、`ota` 和初始 `config`。创建后保持关机。删除前须停机，删除包含存档 |
-| `emulator_config` | `debug_service`、`development_setup` | 在停机时保存调试服务和初始化设置，返回保存后的配置。未传字段保持原值 |
+| `emulator_config` | `display_name`、`debug_service`、`development_setup` | 在停机时保存调试服务和初始化设置，返回保存后的配置。未传字段保持原值 |
 
 ### 设备运行与观测
 
@@ -27,7 +27,7 @@
 | `device_status` | 只传 `instance` 即可 | 一次查看机型、固件、启动进度、屏幕、蓝牙、校时、语言、资源占用、调试状态和最近故障摘要 |
 | `device_logs` | `source`、`lines`、`errors_only`、`cursor` | 读日志、筛选错误、从上次位置续读。可选快应用、导航或系统日志，省略分类时看设备、模拟器和蓝牙日志 |
 | `device_enable_app_events` | `instance` | 显式请求本次开机的应用生命周期日志。可能改变系统日志级别，读取日志不会触发此操作 |
-| `device_screenshot` | 可选 `raw` | 获取 PNG 截图和尺寸，可保留屏幕轮廓外的画布 |
+| `device_screenshot` | 可选 `raw` | 直接返回 PNG 截图和尺寸，不写文件。可保留屏幕轮廓外的画布 |
 | `device_widget_tree` | `text`、`at`、`after`、`timeout_ms`、`offset`、`limit` | 查控件、按文字或坐标筛选、等页面变化、分页。坐标查询不会点击 |
 
 ### 设备交互和模拟
@@ -35,8 +35,10 @@
 | 工具 | 操作或主要参数 | 用途 |
 |---|---|---|
 | `device_interact` | `actions`，可选 `raw` | 按顺序唤醒、点击、长按、滑动、按键、旋转表冠或等待。见[连续操作](#连续操作) |
-| `device_hardware` | `get`、`set` | 查运动、环境、定位、电量和供电的当前读数、可写格式和采样计数。设置传 `type` 和 `value` |
-| `device_set_time` | `time` | 请求设置设备日期和时间，使用宿主时区，省略小时制。下次开机再次同步宿主时间 |
+| `device_hardware` | `get`、`set`、`peripherals`、`display`、`haptic`、`optical`、`optical_signal`、`optical_enqueue`、`optical_clear` | 查询外设、控制光学采样。查看运动、环境、定位、电量和供电的当前读数、可写格式和采样计数。设置传 `type` 和 `value` |
+| `device_settings` | `list`、`get`、`set` | 运行中读写固件设置。写入后等待属性发布，按固件能力保存并报告结果 |
+| `device_audio` | `status`、`feed`、`clear`、`capture`、`export` | 麦克风输入、播放捕获和文件导出。使用服务端 WAV 或原始 PCM 文件 |
+| `device_set_time` | `time`，可选 `hour_cycle` | 使用宿主时区校时，可指定 12 或 24 小时制。用 `device_status` 的 `include:["hour_cycle"]` 查看 |
 
 ### 文件、终端和通信
 
@@ -44,7 +46,7 @@
 |---|---|---|
 | `device_files` | `list`、`stat`、`upload`、`download`、`mkdir`、`move`、`remove` | `path` 为设备路径。目录可分页，传输指定 `local`，仅上传可选 `replace`，移动指定 `to`。删除仅限单个文件或空目录 |
 | `device_shell` | `command` | 执行一条设备端命令，返回输出。需启用调试服务并在本次启动时选择 `debug: true`。不从输出文字推断退出码 |
-| `device_switch_companion` | `target` 取 `builtin` 或 `astrobox` | 切换设备的手机侧连接。交给 AstroBox 后由外部客户端确认连接结果。切回前先在外部断开 |
+| `device_companion` | `builtin`、`disconnect`、`astrobox`、`request`、`events`、`notify`、`withdraw`、`configure`、`reorder_apps`、[天气操作](EMULATOR-MCP.md#手机侧操作) | 管理手机连接和系统消息，分别观察入队和设备上报 |
 | `device_interconnect` | `send`、`messages`、`set_peer` | 发送消息、读取双向记录、模拟指定包在手机端的安装和连接状态。改变单个包的状态不切换伴侣 |
 
 ### 应用与资源
@@ -62,6 +64,8 @@
 ```json
 {"name":"emulator_config","arguments":{"instance":"band10","debug_service":"enabled","development_setup":{"language":"zh_CN"}}}
 ```
+
+**设备系统设置。** `device_settings` 使用当前运行的 Guest Tools，需要调试启动。`set` 在属性发布后按固件能力提交整个设置库，回执见[设备设置和外设](EMULATOR-MCP.md#设备设置和外设)。
 
 **本次启动。** `debug: true` 仅为本次运行开放本地调试端口，并允许已启用的设备调试服务使用 Shell。`wait` 决定是否等待固件就绪，`timeout_seconds` 只限制客户端本次等待。超时不会停止设备或重发启动请求。
 
@@ -112,7 +116,7 @@
 
 ## 安装和应用数据
 
-在快应用、表盘、Canopus 对应工具上使用 `action: install`，传 `instance` 和 `path`。三个入口共用安装实现。包名或 ID 从包内读取，类型与所选资源不符时直接报错。快应用和二进制表盘可选 `if_changed` 跳过内容完全相同的安装。每次只返回该实例和安装包的结果，区分已接受、已确认、需要重启以及内容一致而跳过。安装后是否启动应用、切换表盘或激活模块由调用者决定。
+在快应用、表盘、Canopus 对应工具上使用 `action: install`，传 `instance` 和 `path`。三个入口共用安装实现。包名或 ID 从包内读取，类型与所选资源不符时直接报错。快应用和二进制表盘可选 `if_changed` 跳过内容完全相同的安装。每次只返回该实例和安装包的结果，区分已接受、已确认、需要重启以及内容一致而跳过。安装后由调用者决定是否启动应用或激活模块。固件可自动选中新表盘，安装回执通过 `watchface.current` 返回设备报告的选择状态。仅需手动切换时使用 `select`。
 
 ```json
 {"name":"device_quickapp","arguments":{"instance":"band10","action":"install","path":"C:/work/demo.rpk"}}
@@ -125,8 +129,8 @@
 - `device_status` 只传实例名就有概况、资源和故障摘要。可选 `include` 数组按需请求任务表、寄存器或调试连接信息，分别用 `tasks`、`registers`、`debug_connection` 表示。`storage` 可指定额外查询的挂载点。
 - `device_quickapp` 的 `list` 一次返回包名、名称、版本、安装状态、运行状态、任务号和最近页面。按包名关联结果，只看到程序文件时保留安装状态未知。近期页面事件不代表画面仍可见。
 - `device_canopus` 的 `status` 同时说明设备里有哪些安装文件、框架是否响应、模块状态是否已知。无法获取模块列表时不能填成空列表。
-- `device_logs` 按日志类别和设备状态读取。实时读取可用时可续读，保存的记录注明时间范围。轮转或重启导致无法接续时明确返回缺口。读取失败要报告原因，不用旧记录冒充新记录。
-- `emulator_models` 和 `device_hardware` 共用硬件描述 `{type,input}`。`type` 使用下划线命名，例如 `battery_level`。可写格式 `input` 使用与写入校验相同的范围。数组标明分量数，复合输入逐字段给出名称、单位和上下限，例如电池端电压和负载各有自己的范围。
+- `device_logs` 默认标注串口、模拟器和蓝牙日志所属的 `session` 和该次运行的 `running` 状态。指定分类时用 `live` 区分实时与存档，实时读取可续读。轮转或重启导致无法接续时明确返回缺口。读取失败要报告原因，不用旧记录冒充新记录。
+- `emulator_models` 传 `include_hardware:true` 时和 `device_hardware` 共用硬件描述 `{type,input}`。`type` 使用下划线命名，例如 `battery_level`。可写格式 `input` 使用与写入校验相同的范围。数组标明分量数，复合输入逐字段给出名称、单位和上下限，例如电池端电压和负载各有自己的范围。
 - `device_hardware` 的 `get` 另给出当前读数 `value` 和采样数 `samples`。写入成功、硬件采样、应用收到数据分别判断。GNSS 只能读回有无信号。写入时传坐标对象，撤去信号显式传 `null`，遗漏 `value` 会报错。下面的加速度示例使用毫重力加速度（mg）。
 
 ```json

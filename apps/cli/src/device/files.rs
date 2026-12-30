@@ -14,15 +14,19 @@ pub enum Command {
     Stat { path: String },
     /// 下载到新的本地文件
     Get {
+        /// 设备上要下载的文件路径
         #[arg(value_name = "DEVICE_PATH")]
         path: String,
+        /// 保存到本地的新文件，不能与已有文件同名
         #[arg(value_name = "LOCAL_FILE")]
         output: PathBuf,
     },
     /// 上传普通文件，默认不覆盖设备文件
     Put {
+        /// 本地要上传的文件
         #[arg(value_name = "LOCAL_FILE")]
         input: PathBuf,
+        /// 设备上的完整目标路径，包含文件名
         #[arg(value_name = "DEVICE_PATH")]
         path: String,
         /// 覆盖已有设备文件

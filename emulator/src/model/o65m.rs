@@ -2,24 +2,15 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "o65m",
-    sensors: SensorSet::ImuAndEnvironment { barometer: false },
+    sensors: SensorSet::NINE_AXIS_LIGHT,
     name: "REDMI Watch 5 eSIM",
     model_number: "M2428W1",
     astrobox_id: "xmrw5xring",
     product: "miwear.watch.o65m",
     versions: &[
-        Firmware {
-            version: "3.110.078",
-            url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.o65m-v3.110.078-7f9ec178/miwear.watch.o65m_v3.110.078_full_5ad78156.bin",
-        },
-        Firmware {
-            version: "3.110.075",
-            url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.o65m-v3.110.075-b157c90e/miwear.watch.o65m_v3.110.075_full_e71295c4.bin",
-        },
-        Firmware {
-            version: "3.110.029",
-            url: "https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.o65m-v3.110.029-9bcad5ff/miwear.watch.o65m_v3.110.029_full_d8cd831c.bin",
-        },
+        catalog::O65M_3_110_078,
+        catalog::O65M_3_110_075,
+        catalog::O65M_3_110_029,
     ],
     platform: Platform::Xring,
     xring: Some(XringBoard {
@@ -46,7 +37,6 @@ pub(super) const PRESET: Model = Model {
         touch: "hyn_firmware.bin",
         nfc: Nfc::Thn31,
     }),
-    splash_crc: &[0x2102_37f9],
     chip: "xring-t1",
     screen: [432, 514],
     shape: ScreenShape::RoundedRect,
@@ -66,16 +56,7 @@ pub(super) const PRESET: Model = Model {
         "xring-touch.bin",
         "xring-nfc.bin",
     ],
-    required_images: &[],
-    widgets: WidgetAbi::V9 {
-        attr_count: 44,
-        span_size: 84,
-        span_entry: 24,
-    },
     boot_seconds: if cfg!(windows) { 480 } else { 180 },
-    boot_gate: BootGate::ActivePage,
-    single_thread_tcg: true,
+    tcg: Tcg::SINGLE,
     experimental: true,
-    quick_app_config: "app/quickapp/config.json",
-    quick_app_note: None,
 };

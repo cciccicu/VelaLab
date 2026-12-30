@@ -1,0 +1,238 @@
+.wi-root {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.wi-tools,
+.wi-tools form,
+.wi-tools button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.wi-tools {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.wi-tools > button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--accent);
+}
+.wi-tools button {
+  font-size: 12px;
+  min-height: 0;
+  height: 27px;
+}
+.wi-tools button.icon {
+  width: 27px;
+  padding: 0;
+  justify-content: center;
+}
+.wi-tools form {
+  color: var(--muted);
+  flex: 1;
+  min-width: 0;
+  max-width: 365px;
+  gap: 0;
+  margin: 0 4px;
+  padding-inline: 8px 3px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+.wi-tools form:focus-within {
+  border-color: var(--muted);
+}
+.wi-tools form input {
+  flex: 1;
+  height: 26px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 6px;
+  font: inherit;
+  color: var(--fg);
+  border: none;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+}
+.wi-tools form button.icon {
+  width: 22px;
+  height: 22px;
+}
+.wi-tools form small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+}
+.wi-tools > span {
+  margin-left: auto;
+  color: var(--muted);
+}
+.wi-error {
+  padding: 8px 16px;
+  color: var(--danger);
+  max-height: 70px;
+  overflow: auto;
+}
+.wi-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(210px, 1fr);
+  min-height: 0;
+}
+.wi-tree,
+.wi-details {
+  padding-block: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.wi-tree {
+  border-right: 1px solid var(--line);
+  outline: none;
+  user-select: none;
+}
+.wi-tree [role='treeitem'] {
+  display: flex;
+  padding-right: 14px;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-width: max-content;
+  height: 25px;
+  cursor: default;
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  font-size: 12px;
+}
+.wi-tree [role='treeitem'] > svg,
+.wi-caret {
+  color: var(--muted);
+}
+.wi-tree [role='treeitem']:hover {
+  background: var(--hover);
+}
+.wi-tree [aria-selected='true'] {
+  box-shadow: inset 2px 0 var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+}
+.wi-tree strong {
+  max-width: 210px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  font-weight: 500;
+  color: var(--accent);
+}
+.wi-tree small,
+.wi-tree em {
+  color: var(--muted);
+  font-size: 11px;
+  font-style: normal;
+}
+.wi-tree em {
+  margin-left: auto;
+  padding-left: 12px;
+}
+.wi-caret {
+  width: 16px;
+  display: grid;
+  height: 100%;
+  place-items: center;
+}
+.wi-caret:not(:empty) {
+  cursor: pointer;
+}
+.wi-hidden {
+  opacity: 0.52;
+}
+.wi-details {
+  padding: 10px 16px;
+  user-select: text;
+}
+.wi-details header {
+  display: flex;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.wi-details header strong,
+.wi-details dd {
+  color: var(--fg);
+}
+.wi-details dl {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
+  gap: 7px 5px;
+  color: var(--muted);
+  line-height: 18px;
+  margin: 10px 0 0;
+}
+.wi-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.wi-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wi-flags span {
+  border-radius: 4px;
+  padding: 0 5px;
+  font-size: 11px;
+  background: var(--hover);
+}
+.wi-empty {
+  min-height: 0;
+  height: 100%;
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+@container (max-width: 610px) {
+  .wi-tools > span,
+  .wi-tree em {
+    display: none;
+  }
+  .wi-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .wi-tree {
+    border-right: none;
+  }
+  .wi-body > :last-child {
+    max-height: min(240px, 35cqh);
+    border-top: 1px solid var(--line);
+  }
+  .wi-body .wi-empty {
+    height: auto;
+    flex-direction: row;
+  }
+  .wi-tools {
+    display: grid;
+    grid-template-columns: repeat(5, auto) 1fr;
+  }
+  .wi-tools form {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    max-width: none;
+    margin: 2px 0;
+  }
+  .wi-tools > button:not(.icon):last-of-type {
+    justify-self: end;
+  }
+}

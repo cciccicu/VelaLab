@@ -18,8 +18,11 @@ pub use diagnostics::{
 mod logs;
 use logs::GuestLog;
 pub use logs::GuestLogCursor;
+pub(crate) mod controls;
 mod image;
 mod install;
+#[path = "../guest/preferences.rs"]
+mod preferences;
 mod profile;
 pub use profile::firmware_bindings;
 mod program;
@@ -349,7 +352,8 @@ impl Session {
         Ok(GuestInfo {
             target: format!(
                 "{}@{}",
-                self.device.config.board, self.device.config.version
+                self.device.identity().board,
+                self.device.identity().version
             ),
             version,
             echo,
@@ -405,6 +409,8 @@ impl std::fmt::Display for GuestError {
             -28 => "ENOSPC 空间不足",
             -38 => "ENOSYS 设备未提供所需服务",
             -39 => "ENOTEMPTY 目录非空",
+            -110 => "ETIMEDOUT 设备请求超时，操作结果未知",
+            -125 => "ECANCELED 设备请求已在执行前取消",
             _ => "设备服务错误",
         };
         write!(f, "Guest Tools {reason} ({code})")

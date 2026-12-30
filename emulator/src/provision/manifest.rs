@@ -2,7 +2,6 @@
 //! streams we actually write with the package's own metadata. These legacy
 //! checksums detect incomplete/mixed files; they do not authenticate an OTA.
 use super::{AP, MAX_IMAGE, nand, read_entry};
-use crate::Model;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use md5::{Digest, Md5};
@@ -129,7 +128,7 @@ pub(super) fn yaffs(
 pub(super) struct Images(BTreeMap<String, [u8; 20]>);
 
 impl Images {
-    pub fn load(zip: &mut ZipArchive<File>, model: &Model, ap: &[u8]) -> Result<Self> {
+    pub fn load(zip: &mut ZipArchive<File>, ap: &[u8]) -> Result<Self> {
         let text = String::from_utf8(read_entry(zip, "META-INF/MANIFEST.MF", 1 << 20)?)?;
         let images = Self::parse(&text)?;
         let expected = images.digest(AP)?;
@@ -137,14 +136,6 @@ impl Images {
             <[u8; 20]>::from(Sha1::digest(ap)) == expected,
             "AP 与 MANIFEST.MF 校验值不符"
         );
-        // QEMU boots directly into the AP. The installer, updater and
-        // board-specific auxiliary images still belong to the full OTA.
-        // Check them as data only, without installing or executing them.
-        for &name in model.required_images {
-            images
-                .open(zip, name, MAX_IMAGE)?
-                .copy_to(&mut std::io::sink(), false)?;
-        }
         Ok(images)
     }
 
@@ -299,10 +290,61 @@ mod tests {
         zip.start_file("META-INF/MANIFEST.MF", FileOptions::default())?;
         zip.write_all(manifest.as_bytes())?;
         let mut zip = ZipArchive::new(zip.finish()?)?;
-        let model = |board: &str| crate::MODELS.iter().find(|m| m.board == board).unwrap();
-        Images::load(&mut zip, model("p67"), AP.as_bytes())?;
-        let result = Images::load(&mut zip, model("p65"), AP.as_bytes());
+        let dir = tempfile::tempdir()?;
+        let images = Images::load(&mut zip, AP.as_bytes())?;
+        super::super::install_auxiliary(
+            dir.path(),
+            &mut zip,
+            &images,
+            crate::Model::select("p67", None)?,
+        )?;
+        let result = super::super::install_auxiliary(
+            dir.path(),
+            &mut zip,
+            &images,
+            crate::Model::select("p65", None)?,
+        );
         assert!(matches!(result, Err(e) if e.to_string().contains("vela_audio.bin")));
+        Ok(())
+    }
+
+    #[test]
+    fn watch_audio_is_verified_before_writing_its_partition() -> Result<()> {
+        const NAME: &str = "vela_audio.bin";
+        const AUDIO: &[u8] = b"\x1c\xec\x57\xbe\0CHIP=best1502p\nCHIP_ROLE=CP\n";
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("nor.img");
+        let mut flash = File::create(&path)?;
+        flash.set_len(16 << 20)?;
+        flash.seek(SeekFrom::Start(0xcf_ffff))?;
+        flash.write_all(&[0xa5; AUDIO.len() + 2])?;
+        drop(flash);
+        let write = |data: &[u8], expected: &[u8]| -> Result<()> {
+            let mut archive = ZipWriter::new(tempfile::tempfile()?);
+            archive.start_file(NAME, FileOptions::default())?;
+            archive.write_all(data)?;
+            let mut zip = ZipArchive::new(archive.finish()?)?;
+            let images = Images(BTreeMap::from([(
+                NAME.into(),
+                Sha1::digest(expected).into(),
+            )]));
+            let member = images.open(&mut zip, NAME, super::super::nor::WATCH_AUDIO_SIZE)?;
+            super::super::nor::watch_audio(dir.path(), member)
+        };
+        let read = || -> Result<_> {
+            let mut flash = File::open(&path)?;
+            let mut bytes = [0; AUDIO.len() + 2];
+            flash.seek(SeekFrom::Start(0xcf_ffff))?;
+            flash.read_exact(&mut bytes)?;
+            Ok(bytes)
+        };
+
+        assert!(write(AUDIO, b"wrong digest").is_err());
+        assert!(write(&AUDIO[4..], &AUDIO[4..]).is_err());
+        assert!(write(&AUDIO[..16], &AUDIO[..16]).is_err());
+        assert_eq!(read()?, [0xa5; AUDIO.len() + 2]);
+        write(AUDIO, AUDIO)?;
+        assert_eq!(&read()?, &[&[0xa5], AUDIO, &[0xa5]].concat()[..]);
         Ok(())
     }
 

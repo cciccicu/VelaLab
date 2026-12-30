@@ -6,10 +6,11 @@ use super::{
     compile::{cargo_command, cargo_json},
     manifest,
 };
+use crate::sdk::Details;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use velalab_toolchain::{CanopusDetails, process};
+use velalab_toolchain::process;
 
 pub(super) struct Theme {
     pub workspace: PathBuf,
@@ -62,7 +63,7 @@ fn asset(stage: &Path, file: &str) -> Result<PathBuf> {
 
 pub(super) async fn prepare(
     plan: &Plan,
-    tools: &CanopusDetails,
+    tools: &Details,
     target: &str,
     stage: &Path,
     cargo: &Path,

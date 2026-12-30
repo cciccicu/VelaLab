@@ -10,21 +10,21 @@ pub enum InstanceError {
     Replaced,
     NotRunning,
     Running(u32),
-    QuickAppUnavailable(&'static str, QuickAppNote),
+    QuickAppUnavailable(&'static str, &'static str, QuickAppNote),
 }
 
 impl std::fmt::Display for InstanceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidName => f.write_str(
-                "实例名需以字母或数字开头，只能含字母、数字、下划线和短横线，最长 48 字符",
+                "实例标识需以英文字母或数字开头，只能含英文字母、数字、下划线和短横线，最长 48 字符",
             ),
             Self::NotFound => f.write_str("实例不存在"),
             Self::AlreadyExists => f.write_str("实例已存在"),
             Self::Replaced => f.write_str("同名实例已重建，请重新打开"),
             Self::NotRunning => f.write_str("实例未运行"),
             Self::Running(pid) => write!(f, "实例正在运行，PID {pid}"),
-            Self::QuickAppUnavailable(board, note) => write!(f, "{board} {note}"),
+            Self::QuickAppUnavailable(board, version, note) => write!(f, "{board}@{version} {note}"),
         }
     }
 }
@@ -114,6 +114,8 @@ impl OperationError {
         } else if let Some(failure) = error.downcast_ref::<install::Failure>() {
             failure.cause.code
         } else if let Some(failure) = error.downcast_ref::<crate::AppActionError>() {
+            failure.cause.code
+        } else if let Some(failure) = error.downcast_ref::<crate::settings::PublicationError>() {
             failure.cause.code
         } else if let Some(failure) = error.downcast_ref::<crate::InteractionError>() {
             failure.cause.code

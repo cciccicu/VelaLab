@@ -12,7 +12,7 @@ use std::{
     env,
     f64::consts::{FRAC_PI_2, PI},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 use tokio::time::{sleep, timeout};
@@ -188,9 +188,7 @@ async fn main() -> Result<()> {
         _ => anyhow::bail!(usage),
     };
     let enabled = mode == "enabled";
-    let root = env::var_os("VELALAB_INSTANCES")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("instances"));
+    let root = velalab_paths::instances()?;
     let device = Host::new(env::current_exe()?, "qemu-system-arm", root).device(name)?;
     let session = device.session()?;
     let status = session.status().await?;

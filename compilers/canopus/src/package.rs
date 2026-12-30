@@ -3,6 +3,7 @@ use super::{
     API_VERSION, Plan,
     compile::{Compiled, Sources},
 };
+use crate::sdk::Details;
 use anyhow::{Context, Result, ensure};
 use canopus_core::{
     model::{
@@ -18,7 +19,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use velalab_toolchain::CanopusDetails;
 
 fn hex(s: &str) -> Result<u64> {
     let s = s.trim();
@@ -200,7 +200,7 @@ fn resources(
 
 pub fn write(
     plan: &Plan,
-    tools: &CanopusDetails,
+    tools: &Details,
     outputs: &BTreeMap<String, Compiled>,
     stage: &Path,
     sources: &Sources,

@@ -4,7 +4,7 @@
 
 ## 构建与安装
 
-从VelaLab 工作区根目录 开始。令 `VL` 为 VelaLab CLI 的绝对路径，设置本机的 `VELALAB_QEMU`、`VELALAB_INSTANCES`、`CARGO_TARGET_DIR`。实测环境使用 Node 24.22.3、npm 11.19.1、aiot-toolkit 2.0.5、@aiot-toolkit/jsc 1.0.7 及 Inkscape。复制源码到临时目录可避免把依赖或生成的图标写回工程。
+从VelaLab 工作区根目录 开始。令 `VL` 为 VelaLab CLI 的绝对路径，设置本机的 `VELALAB_QEMU`、`VELALAB_HOME`、`CARGO_TARGET_DIR`。实测环境使用 Node 24.22.3、npm 11.19.1、aiot-toolkit 2.0.5、@aiot-toolkit/jsc 1.0.7 及 Inkscape。复制源码到临时目录可避免把依赖或生成的图标写回工程。
 
 ```bash
 D=$(mktemp -d)

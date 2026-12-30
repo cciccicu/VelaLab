@@ -85,7 +85,7 @@ impl Image {
     }
     fn read(&self) -> Result<Sample> {
         let snap = Snapshot::new(Arc::new(Map::test_map()), vec![(RAM, self.0.clone())]);
-        Sample::read(snap, Layout::of(Model::find("o66")?), None)
+        Sample::read(snap, board_layout("o66")?, None)
     }
     fn sparse(&self, s: &Sample) -> Result<Sample> {
         let blocks = s
@@ -97,7 +97,7 @@ impl Image {
             })
             .collect();
         let snap = Snapshot::new(Arc::new(Map::test_map()), blocks);
-        Sample::read(snap, Layout::of(Model::find("o66")?), Some(s.locator))
+        Sample::read(snap, board_layout("o66")?, Some(s.locator))
     }
 }
 
@@ -324,7 +324,7 @@ fn v8_driver_reference_and_signed_16_bit_bounds() -> Result<()> {
     img.write(ATTR + 4, &[1]);
     img.write(CHILD + 20, &[0xfffb | (90 << 16), 10 | (120 << 16), 0, 0]);
     let snap = Snapshot::new(Arc::new(Map::test_map()), vec![(RAM, img.0)]);
-    let s = Sample::read(snap, Layout::of(Model::find("n66")?), None)?;
+    let s = Sample::read(snap, board_layout("n66")?, None)?;
     assert_eq!(s.nodes[1].bounds, [0, 90, 10, 120]);
     Ok(())
 }
@@ -350,7 +350,7 @@ fn lvgl8_wire_width_is_not_a_touch_target() -> Result<()> {
         img.write(obj + 20, &[left, 479 | (10 << 16), 0, 0]);
     }
     let snap = Snapshot::new(Arc::new(Map::test_map()), vec![(RAM, img.0)]);
-    let s = Sample::read(snap, Layout::of(Model::find("n62w")?), None)?;
+    let s = Sample::read(snap, board_layout("n62w")?, None)?;
     assert_eq!(s.nodes.len(), 2);
     assert_eq!(s.nodes[0].bounds, [0, 0, 465, 465]);
     assert_eq!(s.nodes[1].bounds, [460, 0, 465, 10]);
@@ -566,7 +566,7 @@ fn page_change_collects_sibling_addresses_without_hiding_damage() -> Result<()> 
 #[test]
 fn missing_display_is_distinct_from_a_transition_or_torn_screen_list() -> Result<()> {
     let mut image = Image::new();
-    let layout = Layout::of(Model::find("o66")?);
+    let layout = board_layout("o66")?;
     let observe = |img: &Image| {
         let snapshot = Snapshot::new(Arc::new(Map::test_map()), vec![(RAM, img.0.clone())]);
         Observation::read(snapshot, layout, None)
@@ -577,4 +577,12 @@ fn missing_display_is_distinct_from_a_transition_or_torn_screen_list() -> Result
     image.write(DISPLAY, &[0; 6]);
     assert!(matches!(observe(&image)?, Observation::NoDisplay));
     Ok(())
+}
+
+fn board_layout(board: &str) -> anyhow::Result<Layout> {
+    let selected = Model::select(board, None)?;
+    Ok(Layout::of(
+        selected.model.screen,
+        selected.firmware.layout.widgets,
+    ))
 }

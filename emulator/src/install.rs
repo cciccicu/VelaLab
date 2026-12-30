@@ -163,7 +163,7 @@ fn matches_face(expected: &artifacts::Face, face: &Watchface) -> bool {
     face.id == expected.id
         && face
             .version_code
-            .is_none_or(|v| Some(v) == expected.version_code.map(u64::from))
+            .is_none_or(|v| v == u64::from(expected.version_code))
 }
 
 fn app_receipt(info: &RpkInfo, installed: Option<App>) -> Installation {
@@ -342,10 +342,7 @@ pub async fn deploy_resource(
         ensure!(names.insert(name), "重复的部署目标 {name}");
         let device = host.device(name);
         if let Ok(d) = &device {
-            ensure!(
-                ids.insert(d.identity().instance_id),
-                "重复的部署目标 {name}"
-            );
+            ensure!(ids.insert(d.config.instance_id), "重复的部署目标 {name}");
         }
         targets.push((name, device.and_then(|d| d.session())));
     }

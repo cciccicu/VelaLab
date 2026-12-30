@@ -231,6 +231,7 @@ impl Hint {
 
 pub(crate) struct Inspector {
     model: &'static Model,
+    layout: &'static crate::firmware::layout::Layout,
     path: PathBuf,
     port: u16,
     vnc: u16,
@@ -252,6 +253,7 @@ impl Inspector {
     pub fn new(d: &Device, port: u16, vnc: u16) -> Self {
         Self {
             model: d.model,
+            layout: d.firmware.layout,
             path: d.path.clone(),
             port,
             vnc,
@@ -311,11 +313,11 @@ impl Inspector {
             );
             let mut viewer = Viewer::open(self.vnc, model, true).await?;
             ensure!(
-                !lifecycle::boot_image(&viewer.next().await?, model.splash_crc),
+                !lifecycle::boot_image(&viewer.next().await?, self.layout.splash_crc),
                 "屏幕仍在显示开机画面"
             );
         }
-        let layout = Layout::of(model);
+        let layout = Layout::of(model.screen, self.layout.widgets);
         if state.map.is_none() {
             let path = self.path.join("vela_ap.bin");
             state.map = Some(Arc::new(
