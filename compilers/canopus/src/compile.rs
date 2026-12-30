@@ -75,7 +75,7 @@ pub(super) async fn cargo_json(
     timeout: u64,
 ) -> Result<BufReader<fs::File>> {
     cmd.stdout(fs::File::create_new(path)?);
-    process::run(cmd, step, timeout).await?;
+    process::run_build(cmd, step, timeout).await?;
     Ok(BufReader::new(fs::File::open(path)?))
 }
 

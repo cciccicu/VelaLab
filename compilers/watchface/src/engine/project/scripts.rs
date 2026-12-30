@@ -1,7 +1,7 @@
 //! Bind file ownership once, including the first style that actually
 //! uses Lua or Rive. Directory conventions are irrelevant to the file encoder.
 use super::{AppEntry, AppFile, Page, Scripts, files};
-use crate::engine::assets::AppAssets;
+use crate::engine::assets::{AppAssets, Inputs};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
@@ -25,13 +25,21 @@ impl AppEntry {
     }
 }
 
-impl AppAssets {
-    pub(super) fn directory(self, root: &Path, prefix: &str) -> Result<Vec<(String, PathBuf)>> {
+impl Inputs {
+    pub(super) fn directory(
+        &mut self,
+        app: AppAssets,
+        root: &Path,
+        prefix: &str,
+    ) -> Result<Vec<(String, PathBuf)>> {
         let mut result = vec![];
-        visit(root, prefix, &mut result, 0, self)?;
+        visit(root, prefix, &mut result, 0, app)?;
+        self.directories.push(root.to_owned());
         Ok(result)
     }
+}
 
+impl AppAssets {
     pub(super) fn install(self, prefix: &str, inputs: Vec<(String, PathBuf)>) -> Scripts {
         let files = inputs
             .into_iter()

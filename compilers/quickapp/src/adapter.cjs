@@ -10,16 +10,19 @@ function inside(parent, file) {
   return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel)
 }
 
-function hasApp(dir) {
-  return fs.existsSync(path.join(dir, 'app.ux')) || fs.existsSync(path.join(dir, 'src', 'app.ux'))
-}
+const workspace = path.join(__dirname, 'work')
 
 // FileLane clears UxConfig.output before and after building. Both it and
 // the compiler must use our private directory, never ../.temp_<project>.
+function method(owner, name) {
+  if (typeof owner?.[name] !== 'function') throw new Error('Toolkit 缺少适配接口 ' + name)
+  return owner[name]
+}
+
 function useWorkspace(load) {
   const { UxConfig } = load('@aiot-toolkit/aiotpack')
   Object.defineProperty(UxConfig.prototype, 'output', {
-    value: path.relative(process.cwd(), path.join(__dirname, 'work'))
+    value: path.relative(process.cwd(), workspace)
   })
 }
 
@@ -28,7 +31,7 @@ function useManagedJsc(CommonUtil, executable) {
   function compileJsc(cwd) {
     execFileSync(executable, ['-ms', '.'], { cwd, stdio: 'inherit', windowsHide: true })
   }
-  const original = CommonUtil.requireNodeModule
+  const original = method(CommonUtil, "requireNodeModule")
   CommonUtil.requireNodeModule = async function (root, name) {
     if (name === '@aiot-toolkit/jsc') return { default: compileJsc }
     return original.call(this, root, name)
@@ -39,7 +42,7 @@ function selectSources(load, src, sourceRoot) {
   // Several pre-compiler calls omit sourceRoot even when webpack has it.
   const files = load('@aiot-toolkit/aiotpack/lib/utils/ux/UxFileUtils').default
   for (const name of ['validateManifest', 'validateSitemap', 'getManifestInfo']) {
-    const original = files[name]
+    const original = method(files, name)
     files[name] = (dir, source = sourceRoot) => original.call(files, dir, source)
   }
   const loader = load('@aiot-toolkit/aiotpack/lib/utils/ux/UxLoaderUtils').default
@@ -48,7 +51,7 @@ function selectSources(load, src, sourceRoot) {
   // Only workers and services are hard-coded to ./src/. Page and app
   // requests already contain the correct path, including nested sources.
   const compiler = load('@aiot-toolkit/aiotpack/lib/compiler/javascript/vela/utils/UxCompileUtil').default
-  const resolve = compiler.resolveEntries
+  const resolve = method(compiler, "resolveEntries")
   const prefix = './' + sourceRoot.replaceAll('\\', '/') + '/'
   compiler.resolveEntries = function (...args) {
     const entries = resolve.apply(this, args)
@@ -61,14 +64,20 @@ function selectSources(load, src, sourceRoot) {
   }
 }
 
+function hasEntry(dir) {
+  return fs.existsSync(path.join(dir, 'manifest.json')) && fs.existsSync(path.join(dir, 'app.ux'))
+}
+
 function scopeFiles(FileUtil, root, src, config) {
   // FileLane walks the whole project, including any nested apps.
   // A directory on the way to the selected source must remain traversable.
-  const read = FileUtil.readAlldirSync
+  const read = method(FileUtil, "readAlldirSync")
   FileUtil.readAlldirSync = function (dir, include, exclude) {
     // Prior exports may live anywhere inside a flat or nested source tree.
     if (dir === root || dir === src) exclude = [exclude, /\.rpk$/i]
-    if (inside(root, dir) && !inside(dir, src) && hasApp(dir)) return []
+    if (inside(root, dir) && !inside(dir, src)) {
+      if (fs.existsSync(path.join(dir, 'velalab.json')) || hasEntry(dir) || hasEntry(path.join(dir, 'src'))) return []
+    }
     return read.call(this, dir, include, exclude)
   }
 
@@ -76,10 +85,10 @@ function scopeFiles(FileUtil, root, src, config) {
   // A flat source tree also contains the Toolkit's own working files.
   // Keep them available to the signer, out of the copied resources.
   const skip = new Set([
-    config.signRoot || 'sign', config.outputPath, config.releasePath, 'node_modules',
+    config.signRoot || 'sign', 'node_modules',
     '.git', '.gitignore', 'velalab.json', 'package.json', 'package-lock.json', 'quickapp.config.js'
   ].map(name => path.resolve(config.projectPath, name)))
-  const copy = FileUtil.copyFiles
+  const copy = method(FileUtil, "copyFiles")
   FileUtil.copyFiles = function (from, to, exclude, include) {
     if (from === config.projectPath) exclude = [exclude, file => skip.has(file)]
     return copy.call(this, from, to, exclude, include)
@@ -87,6 +96,12 @@ function scopeFiles(FileUtil, root, src, config) {
 }
 
 function configure(load, root, src, config, managedJsc) {
+  // AIoT first builds relative to workspace, then replaces BOTH directories
+  // relative to root. The sibling temp dir keeps both steps outside the project.
+  const staging = path.relative(root, __dirname)
+  config.projectPath = workspace
+  config.outputPath = path.join(staging, 'build')
+  config.releasePath = path.join(staging, 'dist')
   const fromPack = createRequire(load.resolve('@aiot-toolkit/aiotpack'))
   const { CommonUtil, FileUtil, ProjectType } = fromPack('@aiot-toolkit/shared-utils')
   // Rust selected a wearable entry. The default detector rereads src/ and
@@ -97,4 +112,16 @@ function configure(load, root, src, config, managedJsc) {
   if (managedJsc && config.enableJsc === true) useManagedJsc(CommonUtil, managedJsc)
 }
 
-module.exports = { configure, hasApp, inside, useWorkspace }
+// Load exactly the same hooks as a build, without evaluating project config.
+function probe(toolkit, managed) {
+  const load = createRequire(path.join(toolkit, 'package.json'))
+  const { VelaUxBuilder } = require(toolkit)
+  method(VelaUxBuilder?.prototype, 'getCompilerOption')
+  method(VelaUxBuilder.prototype, 'build')
+  method(VelaUxBuilder.prototype, 'dispose')
+  useWorkspace(load)
+  const root = process.cwd()
+  configure(load, root, root, { sourceRoot: '.', enableJsc: managed }, managed)
+}
+
+module.exports = { configure, useWorkspace, probe }

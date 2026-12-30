@@ -107,3 +107,15 @@ pub fn publish(source: &Path, output: &Path) -> Result<PathBuf> {
         .with_context(|| format!("保存产物 {}", destination.display()))?;
     Ok(destination)
 }
+
+// Keep the lock alongside the tool so it survives removal on both Windows and Unix.
+pub fn version_lock(dir: &Path) -> Result<fs::File> {
+    let path = dir.with_added_extension("lock");
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(|| format!("打开工具版本锁 {}", path.display()))
+}

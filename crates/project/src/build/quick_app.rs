@@ -19,44 +19,52 @@ pub(super) async fn build(request: &BuildRequest) -> Result<Artifact> {
         "release" => commands.and_then(|c| c.release.as_ref()),
         _ => bail!("快应用 profile 应为 debug 或 release"),
     };
-    let file = match custom {
+    let out = request.output_dir.as_deref();
+    let path = match custom {
         Some(spec) => {
             ensure!(
                 request.toolchain.path.is_none() && request.toolchain.version.is_none(),
                 "build.{} 已指定自定义命令，不能同时指定工具路径或版本",
                 request.profile
             );
-            run_custom(project, spec).await?
+            let file = run_custom(project, spec).await?;
+            check_package(&project.entry, &file)?;
+            match out {
+                Some(dir) => publish(&file, dir)?,
+                None => file,
+            }
         }
         None => {
             let (version, path) = request.toolchain.tools();
-            aiot::build(
+            let package = aiot::build(
                 &project.root,
                 &project.entry,
                 &request.profile,
                 version.as_deref(),
                 path.as_deref(),
             )
-            .await?
+            .await?;
+            check_package(&project.entry, &package.path)?;
+            publish(&package.path, out.unwrap_or(&project.root.join("dist")))?
         }
     };
+    Ok(Artifact {
+        path,
+        kind: ProjectKind::QuickApp,
+        target: None,
+    })
+}
 
-    let expected = aiot::json(&project.entry)?;
-    let actual = artifacts::rpk_manifest(&file)?;
+fn check_package(entry: &Path, file: &Path) -> Result<()> {
+    let expected = aiot::json(entry)?;
+    let actual = artifacts::rpk_manifest(file)?;
     ensure!(
         artifacts::rpk_identity(&actual)? == artifacts::rpk_identity(&expected)?,
         "{} 的包名或 versionCode 与 {} 不符",
         file.display(),
-        project.entry.display()
+        entry.display()
     );
-    Ok(Artifact {
-        path: match &request.output_dir {
-            Some(out) => publish(&file, out)?,
-            None => file,
-        },
-        kind: ProjectKind::QuickApp,
-        target: None,
-    })
+    Ok(())
 }
 
 async fn run_custom(project: &Project, spec: &CustomBuild) -> Result<PathBuf> {

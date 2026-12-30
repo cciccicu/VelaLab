@@ -94,18 +94,6 @@ pub fn managed_versions() -> Result<Vec<&'static str>> {
     Ok(versions)
 }
 
-// Keep the lock alongside the SDK so it survives removal on both Windows and Unix.
-fn version_lock(dir: &Path) -> Result<fs::File> {
-    let path = dir.with_added_extension("lock");
-    fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&path)
-        .with_context(|| format!("打开 SDK 锁 {}", path.display()))
-}
-
 fn pin_build(dir: &Path) -> Result<Option<fs::File>> {
     let Some(id) = dir.file_name().and_then(|s| s.to_str()) else {
         return Ok(None);
@@ -117,7 +105,7 @@ fn pin_build(dir: &Path) -> Result<Option<fs::File>> {
     if !managed.try_exists()? || dir != paths::absolute(&managed)? {
         return Ok(None);
     }
-    let lock = version_lock(dir)?;
+    let lock = paths::version_lock(dir)?;
     lock.try_lock_shared()
         .with_context(|| format!("SDK {id} 正在移除"))?;
     Ok(Some(lock))
@@ -131,7 +119,7 @@ pub fn remove_managed(version: &str) -> Result<()> {
         "未安装受管 Canopus SDK {id}"
     );
     let dir = managed(Some(id))?;
-    let lock = version_lock(&dir)?;
+    let lock = paths::version_lock(&dir)?;
     lock.try_lock()
         .with_context(|| format!("SDK {id} 正在构建中，无法移除"))?;
     ensure!(dir.symlink_metadata()?.is_dir(), "SDK 目录无效");

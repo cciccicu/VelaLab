@@ -14,6 +14,24 @@ use tokio::{
     time::timeout,
 };
 
+tokio::task_local! {
+    static REPORT: Box<dyn Fn(&str, &str, &str) + Send>;
+}
+
+/// Report tool output for this future only. The callback receives the stage,
+/// "stdout" or "stderr", and text chunks with their original line endings.
+/// It must enqueue promptly so both child pipes can continue to drain.
+pub async fn with_output<T>(
+    report: impl Fn(&str, &str, &str) + Send + 'static,
+    operation: impl Future<Output = T>,
+) -> T {
+    REPORT.scope(Box::new(report), operation).await
+}
+
+pub fn output_enabled() -> bool {
+    REPORT.try_with(|_| ()).is_ok()
+}
+
 pub fn executable(path: &Path) -> bool {
     let Ok(meta) = path.metadata() else {
         return false;
@@ -76,18 +94,40 @@ pub fn command(path: &Path, cwd: &Path) -> Command {
     child
 }
 
-async fn drain(mut reader: impl AsyncRead + Unpin) -> std::io::Result<String> {
+async fn drain(
+    mut reader: impl AsyncRead + Unpin,
+    stage: Option<&str>,
+    stream: &str,
+) -> std::io::Result<String> {
     const LIMIT: usize = 512 * 1024;
     // Both pipe readers live across await points. Keep their buffers out
     // of the nested build / install futures on the Windows main stack.
     let mut buf = vec![0; 8192];
     let mut bytes = Vec::new();
+    let mut pending = 0;
     loop {
         let n = reader.read(&mut buf).await?;
+        let start = bytes.len() - pending;
+        bytes.extend_from_slice(&buf[..n]);
+        if let Some(stage) = stage {
+            // A read may split a UTF-8 character. Keep its trailing bytes in
+            // the existing diagnostic buffer until the next read or EOF.
+            let data = &bytes[start..];
+            pending = if n == 0 {
+                0
+            } else {
+                data.utf8_chunks()
+                    .last()
+                    .map_or(0, |part| part.invalid().len())
+            };
+            if pending < data.len() {
+                let text = String::from_utf8_lossy(&data[..data.len() - pending]);
+                REPORT.with(|report| report(stage, stream, &text));
+            }
+        }
         if n == 0 {
             break;
         }
-        bytes.extend_from_slice(&buf[..n]);
         if bytes.len() > 2 * LIMIT {
             bytes.drain(..LIMIT);
         }
@@ -125,7 +165,13 @@ fn spawn(mut command: Command, stage: &str) -> Result<(Child, String)> {
 
 pub async fn run(command: Command, stage: &str, seconds: u64) -> Result<Output> {
     let (child, path) = spawn(command, stage)?;
-    wait(child, &path, stage, seconds).await
+    wait(child, &path, stage, seconds, output_enabled()).await
+}
+
+/// Read machine output (versions, paths, etc.) without relaying it as a build log.
+pub async fn query(command: Command, stage: &str, seconds: u64) -> Result<String> {
+    let (child, path) = spawn(command, stage)?;
+    Ok(wait(child, &path, stage, seconds, false).await?.stdout)
 }
 
 #[cfg(unix)]
@@ -155,24 +201,31 @@ pub async fn run_build(command: Command, stage: &str, seconds: u64) -> Result<Ou
     job.attach(&child).context("将构建进程加入作业")?;
     #[cfg(unix)]
     let _group = BuildGroup(rustix::process::Pid::from_raw(child.id().unwrap() as i32).unwrap());
-    wait(child, &path, stage, seconds).await
+    wait(child, &path, stage, seconds, output_enabled()).await
 }
 
-async fn wait(mut child: Child, path: &str, stage: &str, seconds: u64) -> Result<Output> {
+async fn wait(
+    mut child: Child,
+    path: &str,
+    stage: &str,
+    seconds: u64,
+    live: bool,
+) -> Result<Output> {
     // A caller can redirect machine-readable stdout to a staging file,
     // preserving complete large JSON documents outside the diagnostic tail.
     let stdout = child.stdout.take();
     let stderr = child.stderr.take().context("没有工具 stderr")?;
+    let report = live.then_some(stage);
     let task = async {
         let (status, stdout, stderr) = tokio::try_join!(
             child.wait(),
             async {
                 match stdout {
-                    Some(pipe) => drain(pipe).await,
+                    Some(pipe) => drain(pipe, report, "stdout").await,
                     None => Ok(String::new()),
                 }
             },
-            drain(stderr)
+            drain(stderr, report, "stderr")
         )?;
         let output = Output { stdout, stderr };
         ensure!(
@@ -194,8 +247,8 @@ async fn wait(mut child: Child, path: &str, stage: &str, seconds: u64) -> Result
 pub async fn probe(path: &Path, cwd: &Path, args: &[&str]) -> Result<String> {
     let mut cmd = command(path, cwd);
     cmd.args(args);
-    let output = run(cmd, "只读检查", 15).await?;
-    Ok(output.stdout.trim().to_owned())
+    let output = query(cmd, "只读检查", 15).await?;
+    Ok(output.trim().to_owned())
 }
 
 #[cfg(test)]
@@ -206,7 +259,7 @@ mod tests {
         let mut input = String::from("early output\n");
         input.push_str(&"z".repeat(2 * 1024 * 1024));
         input.push_str("latest error\n");
-        let tail = drain(input.as_bytes()).await.unwrap();
+        let tail = drain(input.as_bytes(), None, "stdout").await.unwrap();
         assert!(tail.len() <= 1024 * 1024);
         assert!(!tail.contains("early output"));
         assert!(tail.ends_with("latest error\n"));

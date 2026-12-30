@@ -12,7 +12,9 @@ use std::{
 };
 
 pub use native::{ABI_MAJOR, ABI_MINOR, RESOURCE_MAX, valid_module_id};
-pub use velalab_watchface_format::{Face, valid_face_id, watchface};
+pub use velalab_watchface_format::{
+    Face, package::load as unpack_watchface, valid_face_id, watchface,
+};
 
 /// Flat resource names as accepted by the Supervisor
 /// (canopus_supervisor_upload.c, CANOPUS_FS_NAME_MAX).
@@ -58,10 +60,16 @@ fn read_rpk_manifest(entry: zip::read::ZipFile<'_>) -> Result<Value> {
     serde_json::from_slice(&bytes).context("RPK manifest.json 无效")
 }
 
-/// Read only the root manifest when identifying a build output.
+/// Check the application entry and root manifest without decompressing all assets.
 pub fn rpk_manifest(path: &Path) -> Result<Value> {
     let file = fs::File::open(path).with_context(|| format!("无法读取 {}", path.display()))?;
     let mut archive = zip::ZipArchive::new(file).context("RPK ZIP 无效")?;
+    ensure!(
+        ["app.js", "app.jsc"].iter().any(|name| archive
+            .by_name(name)
+            .is_ok_and(|entry| entry.is_file() && entry.size() > 0)),
+        "RPK 缺少非空应用入口 app.jsc 或 app.js"
+    );
     let entry = archive
         .by_name("manifest.json")
         .context("RPK 根目录缺少 manifest.json")?;

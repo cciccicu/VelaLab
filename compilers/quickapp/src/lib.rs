@@ -49,6 +49,15 @@ fn read_toolkit(selected: &Path) -> Result<(PathBuf, String)> {
     };
     let metadata = json(&root.join("package.json"))?;
     ensure!(metadata["name"] == TOOL, "所选路径不属于 aiot-toolkit");
+    // The Toolkit declares its CommonJS entry without a .js suffix.
+    let main = root.join(metadata["main"].as_str().unwrap_or("index.js"));
+    ensure!(
+        main.is_file()
+            || main.with_added_extension("js").is_file()
+            || main.join("index.js").is_file(),
+        "aiot-toolkit 缺少模块入口 {}",
+        main.display()
+    );
     if selected.is_file() && !shim {
         let bin = metadata["bin"]["aiot"]
             .as_str()
@@ -102,15 +111,21 @@ pub fn resolve(version: Option<&str>, path: Option<&Path>) -> Result<ToolchainSt
     Ok(status(source, Some(root), Some(actual), missing))
 }
 
-/// Run a single official Vela build and return the path reported by its
-/// success event, independent of stdout and any old packages in dist/.
+/// Keeps the Toolkit's private directories alive until the caller finishes
+/// checking and publishing the package.
+pub struct StagedRpk {
+    pub path: PathBuf,
+    _workspace: tempfile::TempDir,
+}
+
+/// Run a single official Vela build without publishing into the source tree.
 pub async fn build(
     root: &Path,
     entry: &Path,
     profile: &str,
     version: Option<&str>,
     path: Option<&Path>,
-) -> Result<PathBuf> {
+) -> Result<StagedRpk> {
     let toolkit = resolve(version, path)?;
     ensure!(toolkit.ready, "{}", toolkit.missing.join("；"));
     let node = process::find("node").context("未在 PATH 找到 Node.js")?;
@@ -122,31 +137,50 @@ pub async fn build(
     std::fs::write(&script, include_str!("builder.cjs"))?;
     std::fs::write(temp.path().join("adapter.cjs"), include_str!("adapter.cjs"))?;
     let toolkit = toolkit.path.context("缺少 AIoT Toolkit")?;
+    let _pin = if path.is_none() {
+        let dir = toolkit
+            .parent()
+            .and_then(Path::parent)
+            .context("无效的受管 Toolkit 路径")?;
+        let file = paths::version_lock(dir)?;
+        file.try_lock_shared().context("Toolkit 正在安装或移除")?;
+        ensure!(toolkit.is_dir(), "所选 Toolkit 已移除");
+        Some(file)
+    } else {
+        None
+    };
     let mut cmd = process::command(&node, root);
-    cmd.arg(script).arg(&toolkit).arg(entry).arg(profile);
+    cmd.arg(script)
+        .arg(&toolkit)
+        .arg(entry)
+        .arg(profile)
+        .arg(process::output_enabled().to_string());
     if path.is_none() {
         cmd.arg(jsc_binary(&toolkit.with_file_name(JSC)));
     }
     let output = process::run_build(cmd, "VelaUxBuilder 构建", 900).await?;
     let result = std::fs::read_to_string(temp.path().join("rpk"))
         .with_context(|| format!("未收到构建成功事件\n{}", output.diagnostic()))?;
-    Ok(PathBuf::from(result))
+    let file = PathBuf::from(result);
+    ensure!(
+        file.parent() == Some(temp.path().join("dist").as_path()),
+        "Toolkit 未在本次构建的临时目录生成 RPK"
+    );
+    Ok(StagedRpk {
+        path: file,
+        _workspace: temp,
+    })
 }
 
-async fn probe_toolkit(root: &Path, toolkit: &Path, project: &Value) -> Result<()> {
+async fn probe_toolkit(root: &Path, toolkit: &Path, project: &Value, managed: bool) -> Result<()> {
     let node = process::find("node").context("未在 PATH 找到 Node.js")?;
     let mut cmd = process::command(&node, root);
     cmd.arg("-e")
-        .arg(
-            r#"
-            if (typeof require(process.argv[1]).VelaUxBuilder !== 'function')
-                throw new Error('所选 AIoT Toolkit 未导出 VelaUxBuilder');
-            console.log(process.versions.node);
-        "#,
-        )
-        .arg(toolkit);
-    let out = process::run(cmd, "加载 AIoT Toolkit", 120).await?;
-    let actual = Version::parse(out.stdout.trim()).context("无法确认 Node.js 版本")?;
+        .arg(concat!(include_str!("adapter.cjs"), "\nprobe(process.argv[1], process.argv[2] === 'true'); console.log(process.versions.node)"))
+        .arg(toolkit)
+        .arg(managed.to_string());
+    let out = process::query(cmd, "加载 AIoT Toolkit", 120).await?;
+    let actual = Version::parse(out.trim()).context("无法确认 Node.js 版本")?;
     // Toolkit 2.0.5 declares its minimum in bin.js, outside the module entry.
     let metadata = json(&toolkit.join("package.json"))?;
     let engine = metadata["engines"]["node"].as_str().unwrap_or(">=18");
@@ -225,7 +259,8 @@ pub async fn check_toolkit(
         ));
     }
     if let Some(toolkit) = &result.path
-        && let Err(e) = probe_toolkit(project.unwrap_or(toolkit), toolkit, &pkg).await
+        && let Err(e) =
+            probe_toolkit(project.unwrap_or(toolkit), toolkit, &pkg, path.is_none()).await
     {
         result.missing.push(format!("{e:#}"));
     }

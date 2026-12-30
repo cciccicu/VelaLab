@@ -31,12 +31,26 @@ impl Frame {
 pub(super) struct Inputs {
     pub images: HashMap<ImageRef, InputImage>,
     pub files: Vec<PathBuf>,
+    pub directories: Vec<PathBuf>,
 }
 
 impl Inputs {
-    /// Manifest resources may include a file called resource.bin, which
-    /// is also a valid artifact name. Check before replacing any such file.
     pub fn check_output(&self, dest: &Path) -> Result<()> {
+        // A new file in a recursively included directory becomes input on the next build.
+        if !self.directories.is_empty() {
+            let mut parent = std::path::absolute(files::parent(dest))?;
+            while !parent.try_exists()? {
+                ensure!(parent.pop(), "找不到输出目录的上级目录");
+            }
+            let parent = parent.canonicalize()?;
+            for dir in &self.directories {
+                ensure!(
+                    !parent.starts_with(dir.canonicalize()?),
+                    "输出文件不能写入递归打包的资源目录 {}",
+                    dir.display()
+                );
+            }
+        }
         if !dest.try_exists()? {
             return Ok(());
         }

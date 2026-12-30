@@ -770,6 +770,7 @@ impl Directory<'_> {
                 "记录 0x{id:08x} 没有被同屏元素或控件引用"
             );
         }
+        files::check_file_tree(&paths)?;
         Ok(PageInfo {
             background_color: None,
             mode: mode.to_owned(),

@@ -68,14 +68,18 @@ async fn install_packages(root: &Path, version: &str) -> Result<()> {
     let jsc = modules.join(JSC);
     let manifest = jsc.join("package.json");
     let executable = process::executable(&jsc_binary(&jsc));
-    if executable && manifest.is_file() && json(&manifest)?["version"] == JSC_VERSION {
+    let toolkit = modules.join(TOOL);
+    let toolkit_ok = read_toolkit(&toolkit).is_ok_and(|(_, v)| v == version);
+    let jsc_ok = executable && json(&manifest).is_ok_and(|m| m["version"] == JSC_VERSION);
+    if toolkit_ok && jsc_ok {
         return Ok(());
     }
     let npm = process::find("npm").context("请先安装 Node.js 与 npm")?;
-    // npm considers a package at the requested version up-to-date even
-    // when its binary is missing. Only discard the incomplete managed JSC.
-    if !executable && jsc.is_dir() {
-        fs::remove_dir_all(&jsc).with_context(|| format!("移除损坏的 {}", jsc.display()))?;
+    // npm may treat a damaged package as current when its version still matches.
+    for (dir, ok) in [(&toolkit, toolkit_ok), (&jsc, jsc_ok)] {
+        if !ok && dir.is_dir() {
+            fs::remove_dir_all(dir).with_context(|| format!("移除损坏的 {}", dir.display()))?;
+        }
     }
     let mut cmd = process::command(&npm, root);
     cmd.args([
@@ -116,8 +120,8 @@ pub async fn install(version: Option<&str>, update: bool) -> Result<()> {
             let npm = process::find("npm").context("请先安装 Node.js 与 npm")?;
             let mut cmd = process::command(&npm, &base);
             cmd.args(["view", TOOL, "version"]);
-            latest = process::run(cmd, "查询 AIoT Toolkit 版本", 120).await?;
-            latest.stdout.trim()
+            latest = process::query(cmd, "查询 AIoT Toolkit 版本", 120).await?;
+            latest.trim()
         }
         None => installed
             .first()
@@ -126,6 +130,10 @@ pub async fn install(version: Option<&str>, update: bool) -> Result<()> {
     };
     exact(id)?;
     let dest = base.join(id);
+    let version_lock = paths::version_lock(&dest)?;
+    version_lock
+        .try_lock()
+        .with_context(|| format!("Toolkit {id} 正在构建中"))?;
     if installed.iter().any(|v| v == id) {
         return install_packages(&dest, id).await;
     }
@@ -151,5 +159,9 @@ pub fn remove(version: &str) -> Result<()> {
         "未安装受管 AIoT Toolkit {version}"
     );
     let dir = base.join(version);
+    let version_lock = paths::version_lock(&dir)?;
+    version_lock
+        .try_lock()
+        .with_context(|| format!("Toolkit {version} 正在构建中"))?;
     fs::remove_dir_all(&dir).with_context(|| format!("移除 {}", dir.display()))
 }

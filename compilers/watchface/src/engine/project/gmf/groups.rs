@@ -104,6 +104,21 @@ impl<'a> Changes<'a> {
             members: el.target_pairs.as_deref(),
         })
     }
+    pub fn merge(&mut self, other: Self, index: u32) -> Result<()> {
+        fn combine<T: PartialEq>(slot: &mut Option<T>, value: Option<T>, index: u32) -> Result<()> {
+            if let Some(value) = value {
+                ensure!(
+                    slot.as_ref().is_none_or(|v| *v == value),
+                    "prop9Index={index} 的分组修改冲突"
+                );
+                *slot = Some(value);
+            }
+            Ok(())
+        }
+        combine(&mut self.name, other.name, index)?;
+        combine(&mut self.first, other.first, index)?;
+        combine(&mut self.members, other.members, index)
+    }
     fn apply(self, g: &mut Group) -> Result<()> {
         if let Some(name) = self.name {
             g.name = name.to_owned();
@@ -145,7 +160,10 @@ impl Reader<'_, '_> {
             el.jump_raw.is_none() || el.prop9_raw.is_none(),
             "jumpRaw 与 prop9Raw 只能选一项"
         );
-        let changes = Changes::from_element(el)?;
+        let changes = match el.prop9_index.and_then(|i| self.tables.changes.get(&i)) {
+            Some(changes) => *changes,
+            None => Changes::from_element(el)?,
+        };
         let data = bytes(raw, el.prop9_length, GROUP_LIMIT).context("jumpRaw/prop9Length")?;
         let code = el
             .jump_code

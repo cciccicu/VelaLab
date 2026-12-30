@@ -178,12 +178,12 @@ pub(super) fn project(
             pages.extend([page, night]);
         }
     }
-    super::bind_scripts(app, &mut pages)?;
+    let inputs = super::bind_scripts(app, &mut pages)?;
     Ok(Project {
         profile,
         format,
         version,
-        inputs: Default::default(),
+        inputs,
         editable: None,
         colors,
         localized_title: super::localized::read(root, &title, 64)?,

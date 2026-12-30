@@ -74,7 +74,7 @@ fn quick_root(entry: &Path) -> Result<PathBuf> {
         src
     };
     // Only a Vela project marker can own nested sources. An npm workspace
-    // is a boundary, never a destination for the Toolkit's directory swap.
+    // stops the search without taking ownership of the sources.
     for dir in root.ancestors() {
         if dir.join("quickapp.config.js").is_file() {
             return Ok(dir.to_owned());
@@ -219,10 +219,9 @@ fn discover(roots: &[PathBuf], face_dir: Option<&Path>) -> Result<Vec<Project>> 
             if in_dependency(&path) {
                 continue;
             }
-            for item in WalkDir::new(&path)
-                .into_iter()
-                .filter_entry(|item| !item.file_type().is_dir() || !excluded_dir(item.path()))
-            {
+            for item in WalkDir::new(&path).into_iter().filter_entry(|item| {
+                item.depth() == 0 || !item.file_type().is_dir() || !excluded_dir(item.path())
+            }) {
                 let item = item.with_context(|| format!("遍历 {}", path.display()))?;
                 let entry = item.path();
                 if !item.file_type().is_file() || entry_kind(entry).is_none() {

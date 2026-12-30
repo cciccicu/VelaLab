@@ -36,7 +36,7 @@ struct Extra {
     raw: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChildRef {
     #[serde(deserialize_with = "signed_word")]

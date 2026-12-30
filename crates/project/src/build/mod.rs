@@ -19,7 +19,7 @@ pub struct BuildRequest {
     pub toolchain: ToolchainRequest,
     pub profile: String,
     pub target: Option<String>,
-    /// Copy a quick app's RPK here only on request. Other kinds default to dist/.
+    /// Defaults to dist/ for built-in providers. Custom commands keep their own output.
     pub output_dir: Option<PathBuf>,
     pub watchface_id: Option<String>,
 }

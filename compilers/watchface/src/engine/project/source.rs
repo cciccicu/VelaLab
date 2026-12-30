@@ -545,6 +545,7 @@ fn script_files(
     view: &TargetCapabilities,
     pages: &[Page],
     app: AppAssets,
+    inputs: &mut Inputs,
 ) -> Result<Vec<(String, PathBuf)>> {
     let dir = &pages[0].dir;
     let mut names = BTreeSet::new();
@@ -565,14 +566,16 @@ fn script_files(
     for name in names {
         let path = resolve(dir, &name)?;
         if path.is_dir() {
-            files.extend(app.directory(&path, &format!("{name}/"))?);
+            files.extend(inputs.directory(app, &path, &format!("{name}/"))?);
         } else {
+            inputs.files.push(path.clone());
             files.push((app.name(name), path));
         }
     }
     // An explicitly included directory may already contain an entry script.
     files.sort_by_cached_key(|(key, _)| key.to_lowercase());
     files.dedup();
+    crate::files::check_file_tree(&files.iter().map(|(key, _)| key.to_lowercase()).collect())?;
     for pair in files.windows(2) {
         ensure!(
             !pair[0].0.eq_ignore_ascii_case(&pair[1].0),
@@ -603,12 +606,13 @@ pub(in crate::engine) fn load(
         localized::attributes(root, None, &title, 64).with_context(|| location(root))?;
     let version = num(root, "version", 65537u32).with_context(|| location(root))?;
     let (mut pages, colors) = Scene::render(path, root, &view, &title)?;
+    let mut inputs = Inputs::default();
     if let Some(entry) = pages.iter().find(|p| p.uses_app()) {
         let loc = entry.location.clone();
         let app = AppAssets::parse(root.attribute("lua-images"), selection, Some(version))
             .context(loc.clone())?;
-        let inputs = script_files(root, &view, &pages, app).context(loc)?;
-        app.bind(&mut pages, inputs);
+        let files = script_files(root, &view, &pages, app, &mut inputs).context(loc)?;
+        app.bind(&mut pages, files);
     }
     let project = Project {
         profile,
@@ -617,7 +621,7 @@ pub(in crate::engine) fn load(
         colors,
         pages,
         format: Format::Indexed(images),
-        inputs: Inputs::default(),
+        inputs,
         editable: None,
         localized_title,
     };

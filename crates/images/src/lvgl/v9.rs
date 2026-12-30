@@ -56,6 +56,12 @@ pub(super) fn payload(bytes: &[u8], expand: bool) -> Result<(Info, Cow<'_, [u8]>
     let word = |at| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
     let (flags, width, height, stride) = (word(2), word(4), word(6), word(8));
     files::pixels(width.into(), height.into())?;
+    // Stock previews may carry LVGL's allocated + modifiable buffer flags.
+    // Neither flag belongs in the serialized image we emit.
+    let flags = match flags & 0xff {
+        0x13 | 0x31 => (flags & USER_FLAGS) | PREMULTIPLIED,
+        _ => flags,
+    };
     ensure!(
         flags & !(PREMULTIPLIED | COMPRESSED | USER_FLAGS) == 0 && word(10) == 0,
         "LVGL v9 保留位或图像标志无效"

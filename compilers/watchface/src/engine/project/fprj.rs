@@ -4,7 +4,10 @@ use super::{
     resource, source, source_code, subdirectory, validate_id, xml,
 };
 use crate::{
-    engine::{assets::AppAssets, model::*},
+    engine::{
+        assets::{AppAssets, Inputs},
+        model::*,
+    },
     profiles::{self, Profile},
 };
 use anyhow::{Context, Result, ensure};
@@ -27,7 +30,8 @@ pub use siblings::{fprj_directory_entry, is_aod_page};
 
 // EasyFace packages app/ recursively. A separate AOD/app can override
 // the main folder and needs its own installation prefix.
-fn bind_scripts(app: AppAssets, pages: &mut [Page]) -> Result<()> {
+fn bind_scripts(app: AppAssets, pages: &mut [Page]) -> Result<Inputs> {
+    let mut inputs = Inputs::default();
     let root = pages[0].dir.clone();
     let mut shared = None;
     for page in pages.iter_mut().filter(|p| p.uses_app()) {
@@ -47,7 +51,9 @@ fn bind_scripts(app: AppAssets, pages: &mut [Page]) -> Result<()> {
                     "_aod/".into()
                 }
             };
-            let files = app.directory(&dir, "").context(page.location.clone())?;
+            let files = inputs
+                .directory(app, &dir, "")
+                .context(page.location.clone())?;
             page.scripts = app.install(&prefix, files);
         } else {
             shared.get_or_insert_with(|| page.location.clone());
@@ -56,10 +62,10 @@ fn bind_scripts(app: AppAssets, pages: &mut [Page]) -> Result<()> {
     if let Some(owner) = shared {
         let dir = subdirectory(&root, "app")?
             .with_context(|| format!("{owner} 缺少 app 目录 {}", root.join("app").display()))?;
-        let files = app.directory(&dir, "").context(owner)?;
+        let files = inputs.directory(app, &dir, "").context(owner)?;
         app.bind(pages, files);
     }
-    Ok(())
+    Ok(inputs)
 }
 
 fn output_format(root: Node<'_, '_>) -> Result<Format> {
@@ -148,12 +154,12 @@ pub(in crate::engine) fn load(
             pages.push(source);
         }
     }
-    bind_scripts(app, &mut pages)?;
+    let inputs = bind_scripts(app, &mut pages)?;
     Ok(Project {
         profile,
         format,
         version,
-        inputs: Default::default(),
+        inputs,
         editable: None,
         colors: vec![],
         localized_title: localized::read(root, &title, 64)?,

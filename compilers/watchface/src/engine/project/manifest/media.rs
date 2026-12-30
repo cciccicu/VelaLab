@@ -167,13 +167,7 @@ impl<'a> Resources<'a> {
                 "声明的资源总量超限"
             );
         }
-        // A converted icon.png must not become a file named like the
-        // directory of another resource, e.g. icon.bin/label.lua.
-        for path in &paths {
-            for (i, _) in path.match_indices('/') {
-                ensure!(!paths.contains(&path[..i]), "File 的目录与文件同名：{path}");
-            }
-        }
+        crate::files::check_file_tree(&paths)?;
         for (name, tex) in &res.images {
             ensure!(
                 tex.groups.is_empty() || tex.groups.len() == res.colors.len(),

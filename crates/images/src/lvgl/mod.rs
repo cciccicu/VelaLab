@@ -90,7 +90,10 @@ impl Options {
 
     pub fn encode(self, path: &Path) -> Result<Vec<u8>> {
         if self.container == Container::V8Rle {
-            ensure!(self.format == Format::I8, "LVGL v8 的 RLE 压缩仅支持 I8 格式");
+            ensure!(
+                self.format == Format::I8,
+                "LVGL v8 的 RLE 压缩仅支持 I8 格式"
+            );
         }
         let bytes = files::read(path, files::MAX_PNG)?;
         let pic = Picture::decode(&bytes)?;
@@ -410,9 +413,9 @@ fn convert(pic: &Picture, want: Format) -> Result<(Format, Vec<u8>)> {
         let a = p[3];
         let channels = [p[0], p[1], p[2]];
         let [r, g, b] = match f {
-            // Match the adapter's fixed-point black-background conversion.
+            // Composite over black, preserving opaque channels exactly.
             TrueColor16 | TrueColor32 | Rgb565 | Swapped | Rgb888 | Xrgb8888 | L8 => {
-                channels.map(|c| ((u16::from(c) * u16::from(a)) >> 8) as u8)
+                channels.map(|c| ((u16::from(c) * u16::from(a) + 127) / 255) as u8)
             }
             Premultiplied => channels.map(|c| (u16::from(c) * u16::from(a) / 255) as u8),
             _ => channels,
@@ -464,7 +467,7 @@ fn luma(r: u8, g: u8, b: u8) -> u8 {
     } else {
         1.055 * y.powf(1. / 2.4) - 0.055
     };
-    (result * 255.) as u8
+    (result * 255.).round() as u8
 }
 
 fn decode(input: &[u8]) -> Result<(Info, Picture)> {

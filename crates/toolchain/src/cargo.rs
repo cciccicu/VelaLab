@@ -24,7 +24,7 @@ pub async fn workspace_manifest(cargo: &Path, root: &Path, manifest: &Path) -> R
             "--manifest-path",
         ])
         .arg(manifest);
-    let path = process::run(locate, "定位 Cargo 工作区", 30).await?.stdout;
+    let path = process::query(locate, "定位 Cargo 工作区", 30).await?;
     let path = PathBuf::from(path.trim_end());
     ensure!(
         path.is_absolute() && path.is_file(),

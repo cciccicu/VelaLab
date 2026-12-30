@@ -34,6 +34,16 @@ pub(crate) enum CustomBuild {
 }
 
 impl Project {
+    /// Explicit default from velalab.json, before any per-build target selection.
+    pub fn default_target(&self) -> Option<&str> {
+        match self.kind {
+            ProjectKind::QuickApp => None,
+            ProjectKind::Watchface | ProjectKind::Canopus => {
+                self.config.as_ref()?.target.as_deref()
+            }
+        }
+    }
+
     pub(crate) fn custom_build_only(&self) -> bool {
         self.kind == ProjectKind::QuickApp
             && self

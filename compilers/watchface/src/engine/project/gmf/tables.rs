@@ -53,11 +53,17 @@ impl<'a> Tables<'a> {
                     "prop7Index={i} 匹配多个控件"
                 );
             }
-            if let Some(i) = el.prop9_index
-                && let Some(raw) = el.prop9_raw.as_ref().or(el.jump_raw.as_ref())
-            {
-                tables.add_group(i, raw)?;
-                tables.changes.insert(i, groups::Changes::from_element(el)?);
+            if let Some(i) = el.prop9_index {
+                if let Some(raw) = el.prop9_raw.as_ref().or(el.jump_raw.as_ref()) {
+                    tables.add_group(i, raw)?;
+                }
+                if matches!(el.control, Control::Image { .. }) {
+                    tables
+                        .changes
+                        .entry(i)
+                        .or_default()
+                        .merge(groups::Changes::from_element(el)?, i)?;
+                }
             }
             match &el.control {
                 Control::Animation { .. } => tables.animations.push(el),
@@ -72,13 +78,13 @@ impl<'a> Tables<'a> {
                         );
                         tables.add_group(item.idx, &item.raw)?;
                         if let Some(children) = item.target_pairs.as_deref() {
-                            tables.changes.insert(
-                                item.idx,
+                            tables.changes.entry(item.idx).or_default().merge(
                                 groups::Changes {
                                     members: Some(children),
                                     ..Default::default()
                                 },
-                            );
+                                item.idx,
+                            )?;
                         }
                     }
                 }
