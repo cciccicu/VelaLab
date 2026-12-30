@@ -1,4 +1,4 @@
-Core 2e47df1f3f553c08c37d440d99748e13ade24d82 headless.patch canopus.patch sync.patch interconnect.patch watchface.patch
+Core 2e47df1f3f553c08c37d440d99748e13ade24d82 network.patch canopus.patch sync.patch interconnect.patch watchface.patch
 Bluetooth 8c9cc3c1ddb660da18a9e7206ae6f95500ed3597
 Pb 03a92010056dd41af114f6f46fd612104b27bd7b time.patch
 Vivo-MsgPack baa814b3d90454c127008a85ac307acf92b4914f

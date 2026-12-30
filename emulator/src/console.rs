@@ -30,7 +30,7 @@ pub struct LogBatch {
     pub live: bool,
     pub entries: VecDeque<LogEntry>,
     pub cursor: Option<GuestLogCursor>,
-    /// Rotation, a new boot or a previous position outside the live window.
+    /// The previous position was lost or ambiguous. Entries may overlap the last batch.
     pub gap: bool,
     /// The read window or requested number of entries limited the result.
     pub truncated: bool,

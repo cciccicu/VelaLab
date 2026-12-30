@@ -247,8 +247,15 @@ impl Radio {
             if matches!(op, Operation::OpenAstroBox) {
                 controller_ready.await?;
                 let key = development_key(&self.dir)?;
-                let (addr, port) = (self.addr.clone(), self.port);
-                tokio::task::spawn_blocking(move || astrobox::open(port, &addr, &key)).await??;
+                match timeout(op.timeout(), astrobox::open(self.port, &self.addr, &key)).await {
+                    Ok(result) => result?,
+                    Err(e) => {
+                        // The handler may already have accepted the URL.
+                        self.state.send_replace(State::AstroBox);
+                        return Err(e)
+                            .context("启动 AstroBox 超时，蓝牙交接结果未知，请检查外部连接");
+                    }
+                }
                 self.state.send_replace(State::AstroBox);
             }
             return Ok(());

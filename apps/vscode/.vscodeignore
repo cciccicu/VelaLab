@@ -1,0 +1,14 @@
+backend/**
+src/**
+.vscode/**
+.gitignore
+tsconfig.json
+node_modules/**/src/**
+node_modules/**/*.map
+node_modules/**/*.d.ts
+node_modules/vscode-jsonrpc/lib/browser/**
+node_modules/vscode-jsonrpc/browser.js
+node_modules/vscode-jsonrpc/node.cmd
+node_modules/vscode-jsonrpc/tsconfig*.json
+node_modules/vscode-jsonrpc/.vscode/**
+*.vsix

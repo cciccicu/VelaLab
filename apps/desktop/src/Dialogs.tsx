@@ -4,9 +4,10 @@ import { ChevronDown, FolderOpen, Moon, Sun, Monitor, X } from 'lucide-react'
 import type { Controller } from './useDevice'
 import { pickFile, type Preferences } from './api'
 import { Picker } from './Picker'
-import { DeviceClock } from './DeviceClock'
+import { DeviceSystem } from './DeviceSystem'
+import { CreationView, useCreation } from './CreationView'
 
-export type DialogName = 'new' | 'settings' | 'config' | 'delete' | 'force' | 'restart'
+export type DialogName = 'new' | 'settings' | 'config' | 'system' | 'delete' | 'force' | 'restart'
 type Service = 'enabled' | 'disabled' | 'removed'
 type Config = { display_name: string; debug_service: Service; development_setup: { language: string } | null }
 
@@ -28,8 +29,9 @@ const languages = new Map([
 ])
 const titles = {
   new: '新建设备',
-  settings: '桌面设置',
+  settings: '窗口设置',
   config: '设备配置',
+  system: '设备配置',
   delete: '删除设备',
   force: '强制关机',
   restart: '重启设备',
@@ -70,51 +72,6 @@ function Switch({
   )
 }
 
-type SystemInfo = { locale: string | null; time_zone: string | null; tutorial: boolean | null }
-
-function DeviceSystem({ ctl }: { ctl: Controller }) {
-  const { instance, token } = ctl
-  const [system, setSystem] = useState<SystemInfo>()
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (!token) return
-    let live = true
-    void invoke<string>('diagnostic', { instance, token, kind: 'system', arg: '', raw: false })
-      .then((result) => {
-        if (live) setSystem(JSON.parse(result))
-      })
-      .catch((e) => {
-        if (live) setError(String(e))
-      })
-    return () => {
-      live = false
-    }
-  }, [token, instance])
-
-  if (!token) return <small>启动并连接设备后可查看系统设置。</small>
-  return (
-    <>
-      <h3>系统当前值</h3>
-      {error ? (
-        <div className="error-line">{error}</div>
-      ) : system ? (
-        <dl className="device-values">
-          <dt>语言</dt>
-          <dd>{system.locale ? (languages.get(system.locale) ?? system.locale) : '未报告'}</dd>
-          <dt>时区</dt>
-          <dd>{system.time_zone ?? '未报告'}</dd>
-          <dt>首次教程</dt>
-          <dd>{system.tutorial == null ? '未报告' : system.tutorial ? '已开启' : '已关闭'}</dd>
-        </dl>
-      ) : (
-        <small>正在读取设备设置…</small>
-      )}
-      <h3>设备时间</h3>
-      <DeviceClock token={token} />
-    </>
-  )
-}
-
 type Props = {
   ctl: Controller
   page: DialogName
@@ -125,13 +82,16 @@ type Props = {
 }
 
 export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props) {
-  const [section, setSection] = useState(page === 'config' ? '实例配置' : '外观与布局')
-  const system = page === 'config' && section === '设备系统'
+  const [section, setSection] = useState(
+    page === 'system' ? '设备系统' : page === 'config' ? '实例配置' : '外观与布局',
+  )
+  const system = section === '设备系统'
   const ref = useRef<HTMLDialogElement>(null)
   const [busy, setBusy] = useState(false)
+  const creation = useCreation()
   const [error, setError] = useState('')
   const create = page === 'new',
-    config = page === 'config',
+    config = page === 'config' || page === 'system',
     settings = page === 'settings'
   const locked = config && ctl.running
   const [loaded, setLoaded] = useState(!config)
@@ -178,13 +138,16 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
         setLanguage(c.development_setup?.language || 'zh_CN')
         setLoaded(true)
       })
-      .catch((e) => setError(String(e)))
+      .catch((e) => {
+        if (live) setError(String(e))
+      })
     return () => {
       live = false
     }
   }, [config, instance])
   async function save() {
-    if (settings || locked || system) {
+    if (busy || system) return
+    if (settings || locked) {
       onPage()
       return
     }
@@ -198,6 +161,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
       }
       if (create) {
         await invoke('create_device', {
+          progress: creation.begin(),
           instance,
           model: model.id,
           version,
@@ -230,7 +194,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
     <dialog
       ref={ref}
       className="prefs"
-      data-page={page}
+      data-page={config ? 'config' : page}
       aria-label={titles[page]}
       onCancel={(e) => {
         e.preventDefault()
@@ -247,7 +211,8 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
         }}
       >
         <header>
-          <h2>{titles[page]}</h2>
+          <h2>{create && busy ? '正在创建设备' : titles[page]}</h2>
+          {config && <span className="config-name">{ctl.current?.display_name}</span>}
           <div className="spacer" />
           <button type="button" className="icon" disabled={busy} aria-label="关闭" onClick={() => onPage()}>
             <X />
@@ -259,6 +224,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
               <button
                 type="button"
                 key={item}
+                disabled={busy}
                 aria-pressed={section === item}
                 onClick={() => setSection(item)}
               >
@@ -267,7 +233,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
             ))}
           </nav>
         )}
-        <div className="dialog-content">
+        <div className={system ? 'dialog-content system-content' : 'dialog-content'} key={section}>
           {settings && section === '外观与布局' && (
             <>
               <h3>主题</h3>
@@ -332,14 +298,16 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
             <>
               <Switch
                 label="启用桌面快捷键"
-                detail="输入文字或使用终端时保留原有按键。"
+                detail="输入和终端中仍可用数字快捷键切换工具。"
                 value={prefs.shortcuts}
                 onChange={(shortcuts) => change({ shortcuts })}
               />
               {[
                 ['截取屏幕', 'Ctrl', 'Shift', 'S'],
                 ['显示或隐藏设备栏', 'Ctrl', 'B'],
-                ['打开桌面设置', 'Ctrl', ','],
+                ['打开窗口设置', 'Ctrl', ','],
+                ['按菜单顺序切换调试工具', 'Ctrl', '1 – 8'],
+                ['定位当前工具的搜索框或文件路径', 'Ctrl', 'F'],
               ].map(([action, ...keys]) => (
                 <div className="switch-row" key={action}>
                   {action}
@@ -352,8 +320,24 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
               ))}
             </>
           )}
-          {system && <DeviceSystem key={ctl.token} ctl={ctl} />}
-          {(create || (config && !system)) &&
+          {system && (
+            <DeviceSystem
+              ctl={ctl}
+              tools={loaded ? service === 'enabled' : undefined}
+              languages={languages}
+              busy={busy}
+              setBusy={setBusy}
+            />
+          )}
+          {create && busy && (
+            <CreationView
+              name={name.trim()}
+              version={version}
+              update={creation.update}
+              source={creation.source}
+            />
+          )}
+          {((create && !busy) || (config && !system)) &&
             form(
               <>
                 {create ? (
@@ -388,7 +372,11 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                 ) : (
                   <div className="device-info">
                     {model.name} · {ctl.current?.version}
-                    {locked && <small>关机后可修改配置或删除设备</small>}
+                    <small>
+                      {locked
+                        ? '关机后可修改实例配置。运行中的系统偏好可在「设备系统」修改。'
+                        : '实例配置在下次开机时生效。'}
+                    </small>
                   </div>
                 )}
                 <label className="field">
@@ -403,7 +391,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                     required
                   />
                 </label>
-                <details>
+                <details open={config}>
                   <summary>
                     <ChevronDown />
                     高级选项
@@ -464,12 +452,12 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                       ]}
                     />
                   </div>
-                  <small>NSH、设备文件和应用数据管理需要 Guest Tools。</small>
+                  <small>设备系统设置、交互终端、文件和应用数据管理需要启用调试工具。</small>
                   {service === 'enabled' && (
                     <>
                       <Switch
                         label="自动初始化"
-                        detail="首次开机时确认虚拟配对、跳过教程并设置语言"
+                        detail="首次开机时确认虚拟配对、跳过教程并设置初始语言"
                         value={setup}
                         onChange={setSetup}
                       />
@@ -507,28 +495,31 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
           {page === 'force' && <p>强制结束「{name}」可能导致未保存的数据丢失。</p>}
           {page === 'restart' && <p>重启「{name}」将断开当前调试会话。</p>}
           {error && <div className="error-line">{error}</div>}
-          {busy && (
+          {busy && !system && !create && (
             <div className="progress">
               <i />
-              {create ? '正在准备固件和设备镜像…' : '正在处理…'}
+              正在处理…
             </div>
           )}
         </div>
-        <footer>
-          <div className="spacer" />
-          {!settings && !locked && !system && (
-            <button type="button" disabled={busy} onClick={() => onPage()}>
-              取消
+        {!(create && busy) && (
+          <footer>
+            <div className="spacer" />
+            {!settings && !locked && !system && (
+              <button type="button" disabled={busy} onClick={() => onPage()}>
+                取消
+              </button>
+            )}
+            <button
+              type={system ? 'button' : 'submit'}
+              onClick={system ? () => onPage() : undefined}
+              className={dangerous ? 'destructive' : 'primary'}
+              disabled={busy || (!system && (!loaded || ((create || config) && !name.trim())))}
+            >
+              {settings || locked || system ? '完成' : create ? '创建设备' : config ? '保存' : titles[page]}
             </button>
-          )}
-          <button
-            type="submit"
-            className={dangerous ? 'destructive' : 'primary'}
-            disabled={busy || (!system && (!loaded || ((create || config) && !name.trim())))}
-          >
-            {settings || locked || system ? '完成' : create ? '创建设备' : config ? '保存' : titles[page]}
-          </button>
-        </footer>
+          </footer>
+        )}
       </form>
     </dialog>
   )

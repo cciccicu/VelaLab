@@ -28,7 +28,11 @@ pub fn catalogue() -> Result<Value, String> {
             })
         })
         .collect();
-    Ok(json!({"items":items,"models":models,"issues":issues}))
+    let mut args = std::env::args().skip(1);
+    let initial = args
+        .any(|arg| arg == "--instance")
+        .then(|| args.next().unwrap_or_default());
+    Ok(json!({"items":items,"models":models,"issues":issues,"initial":initial}))
 }
 
 #[derive(Deserialize)]
@@ -60,15 +64,19 @@ pub async fn create_device(
     version: String,
     ota: Option<String>,
     settings: Settings,
+    progress: tauri::ipc::Channel<emulator::CreateProgress>,
 ) -> Result<(), String> {
     HOST.get()
         .unwrap()
-        .create(
+        .create_with_progress(
             &model,
             Some(&version),
             &instance,
             ota.as_deref().map(Path::new),
             settings.update(),
+            move |event| {
+                let _ = progress.send(event);
+            },
         )
         .await
         .map_err(crate::message)?;
@@ -142,6 +150,7 @@ pub async fn operate(
     action: String,
     raw: bool,
     screenshot_dir: Option<String>,
+    duration_ms: Option<u32>,
 ) -> Result<String, String> {
     let s = session(&token)?.with_raw_screen(raw);
     match action.as_str() {
@@ -180,7 +189,9 @@ pub async fn operate(
                 "down" => Button::Down,
                 _ => Button::Sport,
             };
-            s.button(key, 100).await.map_err(crate::message)?;
+            s.button(key, duration_ms.unwrap_or(100))
+                .await
+                .map_err(crate::message)?;
         }
         _ => return Err("未知操作".into()),
     }
@@ -197,11 +208,15 @@ pub async fn pick_folder(window: tauri::Window) -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn pick_file(window: tauri::Window, save: bool) -> Result<Option<String>, String> {
+pub async fn pick_file(
+    window: tauri::Window,
+    save: bool,
+    name: Option<String>,
+) -> Result<Option<String>, String> {
     let selected = tauri::async_runtime::spawn_blocking(move || {
         let dialog = rfd::FileDialog::new().set_parent(&window);
         if save {
-            dialog.save_file()
+            dialog.set_file_name(name.unwrap_or_default()).save_file()
         } else {
             dialog.pick_file()
         }

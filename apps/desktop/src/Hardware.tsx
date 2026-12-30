@@ -2,23 +2,28 @@ import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import {
   Activity,
+  AudioLines,
   Axis3d,
   BatteryMedium,
-  Clock3,
   Compass,
   Gauge,
+  HeartPulse,
   MapPin,
+  Monitor,
   RefreshCw,
   RotateCw,
   Sun,
   Thermometer,
+  Vibrate,
 } from 'lucide-react'
 import { batteryLabel, type Field, type Reading, type Scalar } from './sensors'
 import './hardware.css'
 import { Picker } from './Picker'
-import { DeviceClock } from './DeviceClock'
+import { Peripheral, type Peripherals } from './Peripheral'
 
 interface Props {
+  jump?: { section: 'battery' | 'display' }
+  active: boolean
   token: string
   xring: boolean
   readings: Reading[]
@@ -28,6 +33,7 @@ interface Props {
   refreshHardware: () => Promise<Reading[]>
 }
 
+const extra = ['optical', 'audio', 'display', 'haptic'] as const
 const peripherals: Record<string, [string, typeof Sun]> = {
   battery_level: ['电量', BatteryMedium],
   battery: ['电池', BatteryMedium],
@@ -39,8 +45,11 @@ const peripherals: Record<string, [string, typeof Sun]> = {
   motion: ['同步运动输入', Activity],
   light: ['环境光', Sun],
   barometer: ['气压计', Gauge],
-  time: ['设备时间', Clock3],
   crown: ['光学表冠', RotateCw],
+  optical: ['光学采样', HeartPulse],
+  audio: ['音频', AudioLines],
+  display: ['显示面板', Monitor],
+  haptic: ['振动马达', Vibrate],
 }
 
 // The service describes each component's limits and wire units. Use ordinary
@@ -195,16 +204,22 @@ function Sensor({
   )
 }
 
-export function Hardware(props: Props) {
-  return props.token ? (
-    <Panel key={props.token} {...props} />
-  ) : (
-    <div className="hw-empty">请先启动并连接设备</div>
-  )
-}
-
-function Panel({ token, readings, refreshHardware, hardwareError, xring, restartAt, restarting }: Props) {
-  const [draft, setDraft] = useState<Reading>()
+export function Hardware({
+  jump,
+  token,
+  active,
+  readings,
+  refreshHardware,
+  hardwareError,
+  xring,
+  restartAt,
+  restarting,
+}: Props) {
+  const [drafts, setDrafts] = useState<Record<string, Reading | undefined>>({})
+  const [resets, setResets] = useState<Record<string, number>>({})
+  const panel = useRef<HTMLElement>(null)
+  const [devices, setDevices] = useState<Peripherals>()
+  const [deviceError, setDeviceError] = useState('')
   const [restartLevel, setRestartLevel] = useState<number>()
   const [revision, setRevision] = useState(0)
   const [choice, setChoice] = useState('')
@@ -212,9 +227,17 @@ function Panel({ token, readings, refreshHardware, hardwareError, xring, restart
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const alive = useRef(true)
-  const selected = choice || readings[0]?.type
+  const sources = [
+    ...readings.filter((r) => r.type !== 'power').map((r) => r.type),
+    ...(xring ? ['crown'] : []),
+    ...extra.filter((key) => devices?.[key]),
+  ]
+  const selected = choice || sources[0]
   const current = readings.find((r) => r.type === selected)
-  const row = draft ?? current
+  // GNSS reads only report signal presence. Keep that live while editing coordinates.
+  const draft = drafts[selected]
+  const setDraft = (value: Reading | undefined) => setDrafts((prev) => ({ ...prev, [selected]: value }))
+  const peripheral = selected && !current && selected !== 'crown'
   const battery = selected === 'battery_level' || selected === 'battery'
   const power = readings.find((r) => r.type === 'power')
 
@@ -237,34 +260,63 @@ function Panel({ token, readings, refreshHardware, hardwareError, xring, restart
       alive.current = false
     }
   }, [])
+
+  // Mounted peripherals stay fixed for the lifetime of this QEMU session.
+  useEffect(() => {
+    if (!active || devices) return
+    let live = true
+    void invoke<Peripherals>('hardware_peripherals', { token }).then(
+      (result) => {
+        if (live) {
+          setDevices(result)
+          setDeviceError('')
+        }
+      },
+      (reason) => {
+        if (live) setDeviceError(String(reason))
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [active, token, devices, revision])
+
   function write(input: Reading, value: unknown) {
     void run(async () => {
       await invoke('hardware_write', { token, input: { type: input.type, value } })
       if (!alive.current) return ''
-      const rows = await refreshHardware()
+      let rows: Reading[]
+      try {
+        rows = await refreshHardware()
+      } catch (error) {
+        throw new Error('硬件输入已提交，读取当前状态失败 · ' + String(error))
+      }
       const result = rows.find((r) => r.type === input.type)
       if (input.type === 'battery_level' && result?.value !== value)
         throw new Error('请求电量 ' + value + '%，模拟电池回读为 ' + (result ? result.value + '%' : '未知'))
-      if (input.type === selected) setDraft(undefined)
+      if (input.type === selected && selected !== 'gnss') setDraft(undefined)
       return battery ? '模拟电池已更新 · ' + batteryLabel(rows) : '硬件输入已更新'
     })
   }
 
-  const sources = [
-    ...readings.filter((r) => r.type !== 'power').map((r) => r.type),
-    'time',
-    ...(xring ? ['crown'] : []),
-  ]
   function choose(key: string) {
-    setDraft(undefined)
+    panel.current?.scrollTo(0, 0)
     setRestartLevel(undefined)
     setChoice(key)
     setNote('')
     setError('')
   }
+  useEffect(() => {
+    if (!jump) return
+    const target =
+      jump.section === 'display'
+        ? 'display'
+        : readings.find((r) => ['battery', 'battery_level'].includes(r.type))?.type
+    if (target) choose(target)
+  }, [jump])
   return (
     <div className="vl-hardware">
-      <nav aria-label="模拟输入">
+      <nav aria-label="硬件调试">
         {sources.map((key) => {
           const [label, Icon] = peripherals[key]
           return (
@@ -275,11 +327,11 @@ function Panel({ token, readings, refreshHardware, hardwareError, xring, restart
           )
         })}
       </nav>
-      <section>
+      <section ref={panel}>
         <header>
           <Picker
             className="section-picker"
-            label="模拟输入"
+            label="硬件调试"
             value={selected}
             disabled={busy}
             onChange={choose}
@@ -293,14 +345,16 @@ function Panel({ token, readings, refreshHardware, hardwareError, xring, restart
           <button
             className="icon"
             disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                await refreshHardware()
-                setDraft(undefined)
-                setRevision((n) => n + 1)
-                return ''
-              })
-            }
+            onClick={() => {
+              setRevision((n) => n + 1)
+              if (!peripheral)
+                void run(async () => {
+                  await refreshHardware()
+                  setResets((prev) => ({ ...prev, [selected]: (prev[selected] ?? 0) + 1 }))
+                  setDraft(undefined)
+                  return ''
+                })
+            }}
             aria-label={draft ? '放弃编辑并重新读取' : '刷新硬件读数'}
           >
             <RefreshCw size={14} />
@@ -318,24 +372,47 @@ function Panel({ token, readings, refreshHardware, hardwareError, xring, restart
         <fieldset
           disabled={busy || restarting || restartLevel != null}
           onInput={() => {
-            if (row && !draft) setDraft(row)
+            if (current && !draft) setDraft(current)
             setNote('')
+            setError('')
           }}
         >
-          {row && (
-            <Sensor
-              key={revision + row.type + (row.type === 'gnss' ? '' : JSON.stringify(row.value))}
-              row={row}
-              restartAt={selected === 'battery_level' ? setRestartLevel : undefined}
-              write={(value) => write(row, value)}
-            />
-          )}
+          {readings
+            .filter((r) => r.type === selected || drafts[r.type])
+            .map((reading) => {
+              const type = reading.type
+              const row = type === 'gnss' ? reading : (drafts[type] ?? reading)
+              return (
+                <div key={type} hidden={type !== selected}>
+                  <Sensor
+                    key={String(resets[type] ?? 0) + (type === 'gnss' ? '' : JSON.stringify(row.value))}
+                    row={row}
+                    restartAt={type === 'battery_level' ? setRestartLevel : undefined}
+                    write={(value) => write(row, value)}
+                  />
+                </div>
+              )
+            })}
           {power && battery && (
             <div className="hw-power">
               <Sensor row={power} write={(value) => write(power, value)} />
             </div>
           )}
-          {selected === 'time' && <DeviceClock token={token} />}
+          {selected === 'display' && devices && !devices.display && <small>当前机型未提供显示面板状态</small>}
+          {extra.map(
+            (source) =>
+              devices?.[source] && (
+                <div key={source} hidden={source !== selected}>
+                  <Peripheral
+                    source={source}
+                    token={token}
+                    active={source === selected && active && !busy}
+                    revision={revision}
+                    run={run}
+                  />
+                </div>
+              ),
+          )}
           {selected === 'crown' && (
             <form
               onSubmit={(e) => {
@@ -376,7 +453,11 @@ function Panel({ token, readings, refreshHardware, hardwareError, xring, restart
         )}
         <div className="hw-feedback" role="status">
           {busy ? '正在处理…' : note}
-          {(error || hardwareError) && <span>{error || hardwareError}</span>}
+          {error && <span>{error}</span>}
+          {(!peripheral || !readings.length) && !error && hardwareError && (
+            <span>上次读数已过期 · {hardwareError}</span>
+          )}
+          {deviceError && <span>无法读取外设列表 · {deviceError}</span>}
         </div>
       </section>
     </div>

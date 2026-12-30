@@ -186,6 +186,7 @@ struct Prepared {
     file: PathBuf,
     _storage: tempfile::TempDir,
     program: Option<Program>,
+    longest_entry: Option<String>,
 }
 
 fn snapshot(kind: ResourceKind, path: &Path, if_changed: bool) -> Result<Prepared> {
@@ -199,6 +200,20 @@ fn snapshot(kind: ResourceKind, path: &Path, if_changed: bool) -> Result<Prepare
         crate::ErrorCode::InvalidArgument
             .with_message(format!("产物类型不匹配，要求 {kind:?}，实际 {actual:?}"))
     );
+    // The market installer consumes the selected binary, not the distribution ZIP.
+    let data = match &artifact.contents {
+        Contents::Watchface(face) if face.mwz => artifacts::unpack_watchface(&data)?.0,
+        _ => data,
+    };
+    let longest_entry = if matches!(artifact.contents, Contents::QuickApp(_)) {
+        zip::ZipArchive::new(std::io::Cursor::new(&data))?
+            .file_names()
+            .map(|n| n.trim_end_matches('/'))
+            .max_by_key(|n| n.len())
+            .map(String::from)
+    } else {
+        None
+    };
     let storage = tempfile::tempdir().context("无法创建部署暂存目录")?;
     let file = std::path::absolute(storage.path())?
         .join(artifact.path.file_name().context("产物缺少文件名")?);
@@ -210,6 +225,7 @@ fn snapshot(kind: ResourceKind, path: &Path, if_changed: bool) -> Result<Prepare
         artifact,
         file,
         _storage: storage,
+        longest_entry,
         program,
     })
 }
@@ -242,6 +258,9 @@ impl Prepared {
             Contents::QuickApp(info) => Some(session.lock_app(&info.package)?),
             _ => None,
         };
+        if let (Contents::QuickApp(info), Some(name)) = (contents, &self.longest_entry) {
+            session.check_install_path(&info.package, name).await?;
+        }
         let Some(program) = &self.program else {
             return deploy_one(session, contents, &self.file).await;
         };

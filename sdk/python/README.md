@@ -6,18 +6,18 @@
 
 ## 安装
 
-使用带 GIL 的 64 位 CPython 3.10 及以上版本。从当前工作区[构建并安装](#从源码构建与验证)，或在虚拟环境中安装同一版本的 wheel。文件名中的 `cp310-abi3` 表示从 CPython 3.10 开始的稳定 ABI。下面以 0.3.0 为例。
+使用带 GIL 的 64 位 CPython 3.10 及以上版本。从当前工作区[构建并安装](#从源码构建与验证)，或在虚拟环境中安装同一版本的 wheel。文件名中的 `cp310-abi3` 表示从 CPython 3.10 开始的稳定 ABI。下面以 0.3.1 为例。
 
 ```powershell
 # Windows x64
 py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\velalab-0.3.0-cp310-abi3-win_amd64.whl
+.\.venv\Scripts\python.exe -m pip install .\velalab-0.3.1-cp310-abi3-win_amd64.whl
 ```
 
 ```bash
 # Linux x86_64，glibc 2.28 或更高
 python3 -m venv .venv
-.venv/bin/python -m pip install ./velalab-0.3.0-cp310-abi3-manylinux_2_28_x86_64.whl
+.venv/bin/python -m pip install ./velalab-0.3.1-cp310-abi3-manylinux_2_28_x86_64.whl
 ```
 
 以下示例中的 `python` 指已安装 SDK 的解释器。安装 wheel 无需 Rust 或额外 Python 依赖。可先用 `python -c "import velalab as v; print(v.__version__, len(v.models()))"` 检查本地机型表。Windows 终端输出中文遇到编码问题时可使用 `python -X utf8`。
@@ -29,7 +29,7 @@ python3 -m venv .venv
 ```python
 from velalab import Host
 
-host = Host()  # 在 PATH 中定位 bin/velalab，或显式传 Host(r"D:\VelaLab")
+host = Host()  # 自动定位核心组件，或显式传 Host(r"D:\VelaLab")
 print(host.devices())
 device = host.device("band9")
 print(device.identity, device.config())
@@ -41,7 +41,7 @@ frame = session.frame()
 print(frame.width, frame.height, len(frame.rgb), len(frame.png()))
 ```
 
-`Host(root)` 的参数是含 `libexec/` 的**安装根目录**。实例存放在[用户数据目录](../../docs/BUILD.md#程序与数据目录)的 `instances/` 下。`VELALAB_HOME` 指定数据根目录，`VELALAB_QEMU` 指定外部 QEMU。打开实例时要与原进程使用同一存档根目录。也可以用 `Host.from_paths(worker=..., qemu=..., instances=...)` 分别指定三个路径。
+Windows 下 `Host()` 优先读取 VelaLab 安装程序登记的路径，再检查 PATH 和本地开发构建。Python SDK 随 Python 环境独立安装。`Host(root)` 的参数是含 `libexec/` 的**安装根目录**。实例存放在[用户数据目录](../../docs/BUILD.md#程序与数据目录)的 `instances/` 下。`VELALAB_HOME` 指定数据根目录，`VELALAB_QEMU` 指定外部 QEMU。打开实例时要与原进程使用同一存档根目录。也可以用 `Host.from_paths(worker=..., qemu=..., instances=...)` 分别指定三个路径。
 
 `device.session()` 只连接当前运行。停机后调用会报错。重启后需重新调用它取得新的 Session。退出 Python、关闭订阅、释放按住的手指或关闭终端都不会停机。
 

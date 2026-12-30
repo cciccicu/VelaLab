@@ -65,6 +65,8 @@ impl LogReader {
 /// Board memory window, NuttX ABI and service scheduling.
 #[derive(Clone, Copy)]
 pub(super) struct Layout {
+    /// Maximum round-trippable UTF-8 component observed through readdir.
+    pub dirent_bytes: Option<usize>,
     pub priority: u8,
     pub stat_size: u32, // offsetof(struct stat, st_size)
     pub realtime: u32,  // CLOCK_MONOTONIC follows CLOCK_REALTIME

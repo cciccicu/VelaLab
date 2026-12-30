@@ -8,11 +8,11 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 |---|---|---|
 | ![手环 9 原厂表盘](docs/screens/n66-face.png) | ![手环 10 Pro 原厂表盘](docs/screens/p67-face.png) | ![Watch S5 原厂表盘](docs/screens/q63-face.png) |
 
-[构建与创建实例](docs/BUILD.md) · [机型与固件](docs/DEVICES.md) · [Desktop](docs/DESKTOP.md) · [CLI](docs/CLI.md) · [模拟器 MCP](docs/EMULATOR-MCP.md) · [Python SDK](sdk/python/README.md) · [Rust 接口](docs/RUST.md) · [实测记录](docs/RESULTS.md) · [项目规划](docs/PLAN.md)
+[构建与创建实例](docs/BUILD.md) · [机型与固件](docs/DEVICES.md) · [VelaLab Emulator UI](docs/DESKTOP.md) · [CLI](docs/CLI.md) · [模拟器 MCP](docs/EMULATOR-MCP.md) · [Python SDK](sdk/python/README.md) · [Rust 接口](docs/RUST.md) · [实测记录](docs/RESULTS.md) · [项目规划](docs/PLAN.md)
 
 ## 项目目标
 
-让开发者在 VS Code 里打开项目就能准备环境、构建、安装和调试。AI 可直接阅读源码和工程配置，用 CLI 构建，再用模拟器 MCP 或 CLI 在设备上验证。独立的 [Desktop](docs/DESKTOP.md) 用 Tauri 2 和 React 显示实时画面，支持交互终端、控件检查和设备调试。VS Code 插件仍在规划中。Skills 留到开发流程稳定后再整理。各部分的进度与先后顺序见[项目规划](docs/PLAN.md)。
+开发者可以通过 [VS Code 插件](apps/vscode/README.md) 识别工程、准备环境、构建、选择模拟器和部署，在辅助侧边栏操作实时模拟器，在原生视图中检查控件和资源、模拟硬件输入，在底部查看日志或使用交互终端。AI 可直接阅读源码和工程配置，用 CLI 构建，再用模拟器 MCP 或 CLI 在设备上验证。独立的 [VelaLab Emulator UI](docs/DESKTOP.md) 用 Tauri 2 和 React 显示实时画面，支持交互终端、控件检查和设备调试。Skills 留到开发流程稳定后再整理。各部分的进度与先后顺序见[项目规划](docs/PLAN.md)。
 
 ## 已确定的方向
 
@@ -26,7 +26,7 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 ## 从哪里开始
 
-首次使用先按[构建与创建实例](docs/BUILD.md)准备程序。需要图形窗口时，构建时加 `-Desktop`，然后打开 `bin/velalab-desktop.exe`。以下命令在项目根目录的 PowerShell 中执行。Linux 下使用 `./bin/velalab` 和对应的文件路径。
+Windows 用户可直接使用[安装程序](docs/BUILD.md#windows-安装程序)，也可按[构建与创建实例](docs/BUILD.md)自行构建。需要图形窗口时，构建时加 `-EmulatorUI`，然后打开 `bin/velalab-emulator-ui.exe`。以下命令在项目根目录的 PowerShell 中执行。Linux 下使用 `./bin/velalab` 和对应的文件路径。
 
 ```powershell
 .\bin\velalab.exe emulator presets
@@ -150,7 +150,7 @@ print(session.frame())
 |---|---|
 | [apps/cli/](apps/cli/) · [apps/emulator-mcp/](apps/emulator-mcp/) | 分别处理终端命令和 [模拟器 MCP 工具](apps/emulator-mcp/src/)，直接调用共享 Rust 库 |
 | [apps/desktop/](apps/desktop/) | [独立模拟器窗口](docs/DESKTOP.md)，设备管理、实时操作与调试 |
-| [apps/vscode/](apps/vscode/) | 为 VS Code 开发环境预留 |
+| [apps/vscode/](apps/vscode/) | VS Code 扩展、编辑辅助和独立 Rust 后端 |
 | [sdk/python/](sdk/python/) | 模拟器 Python SDK、原生绑定、类型声明和[调用示例](sdk/python/examples/) |
 | [emulator/](emulator/) | 设备预设、固件解析、实例管理、安装与读回、画面和输入，包含[蓝牙伴侣](emulator/companion/) |
 | [third_party/](third_party/) | [AstroBox 版本与补丁](third_party/astrobox/) 及 [QEMU 源码维护说明](third_party/README.md#qemu) |

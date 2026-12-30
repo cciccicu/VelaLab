@@ -75,7 +75,6 @@ impl InputAction {
                 Ok(InputStep::Wake { sent: wake.sent() })
             }
             Self::Delay { duration_ms } => {
-                sleep(Duration::from_millis(duration_ms.into())).await;
                 session.check_input_sequence().await?;
                 Ok(InputStep::Delay { duration_ms })
             }
@@ -144,11 +143,7 @@ impl std::fmt::Display for InteractionError {
     }
 }
 
-impl std::error::Error for InteractionError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.cause)
-    }
-}
+impl std::error::Error for InteractionError {}
 
 impl Session {
     /// Run on one boot. The sequence stops on the first failure, including a
@@ -157,6 +152,17 @@ impl Session {
         &self,
         actions: &[InputAction],
     ) -> Result<Vec<InputStep>, InteractionError> {
+        self.interact_until(actions, std::future::pending()).await
+    }
+
+    /// Cancel between gestures or during a host delay. A gesture in progress
+    /// must finish (including release) before we stop sending input.
+    pub async fn interact_until(
+        &self,
+        actions: &[InputAction],
+        cancelled: impl std::future::Future<Output = ()>,
+    ) -> Result<Vec<InputStep>, InteractionError> {
+        tokio::pin!(cancelled);
         let mut completed = Vec::new();
         let result: Result<()> = async {
             ensure!(
@@ -165,6 +171,15 @@ impl Session {
             );
             let session = self.clone().bind_input_sequence().await?;
             for action in actions {
+                tokio::select! {
+                    biased;
+                    _ = &mut cancelled => anyhow::bail!("已取消后续输入"),
+                    _ = async {
+                        if let InputAction::Delay { duration_ms } = *action {
+                            sleep(Duration::from_millis(duration_ms.into())).await;
+                        }
+                    } => {}
+                }
                 completed.push(action.apply(&session).await?);
             }
             Ok(())

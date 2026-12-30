@@ -179,11 +179,7 @@ impl std::fmt::Display for PublicationError {
         self.cause.fmt(f)
     }
 }
-impl std::error::Error for PublicationError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.cause)
-    }
-}
+impl std::error::Error for PublicationError {}
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub enum Commit {

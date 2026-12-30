@@ -220,9 +220,18 @@ impl Server {
 
     /// 按顺序操作设备，触点用截图像素，delay 按宿主时间等待毫秒数。失败即停。sent 只统计已发出的输入，页面变化需另行观察，尤其是 failed_delivery 为 unknown 时。
     #[tool(annotations(destructive_hint = false))]
-    async fn device_interact(&self, Parameters(p): Parameters<Inputs>) -> CallToolResult {
+    async fn device_interact(
+        &self,
+        Parameters(p): Parameters<Inputs>,
+        ctx: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> CallToolResult {
         let outcome = match self.host.device(&p.instance).and_then(|d| d.session()) {
-            Ok(session) => session.with_raw_screen(p.raw).interact(&p.actions).await,
+            Ok(session) => {
+                session
+                    .with_raw_screen(p.raw)
+                    .interact_until(&p.actions, ctx.ct.cancelled())
+                    .await
+            }
             Err(cause) => Err(cause.into()),
         };
         interaction_result(&p.instance, outcome)

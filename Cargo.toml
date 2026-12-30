@@ -3,6 +3,7 @@ members = [
     "apps/cli",
     "apps/desktop/src-tauri",
     "apps/emulator-mcp",
+    "apps/vscode/backend",
     "sdk/python",
     "emulator",
     "emulator/companion",
@@ -17,12 +18,12 @@ members = [
     "crates/images",
     "crates/device-io",
 ]
-default-members = ["apps/cli", "apps/emulator-mcp", "emulator", "emulator/companion", "compilers/*", "crates/*"]
+default-members = ["apps/cli", "apps/emulator-mcp", "apps/vscode/backend", "emulator", "emulator/companion", "compilers/*", "crates/*"]
 exclude = [".local"]
 resolver = "3"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.3.2"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -50,7 +51,7 @@ velalab-canopus = { path = "compilers/canopus" }
 velalab-quickapp = { path = "compilers/quickapp" }
 velalab-watchface-format = { path = "crates/watchface-format" }
 velalab-watchface = { path = "compilers/watchface" }
-corelib = { path = ".local/AstroBox-NG/src-tauri/modules/core", default-features = false }
+corelib = { path = ".local/AstroBox-NG/src-tauri/modules/core", default-features = false, features = ["xiaomi-network-stack"] }
 dunce = "1"
 node-semver = "2"
 tar = { version = "0.4", default-features = false }

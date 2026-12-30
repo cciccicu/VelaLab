@@ -44,8 +44,23 @@ dialog.prefs {
 .prefs[data-page='settings'] .dialog-content {
   height: 330px;
 }
+.prefs[data-page='config'] {
+  width: min(660px, 92vw);
+}
 .prefs[data-page='config'] .dialog-content {
-  height: 310px;
+  height: 405px;
+}
+.prefs[data-page='config'] fieldset {
+  max-width: 500px;
+  margin: 0 auto;
+}
+.config-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
 }
 .dialog-content p {
   font-size: 14px;
@@ -173,8 +188,10 @@ label.switch-row {
   height: 16px;
   border-radius: 50%;
   box-shadow: 0 1px 3px #0002;
-  transition: transform 140ms ease-out;
   transition: transform 0.15s;
+}
+.prefs input[role='switch']:disabled {
+  cursor: default;
 }
 .prefs input[role='switch']:checked {
   background: var(--fg);
@@ -254,6 +271,133 @@ label.switch-row {
 .device-values dt {
   color: var(--muted);
 }
+.device-values dd {
+  overflow-wrap: anywhere;
+}
+.system-content {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 0 16px;
+  min-height: 0;
+}
+.device-system {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.device-system nav {
+  padding: 0 12px 16px 0;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+.device-system nav button {
+  width: 100%;
+  justify-content: start;
+  height: 36px;
+  margin: 1px 0;
+  color: var(--muted);
+}
+.device-system nav button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--fg);
+  font-weight: 600;
+}
+.system-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding-left: 22px;
+}
+.system-heading,
+.system-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.system-heading {
+  min-height: 36px;
+  padding-right: 16px;
+  font-size: 14px;
+}
+.system-heading button {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 8px;
+}
+.system-heading button svg {
+  width: 14px;
+}
+.system-scroll {
+  padding: 0 24px 18px 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.system-content .system-hint {
+  margin: 2px 0 6px;
+}
+.system-item {
+  padding: 12px 0;
+}
+.system-item + .system-item {
+  border-top: 1px solid var(--line);
+}
+.system-item small {
+  user-select: text;
+}
+.system-item [role='status'] {
+  text-align: right;
+}
+.system-field .picker {
+  width: 148px;
+}
+.system-field .access-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-left: 8px;
+}
+.prefs .window-editor input {
+  flex: none;
+  width: 64px;
+  text-align: center;
+}
+.window-editor,
+.brightness-editor {
+  flex: none;
+}
+.window-editor small {
+  text-align: right;
+}
+.prefs .brightness-editor input[type='range'] {
+  width: 132px;
+  flex: none;
+  accent-color: var(--fg);
+}
+.prefs .brightness-editor input:not([type='range']) {
+  flex: none;
+  width: 50px;
+  text-align: center;
+}
+.brightness-editor input[aria-invalid='true'] {
+  outline-color: var(--danger);
+}
+.device-system .device-clock {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.device-system .device-clock small {
+  margin-top: 0;
+}
+.device-system .clock-input {
+  max-width: none;
+}
+.prefs .device-system .error-line {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
 .prefs summary svg {
   order: 1;
   width: 15px;
@@ -285,4 +429,89 @@ label.switch-row {
   to {
     transform: rotate(360deg);
   }
+}
+
+.creation-info,
+.creation-transfer > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.creation-info {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.creation-info strong {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.creation-view ol {
+  margin: 16px 0 4px;
+  padding: 0;
+  display: grid;
+  gap: 17px;
+}
+.creation-view li {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  column-gap: 10px;
+  color: var(--muted);
+}
+.creation-view li[aria-current] {
+  font-weight: 500;
+  color: var(--fg);
+}
+.creation-view li small {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.creation-view li > svg {
+  justify-self: center;
+  width: 10px;
+  height: 10px;
+  color: var(--border);
+}
+.creation-view li > .done,
+.creation-view li > .active {
+  width: 16px;
+  height: 16px;
+  color: var(--good);
+}
+.creation-view li > .active {
+  animation: rotating 1s linear infinite;
+  color: var(--accent);
+}
+.creation-transfer {
+  grid-column: 2 / -1;
+  font-size: 12px;
+  font-weight: 400;
+}
+.creation-transfer progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  margin: 10px 0 7px;
+  overflow: hidden;
+  border-radius: 6px;
+  accent-color: var(--accent);
+}
+.creation-transfer progress:determinate {
+  appearance: none;
+}
+.creation-transfer progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.creation-transfer progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 6px;
+  transition: width 220ms linear;
 }

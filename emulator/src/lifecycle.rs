@@ -260,6 +260,19 @@ impl Device {
     }
 
     fn read_run(&self) -> Result<Option<Run>> {
+        if let Some(run) = self.run_record()?
+            && run.alive()?
+        {
+            return Ok(Some(run));
+        }
+        // A missing/stale record is not evidence of a stopped worker.
+        let _idle = self
+            .try_lock("starting.lock")
+            .context("实例正在启动或运行记录不可用")?;
+        self.run_record()
+    }
+
+    fn run_record(&self) -> Result<Option<Run>> {
         let path = self.path.join("current.json");
         if !path.try_exists()? {
             return Ok(None);
@@ -315,19 +328,37 @@ impl Device {
     /// The most recent session's UART tail (128 KiB) survives a stop.
     /// A live sample is independent of Guest Tools, pairing and GDB.
     pub async fn faults(&self) -> Result<crate::faults::FaultReport> {
-        self.fault_report(true).await
+        self.fault_report(true, None).await
     }
 
-    pub(crate) async fn fault_report(&self, registers: bool) -> Result<crate::faults::FaultReport> {
+    pub(crate) async fn fault_report(
+        &self,
+        registers: bool,
+        mut issues: Option<&mut std::collections::BTreeMap<String, OperationError>>,
+    ) -> Result<crate::faults::FaultReport> {
         let run = self.current()?.context("实例尚未启动过")?;
         let reset = self.logs_dir(&run.session).join("last-reset.json");
+        let reset = reset
+            .try_exists()
+            .map_err(anyhow::Error::from)
+            .and_then(|present| present.then(|| read_json(&reset)).transpose());
+        let uart = self
+            .uart_tail(&run, usize::MAX)
+            .map(|lines| crate::faults::uart_faults(&lines));
+        let (last_reset, uart) = match issues.as_mut() {
+            Some(issues) => (
+                crate::overview::observe(issues, "reset", reset).flatten(),
+                crate::overview::observe(issues, "uart", uart).unwrap_or_default(),
+            ),
+            None => (reset?, uart?),
+        };
         let mut report = crate::faults::FaultReport {
             instance: self.name.clone(),
             session: run.session.clone(),
-            last_reset: reset.try_exists()?.then(|| read_json(&reset)).transpose()?,
+            last_reset,
             live: None,
             live_error: None,
-            uart: crate::faults::uart_faults(&self.uart_tail(&run, usize::MAX)?),
+            uart,
         };
         if registers && run.alive()? {
             match timeout(protocol::REQUEST_TIMEOUT, protocol::cpu(&run)).await {
@@ -514,25 +545,25 @@ impl Device {
     }
     /// The client may disappear at any time after spawning the supervisor.
     /// A second supervisor must not open these images until the first has
-    /// either failed or made its live PID discoverable in current.json.
+    /// exited or released the device after a failed start.
     pub(super) fn startup_lock(&self) -> Result<File> {
-        let lock = self.try_lock("starting.lock")?;
-        if let Some(pid) = self.running()? {
-            return Err(crate::InstanceError::Running(pid)).context(self.name.clone());
+        let lock = self.try_lock("starting.lock");
+        self.check_identity()?;
+        if let Some(run) = self.run_record()?
+            && run.alive()?
+        {
+            return Err(crate::InstanceError::Running(run.pid)).context(self.name.clone());
         }
-        Ok(lock)
+        lock
     }
-    fn check_start_files(&self) -> Result<()> {
+    fn check_start_files(&self) -> Result<std::path::PathBuf> {
+        let qemu = std::path::absolute(&self.host.qemu)?;
         ensure!(
             self.host.executable.components().count() == 1 || self.host.executable.is_file(),
             "缺少文件 {}",
             self.host.executable.display()
         );
-        ensure!(
-            self.host.qemu.is_file(),
-            "缺少文件 {}",
-            self.host.qemu.display()
-        );
+        ensure!(qemu.is_file(), "缺少文件 {}", self.host.qemu.display());
         for name in self
             .model
             .firmware_files
@@ -544,9 +575,10 @@ impl Device {
             let path = self.path.join(name);
             ensure!(path.is_file(), "缺少文件 {}", path.display());
         }
-        Ok(())
+        self.check_guest_start()?;
+        Ok(qemu)
     }
-    async fn spawn(&self, debug: bool) -> Result<Run> {
+    async fn spawn(&self, debug: bool, qemu: &std::path::Path) -> Result<Run> {
         // The worker rechecks under this same lock before it opens the images.
         drop(self.startup_lock()?);
         let session = chrono::Local::now().format("%Y%m%d-%H%M%S-%6f").to_string();
@@ -561,7 +593,7 @@ impl Device {
             .arg("--instances")
             .arg(&self.host.instances)
             .arg("--qemu")
-            .arg(&self.host.qemu)
+            .arg(qemu)
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log);
@@ -636,8 +668,8 @@ impl Device {
         options.validate()?;
         let run = {
             let _lock = self.lifecycle_lock()?;
-            self.check_start_files()?;
-            self.spawn(options.debug).await?
+            let qemu = self.check_start_files()?;
+            self.spawn(options.debug, &qemu).await?
         };
         self.started(run, options).await
     }
@@ -688,13 +720,13 @@ impl Device {
         options.validate()?;
         let run = {
             let _lock = self.lifecycle_lock()?;
-            self.check_start_files()?;
+            let qemu = self.check_start_files()?;
             if let Some(run) = self.current()?
                 && run.alive()?
             {
                 self.stop_run(run, force).await?;
             }
-            self.spawn(options.debug).await?
+            self.spawn(options.debug, &qemu).await?
         };
         self.started(run, options).await
     }

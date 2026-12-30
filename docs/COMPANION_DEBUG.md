@@ -30,7 +30,7 @@ VELALAB_TEST_DEVICE=my-watch cargo test --locked --release -p velalab-emulator \
 
 ### 玄戒的控制器交接
 
-`xring_notice` 使用 [独占 H4 示例客户端](../emulator/examples/xring_client/)。先检查开发实例的通知中心为空，等设备自然熄屏。使用新的输出目录保存截图和各阶段计数，运行后显式切回内置伴侣。
+`xring_notice` 使用 [独占 H4 示例客户端](../emulator/examples/xring_client/)。先退出前台快应用，确认通知中心为空，返回表盘后等设备自然熄屏。横幅文字可能只在截图中可见，控件树未匹配不能证明消息未显示。使用新的输出目录保存截图和各阶段计数，运行后显式切回内置伴侣。
 
 ```bash
 cargo run --locked --release -p velalab-emulator --example xring_notice -- my-watch /tmp/notice-check --center

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 struct Install {
     /// MCP 服务端可读的安装包路径
     path: PathBuf,
-    /// 在线比对 RPK 程序文件或二进制表盘，内容一致时跳过发送。
+    /// 在线比对 RPK 程序文件或表盘运行文件，内容一致时跳过发送。MWZ 只安装和比对主文件。
     #[serde(default)]
     if_changed: bool,
 }

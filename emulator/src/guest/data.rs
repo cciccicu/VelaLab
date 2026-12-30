@@ -40,12 +40,18 @@ pub struct GuestDataTransfer {
     pub bytes: u64,
 }
 
+pub(super) fn validate_package(package: &str) -> Result<()> {
+    super::files::validate_relative(package)?;
+    ensure!(
+        !package.contains(['/', '\\']),
+        ErrorCode::InvalidArgument.with_message("无效的快应用包名")
+    );
+    Ok(())
+}
+
 impl AppLayout {
     pub(super) fn program(self, package: &str) -> Result<String> {
-        ensure!(
-            !package.contains(['/', '\\']),
-            ErrorCode::InvalidArgument.with_message("无效的快应用包名")
-        );
+        validate_package(package)?;
         let dir = format!("{}/app/{package}", self.0);
         path_bytes(&dir)?;
         Ok(dir)
@@ -87,7 +93,7 @@ impl Client {
 
     async fn program_dirs(&mut self, filter: Option<&str>) -> Result<Vec<(AppLayout, String)>> {
         if let Some(package) = filter {
-            NESTED.program(package)?;
+            validate_package(package)?;
         }
         let mut dirs = Vec::new();
         for layout in [NESTED, FLAT] {
@@ -109,20 +115,17 @@ impl Client {
     }
 
     // Content verification compares the manifest as a file, even if damaged.
-    pub(super) async fn app_layout(&mut self, package: &str) -> Result<AppLayout> {
+    pub(super) async fn app_layout(&mut self, package: &str) -> Result<Option<AppLayout>> {
         match self.program_dirs(Some(package)).await?.as_slice() {
-            [(layout, _)] => Ok(*layout),
-            [] => bail!("未找到 {package} 的程序目录"),
+            [(layout, _)] => Ok(Some(*layout)),
+            [] => Ok(None),
             _ => bail!("{package} 有多个程序目录，无法核对"),
         }
     }
 
     // A root can contain empty directories (e.g. app/app on Watch S5).
     // Use the guest manifest for identity, not the phone's installed list.
-    pub(super) async fn app_manifests(
-        &mut self,
-        filter: Option<&str>,
-    ) -> Result<Vec<(AppLayout, App)>> {
+    async fn manifest(&mut self, layout: AppLayout, package: &str) -> Result<Option<App>> {
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Manifest {
@@ -130,40 +133,60 @@ impl Client {
             name: String,
             version_code: i64,
         }
-        let mut found = BTreeMap::new();
-        for (layout, package) in self.program_dirs(filter).await? {
-            let path = format!("{}/manifest.json", layout.program(&package)?);
-            let mut bytes = Vec::new();
-            match self.download(&path, &mut bytes).await {
-                Ok(_) => (),
-                Err(e) if matches!(e.downcast_ref::<GuestError>(), Some(GuestError(-2))) => {
-                    continue;
-                }
-                Err(e) => return Err(e.context(path)),
+        let path = format!("{}/manifest.json", layout.program(package)?);
+        let mut bytes = Vec::new();
+        match self.download(&path, &mut bytes).await {
+            Ok(_) => (),
+            Err(e) if matches!(e.downcast_ref::<GuestError>(), Some(GuestError(-2))) => {
+                return Ok(None);
             }
-            let manifest: Manifest =
-                serde_json::from_slice(&bytes).with_context(|| path.clone())?;
-            ensure!(manifest.package == package, "{path} 与程序目录包名不符");
-            let app = App {
-                package: manifest.package,
-                name: manifest.name,
-                version: manifest.version_code,
-            };
-            ensure!(
-                found.insert(package, (layout, app)).is_none(),
-                "{path} 有多个程序目录，无法确定数据位置"
-            );
+            Err(e) => return Err(e.context(path)),
         }
-        Ok(found.into_values().collect())
+        let manifest: Manifest = serde_json::from_slice(&bytes).with_context(|| path.clone())?;
+        ensure!(manifest.package == package, "{path} 与程序目录包名不符");
+        Ok(Some(App {
+            package: manifest.package,
+            name: manifest.name,
+            version: manifest.version_code,
+        }))
+    }
+
+    pub(super) async fn app_manifests(
+        &mut self,
+        filter: Option<&str>,
+    ) -> Result<(Vec<App>, Vec<String>)> {
+        let mut found = BTreeMap::new();
+        let mut issues = Vec::new();
+        for (layout, package) in self.program_dirs(filter).await? {
+            let result = self.manifest(layout, &package).await;
+            let app = match result {
+                Ok(None) => continue,
+                Ok(Some(app)) => Some(app),
+                Err(e) if self.link.is_some() => {
+                    issues.push(format!("{package} {e:#}"));
+                    None
+                }
+                Err(e) => return Err(e),
+            };
+            if found.contains_key(&package) {
+                issues.push(format!("{package} 有多个程序目录"));
+                found.insert(package, None);
+            } else {
+                found.insert(package, app);
+            }
+        }
+        Ok((found.into_values().flatten().collect(), issues))
     }
 
     pub(super) async fn installed_app(&mut self, package: &str) -> Result<(AppLayout, App)> {
-        self.app_manifests(Some(package))
+        let missing =
+            || ErrorCode::PathNotFound.with_message(format!("未找到快应用 {package} 的程序清单"));
+        let layout = self.app_layout(package).await?.with_context(missing)?;
+        let app = self
+            .manifest(layout, package)
             .await?
-            .pop()
-            .with_context(|| {
-                ErrorCode::PathNotFound.with_message(format!("未找到快应用 {package} 的程序清单"))
-            })
+            .with_context(missing)?;
+        Ok((layout, app))
     }
 
     async fn data_areas(&mut self, layout: AppLayout, package: &str) -> Result<Vec<Entry>> {
@@ -229,7 +252,51 @@ impl Client {
     }
 }
 
+fn entry_error(path: &str, err: anyhow::Error, limit: Option<usize>) -> anyhow::Error {
+    if matches!(err.downcast_ref::<GuestError>(), Some(GuestError(-2)))
+        && path.rsplit('/').next().map(str::len) == limit
+    {
+        return err.context(format!(
+            "目录项 {path} 可能被固件截短，请按备份中的完整路径改短名称"
+        ));
+    }
+    err.context(format!("无法核对设备目录项 {path}"))
+}
+
 impl Session {
+    pub(crate) async fn check_install_path(&self, package: &str, name: &str) -> Result<()> {
+        use super::files::MAX_PATH_BYTES;
+        // Most packages fit both layouts. Only borderline paths need a device lookup.
+        if NESTED.program(package)?.len() + 1 + name.len() <= MAX_PATH_BYTES {
+            return Ok(());
+        }
+        let layout = if self.active()?.endpoints.guest.is_some() {
+            self.guest().await?.app_layout(package).await?
+        } else {
+            None
+        };
+        let id = self.device.identity();
+        let layout = match (layout, id.board.as_str(), id.version.as_str()) {
+            (Some(found), _, _) => found,
+            (None, "p67", "3.101.043") => FLAT,
+            (None, "n66" | "n66nfc", "3.1.32" | "3.1.35")
+            | (None, "n67", "3.1.190")
+            | (None, "o65m", "3.110.078") => NESTED,
+            // Even the shorter of the two roots cannot accommodate this entry.
+            _ if FLAT.program(package)?.len() + 1 + name.len() > MAX_PATH_BYTES => FLAT,
+            _ => return Ok(()),
+        };
+        let path = format!("{}/{name}", layout.program(package)?);
+        ensure!(
+            path.len() <= MAX_PATH_BYTES,
+            ErrorCode::InvalidArgument.with_message(format!(
+                "安装路径 {path} 需要 {} 字节，固件上限 {MAX_PATH_BYTES} 字节",
+                path.len()
+            ))
+        );
+        Ok(())
+    }
+
     async fn data_client(&self, package: &str) -> Result<(Client, AppLayout)> {
         let mut c = self.guest().await?;
         let (layout, _) = c.installed_app(package).await?;
@@ -262,6 +329,7 @@ impl Session {
         let mut tmp = NamedTempFile::new_in(output.parent().context("导出路径无效")?)?;
         let (mut c, layout) = self.data_client(package).await?;
         let entries = c.data_tree(layout, package).await?;
+        let limit = self.device.guest_profile()?.layout.dirent_bytes;
         ensure!(!entries.is_empty(), "应用还没有数据目录");
         let mut stats = GuestDataTransfer::default();
         let mut archive = ZipWriter::new(&mut tmp);
@@ -277,7 +345,7 @@ impl Session {
                 stats.bytes += c
                     .download(&path, &mut archive)
                     .await
-                    .with_context(|| path)?;
+                    .map_err(|e| entry_error(&path, e, limit))?;
                 stats.files += 1;
             }
         }
@@ -292,6 +360,7 @@ impl Session {
         let _guard = self.lock_app(package)?;
         let (mut c, layout) = self.data_client(package).await?;
         let files = c.data_tree(layout, package).await?;
+        let limit = self.device.guest_profile()?.layout.dirent_bytes;
         // Directory traversal already opened each directory. Resolve every
         // file too, before deleting siblings of a truncated readdir name.
         for entry in files.iter().filter(|entry| !entry.dir) {
@@ -299,7 +368,7 @@ impl Session {
             ensure!(
                 c.stat(&path)
                     .await
-                    .with_context(|| format!("无法核对设备目录项 {path}"))?
+                    .map_err(|e| entry_error(&path, e, limit))?
                     .regular(),
                 "不是普通文件 {path}"
             );
@@ -330,6 +399,17 @@ impl Session {
             tokio::task::spawn_blocking(move || unpack(layout, &pkg, &path, available)).await??;
         let mut c = self.guest().await?;
         ensure!(c.boot == boot, crate::OperationError::changed());
+        let limit = self.device.guest_profile()?.layout.dirent_bytes;
+        if let Some(limit) = limit {
+            for name in entries.keys() {
+                ensure!(
+                    name.split('/').all(|part| part.len() <= limit),
+                    ErrorCode::InvalidArgument.with_message(format!(
+                        "备份条目 {name} 的单项名称超过设备可枚举的 {limit} 字节，请先改短"
+                    ))
+                );
+            }
+        }
         let mut existing = HashSet::new();
         for entry in c.data_tree(layout, package).await? {
             ensure!(entry.dir, "应用已有数据，请先导出并明确清理后再导入");
@@ -345,7 +425,8 @@ impl Session {
             let dest = layout.remote(package, &name)?;
             if let Some((i, size)) = file {
                 let input = File::open(tmp.path().join(i.to_string()))?;
-                c.upload(input, size, &dest, false)
+                c = c
+                    .upload(input, size, &dest, false)
                     .await
                     .with_context(|| format!("导入在 {dest} 中断，之前的写入已生效"))?;
                 stats.bytes += u64::from(size);

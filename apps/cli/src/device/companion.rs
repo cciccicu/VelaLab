@@ -173,7 +173,7 @@ async fn events(phone: &Companion<'_>, mut after: Option<Cursor>, follow: bool) 
                 batch.cursor.session, batch.cursor.sequence
             );
         }
-        if !follow {
+        if !follow || crate::OUTPUT_ERROR.get().is_some() {
             return Ok(());
         }
         after = Some(batch.cursor);

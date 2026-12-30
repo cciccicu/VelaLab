@@ -23,6 +23,7 @@ const fn saved(sync: Option<u32>) -> Logging {
 }
 
 const STAT24: Layout = Layout {
+    dirent_bytes: None,
     priority: 101,
     stat_size: 24,
     realtime: 0,
@@ -58,7 +59,7 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
             sha256: "9c02dab4020b2cc9666ee7d34cf27d311b76aadcec519a38361bbcbd94c53264",
             confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c46b688, finish: 0x0c324490 },
             controls: &preferences::N66_32,
-            nor: Some(0x100000), layout: STAT24, log: saved(Some(0x0c227070)),
+            nor: Some(0x100000), layout: Layout { dirent_bytes: Some(95), ..STAT24 }, log: saved(Some(0x0c227070)),
             imports: Imports {
                 task: Create(0xc13ef48), usleep: 0xc1688d0, clock_gettime: 0xc13b1d8, errno: 0xc15f0c8,
                 open: 0xc3942a0, read: 0xc393466, write: 0xc39349e, close: 0xc39025c,
@@ -73,7 +74,7 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
             sha256: "f8d5e314c6297e43d24078c5dc1f3b7205612d9a49f8d29d2ec45a2f959b9df7",
             confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 1, pending: 0x0c472a28, finish: 0x0c34b4a8 },
             controls: &preferences::O66,
-            nor: Some(0xa0000), layout: STAT24, log: RING,
+            nor: Some(0xa0000), layout: Layout { dirent_bytes: Some(95), ..STAT24 }, log: RING,
             imports: Imports {
                 task: Create(0xc0ed0a0), usleep: 0xc11ed98, clock_gettime: 0xc0ea200, errno: 0xc112e00,
                 open: 0xc39547c, read: 0xc3955dc, write: 0xc395ac6, close: 0xc394d10,
@@ -150,7 +151,7 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
             sha256: "5854008a0df5e2d2a04e0dc1187403bcbf56c7b0254d6c5d589cbb311457f400",
             confirmation: Confirmation::Framework { create: 0x610d425c, confirm: 0x610d513c, delete: 0x610d42f8 },
             controls: &preferences::O65M_078,
-            nor: None, layout: STAT24, log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
+            nor: None, layout: Layout { dirent_bytes: Some(96), ..STAT24 }, log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
             imports: Imports {
                 task: Create(0x605c87a4), usleep: 0x6060bb18, clock_gettime: 0x605c0474, errno: 0x605f5e94,
                 open: 0x60b75ffc, read: 0x60b766cc, write: 0x60b77a04, close: 0x60b728b4,
@@ -165,7 +166,7 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
             sha256: "03e838857f68a98688173053c19990571c44a561cbb90d92a7fa798c85a32522",
             confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c46b800, finish: 0x0c324470 },
             controls: &preferences::N66_35,
-            nor: Some(0x100000), layout: STAT24, log: saved(Some(0x0c2260f8)),
+            nor: Some(0x100000), layout: Layout { dirent_bytes: Some(95), ..STAT24 }, log: saved(Some(0x0c2260f8)),
             imports: Imports {
                 task: Create(0xc13ef3c), usleep: 0xc1688c0, clock_gettime: 0xc13b1cc, errno: 0xc15f0b8,
                 open: 0xc394420, read: 0xc3935e6, write: 0xc39361e, close: 0xc3903dc,
@@ -195,7 +196,7 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
             sha256: "519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec",
             confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x0ca998d4, finish: 0x0c5e4158 },
             controls: &preferences::P67,
-            nor: Some(0xc0000), layout: STAT32, log: Logging { enable_info: Some(Mask(0x0c1f0ce0)), ..RING },
+            nor: Some(0xc0000), layout: Layout { dirent_bytes: Some(95), ..STAT32 }, log: Logging { enable_info: Some(Mask(0x0c1f0ce0)), ..RING },
             imports: Imports {
                 task: Create(0xc208ad8), usleep: 0xc1f5d0c, clock_gettime: 0xc201fe0, errno: 0xc1e45bc,
                 open: 0xc1d0a98, read: 0xc1d129c, write: 0xc1d2640, close: 0xc1b9e48,

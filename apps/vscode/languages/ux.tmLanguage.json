@@ -1,0 +1,5 @@
+{
+  "name": "Vela UX",
+  "scopeName": "text.html.vela-ux",
+  "patterns": [{ "include": "text.html.derivative" }]
+}

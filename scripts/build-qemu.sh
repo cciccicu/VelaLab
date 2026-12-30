@@ -52,4 +52,9 @@ ldd qemu-system-arm.exe | awk '{print $3}' | while read -r dll; do
         /ucrt64/bin/*|"$deps"/ucrt64/bin/*) cp "$dll" "$dest/" ;;
     esac
 done
+mkdir -p "$dest/licenses"
+cp "$src"/COPYING "$src"/COPYING.LIB "$src"/LICENSE "$dest/licenses/"
+for dep in libiconv gettext-runtime libwinpthread pcre2 zlib; do
+    cp -R "/ucrt64/share/licenses/$dep" "$dest/licenses/"
+done
 "$dest/qemu-system-arm.exe" --version

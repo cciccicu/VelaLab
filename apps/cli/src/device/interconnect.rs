@@ -90,6 +90,9 @@ impl Command {
                     let mut position = after;
                     loop {
                         position = show(stream.recv().await?, position);
+                        if crate::OUTPUT_ERROR.get().is_some() {
+                            return Ok(());
+                        }
                     }
                 }
                 show(

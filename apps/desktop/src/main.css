@@ -458,7 +458,7 @@ i.fault {
   max-width: 24%;
 }
 .status-bar,
-.status-bar span {
+.status-bar button {
   display: flex;
   flex: none;
   align-items: center;
@@ -466,8 +466,11 @@ i.fault {
   color: var(--muted);
   font-size: 12px;
 }
+.status-bar button {
+  padding: 0 5px;
+}
 .status-bar {
-  gap: 18px;
+  gap: 8px;
 }
 .status-bar svg {
   width: 15px;
@@ -488,7 +491,7 @@ i.fault {
     display: none;
   }
   .status-bar {
-    gap: 12px;
+    gap: 2px;
   }
 }
 @container workspace (max-width: 770px) {

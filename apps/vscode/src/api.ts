@@ -1,0 +1,95 @@
+import type { TerminalMethods } from './terminals'
+import type { HardwareMethods } from './hardware'
+import type { InspectorMethods } from './inspector'
+import type { ResourceMethods } from './resources'
+
+export type Kind = 'quickapp' | 'watchface' | 'canopus'
+export const kinds = { quickapp: '快应用', watchface: '表盘', canopus: 'Canopus 模块' }
+export type Project = { entry: string; root: string; kind: Kind; target: string | null }
+export type Target = { id: string; name: string; detail: string }
+export type Template = 'c' | 'rust' | 'c-ui' | 'rust-ui'
+export type BuildSettings = { target?: string; compiler?: 'easyface'; id?: string }
+export type Artifact = { kind: Kind; path: string; target: string | null }
+export type ToolSelection = { entry?: string; kind?: Kind | 'easyface'; language?: 'c' | 'rust' }
+export type Report = {
+  ready: boolean
+  kind: string
+  source: 'builtin' | 'managed' | 'external' | 'custom'
+  missing: string[]
+  version: string | null
+  path: string | null
+}
+export type Device = {
+  id: string
+  name: string
+  model: string
+  board: string
+  version: string
+  running: boolean
+}
+export type Preset = { board: string; name: string; versions: string[]; experimental: boolean }
+type Instance = { id: string }
+export type CreateDevice = Instance & { name: string; board: string; version: string; ota?: string }
+export type CreateProgress = { message: string; live: boolean }
+export type Session = Instance & { session: string }
+export type State = {
+  running: boolean
+  ready: boolean
+  session: string | null
+  fault: string | null
+  bluetooth: string | null
+  tools: boolean
+  screen: 'off' | 'awake' | 'always_on' | null
+  generation: number | null
+}
+export type Receipt = {
+  resource: string
+  status: 'confirmed' | 'accepted' | 'skipped'
+  current: boolean | null
+  rebootRequired: boolean | null
+}
+type Launch = { status: 'confirmed' | 'accepted' | 'sent'; rebootRequired: boolean | null; pid?: number }
+export type Source = 'quickapp' | 'navigation' | 'system'
+type LogBatch = {
+  gap: boolean
+  truncated: boolean
+  cursor: unknown
+  entries: Array<{ time: string; task: number; level: string | null; tag: string | null; message: string }>
+}
+
+export type Button = 'down' | 'home' | 'sport'
+export type Display = { size: [number, number]; radius: number; buttons: Button[]; crown: boolean }
+export type Skin = { width: number; height: number; x: number; y: number; body: string }
+type Service = 'enabled' | 'disabled' | 'removed'
+type Config = { display_name: string; debug_service: Service; development_setup: { language: string } | null }
+
+export type Methods = TerminalMethods &
+  HardwareMethods &
+  InspectorMethods &
+  ResourceMethods & {
+    'device/observe': [Instance & { token: string }, void]
+    'device/preview': [Session & { token: string }, void]
+    'device/display': [Instance, Display]
+    'device/skin': [Instance, Skin | null]
+    'device/button': [Session & { button: Button; duration: number }, void]
+    'device/wake': [Session, void]
+    'device/delete': [Instance, void]
+    'device/config': [Instance, Config]
+    'device/configure': [Instance & { name?: string; service?: Service; language?: string }, Config]
+    'project/discover': [{ roots: string[] }, Project[]]
+    'project/init': [{ root: string; kind: Kind; target?: string; template?: Template; id?: string }, Project]
+    'project/targets': [{ entry: string } | { kind: Kind }, Target[]]
+    'project/check': [ToolSelection, Report]
+    'project/installTools': [ToolSelection & { from?: string }, Report]
+    'project/build': [BuildSettings & { entry: string; release: boolean }, Artifact[]]
+    'device/list': [{}, Array<Device | { id: string; error: string }>]
+    'device/status': [Instance, State]
+    'device/start': [Instance, State]
+    'device/stop': [Instance, { stopped: boolean; reason: string }]
+    'device/presets': [{}, Preset[]]
+    'device/create': [CreateDevice & { token: string }, Instance]
+    'device/install': [Session & { kind: Kind; path: string }, Receipt]
+    'device/launch': [Session & { kind: Kind; resource: string; restart: boolean }, Launch]
+    'device/logs': [Session & { source: Source; cursor?: unknown }, LogBatch]
+    'device/screenshot': [Session & { path: string }, { path: string }]
+  }

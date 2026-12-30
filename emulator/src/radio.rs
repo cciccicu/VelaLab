@@ -47,7 +47,10 @@ impl Session {
 
     pub(crate) async fn radio(&self, op: Operation) -> Result<Outcome> {
         let run = self.active()?;
-        let limit = op.timeout() + self.device.boot_wait_limit(true);
+        let mut limit = op.timeout() + protocol::REQUEST_TIMEOUT;
+        if op.needs_boot() {
+            limit += self.device.boot_wait_limit(true);
+        }
         match (self.device.firmware().quick_app_note, &op) {
             (
                 Some(note @ QuickAppNote::NoService),

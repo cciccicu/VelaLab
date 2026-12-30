@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from collections.abc import Iterable
 from dataclasses import asdict
 from datetime import datetime
@@ -51,15 +52,37 @@ from .streams import LatestSubscription, Subscription
 from .watchfaces import AsyncWatchfaces, Watchfaces
 
 
+def _installation() -> Path:
+    development = None
+    if sys.platform == "win32":
+        import winreg
+
+        def registered(name: str) -> Path | None:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\VelaLab") as key:
+                    root = Path(winreg.QueryValueEx(key, name)[0])
+            except FileNotFoundError:
+                return None
+            return root if (root / "libexec" / "velalab-emulator.exe").is_file() else None
+
+        installed = registered("InstallRoot")
+        if installed:
+            return installed
+        development = registered("DevelopmentRoot")
+    program = shutil.which("velalab")
+    if program:
+        return Path(program).resolve().parent.parent
+    if development:
+        return development
+    raise FileNotFoundError("Install VelaLab Core or pass Host(root) with its installation directory")
+
+
 class Host:
-    """Use a VelaLab installation root. If omitted, locate bin/velalab on PATH without running it."""
+    """Locate the installed VelaLab Core or explicitly select an installation."""
 
     def __init__(self, root: LocalPath | None = None):
         if root is None:
-            program = shutil.which("velalab")
-            if program is None:
-                raise FileNotFoundError("Pass Host(root) with the directory containing libexec/")
-            root = Path(program).resolve().parent.parent
+            root = _installation()
         self._native = _native.Host(root)
 
     @classmethod

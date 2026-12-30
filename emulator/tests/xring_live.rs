@@ -701,10 +701,10 @@ fn redmi_quickapp_install() -> Result<()> {
     let run = (|| -> Result<()> {
         lab.start()?;
         ensure!(packages(&lab)?.is_empty(), "新实例不应包含预装快应用");
-        lab.command(&["install", rpk.to_str().context("RPK 路径编码")?])?;
+        lab.command(&["quickapp", "install", rpk.to_str().context("RPK 路径编码")?])?;
         let expected = std::collections::BTreeSet::from([APP.to_owned()]);
         ensure!(packages(&lab)? == expected, "安装后应只有 KeyTrial");
-        lab.command(&["restart"])?;
+        lab.restart()?;
         ensure!(packages(&lab)? == expected, "重启后快应用列表发生变化");
         lab.command(&["quickapp", "launch", APP])?;
         thread::sleep(Duration::from_secs(2));

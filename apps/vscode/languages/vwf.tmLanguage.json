@@ -1,0 +1,25 @@
+{
+  "name": "VelaLab Watchface",
+  "scopeName": "text.xml.vwf",
+  "patterns": [
+    {
+      "begin": "(<)(style)(\\s*>)",
+      "end": "(</)(style)(\\s*>)",
+      "captures": {
+        "1": { "name": "punctuation.definition.tag.xml" },
+        "2": { "name": "entity.name.tag.xml" },
+        "3": { "name": "punctuation.definition.tag.xml" }
+      },
+      "contentName": "source.css.embedded.vwf",
+      "patterns": [{ "include": "source.css" }]
+    },
+    {
+      "match": "\\{([a-zA-Z_][a-zA-Z0-9_]*)(?::([^{}\\s]+))?\\}",
+      "captures": {
+        "1": { "name": "variable.other.vwf" },
+        "2": { "name": "constant.other.format.vwf" }
+      }
+    },
+    { "include": "text.xml" }
+  ]
+}

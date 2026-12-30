@@ -96,10 +96,25 @@ impl Session {
         );
         let mut args = command.as_bytes().to_vec();
         args.push(0);
-        let mut terminal = self.start_shell(&args).await?;
+        // The caller can stop waiting during ShellOpen or ShellIo. Finish the
+        // exchange before releasing the pipes, even if the caller is gone.
+        let session = self.clone();
+        let (reply, wait) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            if !reply.is_closed() {
+                let result = session.capture(&args, || reply.is_closed()).await;
+                let _ = reply.send(result);
+            }
+        });
+        wait.await?
+    }
+
+    async fn capture(&self, args: &[u8], cancelled: impl Fn() -> bool) -> Result<Vec<u8>> {
+        let mut terminal = self.start_shell(args).await?;
         let result = timeout(Duration::from_secs(15), async {
             let mut bytes = vec![];
             loop {
+                ensure!(!cancelled(), "已取消等待 NSH 输出");
                 let frame = terminal.step(&[]).await?;
                 ensure!(
                     frame.output.len() + bytes.len() <= 1024 * 1024,

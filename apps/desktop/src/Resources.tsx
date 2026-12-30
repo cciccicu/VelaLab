@@ -3,6 +3,9 @@ import { invoke } from '@tauri-apps/api/core'
 import {
   ChevronLeft,
   Check,
+  FolderOpen,
+  Logs,
+  Plus,
   Download,
   Ellipsis,
   Play,
@@ -13,11 +16,19 @@ import {
   Upload,
   X,
 } from 'lucide-react'
+import { useFileDrop } from './useFileDrop'
 import { pickFile } from './api'
 import './assets.css'
 
-type Props = { token: string; active: boolean }
-const groups = { app: '快应用', face: '表盘', module: 'Canopus' }
+type Props = {
+  token: string
+  active: boolean
+  openFiles: (path: string) => void
+  openLogs: (pid?: number | null) => void
+}
+type AppData = { program: string; directories: string[] }
+
+const groups = { app: '快应用', face: '表盘', module: '模块' }
 type Kind = keyof typeof groups
 type App = {
   package: string
@@ -56,8 +67,13 @@ type Deployment = { confirmed: boolean; reboot_required: boolean | null }
 type Installation = { status: 'skipped' | 'accepted' | 'confirmed'; details: { Canopus?: Deployment } }
 type Transfer = { files: number; directories: number; bytes: number }
 type Receipt = { label: string; details?: unknown }
-type Pending = { label: string; detail: string; execute: () => void }
+type Pending = { installing?: boolean; label: string; detail: string; execute: () => void }
 const installState = { skipped: '内容一致，已跳过', accepted: '已受理，尚未确认', confirmed: '已确认安装' }
+
+function installationReceipt(type: Kind, result: Installation) {
+  const reboot = result.details.Canopus?.reboot_required ? '，需要重启' : ''
+  return { label: groups[type] + ' · ' + installState[result.status] + reboot, details: result }
+}
 
 function quickApp(a: App): Row {
   return {
@@ -113,13 +129,35 @@ function Fields({ value }: { value: unknown }) {
   )
 }
 
-export function Resources({ token, active }: Props) {
-  const [kind, setKind] = useState<Kind>('app')
-  if (!token) return <div className="assets-empty">请连接设备后管理应用与资源</div>
-  return <Inventory key={token + kind} token={token} active={active} kind={kind} choose={setKind} />
+export function Resources(props: Props) {
+  const { token } = props
+  const [{ kind, installation }, switchTo] = useState<{ kind: Kind; installation?: Installation }>({
+    kind: 'app',
+  })
+  return (
+    <Inventory
+      key={token + kind}
+      {...props}
+      kind={kind}
+      initial={installation}
+      choose={(kind, installation) => switchTo({ kind, installation })}
+    />
+  )
 }
 
-function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose: (kind: Kind) => void }) {
+function Inventory({
+  token,
+  active,
+  kind,
+  choose,
+  openFiles,
+  openLogs,
+  initial,
+}: Props & {
+  kind: Kind
+  initial?: Installation
+  choose: (kind: Kind, installation?: Installation) => void
+}) {
   const [list, setList] = useState<Row[]>([])
   const [source, setSource] = useState<{ packageId?: string; registered?: boolean }>({})
   const [filter, setFilter] = useState('')
@@ -129,10 +167,13 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
   const [busy, setBusy] = useState(false)
   const [warning, setWarning] = useState('')
   const [error, setError] = useState('')
-  const [receipt, setReceipt] = useState<Receipt>()
+  const [receipt, setReceipt] = useState<Receipt | undefined>(
+    () => initial && installationReceipt(kind, initial),
+  )
   const [pending, setPending] = useState<Pending>()
   const [view, setView] = useState<Receipt>()
   const [preview, setPreview] = useState('')
+  const [directories, setDirectories] = useState<AppData>()
   const [lookup, setLookup] = useState('')
   const [advanced, setAdvanced] = useState(false)
   const app = kind === 'app'
@@ -145,16 +186,32 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
   const id = selectedItem?.id ?? ''
   const mod = selectedItem?.module
   const locked = busy || !!pending
+  const drop = useFileDrop(
+    active && !locked,
+    (path) => {
+      const ext = path.split('.').at(-1)?.toLowerCase()
+      const type =
+        ext === 'rpk' ? 'app' : ext === 'canopus' ? 'module' : ext === 'face' || ext === 'bin' ? 'face' : kind
+      setError('')
+      setPending({
+        label: '安装' + groups[type],
+        detail: path,
+        installing: true,
+        execute: () => install(path, type),
+      })
+    },
+    setError,
+  )
 
   function request<T>(op: string, args = {}) {
     return invoke<T>('resource_action', { token, request: { op, ...args } })
   }
 
-  async function run(job: () => Promise<void>) {
+  async function run(job: () => Promise<void>, refreshing = false) {
     setPending(undefined)
     setBusy(true)
     setError('')
-    setReceipt(undefined)
+    if (!refreshing) setReceipt(undefined)
     try {
       await job()
     } catch (e) {
@@ -195,16 +252,18 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
       setSelected('')
       setPage('')
       setPreview('')
+      setDirectories(undefined)
       if (selected) setView(undefined)
     }
   }
 
   useEffect(() => {
-    if (active && !locked) void run(() => load(source))
+    if (active && !locked) void run(() => load(source), true)
   }, [active])
 
   function select(id: string) {
     setPreview('')
+    setDirectories(undefined)
     setAdvanced(false)
     setSelected(id)
     setPage('')
@@ -239,19 +298,22 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
     setPending({ label, detail, execute })
   }
 
-  function install() {
+  function install(file?: string, type = kind) {
     void run(async () => {
-      const path = await pickFile()
+      const path = file ?? (await pickFile())
       if (!path) return
-      const result = await request<Installation>('install', { kind, path, compare })
-      const reboot = result.details.Canopus?.reboot_required ? '，需要重启' : ''
-      setReceipt({ label: installState[result.status] + reboot, details: result })
+      const result = await request<Installation>('install', {
+        kind: type,
+        path,
+        compare: type === kind && compare,
+      })
+      if (type !== kind) return choose(type, result)
+      setReceipt(installationReceipt(type, result))
       if (result.status !== 'skipped') {
-        setFilter('')
-        setView(undefined)
-        setSelected('')
+        setPreview('')
+        setDirectories(undefined)
         try {
-          await load()
+          await load(source)
         } catch (e) {
           setError('刷新失败，' + String(e))
         }
@@ -261,10 +323,11 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
 
   function transfer(importing: boolean) {
     void run(async () => {
-      const path = await pickFile(!importing)
+      const path = await pickFile(!importing, id + '.zip')
       if (!path) return
       const execute = async () => {
         const result = await request<Transfer>(importing ? 'import' : 'export', { id, path })
+        if (importing) setDirectories(undefined)
         setReceipt({
           label:
             (importing ? '已导入 ' : '已导出 ') +
@@ -302,6 +365,23 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
       const pid = await request<number | null>(op, { id, page: page.trim() || null })
       return { label: id + (op === 'restart' ? ' 已重启，PID ' + pid : ' 启动请求已入队') }
     }, true)
+  }
+
+  function viewLogs() {
+    void run(async () => {
+      const data = await request<Apps>('apps', { id })
+      const current = data.apps.find((row) => row.package === id)
+      if (current?.running == null && Object.keys(data.issues).length) {
+        setError(
+          Object.values(data.issues)
+            .map((issue) => issue.message)
+            .join(' · '),
+        )
+        return
+      }
+      if (current) setList((prev) => prev.map((row) => (row.id === id ? quickApp(current) : row)))
+      openLogs(current?.pid)
+    })
   }
 
   function setFace(target: string) {
@@ -366,7 +446,7 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
   }
 
   return (
-    <section className="assets-pane">
+    <section className="assets-pane" {...drop} data-drop="松开以安装资源">
       <div className="assets-bar">
         {(Object.keys(groups) as Kind[]).map((key) => (
           <button key={key} aria-pressed={kind === key} disabled={locked} onClick={() => choose(key)}>
@@ -374,12 +454,22 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
           </button>
         ))}
         <div className="assets-space" />
-        <button className="icon" aria-label="刷新" disabled={locked} onClick={() => void run(() => load(source))}>
+        <button
+          className="icon"
+          aria-label="刷新"
+          disabled={locked}
+          onClick={() => void run(() => load(source))}
+        >
           <RefreshCw />
         </button>
-        <button className="primary" onClick={install} disabled={locked}>
-          <Upload />
-          {app ? '安装 RPK' : face ? '安装表盘' : '安装模块'}
+        <button
+          className="primary"
+          onClick={() => install()}
+          disabled={locked}
+          data-hint="也可以拖入 RPK、表盘或 Canopus 模块"
+        >
+          <Plus />
+          安装
         </button>
         <button
           className="icon"
@@ -451,6 +541,7 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
       <div className="assets-split" data-detail={!!id || !!view}>
         <div className="assets-list">
           <input
+            data-search
             type="search"
             placeholder={'搜索名称或' + idLabel}
             aria-label={'搜索' + groups[kind]}
@@ -471,7 +562,12 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
           )}
           <div className="assets-scroll">
             {visible.map((row) => (
-              <div className="asset-row" key={row.id} data-selected={id === row.id}>
+              <div
+                className="asset-row"
+                data-active={row.running || row.current}
+                key={row.id}
+                data-selected={id === row.id}
+              >
                 <button
                   className="assets-item"
                   disabled={locked}
@@ -541,32 +637,57 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
                       <Square />
                       停止
                     </button>
+                    <button onClick={viewLogs} data-hint="按当前 PID 筛选，未运行时查看全部快应用日志">
+                      <Logs />
+                      查看日志
+                    </button>
                   </div>
-                  <details className="app-data">
+                  <details className="app-data" open>
                     <summary>应用数据</summary>
                     <div className="assets-inline">
-                      <button onClick={() => show('应用数据 · ' + id, 'data')}>查看</button>
-                      <button onClick={() => transfer(false)}>
+                      <button
+                        onClick={() =>
+                          void run(async () => setDirectories(await request<AppData>('data', { id })))
+                        }
+                      >
+                        <FolderOpen />
+                        查看目录
+                      </button>
+                      <button disabled={!!selectedItem.running} onClick={() => transfer(false)}>
                         <Download />
                         导出
                       </button>
-                      <button onClick={() => transfer(true)}>
+                      <button disabled={!!selectedItem.running} onClick={() => transfer(true)}>
                         <Upload />
                         导入
                       </button>
                       <button
                         className="assets-danger"
+                        disabled={!!selectedItem.running}
                         onClick={() =>
                           confirm('清空应用数据', () =>
-                            perform(async () => ({
-                              label: '已移除 ' + (await request<number>('clear', { id })) + ' 项',
-                            })),
+                            perform(async () => {
+                              const count = await request<number>('clear', { id })
+                              setDirectories(undefined)
+                              return { label: '已移除 ' + count + ' 项' }
+                            }),
                           )
                         }
                       >
                         清空数据
                       </button>
                     </div>
+                    {selectedItem.running && <small>请先停止应用再导入、导出或清空数据。</small>}
+                    {directories && (
+                      <div className="app-directories">
+                        {[directories.program, ...directories.directories].map((path) => (
+                          <button key={path} onClick={() => openFiles(path)} title={path}>
+                            <FolderOpen />
+                            {path}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </details>
                 </>
               )}
@@ -620,7 +741,7 @@ function Inventory({ token, active, kind, choose }: Props & { kind: Kind; choose
             确认{pending.label} · {pending.detail}？
           </strong>
           <button onClick={() => setPending(undefined)}>取消</button>
-          <button className="assets-danger" onClick={pending.execute}>
+          <button className={pending.installing ? 'primary' : 'assets-danger'} onClick={pending.execute}>
             确认{pending.label}
           </button>
         </div>

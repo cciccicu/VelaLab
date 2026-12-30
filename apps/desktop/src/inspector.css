@@ -236,3 +236,20 @@
     justify-self: end;
   }
 }
+.wi-details header {
+  align-items: center;
+}
+.wi-details header .icon {
+  width: 24px;
+  height: 24px;
+}
+.wi-parent {
+  color: var(--accent);
+  padding: 0 4px;
+  margin-left: -4px;
+  height: auto;
+}
+.wi-stale {
+  color: var(--muted);
+  padding: 6px 12px;
+}

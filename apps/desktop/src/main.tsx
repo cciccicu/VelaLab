@@ -20,7 +20,7 @@ import {
 import { useDevice, type Controller } from './useDevice'
 import { readPrefs, type Point, type Box, type Preferences } from './api'
 import { Stage } from './Stage'
-import { Dock, defaultSize, type DockLayout } from './Dock'
+import { Dock, defaultSize, defaultTools, ids, type DockLayout, type Destination } from './Dock'
 import { Dialogs, type DialogName } from './Dialogs'
 import { Tooltips } from './Tooltips'
 import './main.css'
@@ -30,16 +30,16 @@ import './controls.css'
 type Layout = DockLayout & { sidebar: boolean }
 
 function readLayout(): Layout {
-  const saved = localStorage.getItem('layout')
-  return saved
-    ? JSON.parse(saved)
-    : {
-        sidebar: true,
-        position: 'right',
-        mode: 'open',
-        tab: 'inspect',
-        ...defaultSize,
-      }
+  const saved = JSON.parse(localStorage.getItem('layout') ?? '{}')
+  return {
+    sidebar: true,
+    position: 'right',
+    mode: 'open',
+    ...defaultSize,
+    ...saved,
+    tab: ids.includes(saved.tab) ? saved.tab : 'inspect',
+    pinned: saved.pinned ?? defaultTools,
+  }
 }
 
 function Logo() {
@@ -75,7 +75,7 @@ const radios = {
 }
 const panels = { awake: '已点亮', off: '已熄灭', always_on: '息屏显示' }
 
-function StatusBar({ ctl }: { ctl: Controller }) {
+function StatusBar({ ctl, show }: { ctl: Controller; show: (target: Destination) => void }) {
   const { running, busy, status, battery, token } = ctl
   const fault = status?.fault || status?.boot?.error?.message
   const label = busy
@@ -91,35 +91,50 @@ function StatusBar({ ctl }: { ctl: Controller }) {
             : '未连接'
   return (
     <div className="status-bar">
-      <span className="state" title={fault || label}>
+      <button
+        className="state"
+        data-hint={fault || '查看设备诊断'}
+        onClick={() => show({ tab: 'diagnostics' })}
+      >
         <i className={fault ? 'fault' : running ? 'lit' : ''} />
         {label}
-      </span>
+      </button>
       {running && (
         <>
           {status?.started && (
-            <span className="duration" title="运行时间">
+            <button
+              className="duration"
+              data-hint="运行时间 · 查看设备诊断"
+              onClick={() => show({ tab: 'diagnostics' })}
+            >
               <Clock3 />
               <Elapsed since={status.started} />
-            </span>
+            </button>
           )}
-          {status?.panel && (
-            <span className="panel-state" title="屏幕">
+          {status?.panel && status.boot?.state === 'ready' && (
+            <button
+              className="panel-state"
+              data-hint="查看硬件状态"
+              onClick={() => show({ tab: 'hardware', section: 'display' })}
+            >
               <Monitor />
               {panels[status.panel]}
-            </span>
+            </button>
           )}
           {battery && (
-            <span title="模拟电池输入，系统电量由固件计算">
+            <button
+              onClick={() => show({ tab: 'hardware', section: 'battery' })}
+              data-hint={ctl.hardwareError || '模拟电池输入，系统电量由固件计算'}
+            >
               <BatteryMedium />
               模拟 {battery}
-            </span>
+            </button>
           )}
           {status?.bluetooth && (
-            <span title="蓝牙">
+            <button onClick={() => show({ tab: 'phone' })} data-hint="蓝牙与手机通信">
               <Bluetooth />
               {radios[status.bluetooth]}
-            </span>
+            </button>
           )}
         </>
       )}
@@ -146,10 +161,7 @@ function Workspace({
 }) {
   const [mark, setMark] = useState<Box | null>(null)
   const [pick, setPick] = useState<Point | null>(null)
-  useEffect(() => {
-    setMark(null)
-    setPick(null)
-  }, [ctl.key])
+  const [destination, setDestination] = useState<Destination>()
   const name = ctl.current!.display_name
   const fault = ctl.status?.fault || ctl.status?.boot?.error?.message
   const ShowTools = layout.position === 'right' ? PanelRightOpen : PanelBottomOpen
@@ -164,7 +176,13 @@ function Workspace({
         <h2 title={name}>{name}</h2>
         {name !== ctl.model!.name && <span className="model-name">{ctl.model!.name}</span>}
         <div className="spacer" />
-        <StatusBar ctl={ctl} />
+        <StatusBar
+          ctl={ctl}
+          show={(target) => {
+            setDestination(target)
+            arrange({ tab: target.tab, mode: layout.mode === 'closed' ? 'open' : layout.mode })
+          }}
+        />
         {layout.mode === 'closed' && (
           <button className="show-tools" data-hint="展开调试工具" onClick={() => arrange({ mode: 'open' })}>
             <ShowTools />
@@ -175,7 +193,6 @@ function Workspace({
       {fault && <div className="boot-error error-line">{fault}</div>}
       <div className="workbench" data-position={layout.position} data-mode={layout.mode}>
         <Stage
-          key={ctl.key}
           ctl={ctl}
           prefs={prefs}
           open={open}
@@ -187,6 +204,8 @@ function Workspace({
           onSkin={() => change({ skin: !prefs.skin })}
         />
         <Dock
+          destination={destination}
+          shortcuts={prefs.shortcuts}
           ctl={ctl}
           pick={pick}
           onMark={setMark}
@@ -211,6 +230,30 @@ function App() {
     if (!prefs.shortcuts || page) return
     function onKey(e: KeyboardEvent) {
       if (e.defaultPrevented || !e.ctrlKey || e.altKey || e.repeat || e.isComposing) return
+      if (!e.shiftKey && current && /^Digit[1-8]$/.test(e.code) && !(e.target as Element).closest('.popup')) {
+        e.preventDefault()
+        e.stopPropagation()
+        arrange({
+          tab: ids[Number(e.code.slice(-1)) - 1],
+          mode: layout.mode === 'closed' ? 'open' : layout.mode,
+        })
+        return
+      }
+      if (
+        e.code === 'KeyF' &&
+        !e.shiftKey &&
+        layout.mode !== 'closed' &&
+        !(e.target as Element).closest('.popup')
+      ) {
+        const field = document.querySelector<HTMLInputElement>(
+          '.tool-page:not([hidden]) .tool-content:not([inert]) input[data-search]:enabled',
+        )
+        if (field?.getClientRects().length) {
+          e.preventDefault()
+          field.select()
+        }
+        return
+      }
       if ((e.target as Element).closest('input, textarea, [contenteditable], .xterm, .popup')) return
       if (e.code === 'KeyS' && e.shiftKey && ctl.token) ctl.operate('capture', prefs.raw, prefs.screenshotDir)
       else if (e.code === 'Comma' && !e.shiftKey && catalogue.models.length) open('settings')
@@ -218,9 +261,9 @@ function App() {
       else return
       e.preventDefault()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [prefs, page, ctl.token, layout.sidebar, catalogue.models.length])
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [prefs, page, ctl.token, current, layout.mode, layout.sidebar, catalogue.models.length])
   useEffect(() => {
     localStorage.setItem('layout', JSON.stringify(layout))
   }, [layout])
@@ -243,7 +286,7 @@ function App() {
       <aside className="rail" hidden={!layout.sidebar}>
         <div className="brand">
           <Logo />
-          VelaLab
+          VelaLab 模拟器
           <div className="spacer" />
           <button className="icon" aria-label="隐藏设备栏" onClick={() => arrange({ sidebar: false })}>
             <PanelLeftClose />
@@ -260,7 +303,12 @@ function App() {
           >
             <RefreshCw />
           </button>
-          <button className="icon" aria-label="新建设备" disabled={!!busy || !loaded} onClick={() => open('new')}>
+          <button
+            className="icon"
+            aria-label="新建设备"
+            disabled={!!busy || !loaded}
+            onClick={() => open('new')}
+          >
             <Plus />
           </button>
         </header>
@@ -296,6 +344,7 @@ function App() {
       <div className="workspace">
         {current && ctl.model ? (
           <Workspace
+            key={ctl.key}
             layout={layout}
             arrange={arrange}
             ctl={ctl}
@@ -317,8 +366,8 @@ function App() {
                 </button>
               )}
               <Watch size={46} strokeWidth={1.25} />
-              <h1>创建第一台设备</h1>
-              <p>选择设备型号，在本机启动模拟器。</p>
+              <h1>{catalogue.items.length ? '选择设备' : '创建第一台设备'}</h1>
+              <p>{catalogue.items.length ? '从设备栏选择要查看的设备。' : '选择设备型号，在本机启动模拟器。'}</p>
               <button className="primary" disabled={!catalogue.models.length} onClick={() => open('new')}>
                 <Plus />
                 新建设备
@@ -338,13 +387,22 @@ function App() {
       </div>
       {page && (
         <Dialogs
-          key={page}
+          key={page + ':' + ctl.key}
           ctl={ctl}
           page={page}
           onPage={open}
           prefs={prefs}
           change={change}
-          resetLayout={() => arrange({ ...defaultSize, mode: 'open', position: 'right', sidebar: true })}
+          resetLayout={() =>
+            arrange({
+              ...defaultSize,
+              pinned: defaultTools,
+              tab: 'inspect',
+              mode: 'open',
+              position: 'right',
+              sidebar: true,
+            })
+          }
         />
       )}
     </div>

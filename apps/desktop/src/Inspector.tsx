@@ -7,9 +7,10 @@ import {
   ChevronRight,
   ChevronUp,
   Crosshair,
+  Copy,
+  Check,
   FoldVertical,
   Image,
-  ListTree,
   Pause,
   Play,
   RefreshCw,
@@ -23,7 +24,6 @@ import './inspector.css'
 
 interface Props {
   token: string
-  awake: boolean
   active: boolean
   pick: Point | null
   onMark: (rect: Bounds | null) => void
@@ -116,14 +116,37 @@ function displayKind(row: Row) {
 function size([l, t, r, b]: Bounds) {
   return r - l + 1 + ' × ' + (b - t + 1)
 }
-function Details({ row }: { row: Row }) {
+function Details({ row, parent, goTo }: { row: Row; parent?: Row; goTo: (row: Row) => void }) {
+  const [copied, setCopied] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1400)
+    return () => clearTimeout(timer)
+  }, [copied])
+  async function copy() {
+    const { path, depth, children, ...widget } = row
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(widget, null, 2))
+      setCopied(true)
+      setError('')
+    } catch (e) {
+      setError(String(e))
+    }
+  }
+  const [l, t, r, b] = row.bounds
   return (
     <aside className="wi-details">
       <header>
         <strong>{displayKind(row)}</strong>
         <span>#{row.id}</span>
-        <span>{row.kind}</span>
+        {displayKind(row) !== row.kind && <span>{row.kind}</span>}
+        <div className="spacer" />
+        <button className="icon" aria-label={copied ? '已复制' : '复制控件属性'} onClick={copy}>
+          {copied ? <Check /> : <Copy />}
+        </button>
       </header>
+      {error && <div className="error-line">{error}</div>}
       <dl>
         {row.text != null && (
           <>
@@ -134,6 +157,10 @@ function Details({ row }: { row: Row }) {
         <dt>位置</dt>
         <dd>
           x {row.bounds[0]}　y {row.bounds[1]}
+        </dd>
+        <dt>中心</dt>
+        <dd>
+          x {Math.floor((l + r) / 2)}　y {Math.floor((t + b) / 2)}
         </dd>
         <dt>尺寸</dt>
         <dd>{size(row.bounds)} px</dd>
@@ -147,6 +174,16 @@ function Details({ row }: { row: Row }) {
           <>
             <dt>可见</dt>
             <dd>{row.visible ? '是' : '否'}</dd>
+          </>
+        )}
+        {parent && (
+          <>
+            <dt>父控件</dt>
+            <dd>
+              <button className="wi-parent" onClick={() => goTo(parent)}>
+                {displayKind(parent)} #{parent.id}
+              </button>
+            </dd>
           </>
         )}
         {!!row.children && (
@@ -176,7 +213,7 @@ export function Inspector(props: Props) {
   return <SessionTree key={props.token} {...props} />
 }
 
-function SessionTree({ token, active, awake, pick, onMark }: Props) {
+function SessionTree({ token, active, pick, onMark }: Props) {
   const [tree, setTree] = useState<Tree>()
   const [follow, setFollow] = useState(true)
   const [closed, setClosed] = useState(new Set<string>())
@@ -184,6 +221,7 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
   const [hover, setHover] = useState<Row>()
   const [busy, setBusy] = useState<'read' | 'wait' | null>(null)
   const [error, setError] = useState('')
+  const [hint, setHint] = useState('')
   const [query, setQuery] = useState('')
   const [coords, setCoords] = useState(false)
   const [point, setPoint] = useState('')
@@ -208,6 +246,10 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q || coords) return []
+    if (/^#\d+$/.test(q)) {
+      const row = tree?.byId.get(Number(q.slice(1)))
+      return row ? [row] : []
+    }
     return (
       tree?.rows.filter((row) =>
         (displayKind(row) + ' ' + row.kind + ' #' + row.id + ' ' + (row.text ?? ''))
@@ -245,6 +287,7 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
     const text = wait && !background && !coords ? query.trim() : ''
     pending.current = { id: request, wait }
     if (!background) {
+      setHint('')
       setBusy(wait ? 'wait' : 'read')
       setError('')
       setHover(undefined)
@@ -271,7 +314,7 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
         if (hit) reveal(next, hit)
         else {
           setSelected(undefined)
-          setError('这个位置没有可见控件')
+          setHint('这个位置没有可见控件')
         }
       } else if (text) {
         const match = next.rows.find((row) => row.text?.includes(text))
@@ -282,7 +325,6 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
     } catch (e) {
       if (request !== pending.current?.id) return
       setError(String(e))
-      setTree(undefined)
     } finally {
       if (request === pending.current?.id) {
         pending.current = null
@@ -292,7 +334,7 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
   }
 
   useEffect(() => {
-    if (!active || !token || !awake) return
+    if (!active || !token) return
     const at = pick && pick !== lastPick.current ? pick : undefined
     let mounted = true
     void read(at).then(() => {
@@ -302,19 +344,19 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
       mounted = false
       cancel()
     }
-  }, [active, token, pick, awake])
+  }, [active, token, pick])
   useEffect(() => {
-    if (!active || !awake || !follow || !tree || busy || pending.current) return
+    if (!active || !follow || !tree || busy || error || pending.current) return
     void read(undefined, true, true)
     const job = pending.current
     return () => {
       if (job && pending.current === job) cancel()
     }
-  }, [active, awake, follow, tree, busy])
+  }, [active, follow, tree, busy, error])
   useEffect(() => {
     const node = hover ?? current
-    mark.current(active && awake && node && node.visible !== false ? node.bounds : null)
-  }, [active, awake, hover, current])
+    mark.current(active && node && node.visible !== false ? node.bounds : null)
+  }, [active, hover, current])
   useEffect(() => () => mark.current(null), [])
   useEffect(() => {
     const node = list.current?.querySelector('[aria-selected="true"]')
@@ -376,24 +418,8 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
     setHover(undefined)
   }
 
-  if (!token)
-    return (
-      <div className="wi-empty">
-        <ListTree />
-        连接设备后可检查屏幕上的控件
-      </div>
-    )
-
   return (
-    <section
-      className="wi-root"
-      onKeyDown={(e) => {
-        if (e.ctrlKey && e.key === 'f') {
-          e.preventDefault()
-          search.current?.select()
-        }
-      }}
-    >
+    <section className="wi-root">
       <div className="wi-tools">
         <button
           className="icon"
@@ -403,7 +429,7 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
         >
           {follow ? <Pause size={15} /> : <Play size={15} />}
         </button>
-        <button className="icon" aria-label="刷新控件树" disabled={!!busy} onClick={() => read()}>
+        <button className="icon" aria-label="刷新控件树" disabled={!!busy || !active} onClick={() => read()}>
           <RefreshCw size={15} />
         </button>
         <button className="icon" aria-label="全部展开" onClick={() => setClosed(new Set())}>
@@ -435,12 +461,13 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
             e.preventDefault()
             if (!coords) return jump(1)
             const pair = point.trim().match(/^(\d+)[ ,，]+(\d+)$/)
-            if (!pair) return setError('请输入像素坐标 x y')
+            if (!pair) return setHint('请输入像素坐标 x y')
             void read({ x: +pair[1], y: +pair[2] })
           }}
         >
           {!coords && <Search size={14} />}
           <input
+            data-search
             ref={search}
             aria-label={coords ? '像素坐标' : '搜索控件'}
             placeholder={coords ? '像素坐标 x y，回车定位' : '查找文字、类型或 #编号'}
@@ -496,14 +523,16 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
           </button>
         ) : null}
         <span role="status">
-          {!awake ? '已息屏' : busy === 'read' ? '读取中…' : tree && tree.layer + ' · ' + tree.rows.length}
+          {busy === 'read' ? '读取中…' : tree && tree.layer + ' · ' + tree.rows.length}
         </span>
       </div>
-      {error && (
+      {hint && <div className="wi-stale">{hint}</div>}
+      {active && error && (
         <div role="alert" className="wi-error">
           {error}
         </div>
       )}
+      {active && !tree && !error && <div className="wi-empty">正在读取控件树…</div>}
       {!!tree && (
         <div className="wi-body">
           <div
@@ -520,7 +549,7 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
               const Icon = row.kind === 'label' ? Type : ['img', 'image'].includes(row.kind) ? Image : Box
               return (
                 <div
-                  key={row.id}
+                  key={row.path}
                   id={'wi-' + row.id}
                   role="treeitem"
                   aria-level={row.depth + 1}
@@ -554,7 +583,16 @@ function SessionTree({ token, active, awake, pick, onMark }: Props) {
             {!visible.length && <div className="wi-empty">当前页面没有控件</div>}
           </div>
           {current ? (
-            <Details row={current} />
+            <Details
+              key={current.path}
+              row={current}
+              parent={current.parent == null ? undefined : tree.byId.get(current.parent)}
+              goTo={(row) => {
+                setQuery('')
+                reveal(tree, row)
+                list.current?.focus()
+              }}
+            />
           ) : (
             <div className="wi-empty">
               <Crosshair size={20} />

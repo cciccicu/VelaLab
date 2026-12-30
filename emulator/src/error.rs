@@ -119,6 +119,8 @@ impl OperationError {
             failure.cause.code
         } else if let Some(failure) = error.downcast_ref::<crate::InteractionError>() {
             failure.cause.code
+        } else if error.is::<companion::phone::InvalidInput>() {
+            ErrorCode::InvalidArgument
         } else if error.is::<companion::CompanionDisconnected>() {
             ErrorCode::CompanionDisconnected
         } else if let Some(guest::GuestError(errno)) = error.downcast_ref::<guest::GuestError>() {

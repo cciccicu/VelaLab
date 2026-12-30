@@ -6,9 +6,11 @@ mod files;
 mod hardware;
 mod inspect;
 mod live;
+mod logs;
 mod phone;
 mod preview;
 mod resources;
+mod settings;
 mod skin;
 mod terminal;
 
@@ -53,7 +55,9 @@ fn main() -> anyhow::Result<()> {
             skin::skin,
             terminal::terminal_open,
             terminal::terminal_input,
-            terminal::terminal_log,
+            logs::read_log,
+            logs::host_logs,
+            logs::export_log,
             inspect::widget_tree,
             inspect::cancel_widget_wait,
             diagnostics::diagnostic,
@@ -61,7 +65,15 @@ fn main() -> anyhow::Result<()> {
             files::file_action,
             hardware::hardware_read,
             hardware::hardware_write,
-            hardware::device_time,
+            hardware::hardware_peripherals,
+            hardware::hardware_status,
+            hardware::hardware_optical,
+            hardware::hardware_audio,
+            settings::settings_catalog,
+            settings::read_setting,
+            settings::write_setting,
+            settings::system_info,
+            settings::device_time,
             hardware::crown_raw,
             phone::phone_action,
             phone::phone_messages,
@@ -69,7 +81,8 @@ fn main() -> anyhow::Result<()> {
         ])
         .on_window_event(|_, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
-                live::close()
+                live::close();
+                terminal::finish_shutdown();
             }
         })
         .run(tauri::generate_context!())?;

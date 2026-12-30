@@ -79,7 +79,7 @@ impl Options {
                 )?;
             }
             if batch.gap {
-                eprintln!("记录不连续，日志已轮转、设备重启或已超过追踪窗口");
+                eprintln!("无法确认日志续读位置，部分记录可能重复或缺失");
             }
             if batch.truncated {
                 eprintln!("日志已截断，仅显示最近记录");

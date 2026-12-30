@@ -133,7 +133,18 @@ async fn trial(client: &Client, radio: &Radio, path: &Path, view: View) -> Resul
             client.session.wake().await?;
             if view == View::Center {
                 sleep(Duration::from_millis(650)).await;
-                log.push(observe(client, path, "dial", &marker).await?);
+                log.push(observe(client, path, "before-swipe", &marker).await?);
+                let apps = client.session.quickapps(None).await?;
+                if let Some(app) = apps.apps.iter().find(|app| {
+                    app.running == Some(true)
+                        && (app.page_shown == Some(true)
+                            || app.last_state.as_deref() == Some("foreground"))
+                }) {
+                    anyhow::bail!(
+                        "唤醒后快应用 {} 仍在前台，未下滑。请先返回表盘再测试通知中心",
+                        app.package
+                    );
+                }
                 let [w, h] = client.session.model().screen;
                 client
                     .session

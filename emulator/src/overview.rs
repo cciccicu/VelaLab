@@ -91,11 +91,10 @@ impl Device {
         let mut tasks = None;
         let mut storage = None;
         let faults = if status.session.is_some() {
-            observe(
-                &mut issues,
-                "faults",
-                self.fault_report(options.registers).await,
-            )
+            let report = self
+                .fault_report(options.registers, Some(&mut issues))
+                .await;
+            observe(&mut issues, "faults", report)
         } else {
             None
         };

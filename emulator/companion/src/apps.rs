@@ -28,6 +28,14 @@ pub(super) async fn list(addr: String) -> Result<Vec<App>> {
     let apps = timeout(Duration::from_secs(12), rx)
         .await
         .context("App list timeout")???;
+    let mut packages = std::collections::HashSet::new();
+    for app in &apps {
+        ensure!(
+            packages.insert(&app.package_name),
+            "设备列表中有多个同名应用 {}",
+            app.package_name
+        );
+    }
     Ok(apps
         .iter()
         .map(|a| App {
@@ -45,15 +53,19 @@ pub(super) async fn require_app(addr: &str, package: &str) -> Result<()> {
     let target = package.to_owned();
     let cached = ecs::with_rt_mut(move |rt| {
         rt.with_device_mut(&owner, |world, entity| {
-            world
-                .get::<ResourceComponent>(entity)
-                .map(|c| c.quick_apps.iter().any(|a| a.package_name == target))
+            world.get::<ResourceComponent>(entity).map(|c| {
+                c.quick_apps
+                    .iter()
+                    .filter(|a| a.package_name == target)
+                    .count()
+            })
         })
         .flatten()
     })
     .await
     .context("没有快应用列表服务")?;
-    if !cached {
+    ensure!(cached <= 1, "设备列表中有多个同名应用 {package}");
+    if cached == 0 {
         ensure!(
             observed_app(list(addr.to_owned()).await?, package)?.is_some(),
             "未安装快应用 {package}"

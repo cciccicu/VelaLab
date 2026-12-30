@@ -87,8 +87,19 @@ fn notice_content(notice: Notice) -> Result<(String, NotificationContent)> {
 }
 
 /// Keep lookup, authentication check and insertion in the same ECS turn.
+#[derive(Debug)]
+pub struct InvalidInput;
+
+impl std::fmt::Display for InvalidInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("伴侣参数无效")
+    }
+}
+
 async fn enqueue_packet(addr: String, packet: WearPacket) -> Result<()> {
-    ensure!(packet.encoded_len() <= 16 * 1024, "伴侣报文超过 16 KiB");
+    if packet.encoded_len() > 16 * 1024 {
+        return Err(anyhow::anyhow!("伴侣报文超过 16 KiB")).context(InvalidInput);
+    }
     corelib::ecs::with_rt_mut(move |rt| {
         let entity = rt.device_entity(&addr).context("虚拟设备已断开")?;
         let world = rt.world_mut();
@@ -113,14 +124,18 @@ impl Command {
             Self::Configure(setting) => enqueue_packet(addr, setting.packet()).await,
             Self::ReorderApps(order) => enqueue_packet(addr, order.packet(inbox)?).await,
             Self::Query(query) => enqueue_packet(addr, query.packet()).await,
-            Self::WeatherControl(control) => enqueue_packet(addr, control.packet()?).await,
-            Self::Weather(weather) => enqueue_packet(addr, weather.packet()?).await,
+            Self::WeatherControl(control) => {
+                enqueue_packet(addr, control.packet().context(InvalidInput)?).await
+            }
+            Self::Weather(weather) => {
+                enqueue_packet(addr, weather.packet().context(InvalidInput)?).await
+            }
             Self::Post(notice) => {
-                let (source, content) = notice_content(notice)?;
+                let (source, content) = notice_content(notice).context(InvalidInput)?;
                 notification::send(addr, source, content).await
             }
             Self::Withdraw { source, id } => {
-                check_text("通知来源", &source, true)?;
+                check_text("通知来源", &source, true).context(InvalidInput)?;
                 notification::remove(addr, source, id).await
             }
         }

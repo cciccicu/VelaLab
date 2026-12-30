@@ -11,6 +11,8 @@ api = ["dep:schemars", "emulator/api"]
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
+png.workspace = true
 clap.workspace = true
 emulator.workspace = true
 chrono = { workspace = true, features = ["serde"] }

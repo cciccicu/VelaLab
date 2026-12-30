@@ -73,7 +73,7 @@
 {"name":"device_logs","arguments":{"instance":"lab9","source":"quickapp","lines":80}}
 ```
 
-分类日志的 `entries` 按日志写入顺序排列。`time` 为固件时间，`task` 为任务号，`level` 和 `tag` 在固件未提供时为空。多行异常栈保存在同一条 `message` 中。`live:true` 时传回相同 `source` 与上次的 `cursor` 可继续读取。`gap` 表示重启、轮转等造成记录缺口，`truncated` 表示本批记录有截断。`live:false` 表示来自已保存的日志，落盘可能有延迟。读取失败时查看错误。
+分类日志的 `entries` 按日志写入顺序排列。`time` 为固件时间，`task` 为任务号，`level` 和 `tag` 在固件未提供时为空。多行异常栈保存在同一条 `message` 中。`live:true` 时传回相同 `source` 与上次的 `cursor` 可继续读取。`gap` 表示无法确认续读位置，部分记录可能重复或缺失。`truncated` 表示本批记录有截断。`live:false` 表示来自已保存的日志，落盘可能有延迟。读取失败时查看错误。
 
 ## 观察与操作
 
@@ -86,6 +86,8 @@
 | `device_set_time` | `time` 支持 `09:30`、`2026-12-31 23:58:00` 和带偏移的 RFC 3339。使用宿主时区，可传 `hour_cycle` 指定 12 或 24，省略时沿用 Guest Tools 可读取的设备时制。`time_sent` 表示请求已入队，下次开机重新同步宿主时间 |
 
 `device_widget_tree` 的 `timeout_ms` 默认 0，只读一次，无匹配时 `total` 为 0。设置正数时需提供非空 `text` 或将上次完整树的 `revision` 作为 `after`，同时提供时需两者都满足。`at` 在整页条件满足后过滤，不会点击。单次读取遇到转场可能返回 `widget_pending`，显式等待会继续观察，超时返回 `widget_timeout`。
+
+stdio 收到取消通知时会停止等待和后续动作，已经发出的手势会完成释放。HTTP 使用无会话模式，独立的取消请求无法可靠关联原调用。需要随时中止时请分批提交并观察结果。
 
 ```jsonl
 {"name":"device_interact","arguments":{"instance":"lab9","actions":[{"type":"wake"},{"type":"delay","duration_ms":500},{"type":"tap","x":120,"y":210}]}}
@@ -198,7 +200,7 @@ GNSS 只读回 `{"signal":true}` 或 `{"signal":false}`。写入定位信息时�
 
 `stop` 返回 `outcome`，取值为 `stopped` 或 `already_stopped`。`restart` 需要内置伴侣，成功时返回新任务的 `pid`。两者均需要设备调试服务，可能先唤醒屏幕，确认应用处于前台才发返回手势。中途失败时，`completed` 按顺序列出已完成的步骤，包括 `wake`、`back`、`already_stopped`（原本未运行）、`stopped`（原任务已退出）和 `launch_queued`（启动请求已入队）。启动后未等到新任务会返回 `timeout`。
 
-三个 `install` 均传服务器能读取的 `path`，类型与工具不符会拒绝安装。启动快应用和激活模块需单独执行。固件通常会自动选中新表盘，先看安装回执，已选中时无需再调用 `select`。快应用和二进制表盘可选 `if_changed:true` 在线比对文件，`verification` 包含 `files` 和 `bytes`。内容相同时返回 `status:"skipped"`，没有发送安装请求。快应用的 `package` 和 `version` 始终来自目标 RPK。`observed` 为实际读到的登记，可能仍是旧版本，设备未列出时为 `null`。
+三个 `install` 均传服务器能读取的 `path`，类型与工具不符会拒绝安装。启动快应用和激活模块需单独执行。固件通常会自动选中新表盘，先看安装回执，已选中时无需再调用 `select`。MWZ 安装时只发送选定的表盘运行文件。快应用和表盘可选 `if_changed:true` 在线比对文件，`verification` 包含 `files` 和 `bytes`。内容相同时返回 `status:"skipped"`，没有发送安装请求。快应用的 `package` 和 `version` 始终来自目标 RPK。`observed` 为实际读到的登记，可能仍是旧版本，设备未列出时为 `null`。
 
 ## 读取结果
 

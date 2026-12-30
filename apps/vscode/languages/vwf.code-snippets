@@ -1,0 +1,17 @@
+{
+  "数字时钟": {
+    "prefix": "vwf-clock",
+    "body": "<text style=\"top: ${1:46}%; text-align: center\">{hour:D2}:{minute:D2}</text>$0",
+    "description": "用设备时间显示两位小时和分钟"
+  },
+  "居中文本": {
+    "prefix": "vwf-text",
+    "body": "<text style=\"top: ${1:55}%; text-align: center; font-size: ${2:24}px\">${3:文字}</text>$0",
+    "description": "指定纵向位置和字号，水平居中显示"
+  },
+  "表盘图片": {
+    "prefix": "vwf-image",
+    "body": "<image src=\"${1:images/icon.png}\" style=\"left: 50%; top: 50%; translate: -50% -50%\" />$0",
+    "description": "从当前 VWF 所在目录加载图片并居中显示"
+  }
+}

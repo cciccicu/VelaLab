@@ -154,17 +154,34 @@ impl Device {
         profile(&self.identity().board, &self.identity().version)
     }
 
+    /// Build the service image in memory before restart can stop a running
+    /// device. The worker owns any changes to the boot volume.
+    pub(crate) fn check_guest_start(&self) -> Result<()> {
+        if let Some(settings) = self.read_guest_settings()?
+            && settings.enabled
+        {
+            let flags = if settings.setup.is_some() { SETUP } else { 0 };
+            service(self, &self.guest_profile()?, flags)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn stage_guest(&self, settings: Option<GuestSettings>) -> Result<()> {
         let path = self.path.join(SETTINGS);
         let enable = settings.as_ref().is_some_and(|s| s.enabled);
+        let pending = settings
+            .as_ref()
+            .map(|s| crate::staged(&path, &serde_json::to_vec_pretty(s)?))
+            .transpose()?;
         if enable || path.try_exists()? {
             self.prepare_guest(
                 settings.as_ref().unwrap_or(&GuestSettings::default()),
                 false,
             )?;
         }
-        if let Some(settings) = settings {
-            write_json(&path, &settings)
+        if let Some(file) = pending {
+            file.persist(&path).context("保存调试服务设置")?;
+            Ok(())
         } else {
             remove(&path)
         }

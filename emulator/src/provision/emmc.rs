@@ -52,6 +52,7 @@ pub(super) fn build(
     gib: u32,
     model: &crate::Model,
     data: &std::collections::BTreeMap<&str, Vec<u8>>,
+    report: &mut dyn FnMut(crate::CreateProgress),
 ) -> Result<()> {
     write_gpt(dir, gib, 0, |disk, add| {
         let dual_nor = matches!(model.storage, crate::Storage::DualNorEmmc { .. });
@@ -82,6 +83,7 @@ pub(super) fn build(
                 crate::peripheral::vendor_gnss(dir, offset, bytes, program)?;
             }
         }
+        report(crate::CreateProgress::WritingData);
         for &(name, mib) in WRITABLE {
             let name = match (name, model.storage) {
                 ("userlog", crate::Storage::DualNorEmmc { log_partition, .. }) => log_partition,

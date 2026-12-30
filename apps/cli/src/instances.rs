@@ -1,8 +1,15 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
-use emulator::{ConfigUpdate, DebugService, DevelopmentSetup, DeviceConfig, SetupChange};
+use emulator::{
+    ConfigUpdate, CreateProgress, DebugService, DevelopmentSetup, DeviceConfig, SetupChange,
+};
 use emulator::{MODELS, QuickAppNote, ScreenShape, local_host};
-use std::path::PathBuf;
+use std::{
+    io::{self, IsTerminal, Write},
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Subcommand)]
 pub enum Emulator {
@@ -135,6 +142,54 @@ pub(super) fn parse_preset(input: &str) -> Result<(&'static str, Option<&str>)> 
     Ok((board, version))
 }
 
+async fn creation_cancelled() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut terminate = signal(SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
+}
+
+fn creation_progress() -> impl FnMut(CreateProgress) {
+    let interactive = io::stderr().is_terminal();
+    let mut last_log: Option<Instant> = None;
+    let mut width = 0usize;
+    move |progress| {
+        let live = matches!(
+            progress,
+            CreateProgress::Download {
+                finished: false,
+                ..
+            }
+        );
+        if live && !interactive {
+            if last_log.is_some_and(|last| last.elapsed() < Duration::from_secs(5)) {
+                return;
+            }
+            last_log = Some(Instant::now());
+        }
+        let mut stderr = io::stderr().lock();
+        let line = progress.to_string();
+        let columns = line.width();
+        let padding = width.saturating_sub(columns);
+        if live && interactive {
+            let _ = write!(stderr, "\r{line}{:padding$}", "");
+            let _ = stderr.flush();
+            width = columns;
+        } else {
+            let prefix = if width > 0 { "\r" } else { "" };
+            let _ = writeln!(stderr, "{prefix}{line}{:padding$}", "");
+            width = 0;
+        }
+    }
+}
+
 impl Emulator {
     pub async fn run(self) -> Result<()> {
         match self {
@@ -223,9 +278,26 @@ impl Emulator {
                 let (board, version) = parse_preset(&preset)?;
                 let host = local_host()?;
                 let settings = config.update(false);
-                let cfg = host
-                    .create(board, version, &instance, ota.as_deref(), settings)
-                    .await?;
+                let create = host.create_with_progress(
+                    board,
+                    version,
+                    &instance,
+                    ota.as_deref(),
+                    settings,
+                    creation_progress(),
+                );
+                let cfg = tokio::select! {
+                    result = create => result,
+                    signal = creation_cancelled() => {
+                        signal?;
+                        anyhow::bail!("创建已取消");
+                    }
+                }
+                .inspect_err(|_| {
+                    if io::stderr().is_terminal() {
+                        eprintln!();
+                    }
+                })?;
                 println!("已创建 {instance}  {board}  固件 {}", cfg.version);
             }
             Self::Config {

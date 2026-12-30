@@ -3,6 +3,7 @@
 
 mod config;
 mod console;
+mod creation;
 mod development;
 mod error;
 pub mod faults;
@@ -33,6 +34,7 @@ mod xring;
 pub use companion::{App, CanopusInfo, Deployment, Module, State as BluetoothState, Watchface};
 pub use config::{ConfigUpdate, DebugService, DevelopmentSetup, DeviceConfig, SetupChange};
 pub use console::{LogBatch, LogEntry, LogSource};
+pub use creation::CreateProgress;
 pub use error::{ErrorCode, InstanceError, OperationError};
 pub use firmware::{Firmware, QuickAppNote};
 pub use guest::controls::settings;
@@ -144,10 +146,14 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let bytes = fs::read(path).with_context(|| path.display().to_string())?;
     serde_json::from_slice(&bytes).with_context(|| path.display().to_string())
 }
-fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+fn staged(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("无效路径")?)?;
     tmp.write_all(bytes)?;
-    tmp.persist(path)
+    Ok(tmp)
+}
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    staged(path, bytes)?
+        .persist(path)
         .with_context(|| format!("写入 {}", path.display()))?;
     Ok(())
 }

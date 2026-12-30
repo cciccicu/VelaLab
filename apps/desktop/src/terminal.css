@@ -27,13 +27,6 @@
   align-items: center;
   gap: 5px;
 }
-.vl-terminal .term-actions label {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding-inline: 4px;
-  cursor: pointer;
-}
 .vl-terminal .term-actions .engaged {
   background: var(--hover);
   color: var(--fg);
@@ -70,4 +63,22 @@
 .vl-terminal .xterm-viewport {
   background-color: var(--bg);
   scrollbar-width: thin;
+}
+.vl-terminal .term-actions .picker {
+  width: 86px;
+}
+.vl-terminal .term-actions .picker-popup {
+  min-width: 190px;
+}
+@container tools (max-width: 465px) {
+  .term-direct {
+    display: none;
+  }
+  .vl-terminal .term-actions {
+    padding-inline: 8px;
+    gap: 3px;
+  }
+  .vl-terminal .term-actions > button {
+    padding-inline: 6px;
+  }
 }

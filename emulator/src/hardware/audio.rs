@@ -127,6 +127,20 @@ impl Audio<'_> {
 
     /// The entire buffer must fit. Acceptance does not imply consumption.
     pub async fn feed_microphone(&self, format: PcmFormat, pcm: &[u8]) -> Result<()> {
+        ensure!(
+            (8000..=384000).contains(&format.sample_rate_hz)
+                && (1..=8).contains(&format.channels)
+                && matches!(format.bits, 16 | 24 | 32),
+            ErrorCode::InvalidArgument
+                .with_message("麦克风 PCM 需 8000–384000 Hz、1–8 声道，位深为 16、24 或 32")
+        );
+        let frame = usize::from(format.channels) * if format.bits == 16 { 2 } else { 4 };
+        ensure!(
+            (1..=256 * 1024).contains(&pcm.len()) && pcm.len().is_multiple_of(frame),
+            ErrorCode::InvalidArgument.with_message(format!(
+                "请输入完整的 PCM 帧，每帧 {frame} 字节，单次最多 256 KiB"
+            ))
+        );
         self.0
             .update_peripheral(Operation::Microphone {
                 format,

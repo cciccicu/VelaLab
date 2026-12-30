@@ -35,18 +35,25 @@ impl GuestStat {
     }
 }
 
-const MAX_PATH_BYTES: usize = 255;
+pub(super) const MAX_PATH_BYTES: usize = 255;
+
+pub(super) fn validate_relative(path: &str) -> Result<()> {
+    ensure!(
+        !path.chars().any(char::is_control)
+            && path.split('/').all(|part| !matches!(part, "" | "." | "..")),
+        ErrorCode::InvalidArgument.with_message("设备路径不能含空段、点路径或控制字符")
+    );
+    Ok(())
+}
 
 pub(super) fn path_bytes(path: &str) -> Result<Vec<u8>> {
     ensure!(path.len() <= MAX_PATH_BYTES, GuestError(-36));
     let rest = path
         .strip_prefix('/')
         .with_context(|| ErrorCode::InvalidArgument.with_message("设备路径须以 / 开头"))?;
-    ensure!(
-        !path.chars().any(char::is_control)
-            && (rest.is_empty() || rest.split('/').all(|part| !matches!(part, "" | "." | ".."))),
-        ErrorCode::InvalidArgument.with_message("设备路径不能含空段、点路径或控制字符")
-    );
+    if !rest.is_empty() {
+        validate_relative(rest)?;
+    }
     let mut bytes = path.as_bytes().to_vec();
     bytes.push(0);
     Ok(bytes)
@@ -176,12 +183,33 @@ impl Client {
         Ok(stat.size)
     }
 
+    // Finish the current frame on cancellation. Only its owner may unlink the
+    // exclusive staging file, and only while the original connection is healthy.
     pub(super) async fn upload(
+        mut self,
+        file: File,
+        size: u32,
+        dest: &str,
+        replace: bool,
+    ) -> Result<Self> {
+        let dest = dest.to_owned();
+        let (reply, wait) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let result = self
+                .write_upload(file, size, &dest, replace, || reply.is_closed())
+                .await;
+            let _ = reply.send(result.map(|_| self));
+        });
+        wait.await?
+    }
+
+    async fn write_upload(
         &mut self,
         mut file: File,
         size: u32,
         dest: &str,
         replace: bool,
+        cancelled: impl Fn() -> bool,
     ) -> Result<()> {
         let modified = file.metadata()?.modified()?;
         path_bytes(dest)?;
@@ -216,6 +244,7 @@ impl Client {
                 let n = (payload.len() - prefix).min((size - offset) as usize);
                 file.read_exact(&mut payload[prefix..prefix + n])?;
                 self.share_slot().await?;
+                ensure!(!cancelled(), "上传已取消");
                 let reply = self
                     .exchange(Op::Write, offset, &payload[..prefix + n])
                     .await
@@ -236,6 +265,7 @@ impl Client {
                 self.stat(&stage).await?.size == u64::from(size),
                 "设备暂存文件长度不符"
             );
+            ensure!(!cancelled(), "上传已取消");
             self.rename(&stage, dest, replace).await
         }
         .await;

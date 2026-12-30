@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ArrowRight,
   ChevronRight,
+  Copy,
   ChevronDown,
   Ellipsis,
   FolderOpen,
@@ -19,10 +20,11 @@ import {
   Upload,
   X,
 } from 'lucide-react'
+import { useFileDrop } from './useFileDrop'
 import { pickFile } from './api'
 import './assets.css'
 
-type Props = { token: string; active: boolean }
+type Props = { token: string; active: boolean; folder?: { path: string } }
 type Entry = { name: string; kind: number }
 type Stat = { mode: number; mtime: number; size: number }
 type Item = Entry & { path: string }
@@ -34,15 +36,8 @@ function resolve(folder: string, name: string) {
   return name.startsWith('/') ? name : (folder === '/' ? '/' : folder + '/') + name
 }
 
-export function Files({ token, active }: Props) {
-  return token ? (
-    <Explorer key={token} token={token} active={active} />
-  ) : (
-    <div className="assets-empty">请连接设备后浏览文件</div>
-  )
-}
-
-function Explorer({ token, active }: Props) {
+export function Files({ token, active, folder: requested }: Props) {
+  const opened = useRef<Props['folder']>(undefined)
   const [folder, setFolder] = useState('/')
   const [address, setAddress] = useState('/')
   // Only expanded directories have listings. Never walk the whole device.
@@ -60,6 +55,24 @@ function Explorer({ token, active }: Props) {
   const target = selected ? (selected.kind === 4 ? selected.path : parent(selected.path)) : folder
   const pending = address !== folder
   const locked = busy || !!edit
+  const drop = useFileDrop(
+    active && !locked && !pending,
+    (path) => {
+      begin('put', path, path.split(/[\\/]/).pop(), target)
+    },
+    setError,
+  )
+  const fileTree = useRef<HTMLDivElement>(null)
+  const [transfer, setTransfer] = useState('')
+
+  async function copyPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path)
+      setNotice('已复制 ' + path)
+    } catch (error) {
+      setError(String(error))
+    }
+  }
 
   function request<T>(op: string, path: string, args = {}) {
     return invoke<T>('file_action', { token, path, request: { op, ...args } })
@@ -75,6 +88,7 @@ function Explorer({ token, active }: Props) {
     } catch (e) {
       setError(String(e))
     } finally {
+      setTransfer('')
       setBusy(false)
     }
   }
@@ -113,8 +127,14 @@ function Explorer({ token, active }: Props) {
 
   useEffect(() => {
     setMenu(undefined)
-    if (active && !locked) void run(refresh)
+    if (active && !locked && requested === opened.current) void run(refresh)
   }, [active])
+  useEffect(() => {
+    if (active && requested && requested !== opened.current && !locked) {
+      opened.current = requested
+      void run(() => navigate(requested.path))
+    }
+  }, [active, requested, locked])
 
   useEffect(() => {
     if (!menu) return
@@ -125,6 +145,13 @@ function Explorer({ token, active }: Props) {
     node.style.top = Math.max(4, Math.min(menu.y, window.innerHeight - bounds.height - 6)) + 'px'
     node.focus()
   }, [menu])
+
+  function focusRow(path: string) {
+    const buttons = fileTree.current?.querySelectorAll<HTMLButtonElement>('.assets-name')
+    Array.from(buttons ?? [])
+      .find((button) => button.dataset.path === path)
+      ?.focus()
+  }
 
   function toggle(item: Item) {
     select(item)
@@ -141,6 +168,7 @@ function Explorer({ token, active }: Props) {
       void run(async () => {
         const entries = await list(path)
         setTree({ ...tree, [path]: entries })
+        requestAnimationFrame(() => focusRow(path))
       })
     }
   }
@@ -167,8 +195,9 @@ function Explorer({ token, active }: Props) {
 
   function download(path: string) {
     void run(async () => {
-      const local = await pickFile(true)
+      const local = await pickFile(true, path.split('/').at(-1))
       if (!local) return
+      setTransfer('正在下载 ' + path)
       const size = await request<number>('get', path, { local })
       setNotice('已下载 ' + size.toLocaleString() + ' B 至 ' + local)
     })
@@ -180,6 +209,7 @@ function Explorer({ token, active }: Props) {
     const dest = resolve(edit.folder, name)
     void run(async () => {
       if (op === 'put') {
+        setTransfer('正在上传至 ' + dest)
         const bytes = await request<number>('put', dest, { local: source, replace })
         setNotice('已上传 ' + bytes.toLocaleString() + ' B 至 ' + dest)
       } else {
@@ -240,13 +270,36 @@ function Explorer({ token, active }: Props) {
           >
             <button
               className="assets-name"
+              data-path={item.path}
               data-hint={item.path}
               disabled={locked || pending}
               aria-expanded={dir ? expanded : undefined}
               onClick={() => toggle(item)}
+              onFocus={() => select(item)}
               onKeyDown={(e) => {
-                if (dir && ((e.key === 'ArrowLeft' && expanded) || (e.key === 'ArrowRight' && !expanded)))
-                  toggle(item)
+                if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') {
+                  e.preventDefault()
+                  if (e.key === 'ArrowLeft') {
+                    if (dir && expanded) toggle(item)
+                    else focusRow(path)
+                  } else if (e.key === 'ArrowRight') {
+                    if (!dir) return
+                    if (!expanded) toggle(item)
+                    else if (tree[item.path].length) focusRow(resolve(item.path, tree[item.path][0].name))
+                  } else {
+                    const rows = Array.from(
+                      fileTree.current!.querySelectorAll<HTMLButtonElement>('.assets-name'),
+                    )
+                    const index = rows.indexOf(e.currentTarget)
+                    const next =
+                      e.key === 'Home'
+                        ? 0
+                        : e.key === 'End'
+                          ? rows.length - 1
+                          : index + (e.key === 'ArrowUp' ? -1 : 1)
+                    rows[next]?.focus()
+                  }
+                }
                 if (e.key === 'F2') begin('rename', item.path, item.name, path)
                 if (e.key === 'Delete') begin('remove', item.path, '', path)
               }}
@@ -286,7 +339,7 @@ function Explorer({ token, active }: Props) {
   }
 
   return (
-    <section className="assets-pane" aria-label="设备文件">
+    <section className="assets-pane" aria-label="设备文件" {...drop} data-drop={'松开以上传到 ' + target}>
       <form
         className="assets-bar"
         onSubmit={(e) => {
@@ -304,6 +357,7 @@ function Explorer({ token, active }: Props) {
           <ArrowUp />
         </button>
         <input
+          data-search
           aria-label="设备路径"
           value={address}
           disabled={locked}
@@ -350,6 +404,7 @@ function Explorer({ token, active }: Props) {
         </button>
       </form>
       <div
+        ref={fileTree}
         className="assets-scroll file-tree"
         key={folder}
         onScroll={() => setMenu(undefined)}
@@ -398,6 +453,10 @@ function Explorer({ token, active }: Props) {
           <button onClick={() => begin('rename', menu.item.path, menu.item.name, parent(menu.item.path))}>
             <Pencil />
             重命名或移动
+          </button>
+          <button onClick={() => copyPath(menu.item.path)}>
+            <Copy />
+            复制路径
           </button>
           <button onClick={() => properties(menu.item.path)}>
             <Info />
@@ -476,7 +535,7 @@ function Explorer({ token, active }: Props) {
         </form>
       )}
       <div className="assets-status" role="status">
-        {busy ? '正在处理…' : notice || (!error && (selected?.path || folder))}
+        {busy ? transfer || '正在处理…' : notice || (!error && (selected?.path || folder))}
         {error && (
           <span className="assets-danger">
             {notice && '　刷新失败，'}

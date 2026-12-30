@@ -294,18 +294,25 @@ impl Session {
                     ..Default::default()
                 });
             }
-            if let Some(programs) =
+            if let Some((programs, failures)) =
                 observe(&mut issues, "programs", client.app_manifests(package).await)
             {
-                for (_, a) in programs {
+                for a in programs {
                     let row = apps.entry(a.package.clone()).or_default();
                     row.package = a.package;
                     row.name = Some(a.name);
                     row.program_version = Some(a.version);
                     row.program_present = Some(true);
                 }
-                for row in apps.values_mut() {
-                    row.program_present.get_or_insert(false);
+                if failures.is_empty() {
+                    for row in apps.values_mut() {
+                        row.program_present.get_or_insert(false);
+                    }
+                } else {
+                    issues.insert(
+                        "programs".into(),
+                        ErrorCode::GuestProtocol.with_message(failures.join("、")),
+                    );
                 }
             }
             if let Some(tasks) = observe(&mut issues, "tasks", client.processes().await) {
@@ -419,7 +426,7 @@ impl Session {
                 ..
             } = client.log(LogSource::Quickapp, cursor.as_ref()).await?;
             drop(client);
-            ensure!(!gap, "退出期间发生日志轮转，无法确认前台");
+            ensure!(!gap, "退出期间日志不连续，无法确认前台");
             for e in &entries {
                 tracked.observe(e);
                 // Hide/destroy and the parent's show can share a batch.

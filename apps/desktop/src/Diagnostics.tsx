@@ -7,7 +7,6 @@ import {
   Clipboard,
   Code2,
   Cpu,
-  FileText,
   HardDrive,
   List,
   Monitor,
@@ -17,18 +16,24 @@ import {
   Usb,
   Wrench,
 } from 'lucide-react'
-import { modelLabel, type Device } from './api'
+import { bytes, modelLabel, type Device, type Status } from './api'
 import './diagnostics.css'
 import { Picker } from './Picker'
 
-type Props = { instance: string; token: string; raw: boolean; active: boolean }
+type Props = {
+  status?: Status
+  overview?: object
+  instance: string
+  token: string
+  raw: boolean
+  active: boolean
+}
 const groups = [
   [
     '设备',
     [
       ['overview', '设备概览', Monitor],
       ['faults', '故障记录', Bug],
-      ['logs', '宿主日志', FileText],
     ],
   ],
   [
@@ -54,15 +59,8 @@ const groups = [
 type Kind = (typeof groups)[number][1][number][0]
 const labels = new Map<Kind, string>()
 for (const [, items] of groups) for (const [kind, label] of items) labels.set(kind, label)
-const structured = (kind: Kind) => !['logs', 'script', 'shell', 'serial'].includes(kind)
+const structured = (kind: Kind) => !['script', 'shell', 'serial'].includes(kind)
 const hex = (n: number) => '0x' + n.toString(16).padStart(8, '0')
-function bytes(n: number | null) {
-  if (n == null) return '—'
-  if (n < 1024) return n + ' B'
-  const i = Math.min(3, Math.floor(Math.log(n) / Math.log(1024)))
-  return (n / 1024 ** i).toFixed(1) + ' ' + ['B', 'KiB', 'MiB', 'GiB'][i]
-}
-
 type Scalar = string | number | boolean | null | undefined
 function Fields({ items }: { items: Record<string, Scalar> }) {
   return (
@@ -112,7 +110,7 @@ function RegisterFields({ r }: { r: Registers }) {
 function FaultReport({ data }: { data: Faults }) {
   return (
     <>
-      <h4>串口记录 · {data.session}</h4>
+      <h4>串口记录</h4>
       {!data.uart.length && <p>未检测到已知的串口故障记录</p>}
       {data.uart.map(({ reason, registers }, i) => (
         <div key={i}>
@@ -122,17 +120,41 @@ function FaultReport({ data }: { data: Faults }) {
       ))}
       {data.last_reset && (
         <p>
-          最近复位　{data.last_reset.at}　{data.last_reset.reason}　代次 {data.last_reset.generation}
+          最近复位　{new Date(data.last_reset.at).toLocaleString()}　{data.last_reset.reason}　代次{' '}
+          {data.last_reset.generation}
         </p>
       )}
       {data.live_error && <p className="diag-error">{data.live_error.message}</p>}
       {data.live && (
         <>
-          <h4>当前寄存器 · {data.live.qmp}</h4>
+          <h4>当前寄存器</h4>
           <RegisterFields r={data.live.registers} />
         </>
       )}
     </>
+  )
+}
+
+function MemoryTrend({ bytesUsed }: { bytesUsed: number }) {
+  const [samples, setSamples] = useState<number[]>([])
+  useEffect(() => {
+    setSamples((prev) => [...prev.slice(-29), bytesUsed])
+  }, [bytesUsed])
+  const max = Math.max(...samples, 1)
+  return (
+    <div className="memory-trend">
+      <span>模拟器驻留内存　{bytes(bytesUsed)}</span>
+      <svg viewBox="0 0 300 38" preserveAspectRatio="none" role="img" aria-label="最近 30 次驻留内存变化">
+        {samples.map((value, i) => {
+          const h = (36 * value) / max
+          return (
+            <rect key={i} x={i * 10} y={38 - h} width={8} height={h} rx="1">
+              <title>{bytes(value)}</title>
+            </rect>
+          )
+        })}
+      </svg>
+    </div>
   )
 }
 
@@ -153,7 +175,6 @@ function Summary({ data }: { data: Overview }) {
           设备负载: data.diagnostics?.cpu_load,
           复位代次: s.boot_generation,
           'QEMU 进程': s.pid,
-          驻留内存: resources && bytes(resources.rss_bytes),
           '累计 CPU': resources && resources.cpu_ms + ' ms',
           启动时间: s.started && new Date(s.started).toLocaleString(),
           'GDB 端口': s.debug?.gdb,
@@ -168,28 +189,28 @@ function Summary({ data }: { data: Overview }) {
             </p>
           ),
       )}
-      {data.faults && <FaultReport data={data.faults} />}
+      {resources && <MemoryTrend bytesUsed={resources.rss_bytes} />}
+      {data.faults && (data.faults.uart.length > 0 || data.faults.last_reset) && (
+        <FaultReport data={data.faults} />
+      )}
     </>
   )
 }
 
-function Tasks({
-  data,
-}: {
-  data: {
-    entries: {
-      pid: number
-      group: number | null
-      name: string
-      state: string
-      priority: string
-      cpu_load: string | null
-      stack_used_bytes: number | null
-      stack_bytes: number | null
-    }[]
-    missing: number[]
-  }
-}) {
+type TaskList = {
+  entries: {
+    pid: number
+    group: number | null
+    name: string
+    state: string
+    priority: string
+    cpu_load: string | null
+    stack_used_bytes: number | null
+    stack_bytes: number | null
+  }[]
+  missing: number[]
+}
+function Tasks({ data }: { data: TaskList }) {
   const [filter, setFilter] = useState('')
   const matches = data.entries.filter((item) =>
     (item.name + ' ' + item.pid).toLowerCase().includes(filter.trim().toLowerCase()),
@@ -199,6 +220,7 @@ function Tasks({
       <div className="diag-filter">
         <input
           type="search"
+          data-search
           placeholder="搜索任务名或 PID"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
@@ -265,8 +287,56 @@ const sensors: Record<string, string> = {
   baro_samples: '气压采样',
 }
 
-function Report({ kind, text }: { kind: Kind; text: string }) {
-  const data = JSON.parse(text)
+type Heap = {
+  name: string
+  total_bytes: number
+  used_bytes: number
+  free_bytes: number
+  largest_free_bytes: number
+}
+type Responses = {
+  overview: Overview
+  faults: Faults
+  tasks: TaskList
+  guest: {
+    target: string
+    version: number
+    requests: number
+    echo: number
+    uptime_ms: number
+    virtual_ms: number
+    service_start_ms: number
+    realtime_ms: number
+  }
+  system: {
+    kernel: string
+    cpu_load: string | null
+    service: { cpu_load: string | null }
+    locale: string | null
+    time_zone: string | null
+    tutorial: boolean | null
+    heaps: Heap[]
+  }
+  storage: {
+    total_bytes: number
+    free_bytes: number
+    available_bytes: number
+    block_bytes: number
+    path: string
+    fs_type: number
+  }
+  hardware: { readings: Record<string, Scalar | number[]> | null; [k: string]: unknown }
+  actions: {
+    type: 'wake' | 'delay' | 'tap' | 'swipe' | 'button' | 'crown'
+    duration_ms?: number
+    sent?: boolean
+  }[]
+  shell: string
+  serial: string
+  script: string
+}
+type Response = { [K in Kind]: { kind: K; data: Responses[K] } }[Kind]
+function Report({ kind, data }: Response) {
   switch (kind) {
     case 'overview':
       return <Summary data={data} />
@@ -278,10 +348,8 @@ function Report({ kind, text }: { kind: Kind; text: string }) {
       return (
         <Fields
           items={{
-            目标: data.target,
             服务版本: data.version,
             请求数: data.requests,
-            回显: data.echo,
             '运行时间 (ms)': data.uptime_ms,
             '虚拟时钟 (ms)': data.virtual_ms,
             '服务启动 (ms)': data.service_start_ms,
@@ -314,23 +382,15 @@ function Report({ kind, text }: { kind: Kind; text: string }) {
               </tr>
             </thead>
             <tbody>
-              {data.heaps.map(
-                (heap: {
-                  name: string
-                  total_bytes: number
-                  used_bytes: number
-                  free_bytes: number
-                  largest_free_bytes: number
-                }) => (
-                  <tr key={heap.name}>
-                    <td>{heap.name}</td>
-                    <td>{bytes(heap.total_bytes)}</td>
-                    <td>{bytes(heap.used_bytes)}</td>
-                    <td>{bytes(heap.free_bytes)}</td>
-                    <td>{bytes(heap.largest_free_bytes)}</td>
-                  </tr>
-                ),
-              )}
+              {data.heaps.map((heap) => (
+                <tr key={heap.name}>
+                  <td>{heap.name}</td>
+                  <td>{bytes(heap.total_bytes)}</td>
+                  <td>{bytes(heap.used_bytes)}</td>
+                  <td>{bytes(heap.free_bytes)}</td>
+                  <td>{bytes(heap.largest_free_bytes)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </>
@@ -365,29 +425,20 @@ function Report({ kind, text }: { kind: Kind; text: string }) {
     case 'actions':
       return (
         <ol>
-          {data.map(
-            (
-              step: {
-                type: 'wake' | 'delay' | 'tap' | 'swipe' | 'button' | 'crown'
-                duration_ms?: number
-                sent?: boolean
-              },
-              i: number,
-            ) => (
-              <li key={i}>
+          {data.map((step, i) => (
+            <li key={i}>
+              {
                 {
-                  {
-                    wake: step.sent ? '已发送唤醒操作' : '无需唤醒',
-                    delay: '已等待 ' + step.duration_ms + ' ms',
-                    tap: '已点击',
-                    swipe: '已滑动',
-                    button: '已按键',
-                    crown: '已旋转表冠',
-                  }[step.type]
-                }
-              </li>
-            ),
-          )}
+                  wake: step.sent ? '已发送唤醒操作' : '无需唤醒',
+                  delay: '已等待 ' + step.duration_ms + ' ms',
+                  tap: '已点击',
+                  swipe: '已滑动',
+                  button: '已按键',
+                  crown: '已旋转表冠',
+                }[step.type]
+              }
+            </li>
+          ))}
         </ol>
       )
   }
@@ -398,20 +449,38 @@ export function Diagnostics(props: Props) {
   return <DiagnosticPanel key={props.instance + '/' + props.token} {...props} />
 }
 
-function DiagnosticPanel({ instance, token, raw, active }: Props) {
+function DiagnosticPanel({ instance, token, raw, active, status, overview }: Props) {
   const [kind, setKind] = useState<Kind>('overview')
   const [args, setArgs] = useState<Record<string, string>>({
     storage: '/data',
     actions: '[{"type":"wake"}, {"type":"delay","duration_ms":300}]',
   })
-  const [result, setResult] = useState<string>()
+  const [result, setResult] = useState<Response>()
+  const asText = () =>
+    typeof result?.data === 'string' ? result.data : JSON.stringify(result?.data, null, 2)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [source, setSource] = useState(false)
   const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1600)
+    return () => clearTimeout(timer)
+  }, [copied])
   const sequence = useRef(0)
   const actions = kind === 'actions'
   const command = actions || kind === 'serial' || kind === 'shell'
+  function unavailable(target: Kind) {
+    if (target === 'overview') return false
+    if (target === 'faults') return !status?.session
+    if (!token) return true
+    if (['shell', 'serial', 'script'].includes(target) && !status?.debug) return true
+    return (
+      ['system', 'tasks', 'storage', 'guest', 'shell'].includes(target) &&
+      (!status?.tools || status.boot?.state === 'starting')
+    )
+  }
+  const blocked = unavailable(kind)
   const arg = args[kind] ?? ''
   const setArg = (value: string) => setArgs({ ...args, [kind]: value })
 
@@ -424,14 +493,14 @@ function DiagnosticPanel({ instance, token, raw, active }: Props) {
     }
     setError('')
     try {
-      const text = await invoke<string>('diagnostic', {
+      const data = await invoke<Responses[Kind]>('diagnostic', {
         instance,
         token,
         kind: target,
         raw,
         arg: args[target] ?? '',
       })
-      if (sequence.current === id) setResult(text)
+      if (sequence.current === id) setResult({ kind: target, data } as Response)
     } catch (e) {
       if (sequence.current === id) setError(String(e))
     } finally {
@@ -440,16 +509,21 @@ function DiagnosticPanel({ instance, token, raw, active }: Props) {
   }
 
   useEffect(() => {
-    if (active && !command && !busy) void query(kind)
-  }, [active, kind])
+    if (active && !blocked && !command && !busy) void query(kind, !!result)
+  }, [active, kind, blocked])
+
+  useEffect(() => {
+    if (overview && !busy) choose('overview')
+  }, [overview])
 
   useEffect(() => {
     if (
       !active ||
+      blocked ||
       !token ||
       busy ||
       error ||
-      !['overview', 'hardware', 'tasks', 'system', 'logs'].includes(kind)
+      !['overview', 'hardware', 'tasks', 'system', 'guest'].includes(kind)
     )
       return
     let timer: number
@@ -463,7 +537,7 @@ function DiagnosticPanel({ instance, token, raw, active }: Props) {
       live = false
       clearTimeout(timer)
     }
-  }, [active, token, busy, error, kind])
+  }, [active, token, busy, error, kind, blocked])
 
   function choose(target: Kind) {
     if (target === kind) return
@@ -477,7 +551,7 @@ function DiagnosticPanel({ instance, token, raw, active }: Props) {
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(result ?? error)
+      await navigator.clipboard.writeText(result ? asText() : error)
       setCopied(true)
     } catch (e) {
       setError(String(e))
@@ -494,7 +568,7 @@ function DiagnosticPanel({ instance, token, raw, active }: Props) {
               <button
                 key={key}
                 aria-current={kind === key}
-                disabled={busy || (!token && title !== '设备')}
+                disabled={busy || unavailable(key)}
                 onClick={() => choose(key)}
               >
                 <Icon size={15} />
@@ -508,7 +582,7 @@ function DiagnosticPanel({ instance, token, raw, active }: Props) {
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            if (!busy) void query(kind)
+            if (!busy && !blocked) void query(kind)
           }}
         >
           <Picker<Kind>
@@ -523,7 +597,7 @@ function DiagnosticPanel({ instance, token, raw, active }: Props) {
                 value,
                 label,
                 icon: <Icon />,
-                disabled: !token && group !== '设备',
+                disabled: unavailable(value),
               })),
             )}
           />
@@ -558,7 +632,7 @@ function DiagnosticPanel({ instance, token, raw, active }: Props) {
           <button
             type="submit"
             className={command ? 'primary' : ''}
-            disabled={busy || (command && !arg.trim())}
+            disabled={blocked || busy || (command && !arg.trim())}
           >
             {command ? <Play size={14} /> : <RefreshCw size={14} />}
             {command ? '执行' : '刷新'}
@@ -574,15 +648,17 @@ function DiagnosticPanel({ instance, token, raw, active }: Props) {
           />
         )}
         <div className="diag-output" key={kind}>
-          {error && <pre className="diag-error">{error}</pre>}
+          {blocked && <p>此项在当前设备状态下暂不可用</p>}
+          {!blocked && error && <pre className="diag-error">{error}</pre>}
           {busy && <p>{command ? '正在执行…' : '正在读取…'}</p>}
-          {result !== undefined &&
-            (!result ? (
+          {!blocked &&
+            result !== undefined &&
+            (result.data === '' ? (
               <p>已执行，无输出</p>
             ) : source || !structured(kind) ? (
-              <pre>{result}</pre>
+              <pre>{asText()}</pre>
             ) : (
-              <Report kind={kind} text={result} />
+              <Report {...result} />
             ))}
         </div>
       </section>

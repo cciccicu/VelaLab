@@ -103,6 +103,7 @@ pub(crate) fn is_fault(line: &str) -> bool {
         || line.contains("PANIC!!!")
         || line.contains("_assert: Assertion failed")
         || line.contains("Assertion failed panic:")
+        || line.contains("Reset board on recursive assert:")
 }
 
 // BES prints the interrupted context before FaultInfo and the raw stack.

@@ -23,6 +23,7 @@ struct Binding {
     token: String,
     session: Option<Session>,
     input: UnboundedSender<Input>,
+    lifetime: tokio::sync::watch::Sender<()>,
     status: JoinHandle<()>,
     frames: Option<JoinHandle<()>>,
 }
@@ -46,9 +47,22 @@ pub fn session(token: &str) -> Result<Session, String> {
         .ok_or_else(|| "设备未连接或运行会话已结束".into())
 }
 
+pub async fn unbound(token: &str) {
+    let signal = ACTIVE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|binding| binding.token == token)
+        .map(|binding| binding.lifetime.subscribe());
+    if let Some(mut signal) = signal {
+        let _ = signal.changed().await;
+    }
+}
+
 pub fn close() {
     ACTIVE.lock().unwrap().take();
     crate::terminal::shutdown();
+    crate::phone::shutdown();
 }
 
 #[tauri::command]
@@ -57,14 +71,25 @@ pub fn bind(
     token: String,
     running: bool,
     updates: Channel<Value>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     close();
     if instance.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let d = device(&instance)?;
     let s = if running {
-        Some(d.session().map_err(message)?)
+        match d.session() {
+            Ok(session) => Some(session),
+            Err(e)
+                if matches!(
+                    e.downcast_ref::<emulator::InstanceError>(),
+                    Some(emulator::InstanceError::NotRunning)
+                ) =>
+            {
+                None
+            }
+            Err(e) => return Err(message(e)),
+        }
     } else {
         None
     };
@@ -77,17 +102,28 @@ pub fn bind(
             let _ = updates.send(json!({"error":e}));
         }
     });
+    let connected = s.is_some();
     *ACTIVE.lock().unwrap() = Some(Binding {
+        lifetime: tokio::sync::watch::channel(()).0,
         token,
         session: s,
         input,
         status,
         frames: None,
     });
-    Ok(())
+    Ok(connected)
 }
 
 async fn observe(device: Device, updates: &Channel<Value>) -> Result<(), String> {
+    let tools = match device.config() {
+        Ok(config) => config.debug_service == emulator::DebugService::Enabled,
+        Err(error) => {
+            updates
+                .send(json!({"error": message(error)}))
+                .map_err(message)?;
+            false
+        }
+    };
     let mut stream = device.subscribe_status().await.map_err(message)?;
     loop {
         {
@@ -101,9 +137,10 @@ async fn observe(device: Device, updates: &Channel<Value>) -> Result<(), String>
                 .map(ToString::to_string);
             if updates
                 .send(json!({"status":{
-                    "started":s.started,"session":s.session,"running":s.device.pid.is_some(),
+                    "pid":s.device.pid,"started":s.started,"session":s.session,"running":s.device.pid.is_some(),
                     "panel":panel,"bluetooth":s.bluetooth,"boot":s.boot,"fault":error,
-                    "generation":s.boot_generation, "debug":s.debug.is_some()
+                    "generation":s.boot_generation, "debug":s.debug.is_some(), "tools":tools,
+                    "displayed":s.probe.as_ref().is_some_and(|p| p.last_frame.is_some())
                 }}))
                 .is_err()
             {

@@ -5,7 +5,8 @@ pub(crate) mod nand;
 mod nor;
 
 use crate::{
-    InstanceIdentity, Storage, StoredInstance, development::Binding, model::Selection, write_json,
+    CreateProgress, InstanceIdentity, Storage, StoredInstance, development::Binding,
+    model::Selection,
 };
 use anyhow::{Context, Result, bail, ensure};
 use memchr::memmem::{find, find_iter};
@@ -23,10 +24,7 @@ const MAX_IMAGE: u64 = 64 << 20;
 // expanded files before allocating, not just when writing YAFFS pages.
 const MAX_NAND: u64 = 512 << 20;
 
-pub(super) fn prepare(
-    dest: &Path,
-    prepare: impl FnOnce(&Path) -> Result<StoredInstance>,
-) -> Result<(tempfile::TempDir, InstanceIdentity)> {
+pub(super) fn prepare(dest: &Path) -> Result<tempfile::TempDir> {
     if dest.try_exists()? {
         return Err(crate::InstanceError::AlreadyExists)
             .with_context(|| dest.display().to_string());
@@ -40,10 +38,7 @@ pub(super) fn prepare(
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
-    let tmp = builder.prefix(".creating-").tempdir_in(root)?;
-    let config = prepare(tmp.path())?;
-    write_json(&tmp.path().join("device.json"), &config)?;
-    Ok((tmp, config.identity))
+    Ok(builder.prefix(".creating-").tempdir_in(root)?)
 }
 
 pub(super) fn publish(tmp: tempfile::TempDir, dest: &Path) -> Result<()> {
@@ -91,7 +86,12 @@ fn initial_data(selected: Selection, binding: &Binding) -> Result<BTreeMap<&'sta
     Ok(files)
 }
 
-pub(super) fn from_ota(dir: &Path, source: &Path, selected: Selection) -> Result<StoredInstance> {
+pub(super) fn from_ota(
+    dir: &Path,
+    source: &Path,
+    selected: Selection,
+    report: &mut dyn FnMut(CreateProgress),
+) -> Result<StoredInstance> {
     let binding = Binding::generate()?;
     let mut file = File::open(source).with_context(|| source.display().to_string())?;
     let mut magic = [0u8; 4];
@@ -99,10 +99,18 @@ pub(super) fn from_ota(dir: &Path, source: &Path, selected: Selection) -> Result
     file.rewind()?;
     let firmware = source.to_string_lossy().into_owned();
     let config = match &magic {
-        b"\x60ZZ~" => indexed(dir, file, firmware, &binding, selected)?,
-        b"PK\x03\x04" => archive(dir, ZipArchive::new(file)?, firmware, &binding, selected)?,
+        b"\x60ZZ~" => indexed(dir, file, firmware, &binding, selected, report)?,
+        b"PK\x03\x04" => archive(
+            dir,
+            ZipArchive::new(file)?,
+            firmware,
+            &binding,
+            selected,
+            report,
+        )?,
         _ => bail!("不支持的 OTA 格式，请使用与预设匹配的原厂全量固件"),
     };
+    report(CreateProgress::Configuring);
     binding.write_companion(dir).context("创建虚拟伴侣")?;
     Ok(StoredInstance::new(config))
 }
@@ -207,6 +215,7 @@ fn archive(
     firmware: String,
     binding: &Binding,
     selected: Selection,
+    report: &mut dyn FnMut(CreateProgress),
 ) -> Result<InstanceIdentity> {
     // zip 0.6 looks entries up in a name map, which collapses duplicates.
     ensure!(
@@ -216,15 +225,17 @@ fn archive(
     let ap = read_entry(&mut zip, AP, MAX_IMAGE)?;
     validate_ap(&ap, None, selected)?;
     let model = selected.model;
+    report(CreateProgress::Image);
     let data = initial_data(selected, binding)?;
     if model.is_xring() {
-        return crate::xring::import(dir, &mut zip, &ap, firmware, selected, &data);
+        return crate::xring::import(dir, &mut zip, &ap, firmware, selected, &data, report);
     }
     fs::write(dir.join(AP), &ap)?;
     if let Storage::Yaffs { pages, magic } = model.storage {
         let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
         let (count, used) =
             manifest::yaffs(&mut zip, magic, selected.firmware.version, &ap, dir, pages)?;
+        report(CreateProgress::WritingData);
         nand::data(dir, &data, pages)?;
         config.system_files = Some(count);
         config.system_pages = Some(used);
@@ -233,7 +244,7 @@ fn archive(
     let images = manifest::Images::load(&mut zip, &ap)?;
     // Factory records may describe a peripheral preloaded from vendor.
     if let Storage::DualNorEmmc { gib, .. } | Storage::Emmc { gib, .. } = model.storage {
-        emmc::build(dir, &mut zip, &images, gib, model, &data)?;
+        emmc::build(dir, &mut zip, &images, gib, model, &data, report)?;
     }
     let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
     install_auxiliary(dir, &mut zip, &images, selected)?;
@@ -252,6 +263,7 @@ fn archive(
                 crate::peripheral::resource_gnss(dir, used, program)?;
             }
             config.system_pages = Some(used);
+            report(CreateProgress::WritingData);
             nand::data(dir, &data, pages)?;
         }
         Storage::DualNorEmmc {
@@ -290,6 +302,7 @@ fn indexed(
     firmware: String,
     binding: &Binding,
     selected: Selection,
+    report: &mut dyn FnMut(CreateProgress),
 ) -> Result<InstanceIdentity> {
     const AP_PATH: &str = "/data/ota/app/vela_ap.bin";
     const SENSOR_PATH: &str = "/data/ota/sensorhub/vela_sensor.bin";
@@ -355,6 +368,7 @@ fn indexed(
     let Storage::IndexedYaffs { pages, required } = model.storage else {
         bail!("{} 不支持索引式 OTA", model.name)
     };
+    report(CreateProgress::Image);
     let data = initial_data(selected, binding)?;
     fs::write(dir.join(AP), ap)?;
     let mut system = BTreeMap::new();
@@ -404,6 +418,7 @@ fn indexed(
             "索引式 OTA 与 version.ini 的版本或文件数不符"
         );
     }
+    report(CreateProgress::WritingData);
     let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
     config.system_pages = Some(nand::yaffs(dir, &system, pages)?);
     nand::data(dir, &data, pages)?;
@@ -475,10 +490,16 @@ mod tests {
         }
         drop(zip.finish()?);
         let instances = root.path().join("instances");
-        let err = prepare(&instances.join("unit"), |dir| {
-            from_ota(dir, &ota, crate::Model::select("n67", None)?)
-        })
-        .unwrap_err();
+        let dir = prepare(&instances.join("unit"))?;
+        let err = from_ota(
+            dir.path(),
+            &ota,
+            crate::Model::select("n67", None)?,
+            &mut |_| {},
+        )
+        .err()
+        .unwrap();
+        drop(dir);
         assert!(err.to_string().contains("同名文件"));
         assert_eq!(fs::read_dir(instances)?.count(), 0);
         Ok(())
@@ -502,10 +523,16 @@ mod tests {
         let root = tempfile::tempdir()?;
         let ota = root.path().join("indexed.bin");
         fs::write(&ota, &raw)?;
-        let err = prepare(&root.path().join("unit"), |dir| {
-            from_ota(dir, &ota, crate::Model::select("n67", None)?)
-        })
-        .unwrap_err();
+        let dir = prepare(&root.path().join("unit"))?;
+        let err = from_ota(
+            dir.path(),
+            &ota,
+            crate::Model::select("n67", None)?,
+            &mut |_| {},
+        )
+        .err()
+        .unwrap();
+        drop(dir);
         assert!(err.to_string().contains("越界或重叠"));
         assert_eq!(fs::read_dir(root.path())?.count(), 1);
         Ok(())

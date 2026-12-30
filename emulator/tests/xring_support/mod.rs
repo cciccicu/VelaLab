@@ -92,17 +92,26 @@ impl Lab {
     // The worker starts pairing after reporting a usable screen.
     pub(super) fn start(&self) -> Result<Sample> {
         self.command(&["start"])?;
+        self.wait_connected(true)
+    }
+
+    pub(super) fn restart(&self) -> Result<Sample> {
+        self.command(&["restart"])?;
+        self.wait_connected(false)
+    }
+
+    fn wait_connected(&self, first_pair: bool) -> Result<Sample> {
         let device = self.device()?;
         let mut status = self.rt.block_on(device.status())?;
         let session = status.session.clone().context("设备未启动")?;
         let until = Instant::now() + Duration::from_secs(135);
         let mut confirmed = false;
-        while status.time_sent.is_none() {
+        while status.time_sent.is_none() || status.bluetooth != Some(BluetoothState::Connected) {
             if let Some(reason) = status.clock_error {
                 anyhow::bail!("开机校时失败，{reason}");
             }
             ensure!(Instant::now() < until, "等待开机校时超时");
-            if !confirmed && status.bluetooth == Some(BluetoothState::Connecting) {
+            if first_pair && !confirmed && status.bluetooth == Some(BluetoothState::Connecting) {
                 let tree = self.drawn_page(until)?;
                 let mut labels: Vec<_> = tree
                     .nodes
@@ -154,10 +163,6 @@ impl Lab {
                 "配对期间会话改变"
             );
         }
-        ensure!(
-            status.bluetooth == Some(BluetoothState::Connected),
-            "开机配对未建立"
-        );
         self.sample(&session)
     }
 

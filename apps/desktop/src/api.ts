@@ -20,13 +20,14 @@ export type Model = {
   xring: boolean
   experimental: boolean
 }
-export type Catalogue = { items: Device[]; models: Model[]; issues: string[] }
+export type Catalogue = { items: Device[]; models: Model[]; issues: string[]; initial: string | null }
 export function modelLabel(name: string, board: string) {
   const suffix = ' (' + board.toUpperCase() + ')'
   return name.endsWith(suffix) ? name.slice(0, -suffix.length) : name
 }
 export type Skin = { body: string; width: number; height: number; x: number; y: number }
 export type Status = {
+  pid: number | null
   running: boolean
   session: string | null
   started: string | null
@@ -35,6 +36,8 @@ export type Status = {
   panel: 'awake' | 'off' | 'always_on' | null
   bluetooth: 'connected' | 'disconnected' | 'connecting' | 'astrobox' | 'lost' | null
   debug: boolean
+  tools: boolean
+  displayed: boolean
   generation: number
 }
 export type Preferences = {
@@ -46,9 +49,16 @@ export type Preferences = {
 }
 export type Box = [number, number, number, number]
 export type Point = { x: number; y: number }
-export const pickFile = (save = false) => invoke<string | null>('pick_file', { save })
+export const pickFile = (save = false, name?: string) => invoke<string | null>('pick_file', { save, name })
 export const sendInput = (token: string, event: object) => invoke<void>('input', { token, event })
 export function readPrefs(): Preferences {
   const saved = localStorage.getItem('preferences')
   return { theme: 'light', skin: true, raw: false, shortcuts: true, ...JSON.parse(saved ?? '{}') }
+}
+
+export function bytes(n: number | null) {
+  if (n == null) return '—'
+  if (n < 1024) return n + ' B'
+  const i = Math.min(3, Math.floor(Math.log(n) / Math.log(1024)))
+  return (n / 1024 ** i).toFixed(1) + ' ' + ['B', 'KiB', 'MiB', 'GiB'][i]
 }

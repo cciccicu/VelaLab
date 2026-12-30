@@ -49,6 +49,7 @@ pub(crate) fn encode(py: Python<'_>, sample: &Sample) -> PyResult<Py<PyAny>> {
     Ok(dict.unbind())
 }
 
+#[derive(Clone, Copy)]
 struct Query {
     source: LogSource,
     lines: usize,
@@ -75,6 +76,15 @@ pub(crate) struct Tail {
     last: Arc<Sample>,
     due: Instant,
     pending: bool,
+    in_flight: Option<tokio::task::JoinHandle<Result<Sample>>>,
+}
+
+impl Drop for Tail {
+    fn drop(&mut self) {
+        if let Some(read) = &self.in_flight {
+            read.abort();
+        }
+    }
 }
 
 impl Tail {
@@ -84,10 +94,17 @@ impl Tail {
     pub(crate) async fn next(&mut self) -> Result<Arc<Sample>> {
         while !self.pending {
             sleep_until(self.due).await;
-            let batch = self
-                .query
-                .read(&self.session, self.last.batch.cursor.as_ref())
-                .await?;
+            // A recv deadline only ends this wait. Reuse the same mailbox
+            // request (and its cursor) when the next caller resumes.
+            let read = self.in_flight.get_or_insert_with(|| {
+                let session = self.session.clone();
+                let last = self.last.clone();
+                let query = self.query;
+                tokio::spawn(async move { query.read(&session, last.batch.cursor.as_ref()).await })
+            });
+            let result = read.await;
+            self.in_flight = None;
+            let batch = result??;
             self.due = Instant::now() + self.interval;
             self.pending =
                 !batch.batch.entries.is_empty() || batch.batch.gap || batch.batch.truncated;
@@ -147,6 +164,7 @@ impl Session {
                 last: Arc::new(first),
                 due: Instant::now() + interval,
                 pending: true,
+                in_flight: None,
             }))
         }))
     }

@@ -1,5 +1,5 @@
 use crate::{Device, guest::GuestSettings};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,17 +113,31 @@ impl Device {
         let mut device = self.check_identity()?;
         let current = device.read_guest_settings()?;
         let (name, settings) = update.apply(current.clone())?;
-        if settings != current {
-            if let Some(s) = &settings {
-                s.validate(&self.identity().board, &self.identity().version)?;
-            }
-            self.stage_guest(settings.clone())?;
+        let changed = settings != current;
+        if changed && let Some(s) = &settings {
+            s.validate(&self.identity().board, &self.identity().version)?;
         }
-        if let Some(name) = name
+        let target = self.path.join("device.json");
+        let staged = if let Some(name) = name
             && name != device.display_name()
         {
             device.config.identity.display_name = Some(name);
-            crate::write_json(&self.path.join("device.json"), &device.config)?;
+            Some(crate::staged(
+                &target,
+                &serde_json::to_vec_pretty(&device.config)?,
+            )?)
+        } else {
+            None
+        };
+        if changed {
+            self.stage_guest(settings.clone())?;
+        }
+        if let Some(file) = staged {
+            file.persist(&target).context(if changed {
+                "调试服务和初始化设置已保存，实例名写入失败，请核对当前配置"
+            } else {
+                "实例名写入失败"
+            })?;
         }
         Ok(DeviceConfig::new(device.display_name(), settings))
     }

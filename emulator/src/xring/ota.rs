@@ -168,6 +168,7 @@ pub(crate) fn import(
     firmware: String,
     selected: crate::model::Selection,
     data: &BTreeMap<&str, Vec<u8>>,
+    report: &mut dyn FnMut(crate::CreateProgress),
 ) -> Result<InstanceIdentity> {
     let model = selected.model;
     let Storage::XringEmmc { gib } = model.storage else {
@@ -260,6 +261,7 @@ pub(crate) fn import(
                 crc32,
             });
         }
+        report(crate::CreateProgress::WritingData);
         for &(name, mib) in board.writable_mib {
             let bytes = mib * MIB;
             let offset = add(name, bytes)?;

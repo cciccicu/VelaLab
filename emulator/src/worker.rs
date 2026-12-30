@@ -344,7 +344,7 @@ impl Service {
             .context("等待管理请求超时")??;
         ensure!(session == self.session.id(), OperationError::changed());
         let generation = match &req {
-            Request::Radio(op) if op.is_query() => self.startup.borrow().generation,
+            Request::Radio(op) if !op.needs_boot() => self.startup.borrow().generation,
             Request::WaitBoot | Request::Radio(_) => self.wait_ready(io, &req).await?,
             _ => self.startup.borrow().generation,
         };
@@ -481,7 +481,8 @@ fn socket(id: &str) -> String {
 }
 
 pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
-    let starting = d.startup_lock()?;
+    // Keep ownership of the images even if current.json is lost.
+    let ownership = d.startup_lock()?;
     let (kernel, settings) = d.guest_boot(debug)?;
     let logs = d.path.join("runs").join(session);
     let api = TcpListener::bind((LOCAL, 0)).await?;
@@ -660,7 +661,6 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
         },
     };
     write_json(&d.path.join("current.json"), &run)?;
-    drop(starting);
     File::create(logs.join("ready"))?;
     let startup = state.clone();
     let startup_logs = logs.clone();
@@ -681,6 +681,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
             }
         }
     };
+    drop(ownership); // QEMU has released the images. Final logging is per-run.
     let reason = events.await?;
     // QEMU can abort before sending SHUTDOWN. ExitStatus::code is
     // absent for a signal, so keep the kernel's cause in that case.

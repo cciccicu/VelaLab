@@ -3,5 +3,6 @@ target/
 /bin/
 /screenshots/
 /libexec/
+/dist/
 instances/
 /cloud-tasks/

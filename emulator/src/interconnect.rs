@@ -61,10 +61,13 @@ impl Session {
         package: Option<&str>,
         cursor: Option<&Cursor>,
     ) -> Result<Batch> {
-        self.message_stream(package, cursor, false)
-            .await?
-            .recv()
-            .await
+        tokio::time::timeout(protocol::REQUEST_TIMEOUT, async {
+            self.message_stream(package, cursor, false)
+                .await?
+                .recv()
+                .await
+        })
+        .await?
     }
 
     /// The first batch includes retained history. Dropping the stream stops the subscription.

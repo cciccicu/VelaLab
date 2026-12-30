@@ -38,15 +38,17 @@ pub struct GuestLogCursor {
 pub(super) struct GuestLog {
     pub cursor: GuestLogCursor,
     pub entries: VecDeque<LogEntry>,
-    /// Rotation, a new boot or data lost because the reader fell behind.
+    /// The previous position was lost or ambiguous.
     pub gap: bool,
     pub truncated: bool,
 }
 
+fn digest(buf: &[u8]) -> String {
+    hex::encode(Sha256::digest(buf))
+}
+
 fn anchor(buf: &[u8]) -> String {
-    hex::encode(Sha256::digest(
-        &buf[buf.len().saturating_sub(OVERLAP as usize)..],
-    ))
+    digest(&buf[buf.len().saturating_sub(OVERLAP as usize)..])
 }
 
 impl Client {
@@ -145,6 +147,23 @@ impl Client {
     }
 }
 
+fn ring_position(data: &[u8], cursor: &GuestLogCursor) -> Option<usize> {
+    let (snapshot, suffix) = cursor.anchor.split_once(':')?;
+    let offset = cursor.offset as usize;
+    // An intact prefix identifies the boundary even when every line is identical.
+    if data.get(..offset).is_some_and(|p| digest(p) == snapshot) {
+        return Some(offset);
+    }
+    // A moving ring can only shift the old boundary towards the beginning.
+    // With multiple candidates, replay the snapshot and signal a gap.
+    let mut matches = memchr::memchr_iter(b'\n', data)
+        .map(|n| n + 1)
+        .take_while(|&n| n < offset)
+        .filter(|&n| anchor(&data[..n]) == suffix);
+    let pos = matches.next()?;
+    matches.next().is_none().then_some(pos)
+}
+
 fn ring_lines(
     boot: &str,
     source: LogSource,
@@ -156,13 +175,7 @@ fn ring_lines(
     let resume = previous
         .filter(|c| c.boot == boot && c.path == SOURCE)
         .and_then(|c| {
-            let skip = if c.anchor == anchor(&[]) {
-                0
-            } else {
-                memchr::memrchr_iter(b'\n', data)
-                    .map(|n| n + 1)
-                    .find(|&n| anchor(&data[..n]) == c.anchor)?
-            };
+            let skip = ring_position(data, c)?;
             (skip >= c.tail as usize).then_some((skip, c))
         });
     lines(
@@ -199,7 +212,11 @@ fn lines(
             boot: boot.into(),
             path: path.into(),
             offset: start + end as u32,
-            anchor: anchor(&data[..end]),
+            anchor: if path == SOURCE {
+                format!("{}:{}", digest(&data[..end]), anchor(&data[..end]))
+            } else {
+                anchor(&data[..end])
+            },
             tail: tail as u32,
         },
         entries,

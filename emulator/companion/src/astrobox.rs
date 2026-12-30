@@ -1,13 +1,37 @@
 //! Invoke the registered Mirage Connect handler locally. Never return the URL over IPC.
 use anyhow::{Result, ensure};
 
-pub(super) fn open(port: u16, addr: &str, key: &str) -> Result<()> {
+pub(super) async fn open(port: u16, addr: &str, key: &str) -> Result<()> {
     ensure!(
         key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()),
         "开发配对信息无效"
     );
     let url = connect_url(port, addr, key);
-    launch(&url)
+    #[cfg(windows)]
+    {
+        // ShellExecuteW is synchronous. A stuck registered handler must not
+        // keep the worker's Tokio blocking pool alive during shutdown.
+        let (send, recv) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new().spawn(move || {
+            let _ = send.send(launch(&url));
+        })?;
+        recv.await?
+    }
+    #[cfg(not(windows))]
+    {
+        use anyhow::Context;
+        use std::process::Stdio;
+        let status = tokio::process::Command::new("xdg-open")
+            .arg(url)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .status()
+            .await
+            .context("无法启动 xdg-open")?;
+        ensure!(status.success(), "无法打开 AstroBox，请检查 URL 协议注册");
+        Ok(())
+    }
 }
 
 fn connect_url(port: u16, addr: &str, key: &str) -> String {
@@ -40,20 +64,6 @@ fn launch(url: &str) -> Result<()> {
         "无法打开 AstroBox，请检查 URL 协议注册（系统代码 {}）",
         result as isize
     );
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn launch(url: &str) -> Result<()> {
-    use anyhow::Context;
-    use std::process::{Command, Stdio};
-    let status = Command::new("xdg-open")
-        .arg(url)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .context("无法启动 xdg-open")?;
-    ensure!(status.success(), "无法打开 AstroBox，请检查 URL 协议注册");
     Ok(())
 }
 

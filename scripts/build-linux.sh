@@ -13,6 +13,7 @@ usage() {
   --qemu-archives 目录  校验并解包固定的五份归档，使用已准备的 AstroBox 模块
   --qemu-source 目录    使用本地 QEMU 源码，获取缺少的 AstroBox 模块
   --fetch              从上游获取缺少的固定源码，不重置现有工作树
+  --modules-only       仅准备 Cargo 工作区所需的 AstroBox 模块
   --rust-only          只编译 Rust，复用已准备的 AstroBox 模块和 QEMU
   --release            使用 Cargo 的 release 配置（默认 dev）
   --guest              同时构建原生 Guest Tools（先 rustup target add thumbv7m-none-eabi）
@@ -38,7 +39,7 @@ case ${1:-} in
     --help|-h) usage; exit 0 ;;
     --qemu-archives) [[ $# == 2 && -d $2 ]] || fail '请指定 QEMU 源码归档目录'; archives=$(realpath "$2") ;;
     --qemu-source) [[ $# == 2 && -f $2/configure ]] || fail '请指定 QEMU 源码目录'; src=$(realpath "$2") ;;
-    --fetch|--rust-only) [[ $# == 1 ]] || fail '参数过多' ;;
+    --fetch|--rust-only|--modules-only) [[ $# == 1 ]] || fail '参数过多' ;;
     *) usage >&2; exit 1 ;;
 esac
 mode=$1
@@ -82,7 +83,7 @@ checkout() (
 
 astrobox=$root/third_party/astrobox
 fetch_modules=false
-if [[ $mode == --fetch || $mode == --qemu-source ]]; then
+if [[ $mode == --fetch || $mode == --qemu-source || $mode == --modules-only ]]; then
     fetch_modules=true
     export GIT_TERMINAL_PROMPT=0
 fi
@@ -104,6 +105,7 @@ while read -r -a spec; do
         fi
     done
 done < "$astrobox/revisions.txt"
+if [[ $mode == --modules-only ]]; then exit 0; fi
 
 # These archives come from git archive, with a directory prefix per repository.
 verify_archives() {
@@ -194,12 +196,13 @@ if [[ $mode != --rust-only ]]; then
     libexec/qemu/qemu-system-arm -L libexec/qemu --version
 fi
 
-target=${CARGO_TARGET_DIR:-$root/.local/linux-target}
-cargo build --locked --bin velalab --bin velalab-mcp --bin velalab-emulator -j "$jobs" "${profile_args[@]}" --target-dir "$target"
+target=${CARGO_TARGET_DIR:-$root/target}
+cargo build --locked --bin velalab --bin velalab-mcp --bin velalab-emulator --bin velalab-vscode -j "$jobs" "${profile_args[@]}" --target-dir "$target"
 mkdir -p bin libexec
 publish_file 755 "$target/$profile/velalab" bin/velalab
 publish_file 755 "$target/$profile/velalab-mcp" bin/velalab-mcp
 publish_file 755 "$target/$profile/velalab-emulator" libexec/velalab-emulator
+publish_file 755 "$target/$profile/velalab-vscode" libexec/velalab-vscode
 if "$guest"; then
     rustc @emulator/guest/build.args -o "$target/$profile/velalab-guest.elf"
     publish_file 644 "$target/$profile/velalab-guest.elf" libexec/velalab-guest.elf

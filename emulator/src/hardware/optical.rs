@@ -1,7 +1,7 @@
 //! Optical ADC inputs. Wear detection and health metrics remain firmware decisions.
 use super::io::Operation;
-use crate::Session;
-use anyhow::Result;
+use crate::{ErrorCode, Session};
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -61,6 +61,10 @@ impl Optical<'_> {
 
     /// Submit tagged 32-bit conversion words for the current slot layout.
     pub async fn enqueue_samples(&self, words: &[u32]) -> Result<()> {
+        ensure!(
+            (1..=512).contains(&words.len()),
+            ErrorCode::InvalidArgument.with_message("光学原始输入需要 1–512 个转换字")
+        );
         self.0
             .update_peripheral(Operation::Samples(words.to_vec()))
             .await
@@ -68,6 +72,14 @@ impl Optical<'_> {
 
     /// Repeat unsigned 24-bit ADC counts. Hardware supplies slot and receiver tags.
     pub async fn set_signal(&self, rate_hz: u32, samples: &[u32]) -> Result<()> {
+        ensure!(
+            (1..=32000).contains(&rate_hz),
+            ErrorCode::InvalidArgument.with_message("光学信号采样率需为 1–32000 Hz")
+        );
+        ensure!(
+            (1..=4096).contains(&samples.len()) && samples.iter().all(|&s| s < 1 << 24),
+            ErrorCode::InvalidArgument.with_message("光学循环输入需要 1–4096 个无符号 24 位采样值")
+        );
         self.0
             .update_peripheral(Operation::Signal {
                 rate: rate_hz,

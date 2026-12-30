@@ -1,5 +1,5 @@
 # Build the VelaLab Rust binaries.
-param([switch]$Guest, [switch]$Desktop)
+param([switch]$Guest, [switch]$EmulatorUI, [switch]$Release)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path -Parent $PSScriptRoot
@@ -45,17 +45,30 @@ foreach ($line in Get-Content -LiteralPath "$astrobox/revisions.txt" -Encoding U
         Apply-CompanionPatch $path (Join-Path $astrobox $file)
     }
 }
-$target = Join-Path $root '.local/companion-target'
-cargo build --locked --bin velalab --bin velalab-mcp --bin velalab-emulator --manifest-path "$root/Cargo.toml" --target-dir $target
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+$profile = if ($Release) { 'release' } else { 'debug' }
+$packages = @('velalab-cli', 'velalab-mcp', 'velalab-emulator', 'velalab-vscode')
+if ($EmulatorUI) {
+    $frontend = Join-Path $root 'apps/desktop'
+    npm --prefix $frontend install --prefer-offline --no-audit --no-fund
+    npm --prefix $frontend run build
+    $packages += 'velalab-emulator-ui'
+}
+$buildArgs = @('build', '--locked', '--manifest-path', "$root/Cargo.toml", '--target-dir', $target)
+if ($Release) { $buildArgs += '--release' }
+foreach ($package in $packages) { $buildArgs += @('-p', $package) }
+cargo @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "VelaLab build failed" }
 $bin = Join-Path $root 'bin'
 $libexec = Join-Path $root 'libexec'
 New-Item -ItemType Directory -Path $bin, $libexec -Force | Out-Null
 foreach ($program in 'velalab', 'velalab-mcp') {
-    Copy-Item -LiteralPath "$target/debug/$program.exe" -Destination $bin -Force
+    Copy-Item -LiteralPath "$target/$profile/$program.exe" -Destination $bin -Force
 }
-Copy-Item -LiteralPath "$target/debug/velalab-emulator.exe" -Destination $libexec -Force
-if ($Guest -or $Desktop) {
+foreach ($program in 'velalab-emulator', 'velalab-vscode') {
+    Copy-Item -LiteralPath "$target/$profile/$program.exe" -Destination $libexec -Force
+}
+if ($Guest -or $EmulatorUI) {
     Push-Location $root
     try {
         rustc '@emulator/guest/build.args' -o "$libexec/velalab-guest.elf"
@@ -64,13 +77,9 @@ if ($Guest -or $Desktop) {
         Pop-Location
     }
 }
-if ($Desktop) {
-    $frontend = Join-Path $root 'apps/desktop'
-    npm --prefix $frontend install --prefer-offline --no-audit --no-fund
-    if ($LASTEXITCODE -ne 0) { throw "Desktop dependencies failed" }
-    npm --prefix $frontend run build
-    if ($LASTEXITCODE -ne 0) { throw "Desktop frontend build failed" }
-    cargo build --locked -p velalab-desktop --manifest-path "$root/Cargo.toml" --target-dir $target
-    if ($LASTEXITCODE -ne 0) { throw "Desktop build failed" }
-    Copy-Item -LiteralPath "$target/debug/velalab-desktop.exe" -Destination $bin -Force
+if ($EmulatorUI) {
+    Copy-Item -LiteralPath "$target/$profile/velalab-emulator-ui.exe" -Destination $bin -Force
 }
+
+$registry = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\VelaLab')
+try { $registry.SetValue('DevelopmentRoot', $root) } finally { $registry.Dispose() }

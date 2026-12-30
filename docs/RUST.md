@@ -9,15 +9,19 @@
 | [velalab-project](../crates/project/) | 用 `init::init` 在已有目录中创建工程，`detect_projects_in` 扫描工作区，`select_project` 选定入口。通过 `toolchain` 检查或显式安装工具，`build::build` 只构建产物 |
 | [velalab-toolchain](../crates/toolchain/) | 宿主工具检查、EasyFace 本地版本管理、Cargo 工作区定位与进程执行 |
 | [velalab-paths](../crates/paths/) | `home`、`instances`、`firmware_cache` 和 `toolchains` 解析用户数据路径 |
-| [velalab-quickapp](../compilers/quickapp/) | `build` 调用官方构建器，`managed` 管理跨工程共享的 Toolkit 和 JSC |
+| [velalab-quickapp](../compilers/quickapp/) | `build` 调用官方构建器并返回 `StagedRpk`。持有该对象期间可读取其 `path`，释放时清理临时目录。`managed` 管理跨工程共享的 Toolkit 和 JSC |
 | [velalab-canopus](../compilers/canopus/) | `sdk::Request` 指定清单和 SDK，`sdk::targets` 查询固件目标，`sdk::check` 检查环境，`compile` 编译并打包 |
 | [velalab-watchface](../compilers/watchface/README.md#在-rust-中调用) | `EntryFormat::detect` 按文件名识别四种入口，`validate_project` 返回工程根目录。`targets` 列出资源目标及能力，`project_targets` 按工程筛选。使用 `compile_for_target` 构建，`inspect` 检查 |
 | [velalab-artifacts](../crates/artifacts/) | `inspect_artifact` 离线读取 RPK、表盘或 Canopus 包 |
 | [velalab-emulator](../emulator/src/lib.rs) | `Host` 管理实例目录，`Device` 管理一台实例，`Session` 操作一次运行中的设备。用 `install::deploy_resource` 把已有产物部署到指定实例 |
 
-`init::init(root, options)` 接受 `init::InitOptions::QuickApp`、`Watchface` 或 `Canopus`。快应用传 `package` 和 Toolkit 设置，表盘传 `id` 与 `target`，Canopus 另可指定模板和 SDK。`BuildOptions` 中的 `watchface_id` 和 `watchface_compiler` 仅用于表盘。`tool_version` 和 `tool_path` 指定构建工具，`output_dir` 指定产物目录。`build::BuildOptions::resolve` 优先使用传入的选项。VWF 的安装 ID 取自 `.vwf` 根元素，导入表盘的 ID 和默认构建目标取自工程配置。`toolchain::manage` 和构建器使用相同的工程工具选择。`ToolchainRequest.provider` 使用 `Provider::{Aiot, Rust, EasyFace, Canopus}`。`toolchain::check` 和 `install` 返回 `manage::Report`，从 `report.status` 读取就绪状态、版本、路径、缺项和来源（`Managed`、`External`、`Builtin` 或 `Custom`），从 `report.canopus` 读取 SDK 明细。`output_dir` 为 `None` 时保留快应用原始输出位置，其他工程默认输出到 `dist/`。
+`init::init(root, options)` 接受 `init::InitOptions::QuickApp`、`Watchface` 或 `Canopus`。快应用传 `package` 和 Toolkit 设置，表盘传 `id` 与 `target`，Canopus 另可指定模板和 SDK。`BuildOptions` 中的 `watchface_id` 和 `watchface_compiler` 仅用于表盘。`tool_version` 和 `tool_path` 指定构建工具，`output_dir` 指定产物目录。`build::BuildOptions::resolve` 优先使用传入的选项。VWF 的安装 ID 取自 `.vwf` 根元素，导入表盘的 ID 和默认构建目标取自工程配置。`toolchain::manage` 和构建器使用相同的工程工具选择。`ToolchainRequest.provider` 使用 `Provider::{Aiot, Rust, EasyFace, Canopus}`。`toolchain::check` 和 `install` 返回 `manage::Report`，从 `report.status` 读取就绪状态、版本、路径、缺项和来源（`Managed`、`External`、`Builtin` 或 `Custom`），从 `report.canopus` 读取 SDK 明细。`output_dir` 为 `None` 时默认发布到 `dist/`，快应用自定义命令保留自己的输出位置。
 
 Windows 上，`toolchain::ToolchainRequest` 选择 `Provider::EasyFace` 时，`install` 的 `path` 是包含 `Compiler.exe` 的源目录。`check` 和构建阶段省略路径即可使用受管版本，指定路径时传入外部 `Compiler.exe` 文件。`version` 可指定完整文件版本。仅 FPRJ 支持该编译器，见 [EasyFace 工具链](CLI.md#easyface)。
+
+`Project::default_target()` 返回表盘或 Canopus 工程在 `velalab.json` 中声明的目标。未声明目标或工程为快应用时返回 `None`。
+
+需要实时显示外部编译器或工具安装日志时，用 `velalab_toolchain::process::with_output(report, operation).await` 包裹这次操作。回调 `report(stage, stream, text)` 接收阶段、`stdout` 或 `stderr` 和保留原始换行的文本片段，适合直接投递到消息队列。回调只在当前任务的操作期间生效，版本探测等内部查询不会推送。内置表盘编译器不启动外部程序，构建结果以返回的产物或错误为准。
 
 以下两个函数相互独立。只构建时无需创建 `Host`。部署已有文件时无需准备构建环境。异步服务中，大目录扫描与大文件检查可移入 `tokio::task::spawn_blocking`。
 
@@ -117,6 +121,8 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 | 设备时钟 | 每次开机自动校时一次。用 `session.set_time(time, None).await?` 发送 `chrono::DateTime<FixedOffset>` 和宿主时区。默认读取并沿用设备时制，服务未配置或属性缺失时交给固件决定。传 `Some(HourCycle::H12)` 或 `Some(HourCycle::H24)` 显式切换。返回已入队的时间字符串。用 `session.hour_cycle().await?` 读回时制，未发布返回 `None`，缺少 Guest Tools 会报错 |
 | 表盘 | `session.watchfaces()`、`set_watchface`、`uninstall_watchface`。安装用 `install_resource`。`Watchface.version_code` 为 `Option<u64>`，缺失时无法确认同 ID 的更新已生效 |
 | 原生模块 | `session.canopus_status()` 汇总设备文件、运行节点、Supervisor 应答和模块列表。安装、启用、激活和移除分别请求。`rollback_module(id)` 回退版本，`cancel_pending_module(id)` 取消待生效切换 |
+
+需要报告创建进度时，调用 `host.create_with_progress(board, version, name, ota, config, report).await`。`report` 接收 `CreateProgress`，可能在下载任务或镜像工作线程上被调用。`Download` 提供接收字节数、可选的总字节数和每秒字节数。`finished` 表示下载结束，此次速度为平均值。只有创建调用成功返回才表示设备已保存。
 
 创建时用小米代号 `board` 指定[预设](DEVICES.md)。AstroBox 别名和 `@版本` 写法仅用于 CLI。Rust 的 `version: Option<&str>` 传 `None` 选择默认固件。`ota: Option<&Path>` 传 `None` 时使用本地缓存，缺少对应文件时下载。可用 `Some(path)` 显式指定本地全量包。新实例不预装快应用。玄戒输入有[传感器、表冠、显示等 Rust 示例](../emulator/examples/)。
 
@@ -263,7 +269,7 @@ async fn inspect_lab(d: &Device) -> anyhow::Result<()> {
 
 同一实例本次运行中，同包的安装、卸载、启动、退出、重启、数据导出、导入和清理互斥。冲突会返回 `busy`。该限制覆盖使用本库的进程，固件自身和外部伴侣不受此锁约束。
 
-除标明同步的接口外均异步。`session.read_log` 只读取当前运行的实时日志。`device.read_log` 根据本次运行是否启用调试服务选择实时或保存记录，返回 `live`、`path` 和日志条目。实时读取失败直接报错。`LogSource::Navigation` 筛选系统页面管理器和应用路由事件。持续读取实时日志时在同一个 `Session` 上用 `session.read_log(source, lines, errors_only, batch.cursor.as_ref())` 续读。`gap` 表示旧位置失效，`truncated` 表示历史窗口或条数受限。跨批异常会补发更新后的完整记录。
+除标明同步的接口外均异步。`session.read_log` 只读取当前运行的实时日志。`device.read_log` 根据本次运行是否启用调试服务选择实时或保存记录，返回 `live`、`path` 和日志条目。实时读取失败直接报错。`LogSource::Navigation` 筛选系统页面管理器和应用路由事件。持续读取实时日志时在同一个 `Session` 上用 `session.read_log(source, lines, errors_only, batch.cursor.as_ref())` 续读。`gap` 表示无法确认旧位置。环形日志滚动后若重复内容导致续读位置不唯一，会标记断档并重新读取当前快照，可能包含已读条目。`truncated` 表示历史窗口或条数受限。跨批异常会补发更新后的完整记录。
 
 交互终端通过 `GuestTerminal::step(&bytes).await` 处理输入与输出。仅移除 `written` 个输入字节，按终端字节流处理 `output`，无输入时仍须定期传空切片。收到 `closed` 停止，否则离开终端时调用 `close().await`。各次调用间不持有通信锁。服务会在约 30 秒虚拟时间无交互后关闭会话。子任务若在启动中，会保留 FIFO 直到确认取消，其间再次打开会收到 `EBUSY`。通信中断不重放命令。文件错误可通过 `downcast_ref::<guest::GuestError>()` 取得原始负 errno。
 
@@ -277,7 +283,7 @@ async fn inspect_lab(d: &Device) -> anyhow::Result<()> {
 
 观察不会唤醒屏幕或发送输入。熄屏、切换中的不稳定页面、会话变化等会返回错误。需要操作时先定位目标，再显式发送输入，最后读取新的控件树或画面确认结果。原始 UX 节点 ID、CSS 和事件处理器不包含在运行时树中。
 
-## Desktop 接口约定
+## 模拟器图形界面接口约定
 
 实例列表持有 `Device`，打开窗口时调用一次 `let session = device.session()?;`。窗口用同一个 `Session` 订阅画面和状态、操作控件、读写设备文件、运行命令和安装应用。克隆句柄保留原会话。不要在每次点击时重新取会话。
 

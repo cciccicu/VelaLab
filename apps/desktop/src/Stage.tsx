@@ -16,6 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Scan,
+  Settings,
   Settings2,
   Square,
   Sun,
@@ -52,6 +53,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
   const view = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const pointer = useRef<number | null>(null)
+  const keyStart = useRef(0)
   const [w, h] = model!.screen
   const shell = prefs.skin && !prefs.raw ? skin : null
   const body = shell ?? { width: w, height: h, x: 0, y: 0 }
@@ -128,6 +130,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
     if (!token || frameError || !ready || pointer.current != null) return
     const [x, y] = coords(e)
     if (e.button === 2 || picking) {
+      if (status?.panel !== 'awake') return
       onPick({ x, y })
       setPicking(false)
       return
@@ -143,6 +146,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
       send({ kind: 'up' })
     }
   }
+  const booting = status?.boot?.state === 'starting'
   const sleep = status?.panel === 'off'
   const online = !!token && !busy
   return (
@@ -203,8 +207,8 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
                     <RefreshCw />
                     重连画面
                   </button>
-                ) : !ready ? (
-                  <span>连接中</span>
+                ) : booting || !ready ? (
+                  <span>{booting ? '启动中' : '连接中'}</span>
                 ) : (
                   <button onClick={() => ctl.operate('wake')}>
                     <Sun />
@@ -240,13 +244,31 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
               <RefreshCw />
             </button>
           )}
-          <button className="icon" aria-label="唤醒屏幕" disabled={!online} onClick={() => operate('wake')}>
+          <button
+            className="icon"
+            aria-label="唤醒屏幕"
+            disabled={!online || booting}
+            onClick={() => operate('wake')}
+          >
             <Sun />
           </button>
           {model!.buttons.map((id) => {
             const [title, Icon] = keys[id]
             return (
-              <button key={id} className="icon" disabled={!online} aria-label={title} onClick={() => operate(id)}>
+              <button
+                key={id}
+                className="icon"
+                disabled={!online}
+                aria-label={title}
+                data-hint={title + ' · 按住后松开可发送长按'}
+                onPointerDown={(e) => {
+                  keyStart.current = e.timeStamp
+                }}
+                onClick={(e) => {
+                  const duration = e.detail ? Math.round(e.timeStamp - keyStart.current) : 100
+                  operate(id, false, undefined, Math.min(10000, Math.max(100, duration)))
+                }}
+              >
                 <Icon />
               </button>
             )
@@ -275,11 +297,14 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
           <button
             className="icon"
             aria-label="拾取控件 · 也可右键点击设备画面"
-            disabled={!online}
+            disabled={!online || status?.panel !== 'awake'}
             aria-pressed={picking}
             onClick={() => setPicking(!picking)}
           >
             <Crosshair />
+          </button>
+          <button className="icon" aria-label="设备系统设置" disabled={!!busy} onClick={() => open('system')}>
+            <Settings />
           </button>
           <ActionMenu title="更多设备操作" icon={<Ellipsis />} placement="left">
             <button disabled={!!busy} onClick={() => open('config')}>

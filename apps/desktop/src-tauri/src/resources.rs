@@ -113,7 +113,12 @@ impl ResourceRequest {
             Events => to_value(s.enable_app_events().await?)?,
             Uninstall { id } => to_value(s.uninstall_app(&id).await?)?,
             Data { id } => to_value(s.app_data(&id).await?)?,
-            Export { id, path } => to_value(s.export_app_data(&id, &path).await?)?,
+            Export { id, path } => {
+                let file = crate::files::SaveTarget::new(path)?;
+                let transfer = s.export_app_data(&id, &file.path()).await?;
+                file.finish()?;
+                to_value(transfer)?
+            }
             Import { id, path } => to_value(s.import_app_data(&id, &path).await?)?,
             Clear { id } => to_value(s.clear_app_data(&id).await?)?,
             Faces => to_value(s.watchfaces().await?)?,

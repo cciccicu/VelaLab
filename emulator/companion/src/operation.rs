@@ -150,15 +150,34 @@ pub enum Outcome {
 }
 
 impl Operation {
-    pub fn is_query(&self) -> bool {
-        matches!(
-            self,
+    /// Queries use the current link or its history. Mutations wait for boot.
+    pub fn needs_boot(&self) -> bool {
+        match self {
             Self::Apps
-                | Self::Watchfaces
-                | Self::CanopusInfo
-                | Self::CanopusModules
-                | Self::PhoneEvents { .. }
-        )
+            | Self::Watchfaces
+            | Self::CanopusInfo
+            | Self::CanopusModules
+            | Self::PhoneEvents { .. } => false,
+            Self::Connect
+            | Self::Disconnect
+            | Self::OpenAstroBox
+            | Self::Phone(_)
+            | Self::SetPeer { .. }
+            | Self::SendMessage { .. }
+            | Self::Uninstall { .. }
+            | Self::DeployApp { .. }
+            | Self::Launch { .. }
+            | Self::BootSync { .. }
+            | Self::SetTime { .. }
+            | Self::InstallWatchface { .. }
+            | Self::SetWatchface { .. }
+            | Self::UninstallWatchface { .. }
+            | Self::InstallModule { .. }
+            | Self::SetModuleEnabled { .. }
+            | Self::ActivateModule { .. }
+            | Self::RollbackModule { .. }
+            | Self::RemoveModule { .. } => true,
+        }
     }
 
     pub fn timeout(&self) -> Duration {

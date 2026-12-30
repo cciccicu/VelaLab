@@ -9,7 +9,7 @@ export type Binding = { device: Device; key: string }
 export type FrameSink = { last?: ArrayBuffer; draw?: (data: ArrayBuffer) => void }
 
 export function useDevice(hardwareVisible: boolean) {
-  const [catalogue, setCatalogue] = useState<Catalogue>({ items: [], models: [], issues: [] })
+  const [catalogue, setCatalogue] = useState<Catalogue>({ items: [], models: [], issues: [], initial: null })
   const [selection, setSelection] = useState<Binding>()
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState('')
@@ -45,8 +45,10 @@ export function useDevice(hardwareVisible: boolean) {
     const list = await invoke<Catalogue>('catalogue')
     for (const model of list.models) model.name = modelLabel(model.name, model.id)
     for (const item of list.items) item.model_name = modelLabel(item.model_name, item.model)
-    const target =
-      list.items.find((d) => d.instance === requested) ?? list.items.find((d) => d.pid) ?? list.items[0]
+    const initial = loaded ? null : list.initial
+    let target = list.items.find((d) => d.instance === (initial ?? requested))
+    if (initial === null) target ??= list.items.find((d) => d.pid) ?? list.items[0]
+    else if (!target) list.issues.unshift(initial ? '未找到指定设备 ' + initial : '--instance 缺少实例标识')
     setCatalogue(list)
     // Reopen stopped devices on refresh. A newly created device may reuse the same key.
     if (force || !target?.pid || target.instance !== instance || target.pid !== current?.pid) select(target)
@@ -76,13 +78,18 @@ export function useDevice(hardwareVisible: boolean) {
           setHardwareError('')
         }
         setStatus(next)
+        setCatalogue((list) => {
+          const item = list.items.find((d) => d.instance === instance)
+          if (!item || item.pid === next.pid) return list
+          return { ...list, items: list.items.map((d) => d === item ? { ...d, pid: next.pid } : d) }
+        })
       }
       if (error) fail(error)
     }
     if (selection || loaded)
-      void invoke('bind', { instance, token: key, running: !!current?.pid, updates })
-        .then(() => {
-          if (live && current?.pid && !ended) setToken(key)
+      void invoke<boolean>('bind', { instance, token: key, running: !!current?.pid, updates })
+        .then((connected) => {
+          if (live && connected && !ended) setToken(key)
         })
         .catch((e) => {
           if (live) fail(e)
@@ -176,9 +183,9 @@ export function useDevice(hardwareVisible: boolean) {
       setBusy('')
     }
   }
-  const operate = (action: string, raw = false, screenshotDir?: string) => {
+  const operate = (action: string, raw = false, screenshotDir?: string, durationMs?: number) => {
     const sink = frame.current
-    void invoke<string>('operate', { token, action, raw, screenshotDir })
+    void invoke<string>('operate', { token, action, raw, screenshotDir, durationMs })
       .then((path) => {
         if (path && sink === frame.current) tell('截图已保存到 ' + path)
       })

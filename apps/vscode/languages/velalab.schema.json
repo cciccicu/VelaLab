@@ -1,0 +1,96 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "VelaLab 工程配置",
+  "type": "object",
+  "required": ["type"],
+  "properties": {
+    "type": {
+      "description": "当前目录中的工程类型。",
+      "enum": ["quickapp", "watchface", "canopus"],
+      "enumDescriptions": ["Vela 快应用", "表盘", "Canopus 原生模块"]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "quickapp" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "toolkit": {
+            "type": ["string", "null"],
+            "description": "指定共享 AIoT Toolkit 的版本。",
+            "examples": ["2.0.5"]
+          },
+          "toolkitPath": {
+            "type": ["string", "null"],
+            "description": "外部 Toolkit 目录。相对路径从工程根目录计算。",
+            "examples": ["node_modules/aiot-toolkit"]
+          },
+          "build": {
+            "type": "object",
+            "description": "按构建模式指定自定义命令。未配置的模式仍使用 AIoT Toolkit。",
+            "additionalProperties": false,
+            "properties": {
+              "debug": { "$ref": "#/definitions/command" },
+              "release": { "$ref": "#/definitions/command" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "watchface" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "id": {
+            "type": ["string", "null"],
+            "description": "导入工程的安装 ID，使用 1 至 12 位数字字符串。VWF 的安装 ID 写在各自的 watchface 根元素上。",
+            "examples": ["0000921"]
+          },
+          "target": {
+            "type": ["string", "null"],
+            "description": "默认表盘资源目标，同一目录的多个入口共用此设置。",
+            "examples": ["xmb10", "xmb10p"]
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "canopus" } }, "required": ["type"] },
+      "then": {
+        "properties": {
+          "target": {
+            "type": ["string", "null"],
+            "description": "默认构建的 Canopus 完整固件目标 ID。"
+          },
+          "sdk": {
+            "type": ["string", "null"],
+            "description": "指定共享 Canopus SDK 的版本。"
+          },
+          "sdkPath": {
+            "type": ["string", "null"],
+            "description": "外部 Canopus SDK 目录。相对路径从工程根目录计算。"
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "command": {
+      "description": "命令在工程根目录执行。可通过 VELALAB_ENTRY 读取本次选中的入口文件路径。",
+      "oneOf": [
+        {
+          "type": ["string", "null"],
+          "description": "在 dist 目录生成一个新增或更新的 RPK 文件。"
+        },
+        {
+          "type": "object",
+          "required": ["command", "artifact"],
+          "properties": {
+            "command": { "type": "string", "description": "自定义构建命令。" },
+            "artifact": { "type": "string", "description": "构建生成的 RPK 文件路径。", "examples": ["out/clock.rpk"] }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,12 @@
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -70,7 +70,7 @@
+     "io-util",
+ ] }
+ tokio-util = "0.7"
+-ipstack = { git = "http://github.com/searchstars/ipstack-astrobox/", branch = "main", optional = true }
++ipstack = { git = "https://github.com/searchstars/ipstack-astrobox.git", rev = "82fb65a57dee33445b61d2470c9390d80ad08f50", optional = true }
+ udp-stream = { version = "0.0", default-features = false, optional = true }
+ pcap-file = { version = "2.0.0", optional = true }
+ packet_crafter = { version = "0.2.0", optional = true }

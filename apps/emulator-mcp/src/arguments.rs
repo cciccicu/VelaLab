@@ -7,6 +7,19 @@ use std::sync::Arc;
 pub(super) fn wrap(route: &mut ToolRoute<Server>) {
     // Intercept argument errors before rmcp turns them into plain text.
     let call = route.call.clone();
+    let actions: Vec<String> = route
+        .attr
+        .input_schema
+        .get("oneOf")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|branch| {
+            branch["properties"]["action"]["const"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
     route.call = Arc::new(move |ctx| {
         let tool = ctx.name.clone();
         let text = |key| {
@@ -18,11 +31,15 @@ pub(super) fn wrap(route: &mut ToolRoute<Server>) {
         };
         let instance = text("instance");
         let action = text("action");
+        let unknown_action = action
+            .as_ref()
+            .is_some_and(|a| !actions.is_empty() && !actions.contains(a));
         let request = call(ctx);
         Box::pin(async move {
             match request.await {
                 Err(e) if e.code == rmcp::model::ErrorCode::INVALID_PARAMS => {
-                    let mut body = argument_error(&tool, action.as_deref(), &e.message);
+                    let mut body =
+                        argument_error(&tool, action.as_deref(), unknown_action, &e.message);
                     if let Some(instance) = instance {
                         body["instance"] = json!(instance);
                     }
@@ -34,7 +51,7 @@ pub(super) fn wrap(route: &mut ToolRoute<Server>) {
     });
 }
 
-fn argument_error(tool: &str, action: Option<&str>, detail: &str) -> Value {
+fn argument_error(tool: &str, action: Option<&str>, unknown_action: bool, detail: &str) -> Value {
     let detail = detail
         .strip_prefix("failed to deserialize parameters: ")
         .unwrap_or(detail);
@@ -55,7 +72,7 @@ fn argument_error(tool: &str, action: Option<&str>, detail: &str) -> Value {
             body["field"] = json!("key");
             format!("未知设置 {value}，请用 device_settings 的 list 查看可用设置")
         }
-        (Some("unknown variant "), Some(value)) if Some(value) == action => {
+        (Some("unknown variant "), Some(value)) if unknown_action && Some(value) == action => {
             body["field"] = json!("action");
             format!("{tool} 不支持操作 {value}，请查看 action 可选值")
         }

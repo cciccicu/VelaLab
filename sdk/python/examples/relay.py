@@ -41,7 +41,8 @@ async def request(root: Path | None, instance: str) -> None:
     mark = (await link.history()).cursor
     await session.aio.wake()
     async with await link.subscribe(PACKAGE, cursor=mark) as messages:
-        await session.aio.apps.launch(PACKAGE)
+        # A foreground page already in Listening sends no second ready event.
+        await session.aio.apps.restart(PACKAGE)
         await session.aio.wait_for_widgets("Pressure Lab", timeout=10)
         await link.set_peer(PACKAGE, "connected")
         try:

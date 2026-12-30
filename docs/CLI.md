@@ -50,7 +50,7 @@ velalab device lab9 stop
 | `init canopus` | 从已安装的 SDK 初始化模块。`--template` 可选 `c`、`rust`、`c-ui`、`rust-ui`，默认 `c` |
 | `inspect [路径]` | 列出目录或工作区中的工程，也可直接检查 RPK、表盘或 Canopus 包。用 `--target` 核对 Canopus 固件目标 |
 | `targets [watchface或canopus]` | 省略类型时从当前工程推断。指定类型时列出全部目标，加 `--project 路径` 可按工程筛选 |
-| `build [路径]` | 构建指定工程。表盘和 Canopus 默认写入 `dist/`，快应用保留构建器的输出位置。可用 `-o 目录` 或 `--output 目录` 指定产物目录 |
+| `build [路径]` | 构建指定工程。默认写入 `dist/`，快应用自定义命令沿用自己的产物路径。可用 `-o 目录` 或 `--output 目录` 指定产物目录 |
 | `unpack 文件 [-o 目录]` | 解包表盘的图片、脚本和清单。默认新建同名无扩展名目录 |
 | `watchface sources [--target 目标]` | 列出数据源别名、FPRJ 编号、XML 名称和 Lua 订阅键 |
 | `watchface workouts [--target 目标]` | 列出可从表盘直接打开的运动项目和编号 |
@@ -64,6 +64,7 @@ velalab device lab9 stop
 - 优先使用检测返回的具体文件。目录或本地 `.code-workspace` 通常需要唯一候选。同目录的每个 `.vwf` 都是独立作品，有多个入口时请指定文件，例如 `velalab build Blue.vwf`，默认输出 `dist/Blue.face`。目录中多份 FPRJ 若组成[同一表盘的多个样式](../compilers/watchface/AUTHORING.md#样式配色和息屏)，可用目录构建，用文件指定首样式。支持 JSONC 注释、多根、嵌套工程和同目录多个入口。跳过依赖、常见生成目录及目录符号链接。属于主表盘的 `AOD` 息屏页不单列为候选。带独立 `velalab.json` 的子工程仍单独列出。检测不会执行 JS。构建时独占该工程，多个进程争用时会报错，检查仍可单独执行。
 - 快应用默认构建调试版，加 `--release` 使用发布配置。表盘和 Canopus 直接构建发布版。
 - 表盘默认使用内置 Rust 编译器。四种入口为 [VWF（`.vwf`）](WATCHFACE-SOURCE.md)、`.fprj`、Vela `manifest.xml` 和 GMF `wfDef.json`。VWF 从根元素读取 `id`，导入工程可在 `velalab.json` 中设置 `id`。默认目标读取 `velalab.json` 的 `target`。`--id` 和 `--target` 可临时覆盖。ID 为 1 至 12 位十进制字符串，保留前导零。只有 `.fprj` 能按 DeviceType 省略目标，涉及同类型设备的能力差异时仍需指定。
+- 使用内置表盘编译器时，输出不能覆盖声明的输入文件，也不能放进会被递归打包的目录，例如 FPRJ 使用的 `app/`、`AOD/app/` 或 VWF 用 `<files src="lua/"/>` 引入的目录。只引用单个脚本时，仍可在同目录生成不同名的产物。
 - `targets watchface` 列出画布、屏幕形状、原生分支与候选项上限、条件与天气同页、文字旋转、Lua 入口和 Lua 独立页。Lua 入口允许表盘运行脚本，Lua 独立页表示固件能从原生热区打开另一个脚本页。`targets --project 路径` 按主屏 `media`、工程设备或画布声明筛选。构建时再核对控件和素材。资源目标与模拟器预设的对应关系见[设备清单](DEVICES.md)，实测范围见[表盘验证记录](WATCHFACE-VALIDATION.md)。
 - 默认使用内置 Rust 编译器。Windows 上可为 `.fprj` 显式选择 [EasyFace](#easyface)，构建时加 `--compiler easyface`。临时工程保留同目录的其他样式和 AOD 目录，交由 EasyFace 识别。复制时跳过旧产物、独立子工程和 adb，清除子进程 PATH 后按 `Compiler.exe -b 工程文件 输出目录 输出文件名 ID` 调用。对已知头部布局使用用户给出的 1 到 10 位十进制 ID 并读回验证。工程引用的素材应位于入口目录内。
 
@@ -87,7 +88,7 @@ velalab inspect dist/main.face --details
 
 ### 快应用工程
 
-内置的 Toolkit 适配器为每次构建创建独立临时目录，构建结束后清理该目录。它不会使用或删除工程旁同名的 `.temp_<工程名>`。构建会跳过嵌套快应用和已有 RPK。平铺工程若自定义输出路径，请使用空目录或该构建器之前生成的产物目录。快应用构建取消或超时时，宿主会结束本次构建的子进程，避免旧命令继续写入产物。
+内置的 Toolkit 适配器为每次构建创建独立临时目录，构建结束后清理该目录。它不会使用或删除工程旁同名的 `.temp_<工程名>`。构建会跳过已有 RPK，以及带 `velalab.json` 的子工程和由 `manifest.json`、`app.ux` 共同标识的嵌套应用。快应用构建取消或超时时，宿主会结束本次构建的子进程，避免旧命令继续写入产物。
 
 在准备好的空目录执行以下命令。首次安装共享工具需要 Node.js 和 npm，日常构建只需要 Node.js 和已安装的 Toolkit。
 
@@ -102,8 +103,8 @@ velalab build --release --output ../packages
 
 新工程只生成 `src/`、`.gitignore` 和内容为 `{"type":"quickapp"}` 的 `velalab.json`。应用包名、版本、设备类型、页面入口仍写在 `src/manifest.json`。需要 npm 依赖时可自行添加 `package.json` 并安装。添加依赖、脚本或本地 Toolkit 都不会改变默认构建方式。
 
-- 默认用 Node.js 调用官方 `VelaUxBuilder`。所选清单决定源码目录，`--release` 决定编译模式。其余编译选项由官方 `quickapp.config.js` 管理。两种模式都沿用官方 JSC 默认值。显式启用字节码时可在该文件中写 `module.exports = { enableJsc: true }`。
-- 官方默认将中间代码写入 `build/`，将本次 RPK 写入 `dist/`。两种模式都会整目录替换这两个输出目录。需要保留包时用 `--output` 导出到它们之外。自定义 `outputPath` 和 `releasePath` 应使用工程内相互独立的目录，避开源码和签名目录。构建成功后直接读取构建器返回的 RPK 路径。
+- 默认用 Node.js 调用官方 `VelaUxBuilder`。所选清单决定源码目录，`--release` 决定编译模式。两种模式都沿用官方 JSC 默认值。要启用字节码，可在 `quickapp.config.js` 中写 `module.exports = { enableJsc: true }`。
+- VelaLab 将 Toolkit 的中间文件和打包目录放在临时目录中，忽略 `quickapp.config.js` 的 `outputPath` 和 `releasePath`。构建成功后只将本次 RPK 写入 `dist/` 或 `--output` 指定的目录，仅替换同名包。
 - 同一工程有多个入口时可用 `velalab build extra/manifest.json` 选定入口。工程根目录的 `velalab.json` 或 `quickapp.config.js` 可让非标准入口共用工程设置。单独的上级 `package.json` 不会接管产物目录。构建会核对 RPK 根清单的包名和 `versionCode`。要完整检查包内容，请使用 `velalab inspect 文件.rpk`。
 
 如果原工程需要 npm 脚本或其他构建程序，在 `velalab.json` 中按模式显式指定。下面展示两种写法。
@@ -137,7 +138,7 @@ velalab toolchain remove quickapp@2.0.5
 
 - `check`、`install`、`update` 省略类型时使用当前工程，也可用 `--project` 指定工程。类型后加 `@版本` 选择具体版本。内置表盘编译器随 VelaLab 更新。
 - 共享 AIoT Toolkit 和 Canopus SDK 按版本独立存放。更新保留其他版本，移除只处理对应的受管版本。Canopus 的更新和移除不清理公用宿主编译器。存放位置见[程序与数据目录](BUILD.md#程序与数据目录)。
-- 快应用首次默认安装 Toolkit 2.0.5 和 JSC 1.0.8。没有指定版本时使用已安装的最高受管版本。受管 JSC 只在启用时加载。外部 Toolkit 按自己的规则加载 JSC。显式检查会核对工程声明的依赖版本范围和 JSC 可执行文件，不执行工程配置脚本。脚本动态启用且未声明的依赖由实际构建判断。VelaLab 不修改外部工具或向工程写入依赖。
+- 快应用首次默认安装 Toolkit 2.0.5 和 JSC 1.0.8。没有指定版本时使用已安装的最高受管版本。受管 JSC 只在启用时加载。外部 Toolkit 按自己的规则加载 JSC。显式检查会加载构建适配器依赖的接口、核对工程依赖范围和 JSC 可执行文件，不执行工程配置脚本。Toolkit 及受管 JSC 按所选工具链确定版本，不按工程的 npm 版本约束选择。脚本动态启用且未声明的依赖由实际构建判断。VelaLab 不修改外部工具或向工程写入依赖。
 - 在 `velalab.json` 用 `"toolkit": "2.0.5"` 固定版本，或用 `"toolkitPath": "node_modules/aiot-toolkit"` 选择外部包。Canopus 使用 `sdk`、`sdkPath` 和 `target`。配置文件中的路径相对于工程根目录。命令行显式指定的版本或路径会取代工程的工具选择。
 - 检查快应用时，`toolchain check` 会实际加载构建器，并检查工程声明的依赖。成功后会区分内置、受管和外部工具，列出版本及所选路径。通过 `CANOPUS_ROOT` 选择的 SDK 属于外部工具。`toolchain update canopus` 始终更新并检查受管 SDK，保留外部 SDK 和原有构建选择。如果调试和发布都使用自定义命令，且未另选工具，检查会说明依赖由命令管理，不执行脚本。安装共享工具和常规构建都不要求先装齐所有开发依赖。
 
@@ -166,6 +167,8 @@ velalab build examples/watchface/pulse/Pulse.fprj --compiler easyface --id 00123
 | `emulator create 预设 标识` | 从原厂全量 OTA 创建独立实例，不预装快应用。可指定 `n67@3.1.190`，或用 `xmb9p` 选标准版。可加 `--ota 文件` 使用本地原厂全量固件 |
 | `emulator config 标识` | 查看名称、调试服务与开发初始化设置。关机时可修改 |
 | `emulator delete 标识` | 删除已停止的实例及其存档 |
+
+`emulator create` 将固件来源、下载进度、镜像生成、初始化和保存阶段写到标准错误流。下载时在终端原地刷新，重定向后定期输出一行。百分比和预计剩余时间只针对已知总大小的固件下载。标准输出保留创建结果。
 
 仅创建时的预设参数接受 AstroBox 别名。设备操作始终指定实例标识。标识用作目录名，长度为 1 到 48 个字符，首字符为英文字母或数字，其余还可用下划线和短横线。创建或配置时可用 `--display-name "小米手环 9"` 指定显示名称，未指定时沿用标识。改名不改变命令或存档位置。更多创建选项见[构建说明](BUILD.md)。
 
@@ -206,7 +209,7 @@ velalab emulator config dev1 --debug-service enabled
 | `interconnect messages [包名] [--cursor 会话:序号] [--follow]` | 查看本次运行的双向消息，加 `--follow` 持续接收 |
 | `companion builtin`、`disconnect`、`astrobox` | 连接、断开内置伴侣，或交给本机 AstroBox。用 [伴侣命令](#模拟手机操作) 发通知、推送天气和读取设备上报 |
 | `quickapp install 文件`、`watchface install 文件`、`canopus install 文件` | 安装对应资源。只有安装支持用逗号分隔多个实例，如 `velalab device lab9,lab10 quickapp install demo.rpk` |
-| `quickapp install 文件 --if-changed`、`watchface install 文件 --if-changed` | 在线核对 RPK 或二进制表盘内容，相同则跳过安装，安装后复核 |
+| `quickapp install 文件 --if-changed`、`watchface install 文件 --if-changed` | 在线核对 RPK 或表盘运行文件，相同则跳过安装，安装后复核。MWZ 只发送和核对其中的主文件 |
 | `quickapp list [包名]` | 按包名合并安装登记、程序文件、任务和最近页面。分列显示程序版本与登记版本 |
 | `quickapp launch 包名 [--page 页面]`、`quickapp remove 包名` | 启动请求成功表示已入队。手环 9 `n66@3.1.32` 上指定页面仍可能打开首页，跳转结果以设备显示为准。卸载会读回安装列表 |
 | `quickapp stop 包名` | 可能先唤醒屏幕，通过调试服务确认前台后发送返回手势，无需连接手机 |

@@ -1,3 +1,30 @@
+// Keep already completed operations and per-device errors visible even if a
+// downstream reader closes stdout before the last result.
+static OUTPUT_ERROR: std::sync::OnceLock<std::io::Error> = std::sync::OnceLock::new();
+fn output(args: std::fmt::Arguments<'_>, newline: bool) {
+    use std::io::Write;
+    if OUTPUT_ERROR.get().is_some() {
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    if let Err(e) = out.write_fmt(args).and_then(|_| {
+        if newline {
+            out.write_all(b"\n")
+        } else {
+            Ok(())
+        }
+    }) {
+        let _ = OUTPUT_ERROR.set(e);
+    }
+}
+macro_rules! print {
+    ($($arg:tt)*) => { $crate::output(format_args!($($arg)*), false) };
+}
+macro_rules! println {
+    () => { $crate::output(format_args!(""), true) };
+    ($($arg:tt)*) => { $crate::output(format_args!($($arg)*), true) };
+}
+
 mod device;
 mod help;
 mod instances;
@@ -143,15 +170,22 @@ fn table(headers: &[&str], rows: Vec<Vec<String>>) -> Result<()> {
 
 #[tokio::main(worker_threads = 2)]
 async fn main() -> ExitCode {
-    if std::env::args_os().len() == 1 {
+    let result = if std::env::args_os().len() == 1 {
         println!("{}", help::HOME);
-        return ExitCode::SUCCESS;
-    }
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
-        Err(error) => return help::display(error),
+        Ok(())
+    } else {
+        match Cli::try_parse() {
+            Ok(cli) => cli.action.run().await,
+            Err(error) => return help::display(error),
+        }
     };
-    match cli.action.run().await {
+    if let Some(error) = OUTPUT_ERROR.get() {
+        eprintln!("标准输出写入失败，已执行的操作未撤销。{error}");
+        if result.is_ok() {
+            return ExitCode::FAILURE;
+        }
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("错误　{e:#}");

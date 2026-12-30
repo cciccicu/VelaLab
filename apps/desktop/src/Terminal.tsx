@@ -2,16 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { Eraser, Keyboard, Play, Square, Unplug } from 'lucide-react'
+import { Eraser, Keyboard, Play, Unplug } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
 import { Picker } from './Picker'
 
 type Props = {
   token: string
-  instance: string
-  kind: 'nsh' | 'gdb' | 'uart' | 'logs'
   active: boolean
+  tools: boolean
   ready: boolean
   dark: boolean
 }
@@ -108,16 +107,43 @@ function lineEditor(term: XTerm, send: (data: string) => void, gdb: boolean) {
   }
 }
 
-type Stage = 'idle' | 'connecting' | 'online' | 'closing' | 'reading'
+type Stage = 'idle' | 'connecting' | 'online' | 'closing'
 type Packet = { id: number } | ArrayBuffer
 const disconnect = (id: number) => invoke<void>('terminal_input', { id, data: null })
 
+const sessions = [
+  { value: 'nsh', label: 'NSH', detail: '系统终端' },
+  { value: 'uart', label: 'UART', detail: '调试串口' },
+  { value: 'gdb', label: 'GDB', detail: '连接会暂停设备' },
+] as const
+type Kind = (typeof sessions)[number]['value']
+
 export function Terminal(props: Props) {
-  return <Pane key={JSON.stringify([props.instance, props.token, props.kind])} {...props} />
+  const [selected, select] = useState<Kind>('nsh')
+  const [open, setOpen] = useState<Kind[]>(['nsh'])
+  function switchTo(kind: Kind) {
+    if (!open.includes(kind)) setOpen([...open, kind])
+    select(kind)
+  }
+  return open.map((kind) => (
+    <Pane key={props.token + kind} {...props} kind={kind} selected={kind === selected} select={switchTo} />
+  ))
 }
 
-function Pane({ token, instance, kind, active, ready, dark }: Props) {
-  const log = kind === 'logs'
+function Pane({
+  token,
+  kind,
+  selected,
+  active,
+  ready,
+  tools,
+  dark,
+  select,
+}: Props & {
+  kind: Kind
+  selected: boolean
+  select: (kind: Kind) => void
+}) {
   const gdb = kind === 'gdb'
   const host = useRef<HTMLDivElement>(null)
   const screen = useRef<XTerm | null>(null)
@@ -126,8 +152,6 @@ function Pane({ token, instance, kind, active, ready, dark }: Props) {
   const attempted = useRef(false)
   const [stage, setStage] = useState<Stage>('idle')
   const [raw, setRaw] = useState(false)
-  const [source, setSource] = useState('system')
-  const [errors, setErrors] = useState(false)
   const connected = stage === 'online'
   const idle = stage === 'idle'
 
@@ -177,7 +201,7 @@ function Pane({ token, instance, kind, active, ready, dark }: Props) {
     term.onData((data) => {
       if (kind === 'uart') send(data)
       else if (kind === 'nsh' && element.dataset.raw === 'true') send(data.replace(/\r/g, '\n'))
-      else if (!log) edit.input(data)
+      else edit.input(data)
     })
     return () => {
       screen.current = null
@@ -186,7 +210,7 @@ function Pane({ token, instance, kind, active, ready, dark }: Props) {
       resize.disconnect()
       term.dispose()
     }
-  }, [kind, log, gdb])
+  }, [kind, gdb])
 
   useEffect(() => {
     const term = screen.current!
@@ -203,9 +227,9 @@ function Pane({ token, instance, kind, active, ready, dark }: Props) {
 
   useEffect(() => {
     const term = screen.current!
-    term.options.disableStdin = log || !connected
-    if (active && connected && !log) term.focus()
-  }, [active, connected, log, raw])
+    term.options.disableStdin = !connected
+    if (active && selected && connected) term.focus()
+  }, [active, selected, connected, raw])
 
   async function connect() {
     const term = screen.current!
@@ -225,7 +249,7 @@ function Pane({ token, instance, kind, active, ready, dark }: Props) {
       }
     }
     try {
-      await invoke('terminal_open', { token, kind, stream, source, errors })
+      await invoke('terminal_open', { token, kind, stream })
     } catch (err) {
       if (screen.current === term) failure(err)
     } finally {
@@ -236,30 +260,14 @@ function Pane({ token, instance, kind, active, ready, dark }: Props) {
     }
   }
 
-  async function read() {
-    const term = screen.current!
-    attempted.current = true
-    term.reset()
-    setStage('reading')
-    try {
-      const text = await invoke<string>('terminal_log', { instance, source, errors })
-      if (screen.current === term) term.write(text)
-    } catch (err) {
-      if (screen.current === term) failure(err)
-    } finally {
-      if (screen.current === term) setStage('idle')
-    }
-  }
-
   useEffect(() => {
-    if (!active || !idle || attempted.current) return
+    if (!active || !selected || !idle || attempted.current) return
     const term = screen.current
     queueMicrotask(() => {
       if (screen.current !== term || attempted.current) return
-      if (kind === 'nsh' && token && ready) void connect()
-      if (log && instance) void read()
+      if (kind === 'nsh' && token && ready && tools) void connect()
     })
-  }, [active, idle, instance, token, ready, kind, log])
+  }, [active, selected, idle, token, ready, tools, kind])
 
   function toggle() {
     const id = handle.current
@@ -272,62 +280,33 @@ function Pane({ token, instance, kind, active, ready, dark }: Props) {
   }
 
   const title =
-    stage === 'reading'
-      ? '正在读取…'
-      : stage === 'connecting'
-        ? '正在连接…'
-        : stage === 'closing'
-          ? '正在断开…'
-          : connected
-            ? log
-              ? '实时跟随'
-              : '已连接 · ' + kind.toUpperCase()
-            : !token
-              ? log
-                ? '设备离线'
-                : '请先启动设备'
-              : gdb
-                ? '连接后会暂停设备'
+    stage === 'connecting'
+      ? '正在连接…'
+      : stage === 'closing'
+        ? '正在断开…'
+        : connected
+          ? '已连接'
+          : !token
+            ? '请先启动设备'
+            : gdb
+              ? '连接会暂停设备'
+              : kind === 'nsh' && !tools
+                ? '未启用设备端调试工具'
                 : kind === 'nsh' && !ready
                   ? '等待固件就绪'
-                  : log
-                    ? ''
-                    : '未连接'
+                  : '未连接'
 
   return (
-    <div className="vl-terminal">
+    <div className="vl-terminal" hidden={!selected}>
       <div className="term-actions">
-        {log && (
-          <>
-            <Picker
-              label="日志来源"
-              disabled={!idle}
-              value={source}
-              onChange={setSource}
-              options={[
-                { value: 'system', label: '系统日志' },
-                { value: 'quickapp', label: '快应用' },
-                { value: 'navigation', label: '页面导航' },
-              ]}
-            />
-            <label>
-              <input
-                type="checkbox"
-                checked={errors}
-                disabled={!idle}
-                onChange={(e) => setErrors(e.target.checked)}
-              />
-              仅错误
-            </label>
-            <button disabled={!idle || !instance} onClick={read}>
-              读取记录
-            </button>
-          </>
-        )}
-        <span className={connected ? 'term-state online' : 'term-state'}>{title}</span>
+        <Picker<Kind> label="终端会话" value={kind} onChange={select} options={[...sessions]} />
+        <span title={title} className={connected ? 'term-state online' : 'term-state'}>
+          {title}
+        </span>
         {kind === 'nsh' && connected && (
           <button
             aria-pressed={raw}
+            aria-label="按键直通"
             className={raw ? 'engaged' : ''}
             data-hint="直接把每次按键发给设备，适合需要即时输入的程序。此模式关闭本地回显和历史编辑。"
             onClick={() => {
@@ -336,10 +315,10 @@ function Pane({ token, instance, kind, active, ready, dark }: Props) {
             }}
           >
             <Keyboard size={15} />
-            按键直通
+            <span className="term-direct">按键直通</span>
           </button>
         )}
-        {!log && connected && (
+        {connected && (
           <button
             onClick={() => {
               const term = screen.current!
@@ -360,9 +339,12 @@ function Pane({ token, instance, kind, active, ready, dark }: Props) {
         >
           <Eraser size={15} />
         </button>
-        <button onClick={toggle} disabled={(!idle && !connected) || !token}>
-          {connected ? log ? <Square size={13} /> : <Unplug size={14} /> : <Play size={13} />}
-          {log ? (connected ? '停止跟随' : '跟随') : connected ? '断开' : '连接'}
+        <button
+          onClick={toggle}
+          disabled={(!idle && !connected) || !token || (!connected && kind === 'nsh' && (!ready || !tools))}
+        >
+          {connected ? <Unplug size={14} /> : <Play size={13} />}
+          {connected ? '断开' : '连接'}
         </button>
       </div>
       <div className="term-screen" data-raw={raw} ref={host} />

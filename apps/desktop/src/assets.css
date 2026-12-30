@@ -371,3 +371,40 @@
     flex-basis: 110px;
   }
 }
+.assets-pane {
+  position: relative;
+}
+.assets-pane[data-dragging='true']::after {
+  content: attr(data-drop);
+  position: absolute;
+  inset: 7px;
+  border: 1px dashed var(--muted);
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  border-radius: 9px;
+  display: grid;
+  place-content: center;
+  pointer-events: none;
+  overflow-wrap: anywhere;
+  padding: 14px;
+}
+.asset-row[data-active='true'] .assets-state {
+  color: var(--good);
+}
+.app-directories {
+  margin-top: 5px;
+}
+.app-directories button {
+  display: flex;
+  width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  justify-content: flex-start;
+  color: var(--accent);
+}
+.assets-edit strong {
+  max-height: 90px;
+  overflow: auto;
+  user-select: text;
+}

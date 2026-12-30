@@ -3,6 +3,42 @@ use serde::Deserialize;
 use serde_json::{Value, to_value};
 use std::path::PathBuf;
 
+// Downloads and archive writers require a new file. In Desktop the user has
+// already approved replacement in the save dialog. Publish only a complete file.
+pub struct SaveTarget {
+    output: PathBuf,
+    staging: Option<tempfile::TempDir>,
+}
+
+impl SaveTarget {
+    pub fn new(output: PathBuf) -> anyhow::Result<Self> {
+        let staging = if output.try_exists()? {
+            Some(tempfile::tempdir_in(
+                output
+                    .parent()
+                    .ok_or_else(|| anyhow::anyhow!("请选择文件"))?,
+            )?)
+        } else {
+            None
+        };
+        Ok(Self { output, staging })
+    }
+
+    pub fn path(&self) -> PathBuf {
+        match &self.staging {
+            Some(dir) => dir.path().join(self.output.file_name().unwrap_or_default()),
+            None => self.output.clone(),
+        }
+    }
+
+    pub fn finish(self) -> anyhow::Result<()> {
+        if self.staging.is_some() {
+            std::fs::rename(self.path(), self.output)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum FileRequest {

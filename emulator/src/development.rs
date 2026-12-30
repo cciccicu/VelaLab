@@ -4,7 +4,7 @@
 //! Only the explicit guest option extends the stock startup volume.
 mod unqlite;
 
-use crate::{Host, InstanceIdentity, Model, firmware, provision, write_json};
+use crate::{CreateProgress, Host, InstanceIdentity, Model, firmware, provision, write_json};
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, fs, path::Path};
 use unqlite::database;
@@ -20,6 +20,22 @@ impl Host {
         ota: Option<&Path>,
         config: crate::ConfigUpdate,
     ) -> Result<InstanceIdentity> {
+        self.create_with_progress(board, version, name, ota, config, |_| {})
+            .await
+    }
+
+    /// Report actual work on the caller or image-building thread. Only a successful
+    /// return means the instance was published. Keep the observer non-blocking.
+    pub async fn create_with_progress(
+        &self,
+        board: &str,
+        version: Option<&str>,
+        name: &str,
+        ota: Option<&Path>,
+        config: crate::ConfigUpdate,
+        mut report: impl FnMut(CreateProgress) + Send + 'static,
+    ) -> Result<InstanceIdentity> {
+        report(CreateProgress::Preparing);
         let selected = Model::select(board, version)?;
         let (display_name, guest) = config.apply(None)?;
         let dest = self.path(name)?;
@@ -28,45 +44,54 @@ impl Host {
         }
         let host = self.clone();
         let instance = name.to_owned();
-        let local = ota.map(std::path::absolute).transpose()?;
-        let target = dest.clone();
-        let (staging, identity) = tokio::task::spawn_blocking(move || {
-            provision::prepare(&target, |dir| {
-                let (path, download) = match local {
-                    Some(path) => (path, None),
-                    None => {
-                        firmware::fetch(&velalab_paths::firmware_cache()?, selected.firmware.url)?
-                    }
+        let staging = provision::prepare(&dest)?;
+        let (path, download) = match ota {
+            Some(path) => {
+                report(CreateProgress::Local);
+                (std::path::absolute(path)?, None)
+            }
+            None => {
+                firmware::fetch(
+                    &velalab_paths::firmware_cache()?,
+                    selected.firmware.url,
+                    &mut report,
+                )
+                .await?
+            }
+        };
+        let (staging, identity) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let dir = staging.path();
+            let source = download.as_ref().map_or(path.as_path(), |tmp| tmp.path());
+            ensure!(
+                source.is_file(),
+                "请提供原厂全量 OTA 文件 {}",
+                source.display()
+            );
+            report(CreateProgress::Verifying);
+            let mut config = provision::from_ota(dir, source, selected, &mut report)
+                .with_context(|| format!("从 {} 创建开发实例 {}", path.display(), instance))?;
+            config.identity.display_name = display_name;
+            if let Some(tmp) = download {
+                tmp.persist(&path)
+                    .with_context(|| format!("保存固件 {}", path.display()))?;
+                config.identity.firmware = path.to_string_lossy().into_owned();
+            }
+            if let Some(settings) = guest {
+                report(CreateProgress::Tools);
+                let d = crate::Device {
+                    host,
+                    path: dir.to_owned(),
+                    name: instance,
+                    model: selected.model,
+                    firmware: selected.firmware,
+                    config,
                 };
-                let source = download.as_ref().map_or(path.as_path(), |tmp| tmp.path());
-                ensure!(
-                    source.is_file(),
-                    "请提供原厂全量 OTA 文件 {}",
-                    source.display()
-                );
-                let mut config = provision::from_ota(dir, source, selected).with_context(|| {
-                    format!("从 {} 创建开发实例 {}", path.display(), target.display())
-                })?;
-                config.identity.display_name = display_name;
-                if let Some(tmp) = download {
-                    tmp.persist(&path)
-                        .with_context(|| format!("保存固件 {}", path.display()))?;
-                    config.identity.firmware = path.to_string_lossy().into_owned();
-                }
-                if let Some(settings) = guest {
-                    let d = crate::Device {
-                        host,
-                        path: dir.to_owned(),
-                        name: instance,
-                        model: selected.model,
-                        firmware: selected.firmware,
-                        config,
-                    };
-                    d.stage_guest(Some(settings))?;
-                    return Ok(d.config);
-                }
-                Ok(config)
-            })
+                d.stage_guest(Some(settings))?;
+                config = d.config;
+            }
+            report(CreateProgress::Saving);
+            write_json(&dir.join("device.json"), &config)?;
+            Ok((staging, config.identity))
         })
         .await??;
         // Only a caller still waiting for this creation can publish the instance.

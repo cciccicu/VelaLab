@@ -3,11 +3,10 @@
 mod gdb;
 
 use anyhow::{Context, Result, ensure};
-use emulator::{LogBatch, LogSource, Session, guest::GuestTerminal};
+use emulator::{Session, guest::GuestTerminal};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
-    fmt::Write,
     net::Ipv4Addr,
     sync::{LazyLock, Mutex},
     time::Duration,
@@ -26,12 +25,27 @@ pub enum Tool {
     Nsh,
     Gdb,
     Uart,
-    Logs,
 }
 
 type Commands = UnboundedReceiver<String>;
 type Writers = HashMap<u32, UnboundedSender<String>>;
 static INPUTS: LazyLock<Mutex<Writers>> = LazyLock::new(Default::default);
+
+// A receiver lives until the last ShellClose completes, even after its
+// input handle has been removed by the frontend.
+static NSH: LazyLock<tokio::sync::watch::Sender<()>> =
+    LazyLock::new(|| tokio::sync::watch::channel(()).0);
+
+pub fn finish_shutdown() {
+    tauri::async_runtime::block_on(async {
+        if tokio::time::timeout(Duration::from_secs(3), NSH.closed())
+            .await
+            .is_err()
+        {
+            eprintln!("等待 NSH 终端关闭超时");
+        }
+    });
+}
 
 struct Output(Channel<InvokeResponseBody>);
 
@@ -72,45 +86,19 @@ pub async fn terminal_open(
     token: String,
     kind: Tool,
     stream: Channel<InvokeResponseBody>,
-    source: LogSource,
-    errors: bool,
 ) -> Result<(), String> {
+    let _nsh = matches!(kind, Tool::Nsh).then(|| NSH.subscribe());
     let session = crate::session(&token)?;
     let id = stream.id();
     let (tx, rx) = mpsc::unbounded_channel();
     INPUTS.lock().unwrap().insert(id, tx);
-    let result = run(session, kind, rx, Output(stream), source, errors).await;
+    let result = run(session, kind, rx, Output(stream)).await;
     INPUTS.lock().unwrap().remove(&id);
     result.map_err(|e| format!("{e:#}"))
 }
 
-async fn run(
-    session: Session,
-    kind: Tool,
-    mut rx: Commands,
-    output: Output,
-    source: LogSource,
-    errors: bool,
-) -> Result<()> {
+async fn run(session: Session, kind: Tool, mut rx: Commands, output: Output) -> Result<()> {
     match kind {
-        Tool::Logs => {
-            output.ready()?;
-            let mut cursor = None;
-            loop {
-                let batch = session
-                    .read_log(source, 200, errors, cursor.as_ref())
-                    .await?;
-                let text = log_text(&batch, cursor.is_none() || batch.gap)?;
-                if !text.is_empty() {
-                    output.write(text)?;
-                }
-                cursor = Some(batch.cursor.context("实时日志未返回续读位置")?);
-                tokio::select! {
-                    _ = rx.recv() => return Ok(()),
-                    _ = sleep(Duration::from_millis(350)) => (),
-                }
-            }
-        }
         Tool::Nsh => {
             let mut term = session.terminal().await?;
             let result = nsh(&mut term, &mut rx, &output).await;
@@ -179,47 +167,4 @@ async fn uart(port: u16, rx: &mut Commands, output: &Output) -> Result<()> {
             }
         }
     }
-}
-
-#[tauri::command]
-pub async fn terminal_log(
-    instance: String,
-    source: LogSource,
-    errors: bool,
-) -> Result<String, String> {
-    let batch = crate::device(&instance)?
-        .read_log(source, 200, errors, None)
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    let mut text = log_text(&batch, true).map_err(|e| format!("{e:#}"))?;
-    if batch.entries.is_empty() {
-        text.push_str("未找到匹配的日志。\n");
-    }
-    Ok(text)
-}
-
-fn log_text(batch: &LogBatch, heading: bool) -> Result<String> {
-    let mut text = String::new();
-    if heading {
-        let kind = if batch.live { "实时" } else { "存档" };
-        writeln!(text, "{kind} · {}", batch.path)?;
-    }
-    if batch.gap {
-        text.push_str("日志位置已失效，以下为当前可读记录。\n");
-    }
-    if batch.truncated {
-        text.push_str("更早的记录已截断。\n");
-    }
-    for entry in &batch.entries {
-        write!(text, "[{}] [{}] ", entry.time, entry.task)?;
-        if let Some(level) = &entry.level {
-            write!(text, "[{level}] ")?;
-        }
-        write!(text, "[{}] ", entry.core)?;
-        if let Some(tag) = &entry.tag {
-            write!(text, "[{tag}] ")?;
-        }
-        writeln!(text, "{}", entry.message)?;
-    }
-    Ok(text)
 }
