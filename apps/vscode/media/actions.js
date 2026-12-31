@@ -76,6 +76,13 @@ mount(() => {
           ' 步' +
           (done.some((s) => s.type === 'wake' && !s.sent) ? ' · 设备已亮屏，跳过唤醒' : ''),
       )
+    } catch (error) {
+      const receipt = error.details
+      if (!receipt?.delivery) throw error
+      const delivery = receipt.delivery === 'not_sent' ? '未发送' : '发送结果未知'
+      const skipped = receipt.completed.filter(s => s.type === 'wake' && !s.sent).length
+      note('已完成 ' + receipt.completed.length + ' 步' + (skipped ? '（含跳过唤醒 ' + skipped + ' 次）' : '') +
+        ' · ' + error.message + '（' + delivery + '）', true)
     } finally {
       busy = false
       if (execute.isConnected) render()

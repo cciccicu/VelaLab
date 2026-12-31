@@ -1,12 +1,12 @@
 //! The official SDK has its own lifecycle. Only the view protocol is shared.
 use crate::{Sender, preview::notify};
 use anyhow::{Context, Result, bail, ensure};
-use official::{Backend, Device, Session};
+use official::{Action, Backend, Device, Session, SessionAction};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 pub async fn presets() -> Result<Value> {
-    Backend::local()?.call(json!({"action":"presets"})).await
+    Backend::local()?.execute(Action::Presets, None).await
 }
 
 pub fn session(p: &Value) -> Result<Session> {
@@ -14,13 +14,10 @@ pub fn session(p: &Value) -> Result<Session> {
         .bind(p["session"].as_str().context("未连接官方模拟器")?))
 }
 
-async fn state(d: &Device) -> Result<Value> {
-    let s = d.status().await?;
-    Ok(
-        json!({"official":true,"session":s.session,"running":s.pid.is_some(),"ready":s.ready(),
-        "paused":s.paused,"fault":s.fault,"screen":s.ready().then_some("awake"),"tools":false,
-        "hasLogs":s.pid.is_some(),"bluetooth":null,"generation":null,"inspecting":s.inspecting,"canStopApp":s.can_stop_app}),
-    )
+fn state(s: official::Status) -> Value {
+    json!({"official":true,"session":s.session,"running":s.pid.is_some(),"ready":s.ready(),
+        "paused":s.paused,"fault":s.fault,"screen":s.ready().then_some("awake"),"tools":false,"debug":false,
+        "hasLogs":s.pid.is_some(),"bluetooth":null,"generation":null,"inspecting":s.inspecting,"canStopApp":s.can_stop_app})
 }
 
 fn progress(e: Value) -> Value {
@@ -57,10 +54,15 @@ pub async fn handle(
     let id = p["id"].as_str().context("请先选择设备")?;
     let token = &p["token"];
     if method == "device/create" {
-        let args = json!({"action":"create","name":id.trim_start_matches("official/"),
-            "displayName":p["name"],"image":p["version"],"runtime":p["runtime"],"screen":p["screen"]});
+        let args = Action::Create {
+            name: id.trim_start_matches(official::PREFIX).to_owned(),
+            display_name: p["name"].as_str().map(str::to_owned),
+            image: p["version"].as_str().context("未选择官方镜像")?.to_owned(),
+            runtime: p["runtime"].as_str().map(str::to_owned),
+            screen: serde_json::from_value(p["screen"].clone())?,
+        };
         Backend::local()?
-            .run(args, |e| {
+            .execute_with_progress(args, None, |e| {
                 let _ = notify(&out, token, progress(e));
             })
             .await?;
@@ -71,7 +73,7 @@ pub async fn handle(
         "device/observe" => {
             let mut last = Value::Null;
             loop {
-                let value = state(&d).await?;
+                let value = state(d.status().await?);
                 if value != last {
                     notify(&out, token, value.clone())?;
                     last = value;
@@ -79,28 +81,19 @@ pub async fn handle(
                 tokio::time::sleep(std::time::Duration::from_millis(750)).await;
             }
         }
-        "device/status" => return state(&d).await,
+        "device/status" => return Ok(state(d.status().await?)),
         "device/display" => {
             return Ok(
                 json!({"size":[d.screen.width,d.screen.height],"radius":d.screen.radius(),"buttons":["home"],"crown":false}),
             );
         }
         "device/skin" => return Ok(Value::Null),
-        "device/start" => {
-            Backend::local()?
-                .call(json!({"action":"start","name":id,"debug":true}))
-                .await?;
-            return state(&d).await;
-        }
+        "device/start" => return Ok(state(Backend::local()?.start(&d, true).await?)),
         "device/stop" => {
-            d.session().await?.call("stop", Value::Null).await?;
+            d.session().await?.stop(false).await?;
             return Ok(json!({"stopped":true,"reason":""}));
         }
-        "device/delete" => {
-            return Backend::local()?
-                .call(json!({"action":"delete","name":id}))
-                .await;
-        }
+        "device/delete" => return Backend::local()?.delete(&d).await,
         _ => {}
     }
     let s = session(&p)?;
@@ -108,14 +101,15 @@ pub async fn handle(
         "device/preview" => show(s, token, out, input.context("缺少画面通道")?).await,
         "device/pause" | "device/resume" => {
             let paused = method == "device/pause";
-            s.call(if paused { "pause" } else { "resume" }, Value::Null)
-                .await?;
-            Ok(json!(paused))
+            Ok(json!(s.set_paused(paused).await?.changed))
         }
         "device/button" => {
             ensure!(p["button"] == "home", "此设备只提供主屏幕按键");
-            s.call("press", json!({"key":102,"duration":p["duration"]}))
-                .await
+            s.press(
+                official::Key::Code(102),
+                serde_json::from_value(p["duration"].clone())?,
+            )
+            .await
         }
         "device/screenshot" => {
             let path = p["path"].as_str().context("请指定截图保存位置")?;
@@ -126,18 +120,28 @@ pub async fn handle(
         "device/install" | "device/launch" => {
             ensure!(p["kind"] == "quickapp", "官方模拟器仅支持快应用");
             if method == "device/install" {
-                let r = s.call("install", p["path"].clone()).await?;
+                let r = s
+                    .execute(SessionAction::Install(serde_json::from_value(
+                        p["path"].clone(),
+                    )?))
+                    .await?;
                 Ok(
                     json!({"status":"confirmed","resource":r["target"],"current":null,"rebootRequired":false}),
                 )
             } else {
-                s.call("run", p["resource"].clone()).await?;
+                s.execute(SessionAction::Run(serde_json::from_value(
+                    p["resource"].clone(),
+                )?))
+                .await?;
                 Ok(json!({"status":"confirmed","rebootRequired":false}))
             }
         }
         "device/logs" => {
             let batch = s
-                .call("logs", json!({"cursor":p["cursor"],"limit":500}))
+                .execute(SessionAction::Logs {
+                    cursor: serde_json::from_value(p["cursor"].clone())?,
+                    limit: Some(500),
+                })
                 .await?;
             let entries=batch["entries"].as_array().context("无效的日志响应")?.iter().map(|e|
                 json!({"time":"","task":0,"level":null,"tag":e["source"],"message":e["text"]})).collect::<Vec<_>>();
@@ -145,10 +149,7 @@ pub async fn handle(
                 json!({"entries":entries,"gap":batch["missed"].as_u64().unwrap_or(0)>0,"cursor":batch["cursor"],"truncated":false}),
             )
         }
-        "device/officialAction" => {
-            s.call(p["action"].as_str().context("缺少操作")?, p["arg"].clone())
-                .await
-        }
+        "device/officialAction" => s.execute(serde_json::from_value(p)?).await,
         _ => bail!("当前工具仅适用于真机固件模拟器"),
     }
 }

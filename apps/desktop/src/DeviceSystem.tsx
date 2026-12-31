@@ -180,7 +180,9 @@ function SettingsGroup({ group, token, catalog, unavailable, busy, setBusy }: Gr
         }
       }
     } catch (e) {
-      setResults((rows) => ({ ...rows, [key]: { error: '保存未确认，请重新读取。' + String(e) } }))
+      const failure = e as { last?: Reading; message?: string }
+      const error = failure.message ?? String(e)
+      setResults((rows) => ({ ...rows, [key]: { reading: failure.last, error } }))
     } finally {
       setWriting('')
       setBusy(false)

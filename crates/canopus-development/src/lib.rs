@@ -69,19 +69,39 @@ pub enum Action {
     },
 }
 
-// Keep the structured device acknowledgement and any earlier successful
-// steps even when a later operation fails or its readback times out.
-fn record_error(report: &mut Value, error: &anyhow::Error) {
-    if let Some(failure) = error.downcast_ref::<velalab_emulator::install::Failure>() {
-        report["error"] = json!(failure.cause);
-        report["failure"] = json!(failure);
-    } else {
-        report["error"] = json!(velalab_emulator::OperationError::classify(error));
+/// An incomplete workflow carries its completed stages and any device acknowledgement.
+#[derive(Debug)]
+pub struct Failure {
+    pub cause: velalab_emulator::OperationError,
+    pub report: Value,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.cause.fmt(f)
+    }
+}
+impl std::error::Error for Failure {}
+
+impl Failure {
+    fn at(mut report: Value, error: anyhow::Error) -> Self {
+        if let Some(failure) = error.downcast_ref::<velalab_emulator::install::Failure>() {
+            report["failure"] = json!(failure);
+        }
+        Self {
+            cause: velalab_emulator::OperationError::classify(&error),
+            report,
+        }
     }
 }
 
-/// Return completed stages and device receipts even if a subsequent step fails.
-pub async fn execute(device: &velalab_emulator::Device, action: Action) -> Result<Value> {
+impl From<anyhow::Error> for Failure {
+    fn from(error: anyhow::Error) -> Self {
+        Self::at(json!({}), error)
+    }
+}
+
+pub async fn execute(device: &velalab_emulator::Device, action: Action) -> Result<Value, Failure> {
     let target = Target::resolve(device)?;
     let result = match action {
         Action::Resolve => {
@@ -108,18 +128,18 @@ pub async fn execute(device: &velalab_emulator::Device, action: Action) -> Resul
             manager::install(&session, &developer::load(&target)?.bytes, None).await?
         }
         Action::Resume { channel } => {
-            activate::resume(&device.session()?, &target, channel, None).await
+            activate::resume(&device.session()?, &target, channel, None).await?
         }
         Action::Build(project) => json!(project.build(&device.session()?, &target).await?),
-        Action::PrepareProject(request) => request.prepare_project(&target).await,
-        Action::Develop(request) => request.run(&device.session()?, &target).await,
+        Action::PrepareProject(request) => request.prepare_project(&target).await?,
+        Action::Develop(request) => request.run(&device.session()?, &target).await?,
         Action::Deploy { path } => {
             json!(module::deploy(&device.session()?, &target, &path, None).await?)
         }
-        Action::Open { module } => open::navigate(&device.session()?, &target, &module).await,
+        Action::Open { module } => open::navigate(&device.session()?, &target, &module).await?,
         Action::CheckManager { channel } => {
             let (id, expected) = channel.expected(&target)?;
-            manager::check(&device.session()?, id, &expected).await
+            manager::check(&device.session()?, id, &expected).await?
         }
         Action::CheckServices => json!(services::check(&device.session()?).await),
         Action::Probe => {
@@ -163,7 +183,7 @@ async fn live_paired_lists() -> Result<()> {
 #[test]
 fn errors_preserve_readback_and_prior_steps() {
     use velalab_emulator::install::{Failure, ReadbackFailure};
-    let mut report = json!({"tap":{"sent":true}, "confirmed":false});
+    let report = json!({"tap":{"sent":true}, "confirmed":false});
     let ack = ReadbackFailure {
         id: "lab_water".into(),
         reboot_required: Some(true),
@@ -171,15 +191,18 @@ fn errors_preserve_readback_and_prior_steps() {
     };
     let failure = Failure::from(anyhow::Error::new(ack));
     let error = anyhow::Error::new(failure).context("module install");
-    record_error(&mut report, &error);
+    let result = crate::Failure::at(report, error);
+    let report = result.report;
     assert_eq!(report["tap"]["sent"], true);
     assert_eq!(report["confirmed"], false);
-    assert_eq!(report["error"], report["failure"]["cause"]);
+    assert_eq!(
+        result.cause.code,
+        velalab_emulator::ErrorCode::ReadbackFailed
+    );
     let receipt = &report["failure"]["receipt"]["Readback"];
     assert_eq!(receipt["id"], "lab_water");
     assert_eq!(receipt["reboot_required"], true);
-    let mut ordinary = json!({});
-    record_error(&mut ordinary, &anyhow::anyhow!("no reply"));
-    assert!(ordinary.get("failure").is_none());
-    assert_eq!(ordinary["error"]["message"], "no reply");
+    let ordinary = crate::Failure::from(anyhow::anyhow!("no reply"));
+    assert!(ordinary.report.get("failure").is_none());
+    assert_eq!(ordinary.cause.message, "no reply");
 }

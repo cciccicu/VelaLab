@@ -31,7 +31,10 @@ async function main() {
       }
       // Keep the management reply open across startup. If the process exits
       // before a client connects, the pipe disappears along with its logs.
-      if (args.wait !== false) await active.ready
+      if (args.wait !== false) {
+        try { await active.ready }
+        catch (cause) { throw Object.assign(new Error(cause.message, { cause }), { code: 'boot_failed' }) }
+      }
       return status()
     }
     default: throw new Error('未知的官方模拟器管理操作')
@@ -39,6 +42,6 @@ async function main() {
 }
 
 main().then(result => write({ result }), error => {
-  write({ error: error.message })
+  write({ error: error.message, code: error.code === 'boot_failed' ? error.code : undefined })
   process.exitCode = 1
 })

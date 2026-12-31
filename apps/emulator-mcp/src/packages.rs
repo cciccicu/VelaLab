@@ -261,9 +261,7 @@ impl Server {
             let result = match p.action {
                 Canopus::Development { request } => {
                     let report = velalab_canopus_development::execute(&device, request).await?;
-                    return Ok(
-                        json!({"development":report,"completed":report.get("error").is_none()}),
-                    );
+                    return Ok(json!({"development":report,"completed":true}));
                 }
                 Canopus::Status {} => {
                     return Ok(serde_json::to_value(
@@ -281,7 +279,9 @@ impl Server {
                 Canopus::Enable { id } => device.session()?.set_module_enabled(&id, true).await?,
                 Canopus::Disable { id } => device.session()?.set_module_enabled(&id, false).await?,
                 Canopus::Activate { id } => device.session()?.activate_module(&id).await?,
-                Canopus::SwitchGeneration { id } => device.session()?.switch_module_generation(&id).await?,
+                Canopus::SwitchGeneration { id } => {
+                    device.session()?.switch_module_generation(&id).await?
+                }
                 Canopus::CancelPending { id } => {
                     device.session()?.cancel_pending_module(&id).await?
                 }

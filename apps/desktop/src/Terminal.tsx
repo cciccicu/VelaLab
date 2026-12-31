@@ -279,7 +279,7 @@ export function Terminal({
     try {
       if (kind === 'nsh' && instance.startsWith('official/')) {
         const { stdout, stderr } = await invoke<{ stdout: string; stderr: string }>('official_action', {
-          token, action: 'shell', arg: command,
+          token, request: { action: 'shell', arg: command },
         })
         setOutput([stdout, stderr].filter(Boolean).join('\n') || '已执行，无输出')
         return

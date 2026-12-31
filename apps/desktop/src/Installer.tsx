@@ -54,7 +54,7 @@ export function useInstaller(ctl: Controller) {
       const { path, kind } = file
       let result: Receipt
       if (official) {
-        const { target } = await invoke<{ target: string }>('official_action', { token, action: 'install', arg: path })
+        const { target } = await invoke<{ target: string }>('official_action', { token, request: { action: 'install', arg: path } })
         localStorage.setItem('last-sdk-app/' + ctl.instance, target)
         result = { kind, target, label: '已安装快应用 ' + target }
       } else {

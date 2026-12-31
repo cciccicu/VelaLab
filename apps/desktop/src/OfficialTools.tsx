@@ -41,7 +41,7 @@ export function OfficialTools({ ctl, tab, active, installer }: {
   const inspecting = ctl.status?.inspecting
   const drop = useResourceDrop(installer, active && tab === 'resources' && !busy)
   const selectedKey = 'last-sdk-app/' + ctl.instance
-  const call = <T,>(action: string, arg?: string) => invoke<T>('official_action', { token: ctl.token, action, arg })
+  const call = <T,>(action: string, arg?: string) => invoke<T>('official_action', { token: ctl.token, request: { action, arg } })
   useEffect(() => {
     if (active && !(tab === 'inspect' && inspecting)) setTarget(localStorage.getItem(selectedKey) || '')
   }, [active, selectedKey, installer.receipt])

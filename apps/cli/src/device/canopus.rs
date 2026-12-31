@@ -31,14 +31,15 @@ impl Command {
     pub(super) async fn run(self, target: Target<'_>) -> Result<()> {
         let result = match self {
             Self::Dev(action) => {
-                let report =
-                    velalab_canopus_development::execute(&target.device()?, action).await?;
-                crate::json(&report)?;
-                anyhow::ensure!(
-                    report.get("error").is_none(),
-                    "Canopus 操作未完成，详见上方回执"
-                );
-                return Ok(());
+                return match velalab_canopus_development::execute(&target.device()?, action).await {
+                    Ok(report) => crate::json(&report),
+                    Err(failure) => {
+                        if failure.report.as_object().is_some_and(|r| !r.is_empty()) {
+                            crate::json(&failure.report)?;
+                        }
+                        Err(failure.into())
+                    }
+                };
             }
             Self::Install { file } => {
                 return target.install(ResourceKind::Canopus, file, false).await;
@@ -49,7 +50,9 @@ impl Command {
             Self::Enable { id } => target.session()?.set_module_enabled(&id, true).await?,
             Self::Disable { id } => target.session()?.set_module_enabled(&id, false).await?,
             Self::Activate { id } => target.session()?.activate_module(&id).await?,
-            Self::SwitchGeneration { id } => target.session()?.switch_module_generation(&id).await?,
+            Self::SwitchGeneration { id } => {
+                target.session()?.switch_module_generation(&id).await?
+            }
             Self::CancelPending { id } => target.session()?.cancel_pending_module(&id).await?,
             Self::Remove { id } => target.session()?.remove_module(&id).await?,
         };

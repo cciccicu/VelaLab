@@ -17,6 +17,7 @@ export type Model = {
   screen: [number, number]
   radius: number
   versions: string[]
+  quickAppNotes?: Record<string, string>
   buttons: ('home' | 'sport' | 'down')[]
   crown: boolean
   xring: boolean

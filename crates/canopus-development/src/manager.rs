@@ -172,7 +172,11 @@ pub(super) async fn before_tap(session: &Session, boot: u64) -> Result<()> {
 
 /// Independent evidence for an ambiguous installation receipt. A missing
 /// file, disabled Guest Tools or a reset must not erase the earlier listing.
-pub(super) async fn check(session: &Session, id: &str, expected: &str) -> Value {
+pub(super) async fn check(
+    session: &Session,
+    id: &str,
+    expected: &str,
+) -> Result<Value, crate::Failure> {
     let mut result = json!({
         "session": session.id(), "id": id, "expected_sha256": expected,
         "verified": false
@@ -191,9 +195,9 @@ pub(super) async fn check(session: &Session, id: &str, expected: &str) -> Value 
     .await;
     match checked {
         Ok(()) => result["verified"] = json!(true),
-        Err(e) => result["error"] = json!(velalab_emulator::OperationError::classify(&e)),
+        Err(e) => return Err(crate::Failure::at(result, e)),
     }
-    result
+    Ok(result)
 }
 
 pub(super) async fn install(

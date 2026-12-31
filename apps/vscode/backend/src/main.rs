@@ -62,12 +62,20 @@ fn write_frames(mut rx: mpsc::UnboundedReceiver<Value>) -> Result<()> {
 }
 
 fn failure(error: anyhow::Error) -> Value {
-    let data = match error.downcast_ref::<SelectionError>() {
-        Some(SelectionError::MissingWatchfaceId) => json!({"missing":"id"}),
-        Some(SelectionError::MultipleTargets(targets)) => {
-            json!({"missing":"target","targets":targets})
+    let data = if let Some(e) = error.downcast_ref::<emulator::settings::PublicationError>() {
+        json!({"last":debug::reading_value(e.last.clone()),"cause":e.cause})
+    } else if let Some(e) = error.downcast_ref::<emulator::InteractionError>() {
+        json!({"completed":e.completed,"delivery":e.delivery,"cause":e.cause})
+    } else if let Some(e) = error.downcast_ref::<velalab_canopus_development::Failure>() {
+        json!({"report":e.report,"cause":e.cause})
+    } else {
+        match error.downcast_ref::<SelectionError>() {
+            Some(SelectionError::MissingWatchfaceId) => json!({"missing":"id"}),
+            Some(SelectionError::MultipleTargets(targets)) => {
+                json!({"missing":"target","targets":targets})
+            }
+            _ => json!(error.downcast_ref::<emulator::install::Failure>()),
         }
-        _ => json!(error.downcast_ref::<emulator::install::Failure>()),
     };
     let code = if error.is::<serde_json::Error>() {
         -32602

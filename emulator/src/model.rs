@@ -326,6 +326,14 @@ fn public_and_lab_boards_have_unique_names() {
 }
 
 impl Model {
+    /// Known quick-app restrictions by firmware version, for device pickers.
+    pub fn quick_app_notes(&self) -> std::collections::BTreeMap<&'static str, String> {
+        self.versions
+            .iter()
+            .filter_map(|fw| fw.quick_app_note.map(|note| (fw.version, note.to_string())))
+            .collect()
+    }
+
     // The wired receiver determines whether an image is attached. The
     // selected firmware determines where that image lives in the OTA.
     pub(crate) fn needs_gnss_image(&self) -> bool {

@@ -4,7 +4,7 @@ use super::{activate, developer, manager, module, project::Project, target::Targ
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use velalab_emulator::{OperationError, Session, install::InstallStatus};
+use velalab_emulator::{Session, install::InstallStatus};
 use velalab_project::toolchain::CanopusTarget;
 
 #[derive(serde::Deserialize, clap::Args)]
@@ -25,7 +25,7 @@ pub struct Develop {
 impl Develop {
     // No Session here. A matching instance AP is enough to cache tools
     // and a Manager, never to establish a running Supervisor or deploy.
-    pub(super) async fn prepare_project(self, target: &Target) -> Value {
+    pub(super) async fn prepare_project(self, target: &Target) -> Result<Value, crate::Failure> {
         let mut report = json!({
             "target": target,
             "target_source": "instance_ap",
@@ -34,9 +34,9 @@ impl Develop {
         });
         match self.prepare(target, &mut report).await {
             Ok(_) => report["prepared"] = json!(true),
-            Err(error) => report["error"] = json!(OperationError::classify(&error)),
+            Err(error) => return Err(crate::Failure::at(report, error)),
         }
-        report
+        Ok(report)
     }
 
     async fn prepare(
@@ -59,16 +59,20 @@ impl Develop {
         Ok((initial, face))
     }
 
-    pub(super) async fn run(self, session: &Session, target: &Target) -> Value {
+    pub(super) async fn run(
+        self,
+        session: &Session,
+        target: &Target,
+    ) -> Result<Value, crate::Failure> {
         let mut report =
             json!({"session": session.id(), "target": target.target_id, "active": false});
         if let Some(note) = target.startup_note {
             report["startup_note"] = json!(note);
         }
         if let Err(error) = self.steps(session, target, &mut report).await {
-            crate::record_error(&mut report, &error);
+            return Err(crate::Failure::at(report, error));
         }
-        report
+        Ok(report)
     }
 
     async fn steps(self, session: &Session, target: &Target, report: &mut Value) -> Result<()> {
@@ -94,12 +98,12 @@ impl Develop {
             .await
             .context("准备后检查开机代次失败，未安装")?;
         report["manager"] = manager::install(session, &face.bytes, Some(boot)).await?;
-        let start =
-            activate::resume(session, target, activate::Channel::Developer, Some(boot)).await;
-        report["startup"] = start;
-        if let Some(error) = report["startup"].get("error") {
-            report["error"] = error.clone();
-            return Ok(());
+        match activate::resume(session, target, activate::Channel::Developer, Some(boot)).await {
+            Ok(start) => report["startup"] = start,
+            Err(e) => {
+                report["startup"] = e.report;
+                return Err(e.cause.into());
+            }
         }
         ensure!(report["startup"]["confirmed"] == true, "未确认 Supervisor");
         module::require_launch(session, boot, target, &face.sha256)?;
@@ -192,16 +196,12 @@ mod tests {
         let Action::PrepareProject(request) = args.action else {
             unreachable!()
         };
-        let report = request.prepare_project(&target).await;
+        let error = request.prepare_project(&target).await.unwrap_err();
+        let report = error.report;
         assert_eq!(report["prepared"], false);
         assert_eq!(report["target_source"], "instance_ap");
         assert!(report["supervisor_target"].is_null());
-        assert!(
-            report["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("4.100.211")
-        );
+        assert!(error.cause.message.contains("4.100.211"));
         for step in ["tools", "project", "package", "manager", "build", "deploy"] {
             assert!(report.get(step).is_none());
         }

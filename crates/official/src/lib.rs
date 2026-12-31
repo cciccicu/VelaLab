@@ -71,10 +71,50 @@ impl Status {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    InstanceNotRunning,
+    InstanceNotFound,
+    InvalidInstanceName,
+    SessionChanged,
+    BootFailed,
+    TransportFailed,
+    DeviceOperationFailed,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Failure {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl Failure {
+    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl std::error::Error for Failure {}
+
 fn directory() -> Result<PathBuf> {
     Ok(velalab_paths::home()?.join("official/vvds"))
 }
-pub fn list() -> Result<Vec<Result<Device>>> {
+/// Preserve healthy entries even when an individual device cannot be read.
+pub struct Entry {
+    pub name: String,
+    pub result: Result<(Device, Status)>,
+}
+
+pub async fn list() -> Result<Vec<Entry>> {
     let dir = directory()?;
     if !dir.try_exists()? {
         return Ok(vec![]);
@@ -83,10 +123,22 @@ pub fn list() -> Result<Vec<Result<Device>>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || !entry.file_type()?.is_dir() {
+        if name.starts_with('.') {
             continue;
         }
-        devices.push(Device::load(&name).with_context(|| format!("读取官方设备 {name}")));
+        let result = match entry.file_type() {
+            Ok(t) if !t.is_dir() => continue,
+            Err(error) => Err(anyhow::Error::from(error)),
+            Ok(_) => {
+                async {
+                    let device = Device::load(&name)?;
+                    let status = device.status().await?;
+                    Ok((device, status))
+                }
+                .await
+            }
+        };
+        devices.push(Entry { name, result });
     }
     Ok(devices)
 }
@@ -105,16 +157,7 @@ impl Backend {
                 .context("无法定位核心组件")?,
         ))
     }
-    pub async fn run(
-        &self,
-        mut request: Value,
-        mut progress: impl FnMut(Value) + Send,
-    ) -> Result<Value> {
-        if request["action"] == "start" || request["action"] == "delete" {
-            let device = Device::load(request["name"].as_str().context("请选择官方设备")?)?;
-            request["name"] = json!(device.name);
-            request["identity"] = json!(device.id);
-        }
+    async fn run(&self, request: Value, mut progress: impl FnMut(Value) + Send) -> Result<Value> {
         ensure!(self.0.is_file(), "找不到官方 SDK 后端 {}", self.0.display());
         let mut cmd = Command::new("node");
         #[cfg(windows)]
@@ -143,8 +186,23 @@ impl Backend {
         }
         bail!("官方 SDK 后端提前退出，请检查 Node.js 版本和安装目录")
     }
-    pub async fn call(&self, request: Value) -> Result<Value> {
-        self.run(request, |_| {}).await
+    pub async fn start(&self, device: &Device, wait: bool) -> Result<Status> {
+        let value = self
+            .run(
+                json!({"action":"start","name":device.name,
+            "identity":device.id,"debug":true,"wait":wait}),
+                |_| {},
+            )
+            .await?;
+        Ok(serde_json::from_value(value)?)
+    }
+
+    pub async fn delete(&self, device: &Device) -> Result<Value> {
+        self.run(
+            json!({"action":"delete","name":device.name,"identity":device.id}),
+            |_| {},
+        )
+        .await
     }
 }
 
@@ -156,11 +214,19 @@ impl Device {
                 && name
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
-            "无效的官方设备标识"
+            Failure::new(ErrorCode::InvalidInstanceName, "无效的官方设备标识")
         );
         let device: Self = serde_json::from_slice(
-            &fs::read(directory()?.join(name).join(".velalab-vvd.json"))
-                .with_context(|| format!("找不到官方设备 {name}"))?,
+            &fs::read(directory()?.join(name).join(".velalab-vvd.json")).map_err(|err| {
+                if err.kind() == io::ErrorKind::NotFound {
+                    anyhow::Error::new(Failure::new(
+                        ErrorCode::InstanceNotFound,
+                        format!("找不到官方设备 {name}"),
+                    ))
+                } else {
+                    err.into()
+                }
+            })?,
         )?;
         ensure!(
             device.name == name
@@ -209,7 +275,12 @@ impl Device {
         }
     }
     pub async fn session(&self) -> Result<Session> {
-        Ok(self.bind(&self.status().await?.session.context("官方设备未运行")?))
+        Ok(
+            self.bind(&self.status().await?.session.context(Failure::new(
+                ErrorCode::InstanceNotRunning,
+                "官方设备未运行",
+            ))?),
+        )
     }
 }
 
@@ -220,16 +291,21 @@ pub struct Session {
 }
 impl Session {
     pub async fn stream(&self, action: &str, arg: Value) -> Result<Stream> {
-        let mut pipe = self
-            .device
-            .connect()
-            .await
-            .context("无法连接当前官方模拟器会话")?;
+        let mut pipe = self.device.connect().await.map_err(|e| {
+            Failure::new(
+                if e.kind() == io::ErrorKind::NotFound {
+                    ErrorCode::InstanceNotRunning
+                } else {
+                    ErrorCode::TransportFailed
+                },
+                format!("无法连接当前官方模拟器会话，{e}"),
+            )
+        })?;
         pipe.send(json!({"session":self.token,"action":action,"arg":arg}))
             .await?;
         Ok(pipe)
     }
-    pub async fn call(&self, action: &str, arg: Value) -> Result<Value> {
+    async fn call(&self, action: &str, arg: Value) -> Result<Value> {
         self.stream(action, arg).await?.next().await
     }
     pub async fn screenshot(&self) -> Result<Vec<u8>> {
@@ -259,7 +335,11 @@ impl Stream {
 }
 fn result(mut value: Value) -> Result<Value> {
     if let Some(error) = value["error"].as_str() {
-        bail!("{error}")
+        let code = match value.get("code") {
+            Some(code) => serde_json::from_value(code.clone())?,
+            None => ErrorCode::DeviceOperationFailed,
+        };
+        bail!(Failure::new(code, error))
     }
     Ok(value
         .get_mut("result")
@@ -287,4 +367,4 @@ impl Session {
 }
 
 mod actions;
-pub use actions::{Action, Display, Flavor, Key, Shape};
+pub use actions::{Action, Display, Execution, Flavor, Key, SessionAction, Shape};

@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::Instant;
-use velalab_emulator::{OperationError, Session, WidgetLayer, WidgetNode, WidgetTree};
+use velalab_emulator::{Session, WidgetLayer, WidgetNode, WidgetTree};
 
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 enum Step {
@@ -85,13 +85,17 @@ impl Page<'_> {
     }
 }
 
-pub(super) async fn navigate(session: &Session, target: &Target, id: &str) -> Value {
+pub(super) async fn navigate(
+    session: &Session,
+    target: &Target,
+    id: &str,
+) -> Result<Value, crate::Failure> {
     let mut report = json!({"session": session.id(), "target":target.target_id, "module":id,
         "opened":false, "taps":[], "display_wakes":[], "widget_issues":[]});
     if let Err(e) = run(session, target, id, &mut report).await {
-        report["error"] = json!(OperationError::classify(&e));
+        return Err(crate::Failure::at(report, e));
     }
-    report
+    Ok(report)
 }
 
 // A touch may start an expensive page transition on larger

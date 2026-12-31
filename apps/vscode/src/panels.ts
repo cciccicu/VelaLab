@@ -1,5 +1,6 @@
 import * as vscode from 'vscode'
 import { homedir } from 'node:os'
+import { ResponseError } from 'vscode-jsonrpc/node'
 import type { Session, Source } from './api'
 import { message } from './client'
 import type { Workbench } from './workbench'
@@ -144,7 +145,8 @@ export function registerPanels(w: Workbench, hardware: ReturnType<typeof registe
                   const value = await perform(op, data)
                   if (ready) void web.postMessage({ ...response, value })
                 } catch (error) {
-                  if (ready) void web.postMessage({ ...response, error: message(error) })
+                  const details = error instanceof ResponseError ? error.data : undefined
+                  if (ready) void web.postMessage({ ...response, error: message(error), details })
                 }
               }),
               w.onChange(sync),

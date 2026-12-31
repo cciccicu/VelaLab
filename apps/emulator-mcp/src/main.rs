@@ -111,6 +111,13 @@ fn error_body(
 }
 
 fn error_response(error: anyhow::Error, default_code: &'static str) -> Value {
+    if let Some(failure) = error.downcast_ref::<velalab_canopus_development::Failure>() {
+        return error_body(
+            json!({"completed":false, "development":failure.report}),
+            failure.cause.clone(),
+            default_code,
+        );
+    }
     let issue = emulator::OperationError::classify(&error);
     let body = if let Some(app) = error.downcast_ref::<emulator::AppActionError>() {
         json!({"completed":app.completed})

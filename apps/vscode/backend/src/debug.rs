@@ -43,9 +43,14 @@ pub async fn settings(s: &Session, params: &Value) -> Result<Value> {
         }
         None => (settings.read(key).await?, None),
     };
-    Ok(json!({
+    let mut reply = reading_value(reading);
+    reply["commit"] = json!(commit);
+    Ok(reply)
+}
+
+pub fn reading_value(reading: emulator::settings::SettingReading) -> Value {
+    json!({
         "live": reading.live.map(|v| v.map(Setting::from)).map_err(|e| e.to_string()),
         "published": reading.published.map(|v| v.map(Setting::from)).map_err(|e| e.to_string()),
-        "commit": commit,
-    }))
+    })
 }

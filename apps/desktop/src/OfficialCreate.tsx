@@ -55,7 +55,7 @@ export function useOfficialCreate(ctl: Controller, enabled: boolean) {
     if (!image) throw new Error('未选择系统镜像')
     const progress = new Channel<Update>()
     progress.onmessage = setUpdate
-    const request = { action: 'create', name: id, displayName: name.trim() || defaultName,
+    const request = { action: 'create', name: id, display_name: name.trim() || defaultName,
       image: key(image), runtime: runtime || undefined, screen }
     await invoke('official_manage', { request, progress })
     return 'official/' + id

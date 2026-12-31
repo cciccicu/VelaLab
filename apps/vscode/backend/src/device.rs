@@ -64,12 +64,21 @@ async fn list(host: &Host) -> Result<Value> {
         Err(issue) => json!({"id":issue.instance, "error":issue.error.message}),
     });
     let mut devices: Vec<_> = devices.collect();
-    for device in official::list()? {
-        devices.push(match device {
-            Ok(d) => json!({"id":d.instance(),"name":d.label(),"board":"official",
+    let entries = match official::list().await {
+        Ok(entries) => entries,
+        Err(e) => {
+            devices.push(json!({"id":"official","error":format!("{e:#}")}));
+            return Ok(Value::Array(devices));
+        }
+    };
+    for entry in entries {
+        devices.push(match entry.result {
+            Ok((d, status)) => json!({"id":d.instance(),"name":d.label(),"board":"official",
                 "model":format!("官方模拟器 · {}",d.image.id),"version":d.image.version,
-                "running":d.status().await?.pid.is_some()}),
-            Err(e) => json!({"id":"official","error":format!("{e:#}")}),
+                "running":status.pid.is_some()}),
+            Err(e) => {
+                json!({"id":format!("{}{}",official::PREFIX,entry.name),"error":format!("{e:#}")})
+            }
         });
     }
     Ok(Value::Array(devices))
@@ -79,6 +88,7 @@ fn presets() -> Value {
     let models = MODELS.iter().map(|m| {
         json!({
             "board":m.board, "name":m.name, "experimental":m.experimental,
+            "quickAppNotes":m.quick_app_notes(),
             "versions":m.versions.iter().map(|v| v.version).collect::<Vec<_>>()
         })
     });
@@ -97,6 +107,7 @@ pub fn state(device: &Device, status: &Status) -> Result<Value> {
         "ready":matches!(status.boot, Some(BootState::Ready)),
         "fault":fault.map(ToString::to_string), "bluetooth":status.bluetooth,
         "tools":device.config()?.debug_service == DebugService::Enabled,
+        "debug":status.debug.is_some(),
         "paused":status.probe.as_ref().is_some_and(|p| p.paused()),
         "screen":status.probe.as_ref().map(|p| p.screen_state()),
         "hasLogs":status.session.is_some(), "generation":status.boot_generation
@@ -284,11 +295,11 @@ pub async fn handle(host: &Host, method: &str, params: Value) -> Result<Value> {
             return tokio::task::spawn_blocking(move || request.run(&source, &path)).await?;
         }
         "device/canopusDevelopment" => {
-            return velalab_canopus_development::execute(
+            return Ok(velalab_canopus_development::execute(
                 &selected()?,
                 from_value(params["request"].clone())?,
             )
-            .await;
+            .await?);
         }
         "device/start" => {
             let device = selected()?;

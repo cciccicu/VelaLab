@@ -1,6 +1,6 @@
 //! Typed operations shared by automation clients. A caller may pin the boot
 //! token to keep a sequence of operations on the same running guest.
-use crate::{Backend, Device, list};
+use crate::{Backend, Device, Session, list};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -140,48 +140,116 @@ pub enum Action {
     },
 }
 
+/// Operations available on a bound run. The IPC verbs stay inside this crate.
+#[derive(Deserialize)]
+#[serde(tag = "action", content = "arg", rename_all = "snake_case")]
+pub enum SessionAction {
+    Install(String),
+    Run(String),
+    AppStop(String),
+    Inspect(String),
+    Shell(String),
+    Logs {
+        cursor: Option<u64>,
+        limit: Option<u32>,
+    },
+    Tree,
+    Heap,
+    Detach,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Execution {
+    pub changed: bool,
+    pub requested: String,
+    pub observed: String,
+}
+
+impl Session {
+    pub async fn set_paused(&self, paused: bool) -> Result<Execution> {
+        let op = if paused { "pause" } else { "resume" };
+        Ok(serde_json::from_value(self.call(op, Value::Null).await?)?)
+    }
+
+    pub async fn stop(&self, force: bool) -> Result<Value> {
+        self.call(if force { "kill" } else { "stop" }, Value::Null)
+            .await
+    }
+
+    pub async fn press(&self, key: Key, duration_ms: u32) -> Result<Value> {
+        self.call("press", json!({"key":key,"duration":duration_ms}))
+            .await
+    }
+
+    pub async fn execute(&self, action: SessionAction) -> Result<Value> {
+        use SessionAction::*;
+        let (op, arg) = match action {
+            Install(path) => ("install", json!(path)),
+            Run(package) => ("run", json!(package)),
+            AppStop(package) => ("app_stop", json!(package)),
+            Inspect(package) => ("inspect", json!(package)),
+            Shell(command) => ("shell", json!(command)),
+            Logs { cursor, limit } => ("logs", json!({"cursor":cursor,"limit":limit})),
+            Tree => ("tree", Value::Null),
+            Heap => ("heap", Value::Null),
+            Detach => ("detach", Value::Null),
+        };
+        self.call(op, arg).await
+    }
+}
+
 impl Backend {
     pub async fn execute(&self, action: Action, token: Option<&str>) -> Result<Value> {
+        self.execute_with_progress(action, token, |_| {}).await
+    }
+
+    pub async fn execute_with_progress(
+        &self,
+        action: Action,
+        token: Option<&str>,
+        progress: impl FnMut(Value) + Send,
+    ) -> Result<Value> {
         use Action::*;
-        let (name,op,arg)=match action {
-            Presets=>return self.call(json!({"action":"presets"})).await,
-            List=>{
-                let mut devices=vec![];
-                for entry in list()? {
-                    let d=entry?;
-                    devices.push(json!({"name":d.name,"display_name":d.label(),"image":d.version(),"runtime":d.runtime.version,"screen":d.screen,"status":d.status().await?}));
-                }
+        use SessionAction as Op;
+        async fn session(name: &str, token: Option<&str>) -> Result<Session> {
+            let d = Device::load(name)?;
+            match token {
+                Some(t) => Ok(d.bind(t)),
+                None => d.session().await,
+            }
+        }
+
+        let (name, op) = match action {
+            Presets => return self.run(json!({"action":"presets"}), progress).await,
+            List => {
+                let devices: Vec<_> = list().await?.into_iter().map(|entry| match entry.result {
+                    Ok((d,status)) => json!({"name":d.name,"display_name":d.label(),"image":d.version(),"runtime":d.runtime.version,"screen":d.screen,"status":status}),
+                    Err(e) => json!({"name":entry.name,"error":format!("{e:#}")}),
+                }).collect();
                 return Ok(json!(devices))
             }
-            Create{name,display_name,image,runtime,screen}=>return self.call(json!({"action":"create","name":name,"displayName":display_name,"image":image,"runtime":runtime,"screen":screen})).await,
-            Delete{name}=>return self.call(json!({"action":"delete","name":name})).await,
-            Start { name, wait } => return self.call(json!({
-                "action": "start", "name": name, "debug": true, "wait": wait.unwrap_or(true)
-            })).await,
-            Status{name}=>return Ok(json!(Device::load(&name)?.status().await?)),
-            Stop{name}=>(name,"stop",Value::Null),
-            Kill{name}=>(name,"kill",Value::Null),
-            Pause{name}=>(name,"pause",Value::Null),
-            Resume{name}=>(name,"resume",Value::Null),
-            Screenshot{name}=>(name,"screenshot",Value::Null),
-            Logs{name,cursor,limit}=>(name,"logs",json!({"cursor":cursor,"limit":limit})),
-            Shell{name,command}=>(name,"shell",json!(command)),
-            Tap{name,x,y,duration_ms}=>(name,"tap",json!({"x":x,"y":y,"duration":duration_ms.unwrap_or(120)})),
-            Swipe{name,from,to,duration_ms,steps}=>(name,"swipe",json!({"from":{"x":from[0],"y":from[1]},"to":{"x":to[0],"y":to[1]},"duration":duration_ms.unwrap_or(300),"steps":steps.unwrap_or(12)})),
-            Press{name,key,duration_ms}=>(name,"press",json!({"key":key,"duration":duration_ms.unwrap_or(120)})),
-            Install{name,path}=>(name,"install",json!(path)),
-            Launch{name,package}=>(name,"run",json!(package)),
-            StopApp{name,package}=>(name,"app_stop",json!(package)),
-            Inspect{name,package}=>(name,"inspect",json!(package)),
-            Tree{name}=>(name,"tree",Value::Null),
-            Heap{name}=>(name,"heap",Value::Null),
-            Detach{name}=>(name,"detach",Value::Null),
+            Create {name,display_name,image,runtime,screen} => return self.run(json!({"action":"create","name":name,"displayName":display_name,"image":image,"runtime":runtime,"screen":screen}),progress).await,
+            Delete {name} => return self.delete(&Device::load(&name)?).await,
+            Start {name,wait} => return Ok(json!(self.start(&Device::load(&name)?,wait.unwrap_or(true)).await?)),
+            Status {name} => return Ok(json!(Device::load(&name)?.status().await?)),
+            Stop {name} => return session(&name,token).await?.stop(false).await,
+            Kill {name} => return session(&name,token).await?.stop(true).await,
+            Pause {name} => return Ok(json!(session(&name,token).await?.set_paused(true).await?)),
+            Resume {name} => return Ok(json!(session(&name,token).await?.set_paused(false).await?)),
+            Screenshot {name} => return session(&name,token).await?.call("screenshot",Value::Null).await,
+            Logs {name,cursor,limit} => (name,Op::Logs {cursor,limit}),
+            Shell {name,command} => (name,Op::Shell(command)),
+            Tap {name,x,y,duration_ms} => return session(&name,token).await?.call("tap",json!({"x":x,"y":y,"duration":duration_ms.unwrap_or(120)})).await,
+            Swipe {name,from,to,duration_ms,steps} => return session(&name,token).await?.call("swipe",json!({"from":{"x":from[0],"y":from[1]},"to":{"x":to[0],"y":to[1]},"duration":duration_ms.unwrap_or(300),"steps":steps.unwrap_or(12)})).await,
+            Press {name,key,duration_ms} => return session(&name,token).await?.press(key,duration_ms.unwrap_or(120)).await,
+            Install {name,path} => (name,Op::Install(path)),
+            Launch {name,package} => (name,Op::Run(package)),
+            StopApp {name,package} => (name,Op::AppStop(package)),
+            Inspect {name,package} => (name,Op::Inspect(package)),
+            Tree {name} => (name,Op::Tree),
+            Heap {name} => (name,Op::Heap),
+            Detach {name} => (name,Op::Detach),
         };
-        let d = Device::load(&name)?;
-        let session = match token {
-            Some(t) => d.bind(t),
-            None => d.session().await?,
-        };
-        session.call(op, arg).await
+        session(&name, token).await?.execute(op).await
     }
 }

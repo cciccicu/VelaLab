@@ -176,7 +176,7 @@ impl Device {
         let device = self.0.clone();
         let action = parse(request)?;
         Ok(Task::data(async move {
-            velalab_canopus_development::execute(&device, action).await
+            Ok(velalab_canopus_development::execute(&device, action).await?)
         }))
     }
 

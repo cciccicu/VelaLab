@@ -9,6 +9,7 @@ from typing import Any, Final, Literal, TypedDict
 from . import _native
 from ._calls import AsyncView, Request, asynchronous, nothing, operation
 from ._types import LocalPath
+from .errors import ErrorCode, OperationError, VelaError
 
 Report = dict[str, Any]
 
@@ -37,6 +38,7 @@ class OfficialHost:
 
     @operation
     def devices(self) -> Request[list[Report]]:
+        """Return one row per device, with name and error for unreadable entries."""
         return Request(_native.official_request(self._root, {"action": "list"}, None), list)
 
     def device(self, name: str) -> OfficialDevice:
@@ -82,7 +84,7 @@ class OfficialDevice:
 
     def _session(self, status: Report) -> OfficialSession:
         if not status.get("session"):
-            raise RuntimeError("Official emulator is not running")
+            raise VelaError(OperationError(ErrorCode.INSTANCE_NOT_RUNNING, "官方设备未运行"))
         return OfficialSession(self, status["session"])
 
     @operation
@@ -136,6 +138,7 @@ class OfficialSession:
 
     @operation
     def logs(self, *, cursor: int | None = None, limit: int = 100) -> Request[Report]:
+        """Read at most limit entries. Continue from the cursor returned by the last page."""
         return Request(self._task("logs", cursor=cursor, limit=limit), dict)
 
     @operation

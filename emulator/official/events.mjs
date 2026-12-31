@@ -22,14 +22,16 @@ export class Events {
     for (const waiter of this.#waiters) waiter.accept(value, cursor)
   }
 
-  read(after = 0) {
+  read(after = 0, limit = this.#entries.length) {
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError('日志条数必须为正整数')
     if (!Number.isSafeInteger(after) || after < 0 || after > this.#cursor) throw new RangeError('事件游标无效')
     const start = Math.max(after, this.#cursor - this.#entries.length)
+    const cursor = Math.min(this.#cursor, start + limit)
     const entries = []
-    for (let pos = start + 1; pos <= this.#cursor; pos++) {
+    for (let pos = start + 1; pos <= cursor; pos++) {
       entries.push(this.#entries[pos % this.#entries.length])
     }
-    return { cursor: this.#cursor, missed: start - after, entries }
+    return { cursor, missed: start - after, entries }
   }
 
   async wait(test, { after = this.#cursor, timeout = 10000, signal } = {}) {

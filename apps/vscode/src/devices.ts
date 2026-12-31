@@ -137,7 +137,6 @@ export class Devices {
     }
     const report = await progress(label, () => this.client.call('device/canopusDevelopment', { id: d.id, request }))
     this.client.output.appendLine(JSON.stringify(report, null, 2))
-    if (report.error) throw new Error(report.error.message)
     if (report.target_id) void vscode.window.showInformationMessage('Canopus 目标 · ' + report.target_id)
     else this.client.output.show(true)
   }
@@ -157,6 +156,7 @@ export class Devices {
         models.map((m) => ({
           label: label(m),
           description: m.experimental ? '实验性' : '',
+          detail: m.versions.length === 1 ? m.quickAppNotes[m.versions[0]] : undefined,
           model: m,
         })),
         { title: '新建设备 · 选择型号' },
@@ -165,14 +165,17 @@ export class Devices {
     const version =
       model.versions.length === 1
         ? model.versions[0]
-        : await choose(vscode.window.showQuickPick(model.versions, { title: '选择固件版本' }))
+        : (await choose(vscode.window.showQuickPick(
+            model.versions.map(label => ({ label, detail: model.quickAppNotes[label] })),
+            { title: '选择固件版本' },
+          ))).label
     const name =
       (
         await choose(
           vscode.window.showInputBox({
             title: '设备名称',
             value: label(model),
-            prompt: '默认启用调试工具、自动配对与简体中文初始化。',
+            prompt: [model.quickAppNotes[version], '默认启用调试工具、自动配对与简体中文初始化。'].filter(Boolean).join(' · '),
           }),
         )
       ).trim() || label(model)

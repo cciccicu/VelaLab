@@ -16,8 +16,15 @@ use std::{pin::Pin, sync::Mutex, time::Duration};
 pyo3::create_exception!(_native, Error, PyException);
 
 fn details(py: Python<'_>, error: &anyhow::Error) -> PyResult<PyErr> {
-    let cause = OperationError::classify(error);
     let extra = PyDict::new(py);
+    let cause = if let Some(e) = error.downcast_ref::<velalab_canopus_development::Failure>() {
+        extra.set_item("report", pythonize(py, &e.report)?)?;
+        pythonize(py, &e.cause)?
+    } else if let Some(e) = error.downcast_ref::<official::Failure>() {
+        pythonize(py, e)?
+    } else {
+        pythonize(py, &OperationError::classify(error))?
+    };
     if let Some(e) = error.downcast_ref::<guest::GuestError>() {
         extra.set_item("guest_errno", e.0)?;
     }
@@ -34,10 +41,7 @@ fn details(py: Python<'_>, error: &anyhow::Error) -> PyResult<PyErr> {
         extra.set_item("completed", crate::input::steps(py, &e.completed)?)?;
         extra.set_item("delivery", pythonize(py, &e.delivery)?)?;
     }
-    Ok(Error::new_err((
-        pythonize(py, &cause)?.unbind(),
-        extra.unbind(),
-    )))
+    Ok(Error::new_err((cause.unbind(), extra.unbind())))
 }
 
 pub(crate) fn failure(error: anyhow::Error) -> PyErr {

@@ -29,7 +29,7 @@ export type Device = {
   version: string
   running: boolean
 }
-export type Preset = { board: string; name: string; versions: string[]; experimental: boolean }
+export type Preset = { board: string; name: string; versions: string[]; experimental: boolean; quickAppNotes: Record<string, string> }
 type Instance = { id: string }
 export type CreateDevice = Instance & { name: string; board: string; version: string; ota?: string; runtime?: string; screen?: Record<string, string | number> }
 export type CreateProgress = { message: string; live: boolean }
@@ -46,6 +46,7 @@ export type State = {
   fault: string | null
   bluetooth: string | null
   tools: boolean
+  debug: boolean
   screen: 'off' | 'awake' | 'always_on' | null
   generation: number | null
 }
@@ -93,7 +94,7 @@ export type Methods = FileMethods &
     }> }]
     'device/removeFirmware': [{ board: string; version: string }, { result: string; marker_error?: string }]
     'device/canopusDevelopment': [Instance & { request: { action: string; path?: string; prepare_tools?: boolean } },
-      { target_id?: string; active?: boolean; prepared?: boolean; error?: { message: string } }]
+      { target_id?: string; active?: boolean; prepared?: boolean }]
     'device/delete': [Instance, void]
     'device/config': [Instance, Config]
     'device/configure': [Instance & { name?: string; service?: Service; language?: string }, Config]

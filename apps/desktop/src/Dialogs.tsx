@@ -434,6 +434,11 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                     </small>
                   </div>
                 )}
+                {model.quickAppNotes?.[create ? version : ctl.current?.version ?? ''] && (
+                  <small className="device-info">
+                    {model.quickAppNotes[create ? version : ctl.current?.version ?? '']}
+                  </small>
+                )}
                 <label className="field">
                   设备名称
                   <input

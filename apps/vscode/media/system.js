@@ -162,7 +162,14 @@ mount(
         e.preventDefault()
         const id = ++rev
         void run(async () => {
-          const saved = await call('write', { key, value: value() })
+          let saved
+          try {
+            saved = await call('write', { key, value: value() })
+          } catch (error) {
+            if (id !== rev) return
+            if (error.details?.last) render(key, error.details.last)
+            throw error
+          }
           if (id !== rev) return
           render(key, saved)
           note(
@@ -188,5 +195,6 @@ mount(
     })
   },
   (s) =>
-    !s.running ? '设备已关机' : !s.ready ? '设备正在启动' : !s.tools ? '请在设备配置中启用调试工具' : '',
+    !s.running ? '设备已关机' : !s.ready ? '设备正在启动' : !s.tools ? '请在设备配置中启用调试工具'
+      : !s.debug ? '本次运行未开放调试端口，请以调试模式重新启动设备' : '',
 )

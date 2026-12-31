@@ -24,6 +24,7 @@ pub async fn catalogue() -> Result<Value, String> {
                 "id":m.board, "name":m.name, "experimental":m.experimental, "buttons":m.buttons,
                 "crown":m.crown, "xring":m.platform==Platform::Xring,
                 "radius":m.corner_radius, "screen":m.screen,
+                "quickAppNotes":m.quick_app_notes(),
                 "versions":m.versions.iter().map(|v|v.version).collect::<Vec<_>>()
             })
         })
@@ -203,14 +204,11 @@ pub async fn operate(
     }
     if let Some(s) = crate::live::sdk_session(&token) {
         match action.as_str() {
-            "pause" | "resume" => s.call(&action, Value::Null).await,
-            "home" => {
-                s.call(
-                    "press",
-                    json!({"key":102,"duration":duration_ms.unwrap_or(120)}),
-                )
+            "pause" | "resume" => s.set_paused(action == "pause").await.map(|_| ()),
+            "home" => s
+                .press(official::Key::Code(102), duration_ms.unwrap_or(120))
                 .await
-            }
+                .map(|_| ()),
             _ => return Err("官方镜像不支持此操作".to_owned()),
         }
         .map_err(crate::message)?;

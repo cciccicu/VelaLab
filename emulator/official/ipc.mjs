@@ -73,7 +73,10 @@ export async function publish(active) {
       const request = JSON.parse(first.value)
       const { action, arg } = request
       if (action === 'status') return send(status())
-      if (request.session !== token) throw new Error('官方设备运行会话已变化，请重新连接')
+      if (request.session !== token) {
+        socket.write(JSON.stringify({ code: 'session_changed', error: '官方设备运行会话已变化，请重新连接' }) + '\n')
+        return
+      }
       switch (action) {
         case 'frames': return streamFrames(socket, active, arg, send)
         case 'terminal': return terminal(socket, input, session, send)

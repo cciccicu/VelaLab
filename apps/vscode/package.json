@@ -2,7 +2,7 @@
   "name": "velalab",
   "displayName": "VelaLab for VS Code",
   "description": "在原厂固件模拟器上开发、构建和调试 Vela 快应用、表盘与 Canopus 模块。",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "publisher": "cciccicu",
   "repository": {
     "type": "git",

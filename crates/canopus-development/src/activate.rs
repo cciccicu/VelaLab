@@ -170,16 +170,16 @@ pub(super) async fn resume(
     target: &Target,
     channel: Channel,
     expected_boot: Option<u64>,
-) -> Value {
+) -> Result<Value, crate::Failure> {
     let mut receipt = json!({ "session": session.id(), "channel": channel,
         "target": target.target_id, "selected": false, "tap": null, "display_wakes": [], "widget_issues": [] });
     if let Some(note) = target.startup_note {
         receipt["startup_note"] = json!(note);
     }
     if let Err(e) = run(session, target, channel, expected_boot, &mut receipt).await {
-        crate::record_error(&mut receipt, &e);
+        return Err(crate::Failure::at(receipt, e));
     }
-    receipt
+    Ok(receipt)
 }
 
 async fn run(

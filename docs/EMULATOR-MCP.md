@@ -8,7 +8,7 @@
 
 ## 官方模拟器
 
-`official_emulator` 单独管理[小米 SDK 开发镜像](OFFICIAL.md)。用 `name` 选定设备。`presets` 返回镜像、推荐运行时和 DPI。`list` 列出设备及状态。以下各行独立调用，使用已有设备时跳过创建和开机。
+`official_emulator` 单独管理[小米 SDK 开发镜像](OFFICIAL.md)。用 `name` 选定设备。`presets` 返回镜像、推荐运行时和 DPI。`list` 列出设备及状态。单台设备读取失败时，该行返回 `name` 和 `error`，其他设备仍可查询。`logs` 的 `limit` 也适用于带 `cursor` 的续读，下一次传入本页返回的游标。`pause` 和 `resume` 返回的 `changed` 表示本次是否改变了运行状态。以下各行独立调用，使用已有设备时跳过创建和开机。
 
 ```jsonl
 {"name":"official_emulator","arguments":{"action":"presets"}}
@@ -211,7 +211,7 @@ GNSS 只读回 `{"signal":true}` 或 `{"signal":false}`。写入定位信息时�
 |---|---|
 | `device_quickapp` | `list` 可按 `package` 筛选。`install` 安装 RPK。其余动作均传 `package`。`launch`、`restart` 可选 `page`。`stop` 正常退出，`uninstall` 卸载。`data_info` 查数据目录，`export_data`、`import_data` 传 ZIP 绝对路径 `archive`，`clear_data` 清除数据并保留程序，`removed_entries` 为删除的条目数。导出、导入和清空前先退出应用 |
 | `device_watchface` | `list` 查看已装表盘。`install` 回执中的 `watchface.current` 为 `true` 表示已选中，`false` 表示未选中，`null` 表示设备未报告唯一的当前表盘。手动切换用 `select`，卸载用 `uninstall`，传完整 `id` 并保留前导零 |
-| `device_canopus` | `development` 使用嵌套的 `request`，例如 `{"action":"resolve"}`。`completed:false` 时检查 `development.error` 和已完成的步骤。 `status` 查询 `environment`、`supervisor` 和 `modules`。构建目标见 `supervisor.target_id`。`install` 安装模块。其余操作传 `id`，支持 `enable`、`disable`、`activate`、`switch_generation`、`cancel_pending` 和 `uninstall`。另一代可能是已取消的更新 |
+| `device_canopus` | `development` 使用嵌套的 `request`，例如 `{"action":"resolve"}`。`completed:false` 时工具返回 `isError:true`，顶层 `error` 和 `message` 说明原因，`development` 保留已完成的步骤和设备回执。 `status` 查询 `environment`、`supervisor` 和 `modules`。构建目标见 `supervisor.target_id`。`install` 安装模块。其余操作传 `id`，支持 `enable`、`disable`、`activate`、`switch_generation`、`cancel_pending` 和 `uninstall`。另一代可能是已取消的更新 |
 
 快应用 `list` 的 `apps` 按包名关联登记状态 `registered`、登记版本 `registered_version`、程序文件 `program_present`、程序版本 `program_version`、运行状态 `running`、任务号 `pid` 和近期页面。指定包名时，缺少登记和程序清单也能查到同名任务。`last_state` 和 `page_shown` 来自最近一次观察到的应用状态与页面事件。要确认当前画面，请查看截图或控件树。
 

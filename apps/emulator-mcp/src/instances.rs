@@ -67,11 +67,7 @@ fn models(filter: ModelQuery) -> Result<Value> {
         if filter.include_hardware {
             entry["hardware"] = json!(model.hardware());
         }
-        let notes: std::collections::BTreeMap<_, _> = model
-            .versions
-            .iter()
-            .filter_map(|fw| fw.quick_app_note.map(|note| (fw.version, note.to_string())))
-            .collect();
+        let notes = model.quick_app_notes();
         if !notes.is_empty() {
             entry["quick_app_notes"] = json!(notes);
         }

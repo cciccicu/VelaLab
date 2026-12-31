@@ -69,6 +69,7 @@ class VelaError(RuntimeError):
         completed: tuple[InputStep | AppStep, ...] = (),
         delivery: Literal["not_sent", "unknown"] | None = None,
         receipt: dict[str, Any] | None = None,
+        report: dict[str, Any] | None = None,
     ):
         super().__init__(cause.message)
         self.code: ErrorCode = cause.code
@@ -76,6 +77,7 @@ class VelaError(RuntimeError):
         self.guest_errno = guest_errno
         self.completed: tuple[InputStep | AppStep, ...] = tuple(completed)
         self.delivery = delivery
+        self.report = report
         self.raw_receipt = receipt
         self.receipt: FailureReceipt | None = _failure(receipt)
 

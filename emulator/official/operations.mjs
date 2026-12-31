@@ -25,18 +25,23 @@ export async function openSession(store, name, flags) {
     switch (command) {
       case 'ready': return session.ready()
       case 'logs': {
-        const after = arg?.cursor ?? Math.max(0, session.log.cursor - (arg?.limit ?? 100))
-        return session.log.read(after)
+        const limit = arg?.limit ?? 100
+        const after = arg?.cursor ?? Math.max(0, session.log.cursor - limit)
+        return session.log.read(after, limit)
       }
       case 'shell': return session.shell(arg)
       case 'tap': return (await pointer()).tap(arg, arg)
       case 'swipe': return (await pointer()).swipe(arg.from, arg.to, arg)
       case 'press': return (await pointer()).press(arg.key, arg)
       case 'pause': case 'resume': {
-        const result = await controller().setPaused(command === 'pause')
+        const requested = command === 'pause' ? 'PAUSED' : 'RUNNING'
+        const previous = await controller().state()
+        const result = previous === requested
+          ? { requested, observed: previous }
+          : await controller().setPaused(command === 'pause')
         paused = result.observed === 'PAUSED'
         if (result.requested !== result.observed) throw new Error('虚拟机实际状态为 ' + result.observed)
-        return result
+        return { ...result, changed: previous !== result.observed }
       }
       case 'screenshot': {
         const frame = await screenshot(controller())

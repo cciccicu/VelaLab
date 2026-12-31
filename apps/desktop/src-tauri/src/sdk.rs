@@ -19,10 +19,13 @@ fn backend() -> Result<Backend> {
 }
 
 #[tauri::command]
-pub async fn official_manage(request: Value, progress: Channel<Value>) -> Result<Value, String> {
+pub async fn official_manage(
+    request: official::Action,
+    progress: Channel<Value>,
+) -> Result<Value, String> {
     backend()
         .map_err(message)?
-        .run(request, move |event| {
+        .execute_with_progress(request, None, move |event| {
             let _ = progress.send(event);
         })
         .await
@@ -32,14 +35,10 @@ pub async fn official_manage(request: Value, progress: Channel<Value>) -> Result
 #[tauri::command]
 pub async fn official_action(
     token: String,
-    action: String,
-    arg: Option<Value>,
+    request: official::SessionAction,
 ) -> Result<Value, String> {
     let session = crate::live::sdk_session(&token).ok_or("请先连接官方模拟器")?;
-    session
-        .call(&action, arg.unwrap_or_default())
-        .await
-        .map_err(message)
+    session.execute(request).await.map_err(message)
 }
 
 pub async fn append(
@@ -47,21 +46,15 @@ pub async fn append(
     models: &mut Vec<Value>,
     issues: &mut Vec<String>,
 ) -> Result<()> {
-    for row in official::list()? {
-        let d = match row {
-            Ok(d) => d,
+    for row in official::list().await? {
+        let (d, status) = match row.result {
+            Ok(data) => data,
             Err(e) => {
-                issues.push(message(e));
+                issues.push(format!("读取官方设备 {} 失败，{e:#}", row.name));
                 continue;
             }
         };
-        let pid = match d.status().await {
-            Ok(s) => s.pid,
-            Err(e) => {
-                issues.push(message(e));
-                None
-            }
-        };
+        let pid = status.pid;
         let screen = &d.screen;
         let instance = d.instance();
         let name = format!("官方 · {}", d.image.id);
@@ -73,16 +66,16 @@ pub async fn append(
     Ok(())
 }
 pub async fn power(instance: &str, action: &str) -> Result<()> {
+    let device = Device::load(instance)?;
     match action {
         "stop" | "force" => {
-            let s = Device::load(instance)?.session().await?;
-            s.call(if action == "force" { "kill" } else { "stop" }, Value::Null)
-                .await?;
+            device.session().await?.stop(action == "force").await?;
         }
-        "start" | "delete" => {
-            backend()?
-                .call(json!({"action":action,"name":instance,"debug":true}))
-                .await?;
+        "start" => {
+            backend()?.start(&device, true).await?;
+        }
+        "delete" => {
+            backend()?.delete(&device).await?;
         }
         _ => anyhow::bail!("官方镜像不支持此电源操作"),
     }

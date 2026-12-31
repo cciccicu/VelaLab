@@ -215,7 +215,7 @@ class Device:
 
     @operation
     def canopus_development(self, /, action: str, **options: Any) -> Request[dict[str, Any]]:
-        """Execute a development action and preserve per-stage receipts, including partial failures."""
+        """Execute a development action. On failure VelaError.report holds completed stages and receipts."""
         return Request(self._native.canopus_development({"action": action, **options}), dict)
 
     @operation

@@ -43,14 +43,38 @@ pub struct Saved {
     commit: Option<Commit>,
 }
 
+#[derive(Serialize)]
+pub struct WriteError {
+    message: String,
+    last: Option<Reading>,
+}
+
+impl From<String> for WriteError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            last: None,
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn write_setting(token: String, key: SettingKey, value: Value) -> Result<Saved, String> {
+pub async fn write_setting(
+    token: String,
+    key: SettingKey,
+    value: Value,
+) -> Result<Saved, WriteError> {
     let requested = Key::from(key).setting(value).map_err(message)?;
     let (reading, commit) = session(&token)?
         .settings()
         .write_and_save(requested)
         .await
-        .map_err(message)?;
+        .map_err(|e| WriteError {
+            message: message(&e),
+            last: e
+                .downcast_ref::<emulator::settings::PublicationError>()
+                .map(|e| Reading::from(e.last.clone())),
+        })?;
     Ok(Saved {
         reading: reading.into(),
         commit,

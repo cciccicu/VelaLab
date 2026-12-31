@@ -6,7 +6,7 @@
 
 ## 运行和离线维护
 
-`host.firmware_cache()` 查询下载缓存。`host.remove_cached_firmware(board, version)` 仅移除受管文件。运行中的 `session` 提供 `pause()`、`resume()`、`nsh_commands()`。`device.canopus_development("resolve")` 查询实例对应的目标。部署报告中的 `error` 表示部分步骤失败。
+`host.firmware_cache()` 查询下载缓存。`host.remove_cached_firmware(board, version)` 仅移除受管文件。运行中的 `session` 提供 `pause()`、`resume()`、`nsh_commands()`。`device.canopus_development("resolve")` 查询实例对应的目标。开发流程失败时捕获 `VelaError`，从 `error.report` 读取已经完成的步骤和设备回执。
 
 关机后用 `device.clone_to("copy10", display_name="调试副本")` 创建副本。`device.partition("data").list("/")` 浏览用户数据卷，玄戒设备使用 `user_data`。各分区操作独立加锁。异步调用可写 `await device.partition("data").aio.read_bytes("/app/test")`。`device.factory_reset()` 会清除该实例数据，返回新身份和可选的清理错误。
 

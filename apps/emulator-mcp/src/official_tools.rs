@@ -31,7 +31,12 @@ impl Server {
                 }
                 response
             }
-            Err(e) => reply(Err(e), "official_emulator_failed"),
+            Err(e) => match e.downcast_ref::<official::Failure>() {
+                Some(failure) => CallToolResult::structured_error(
+                    json!({"error":failure.code,"message":failure.message}),
+                ),
+                None => reply(Err(e), "official_emulator_failed"),
+            },
         }
     }
 }

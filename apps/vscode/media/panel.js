@@ -111,7 +111,7 @@ export function mount(create, blocked = (s) => (!s.running ? '设备已关机' :
       const task = pending.get(data.seq)
       if (!task) return
       pending.delete(data.seq)
-      if (data.error) task.reject(new Error(data.error))
+      if (data.error) task.reject(Object.assign(new Error(data.error), { details: data.details }))
       else task.resolve(data.value)
     }
   })

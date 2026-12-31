@@ -225,7 +225,7 @@ function LogStream({
         if (sdk) {
           if (!token || (!follow && sdkCursor.current != null && hostRefresh.current === refresh)) return
           const batch = await invoke<{ cursor: number; entries: { source: string; text: string }[] }>(
-            'official_action', { token, action: 'logs', arg: { cursor: sdkCursor.current, limit: 500 } },
+            'official_action', { token, request: { action: 'logs', arg: { cursor: sdkCursor.current, limit: 500 } } },
           )
           if (stopped) return
           sdkCursor.current = batch.cursor

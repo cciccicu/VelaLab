@@ -122,7 +122,8 @@ export class Client {
     } catch (err) {
       if (err instanceof ResponseError) {
         if (err.code === -32800) throw new vscode.CancellationError()
-        if (err.data?.receipt) this.output.appendLine(JSON.stringify(err.data.receipt, null, 2))
+        const details = err.data?.report ?? err.data?.receipt
+        if (details) this.output.appendLine(JSON.stringify(details, null, 2))
       }
       throw err
     }
