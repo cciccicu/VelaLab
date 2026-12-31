@@ -68,7 +68,7 @@ class Module:
     enabled: bool | None
     lifecycle_class: int
     flags: int
-    has_previous: bool
+    has_alternate: bool
     update_pending: bool
     activation_error: int
 

@@ -96,13 +96,14 @@ impl Touch {
 #[derive(Debug, Serialize)]
 pub struct Wake {
     pub taps: u8,
+    pub slide_up: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button: Option<Button>,
 }
 
 impl Wake {
     pub fn sent(&self) -> bool {
-        self.taps > 0 || self.button.is_some()
+        self.taps > 0 || self.slide_up || self.button.is_some()
     }
 }
 
@@ -270,6 +271,7 @@ impl Session {
         let state = session.device.probe(&run).await?;
         let mut result = Wake {
             taps: 0,
+            slide_up: false,
             button: None,
         };
         if state.screen_state() == crate::ScreenState::Awake {
@@ -286,6 +288,13 @@ impl Session {
             (100, 3)
         };
         match model.wake {
+            WakeMethod::Tap | WakeMethod::DoubleTap if state.slide_up == Some(true) => {
+                let [w, h] = model.screen;
+                session
+                    .swipe([w / 2, h - h / 6], [w / 2, h / 6], 230)
+                    .await?;
+                result.slide_up = true;
+            }
             WakeMethod::Tap => result.taps = 1,
             WakeMethod::DoubleTap => result.taps = 2,
             WakeMethod::Home => {
@@ -324,7 +333,14 @@ impl Session {
                 }
             })
             .await
-            .with_context(|| format!("{} 唤醒后 {panel_secs} 秒内屏幕未点亮", self.device.name))
+            .with_context(|| {
+                let hint = if result.taps > 0 && state.slide_up.is_none() {
+                    "，请核对设备是否设置为上滑唤醒"
+                } else {
+                    ""
+                };
+                format!("{} 唤醒后 {panel_secs} 秒内屏幕未点亮{hint}", self.device.name)
+            })
             .and_then(|r| r)
             .context(Unconfirmed)?;
         }

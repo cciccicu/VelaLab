@@ -181,7 +181,7 @@ impl QuickApp {
             // package transition and this PID's page lifecycle event.
             // Leave the route unknown. A second Back still needs proof
             // of a pop from a known stack of at least two routes.
-            Some(PageEvent::Visibility(None, shown))
+            Some(PageEvent::Visibility(_, shown))
                 if self.pages.is_empty() && self.last_state.as_deref() == Some("foreground") =>
             {
                 self.page_shown = Some(shown);
@@ -417,11 +417,11 @@ impl Session {
                     return Ok(pid);
                 }
                 drop(client);
+                sleep(Duration::from_millis(160)).await;
                 ensure!(
                     Instant::now() < deadline,
                     ErrorCode::Timeout.with_message(format!("8 秒内未观察到 {package} 的新任务"))
                 );
-                sleep(Duration::from_millis(160)).await;
             }
         }
         .await;
@@ -485,13 +485,19 @@ mod tests {
         let active = "===Info:=== app's lifecycle hook function onShow executed!";
         let front = "demo.pad: [toFG]-->[forground]";
         let back = "demo.pad: [forground]-->[background]";
+        let show = "[event:173] Page show page_info:name:pages/main,component:main,path:/pages/main";
+        let hide = "[event:173] Page hide page_info:name:pages/main,component:main,path:/pages/main";
         for (pid, tag, event, ready) in [
             (139, "quickapp", shown, false),
             (27, "qapp", front, false),
             (139, "quickapp", active, false),
             (138, "quickapp", shown, false),
             (139, "quickapp", shown, true),
+            (139, "AIOTJS", hide, false),
+            (138, "AIOTJS", show, false),
+            (139, "AIOTJS", show, true),
             (27, "qapp", back, false),
+            (139, "AIOTJS", show, false),
             (27, "qapp", front, false),
         ] {
             let entry = format!("[12/28 21:39:58] [{pid}] [INFO] [ap] [{tag}] {event}");

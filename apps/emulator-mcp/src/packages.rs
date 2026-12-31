@@ -123,7 +123,8 @@ enum Canopus {
     Activate {
         id: String,
     },
-    Rollback {
+    /// 切换到另一代模块，可能启用之前取消的更新。
+    SwitchGeneration {
         id: String,
     },
     CancelPending {
@@ -250,7 +251,7 @@ impl Server {
         .await
     }
 
-    /// development 提供原厂机型开发流程，request 中明确指定 action。查询 Canopus 安装环境、运行目标、安全模式和模块，安装模块，按 id 启用、禁用、激活、回滚、取消切换或卸载。检查 status 与 reboot_required，不自动重启。
+    /// development 提供原厂机型开发流程，request 中明确指定 action。查询 Canopus 安装环境、运行目标、安全模式和模块，安装模块，按 id 启用、禁用、激活、切换到另一代、取消切换或卸载。另一代可能是已取消的新版本。检查 status 与 reboot_required，不自动重启。
     #[tool(annotations(destructive_hint = true))]
     async fn device_canopus(
         &self,
@@ -280,7 +281,7 @@ impl Server {
                 Canopus::Enable { id } => device.session()?.set_module_enabled(&id, true).await?,
                 Canopus::Disable { id } => device.session()?.set_module_enabled(&id, false).await?,
                 Canopus::Activate { id } => device.session()?.activate_module(&id).await?,
-                Canopus::Rollback { id } => device.session()?.rollback_module(&id).await?,
+                Canopus::SwitchGeneration { id } => device.session()?.switch_module_generation(&id).await?,
                 Canopus::CancelPending { id } => {
                     device.session()?.cancel_pending_module(&id).await?
                 }

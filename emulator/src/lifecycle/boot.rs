@@ -11,6 +11,7 @@ use tokio::time::sleep;
 #[derive(Clone, Copy)]
 pub(crate) struct SystemSignals {
     pub(super) screen: u32,
+    pub(crate) slide_up: Option<u32>,
     words: [u32; 3],
     session: usize,
 }
@@ -21,6 +22,7 @@ impl SystemSignals {
         words.sort_unstable();
         Self {
             screen,
+            slide_up: None,
             words,
             session: words.partition_point(|v| *v < session),
         }
@@ -185,6 +187,7 @@ mod tests {
             last_frame: None,
             xring: None,
             firmware_aod: None,
+            slide_up: None,
             bt_page_scan: false,
         };
         assert_eq!(fallback(&probe), Some("蓝牙开放连接"));

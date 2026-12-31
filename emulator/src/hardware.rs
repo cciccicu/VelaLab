@@ -359,10 +359,9 @@ impl Session {
             );
         }
         if let Some(m) = motion {
-            // imu_samples includes gyroscope activity; it is not an accelerometer counter.
             let mg = m.acceleration_mg;
             let mdps = m.angular_rate_mdps;
-            add(Acceleration(mg), None);
+            add(Acceleration(mg), Some(m.imu_samples));
             add(Gyroscope(mdps), Some(m.gyro_samples));
             if let Some(nt) = m.magnetic_nt {
                 add(Magnetic(nt), m.mag_samples);

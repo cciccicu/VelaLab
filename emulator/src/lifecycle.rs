@@ -113,6 +113,9 @@ pub struct Probe {
     /// Live AOD sample. Absence means that only hardware diagnostics are available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firmware_aod: Option<bool>,
+    /// Effective touch wake policy, sampled on sleeping panels with a known binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide_up: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

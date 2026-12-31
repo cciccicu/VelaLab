@@ -17,6 +17,7 @@ pub struct MotionReadings {
     pub magnetic_nt: Option<[i32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light_adc: Option<[u16; 2]>,
+    /// Accelerometer conversions, independent of gyroscope clock ticks.
     pub imu_samples: u64,
     pub gyro_samples: u64,
     pub imu_fifo_bytes: u64,

@@ -57,7 +57,7 @@
 |---|---|---|
 | `device_quickapp` | `list`、`install`、`launch`、`stop`、`restart`、`uninstall`、`data_info`、`export_data`、`import_data`、`clear_data` | 查看应用与页面，安装、启动、退出、重启、卸载，查看数据目录、备份、恢复或清理应用数据 |
 | `device_watchface` | `list`、`install`、`select`、`uninstall` | 查看已装表盘和当前选择，安装表盘，按完整 `id` 切换或卸载 |
-| `device_canopus` | `development`、`status`、`install`、`enable`、`disable`、`activate`、`rollback`、`cancel_pending`、`uninstall` | 一次查看安装环境、运行版本、固件目标、安全模式和模块。安装模块，按 `id` 启用、禁用、激活、回滚、取消待生效切换或卸载 |
+| `device_canopus` | `development`、`status`、`install`、`enable`、`disable`、`activate`、`switch_generation`、`cancel_pending`、`uninstall` | 一次查看安装环境、运行版本、固件目标、安全模式和模块。安装模块，按 `id` 启用、禁用、激活、切换到另一代、取消待生效切换或卸载 |
 
 ## 配置和生效范围
 

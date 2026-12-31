@@ -71,7 +71,7 @@ pub enum ResourceRequest {
     Activate {
         id: String,
     },
-    Rollback {
+    SwitchGeneration {
         id: String,
     },
     Cancel {
@@ -131,7 +131,7 @@ impl ResourceRequest {
             Supervisor => to_value(s.canopus_info().await?)?,
             Enable { id, enabled } => to_value(s.set_module_enabled(&id, enabled).await?)?,
             Activate { id } => to_value(s.activate_module(&id).await?)?,
-            Rollback { id } => to_value(s.rollback_module(&id).await?)?,
+            SwitchGeneration { id } => to_value(s.switch_module_generation(&id).await?)?,
             Cancel { id } => to_value(s.cancel_pending_module(&id).await?)?,
             RemoveModule { id } => to_value(s.remove_module(&id).await?)?,
             Install {

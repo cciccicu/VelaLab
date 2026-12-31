@@ -170,9 +170,9 @@ impl Session {
         Task::data(async move { Ok(s.activate_module(&id).await?) })
     }
 
-    fn rollback_module(&self, id: String) -> Task {
+    fn switch_module_generation(&self, id: String) -> Task {
         let s = self.0.clone();
-        Task::data(async move { Ok(s.rollback_module(&id).await?) })
+        Task::data(async move { Ok(s.switch_module_generation(&id).await?) })
     }
 
     fn cancel_pending_module(&self, id: String) -> Task {

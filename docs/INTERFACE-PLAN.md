@@ -65,7 +65,7 @@
 | `tools app-events` | `enable-app-events` | 明示本次开机会请求 INFO，部分固件会覆盖 DEBUG。普通读日志不改变设置 |
 | `logs --source … --online`、`--follow` | `logs --source …`，持续读取加 `--follow` | 省略分类仍看宿主收集的串口、模拟器和蓝牙输出。固件日志标明实际来源、截断和断档 |
 | `quickapp list/status` | `quickapp list [包名]` | 一次展示安装、任务与最近页面事件。启动回执说明是否已入队，任务号和日志都不能证明页面此刻可见 |
-| `canopus status/info/list`、`rollback --cancel-pending` | `canopus status`、`rollback`、`cancel-pending` | 状态中显示模块激活错误码。回退版本和取消待生效切换使用独立动词 |
+| `canopus status/info/list`、`rollback --cancel-pending` | `canopus status`、`switch-generation`、`cancel-pending` | 状态中显示模块激活错误码。切换到另一代和取消待生效切换使用独立动词 |
 | `install 文件` | `quickapp install`、`watchface install`、`canopus install` | 安装入口归入资源。只给快应用和二进制表盘提供内容核对。已有 CLI 批量安装能力独立处理，不扩展到其他操作 |
 | `sensor` | `hardware` | 一处查看本机支持的运动、环境、定位、电池和供电输入。设置时直接使用相应物理量和单位 |
 | `interconnect messages` | `messages`、`--cursor 会话:序号`、`--follow` | 续读时能取得会话和下一位置，即使筛选结果为空。标明历史缺失范围 |

@@ -123,12 +123,12 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 | 硬件输入 | `device.model().hardware()` 查询支持项与范围，`session.hardware().await` 读取当前输入和采样数，`session.set_hardware(input).await` 设置 `HardwareInput`。`hardware::InputSpec` 描述范围、单位和分量。`HardwareReading.value` 按 `HardwareValue` 枚举读取，GNSS 仅报告信号。详见[传感器](SENSORS.md) |
 | 实时画面 | `session.frame().await` 获取一帧，`session.subscribe_frames().await` 持续接收原始画面 |
 | 截图 | `session.screenshot(None).await` 保存当前画面至实例目录的 `screenshot.png`。`session.screenshot(Some(path)).await` 只保存至指定路径。仅需内存中的 PNG 时使用 `session.frame().await?.png()?` |
-| 触摸 | `session.touch_down([x, y])`、`Touch::move_to([x, y])` 和 `Touch::up()`，或直接使用 `tap`、`swipe`、`wake`。`wake` 成功表示已亮屏并退出息屏表盘，`wake.sent()` 表示是否实际发送了唤醒动作 |
+| 触摸 | `session.touch_down([x, y])`、`Touch::move_to([x, y])` 和 `Touch::up()`，或直接使用 `tap`、`swipe`、`wake`。触摸唤醒会读取已适配固件的上滑设置，`Wake.slide_up` 表示发出过上滑。`wake` 成功表示已亮屏并退出息屏表盘，`wake.sent()` 表示是否实际发送了唤醒动作 |
 | 手表按键 | `session.button(velalab_emulator::Button::Home, 100).await` 按压上键或表冠 100 毫秒，`Button::Down` 对应下键。可用按键见 `device.model().buttons`，支持旋转时可调用 `session.crown(steps).await`。仅在芯片调试时使用 `session.raw_xring_crown(counts)` 注入光学传感器计数 |
 | 快应用 | `session.quickapps(None)` 查全部，`session.quickapps(Some(package))` 查单包。`session.registered_apps()` 只读伴侣登记。用 `launch_app`、`stop_app`、`restart_app`、`uninstall_app` 分别控制生命周期 |
 | 设备时钟 | 每次开机自动校时一次。用 `session.set_time(time, None).await?` 发送 `chrono::DateTime<FixedOffset>` 和宿主时区。默认读取并沿用设备时制，服务未配置或属性缺失时交给固件决定。传 `Some(HourCycle::H12)` 或 `Some(HourCycle::H24)` 显式切换。返回已入队的时间字符串。用 `session.hour_cycle().await?` 读回时制，未发布返回 `None`，缺少 Guest Tools 会报错 |
 | 表盘 | `session.watchfaces()`、`set_watchface`、`uninstall_watchface`。安装用 `install_resource`。`Watchface.version_code` 为 `Option<u64>`，缺失时无法确认同 ID 的更新已生效 |
-| 原生模块 | `session.canopus_status()` 汇总设备文件、运行节点、Supervisor 应答和模块列表。安装、启用、激活和移除分别请求。`rollback_module(id)` 回退版本，`cancel_pending_module(id)` 取消待生效切换 |
+| 原生模块 | `session.canopus_status()` 汇总设备文件、运行节点、Supervisor 应答和模块列表。安装、启用、激活和移除分别请求。`switch_module_generation(id)` 切换到另一代（可能是取消过的新版本），`cancel_pending_module(id)` 取消待生效切换 |
 
 需要报告创建进度时，调用 `host.create_with_progress(board, version, name, ota, config, report).await`。`report` 接收 `CreateProgress`，可能在下载任务或镜像工作线程上被调用。`Download` 提供接收字节数、可选的总字节数和每秒字节数。`finished` 表示下载结束，此次速度为平均值。只有创建调用成功返回才表示设备已保存。
 

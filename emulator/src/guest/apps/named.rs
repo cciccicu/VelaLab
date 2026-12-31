@@ -54,6 +54,7 @@ pub(super) async fn stop(
             sent = true;
         }
         drop(client);
+        sleep(Duration::from_millis(100)).await;
         ensure!(
             Instant::now() < deadline,
             ErrorCode::Timeout.with_message(if sent {
@@ -62,7 +63,6 @@ pub(super) async fn stop(
                 format!("任务 {pid} 存在但尚未找到 {package} 的页面，未请求退出")
             })
         );
-        sleep(Duration::from_millis(100)).await;
         client = session.guest_until(deadline).await?;
         ensure!(client.boot == boot, crate::OperationError::changed());
     }

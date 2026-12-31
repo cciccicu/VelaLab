@@ -37,7 +37,8 @@ pub struct Module {
     pub enabled: Option<bool>,
     pub lifecycle_class: u32,
     pub flags: u32,
-    pub has_previous: bool,
+    /// The other slot may contain a cancelled, newer update.
+    pub has_alternate: bool,
     pub update_pending: bool,
     pub activation_error: i32,
 }
@@ -53,7 +54,7 @@ impl From<&CanopusDeviceModule> for Module {
             enabled: enabled(m.state),
             lifecycle_class: m.lifecycle_class,
             flags: m.flags,
-            has_previous: m.flags & 1 != 0,
+            has_alternate: m.flags & 1 != 0,
             update_pending: m.flags & UPDATE_PENDING != 0,
             activation_error: m.activation_error as i32,
         }
@@ -197,7 +198,7 @@ impl Change {
             Self::Activate => "激活",
             Self::Rollback {
                 cancel_pending: false,
-            } => "回滚",
+            } => "切换模块版本",
             Self::Rollback {
                 cancel_pending: true,
             } => "取消版本切换",
@@ -294,7 +295,7 @@ impl Deployment {
                     && m.state != 0
                     && m.state_name == state_name(m.state)
                     && m.enabled == enabled(m.state)
-                    && m.has_previous == (m.flags & 1 != 0)
+                    && m.has_alternate == (m.flags & 1 != 0)
                     && m.update_pending == (m.flags & UPDATE_PENDING != 0)),
             "Canopus 模块 {id} 的 CPC2 回执与回读信息不一致"
         );
@@ -460,14 +461,14 @@ fn diagnostic(code: i32) -> &'static str {
         -20 => "激活失败，请检查模块列表中的 activation_error",
         -21 => "可用内存不足",
         -22 => "新版本失败，已选回前一版本",
-        -23 => "没有可回滚的版本",
+        -23 => "没有可切换的另一代模块",
         -24 => "待切换版本验证失败",
         -25 => "连续启动不稳定，模块已禁用",
         -26 => "注册启动入口失败",
         -103..=-102 | -108..=-107 => "无法读取或验证安装收据",
         -104 => "模块文件验证失败",
         -105 => "与已安装或待切换的模块版本码重复，请提升 version_code 后重新构建",
-        -109 => "设备拒绝降级，请检查已安装版本或回滚到上一个版本",
+        -109 => "设备拒绝降级，请检查已安装版本",
         -110 => "移动暂存文件失败",
         -111 => "包中没有匹配此固件的产物",
         _ => "请检查 Supervisor 状态与设备日志",
@@ -491,7 +492,7 @@ pub(super) async fn change(
         let current = rows
             .iter()
             .find(|m| m.id == id)
-            .with_context(|| format!("无法回滚，设备上没有模块 {id}"))?;
+            .with_context(|| format!("无法切换，设备上没有模块 {id}"))?;
         validate_rollback(current, cancel_pending)?;
         Some(current.version)
     } else {
@@ -538,12 +539,12 @@ fn validate_rollback(row: &Module, cancel_pending: bool) -> Result<()> {
     let pending = row.flags & UPDATE_PENDING != 0;
     ensure!(
         !pending || cancel_pending,
-        "模块 {} 有待生效的版本切换，需先取消切换，未发送回滚",
+        "模块 {} 有待生效的版本切换，需先取消切换",
         row.id
     );
     ensure!(
         pending || !cancel_pending,
-        "模块 {} 没有待取消的切换，未发送回滚",
+        "模块 {} 没有待取消的切换",
         row.id
     );
     Ok(())
@@ -708,7 +709,7 @@ mod tests {
         let mut m = raw(ACTIVE);
         m.flags = 0x4000_0003;
         let info = Module::from(&m);
-        assert!(info.update_pending && info.has_previous);
+        assert!(info.update_pending && info.has_alternate);
         assert_eq!(info.flags, m.flags);
         m.activation_error = (-20_i32) as u32;
         m.state = 0xffff;

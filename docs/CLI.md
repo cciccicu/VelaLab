@@ -219,7 +219,7 @@ velalab emulator config dev1 --debug-service enabled
 | `widget-tree [--details] [--watch] [--at X Y]` | 查看交互状态和裁剪前的逻辑坐标。屏幕旋转后请对照截图换算触点。`--at` 只显示矩形覆盖坐标的节点，`--watch` 随整页变化更新。三个选项可单独使用 |
 | `hardware`、`hardware 子命令` | 停机时显示可设置的输入、单位和范围。运行时另显示挂载的外设、当前读数与采样数，可用子命令设置输入。`× 3` 表示三轴分别适用该范围。GNSS 只显示有无信号。详见[传感器](SENSORS.md) |
 | `screenshot [文件]`、`widget-tree` | 保存实时 PNG 或查看当前控件层次。省略文件时写入实例目录的 `screenshot.png`。`--raw` 保留完整矩形画布 |
-| `wake`、`tap X Y`、`swipe X Y X2 Y2` | 亮屏、点按或滑动。后两者可加 `--duration 毫秒` 指定时长，或加 `--raw` 放开屏幕轮廓限制 |
+| `wake`、`tap X Y`、`swipe X Y X2 Y2` | 亮屏、点按或滑动。触摸唤醒按已适配的上滑设置选择手势，已亮屏时不发送输入。后两者可加 `--duration 毫秒` 指定时长，或加 `--raw` 放开屏幕轮廓限制 |
 | `button 按键`、`crown 步数` | 按实体键或旋转表冠。按键可加 `--duration 毫秒`，表冠可用负数 |
 | `settings list`、`settings get 键`、`settings set 键 值` | 查看[固件系统设置](#设备设置和时制)的取值范围、读数和保存结果 |
 | `hardware display`、`hardware haptic`、`hardware optical` | 查看[面板、马达和光学传感器](#外设和音频)状态 |
@@ -240,7 +240,7 @@ velalab emulator config dev1 --debug-service enabled
 | `canopus status` | 查看安装资源、注册表、收件箱、运行节点、固件目标、框架状态、模块版本和激活错误码 |
 | `watchface list`、`watchface set ID`、`watchface remove ID` | 查询、切换和卸载表盘 |
 | `canopus enable ID`、`canopus disable ID`、`canopus activate ID` | 启用、禁用和激活模块 |
-| `canopus rollback ID`、`canopus cancel-pending ID`、`canopus remove ID` | 回退、取消待生效的切换或移除模块 |
+| `canopus switch-generation ID`、`canopus cancel-pending ID`、`canopus remove ID` | 切换到另一代、取消待生效的切换或移除模块 |
 
 查询资源时不会主动连接、配对或唤醒设备。安装、启动应用或手动校时也不会重连。需要切回内置伴侣时使用 `velalab device <实例标识> companion builtin`。未连接内置伴侣时，快应用列表仍显示调试服务能读到的部分，缺失证据显示为未知。指定包名时即使缺少登记和程序清单，也会显示查到的同名任务。任务列显示是否在运行，前台、后台和页面事件只表示最近记录。停止或重启中途失败时，会列出已完成的操作。
 
@@ -416,7 +416,7 @@ CLI 的批量安装先绑定各实例当前的运行会话，再检查资源类�
 Canopus 通过 CPC2 分块传输。安装前须取得 Supervisor 的完整 `target_id` 并在包内精确匹配。查询失败、目标缺失或不匹配时停止，不从机型推断。若 Supervisor 报告 `safe_mode=true`，在传输任何原生包数据前拒绝安装。其他管理操作仍由 Supervisor 分别裁决。模块请求返回 `Rejected`、`Disallowed`、`Failed` 时，CLI 报错，模拟器 MCP 的 `structuredContent` 保留 `accepted=false`、`confirmed=false` 和小写 `result`。`supervisor` 为可选的 CQD1 快照，其 `error_code` 是 Supervisor 最近错误码。`Failed` 时还尝试查询 `observed`，其中 `activation_error` 为模块自己的有符号错误码。诊断中断不抹掉原回执，纯通信超时不推断设备拒绝。原生安装保留 AstroBox 的分块校验、逐块确认与失败清理。安装和管理命令的最终请求都保留原始回执。`result` 为 `accepted`、`queued` 或 `running` 时不依据旧记录确认成功，`reboot_required=null`。只有 `completed` 和 `reboot_required` 进入成功确认。正常回执的 `observed` 是实际模块记录，尚未回读或已移除时为 `null`。
 
 - 安装核对 `target_id`、模块 ID、`requested_version` 和安装状态。明确要求重启或有待切换标志时，旧代记录不能确认新包。版本码相同的内容变更无法通过列表识别，发布更新应递增版本码。
-- 回滚和取消共用 Supervisor 的切换命令。模拟器先在同一连接锁下查询待切换标志。已排期时再次请求回滚会报错。要取消待生效的更新或回滚，CLI 使用 `canopus cancel-pending ID`，模拟器 MCP 调用 `device_canopus` 并指定 `action="cancel_pending"`。排期后须重启并复查版本。取消要求版本未变且待切换标志清零。
+- `switch-generation` 请求下次加载另一代模块。`has_alternate` 仅表示另一代存在，可能是已取消的新版本。取消切换不会删除该版本。模拟器先在同一连接锁下查询待切换标志。已排期时再次请求切换会报错。要取消待生效的更新或切换，CLI 使用 `canopus cancel-pending ID`，模拟器 MCP 调用 `device_canopus` 并指定 `action="cancel_pending"`。排期后须重启并复查版本。取消要求版本未变且待切换标志清零。
 - 启用只认已启用、就绪、活跃或启动常驻状态，禁用只认已禁用。单独的“已安装”状态不能区分启动意图，`enabled` 保留 `null`。禁用待重启与待移除不能作为最终状态。
 - 激活须读到活跃或启动常驻、无激活错误、无待切换标志，并且该次激活没有被延迟到重启后。移除需要在完整列表中确认目标消失。模拟器不为安装或启用附加激活请求。
 

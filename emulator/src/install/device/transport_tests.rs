@@ -43,7 +43,7 @@ fn receipt(confirmed: bool, reboot_required: Option<bool>) -> Outcome {
                     activation_error: 0,
                     flags: 0,
                     update_pending: false,
-                    has_previous: false,
+                    has_alternate: false,
                 }
             }),
             requested_version: None,
@@ -137,7 +137,7 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
                         activation_error: -20,
                         flags: 2,
                         update_pending: true,
-                        has_previous: false,
+                        has_alternate: false,
                     }],
                 }),
                 (6, Operation::InstallModule { package }) if package == expected => {

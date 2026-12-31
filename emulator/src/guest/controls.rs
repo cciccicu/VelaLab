@@ -50,7 +50,12 @@ pub(super) struct Bindings {
 
 impl Bindings {
     pub(super) fn boot_state(&self) -> crate::lifecycle::SystemSignals {
-        crate::lifecycle::SystemSignals::new(self.ui_loop, self.screen_loop, self.boot_session)
+        let mut signals =
+            crate::lifecycle::SystemSignals::new(self.ui_loop, self.screen_loop, self.boot_session);
+        if let Method::CachedByte(addr, _) = self.accessors[Key::SlideUp as usize].method {
+            signals.slide_up = Some(addr);
+        }
+        signals
     }
 
     const fn new(

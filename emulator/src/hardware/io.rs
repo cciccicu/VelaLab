@@ -55,6 +55,18 @@ pub(crate) enum Operation {
 }
 
 impl Operation {
+    // A full microphone queue is 350 KiB of base64 over QMP's byte-at-a-time
+    // monitor. Keep it a single atomic write, with the same allowance on both
+    // sides of the local IPC boundary.
+    pub(crate) fn transfer_time(&self) -> std::time::Duration {
+        match self {
+            Self::Microphone { pcm, .. } => {
+                std::time::Duration::from_secs_f64(pcm.len() as f64 / 32768.0)
+            }
+            _ => std::time::Duration::ZERO,
+        }
+    }
+
     pub(crate) async fn submit(
         self,
         model: &Model,
@@ -182,7 +194,7 @@ impl Session {
     pub(super) async fn peripheral<T: DeserializeOwned>(&self, op: Operation) -> Result<(u64, T)> {
         let run = self.active()?;
         tokio::time::timeout(
-            protocol::REQUEST_TIMEOUT,
+            protocol::REQUEST_TIMEOUT + op.transfer_time(),
             protocol::request(&run, protocol::Request::Peripheral(op)),
         )
         .await

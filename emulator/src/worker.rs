@@ -451,7 +451,7 @@ impl Service {
             Request::Peripheral(op) => {
                 // PCM and sensor streaming must work while a touch is held.
                 let data = timeout(
-                    IO_TIMEOUT,
+                    IO_TIMEOUT + op.transfer_time(),
                     self.until_reset(generation, async {
                         let mut endpoint = self.probe.lock().await;
                         let mut q = endpoint.take().await?;

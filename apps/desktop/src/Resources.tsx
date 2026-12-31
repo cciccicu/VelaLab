@@ -50,7 +50,7 @@ type Module = {
   enabled: boolean | null
   slot: number
   update_pending: boolean
-  has_previous: boolean
+  has_alternate: boolean
   activation_error: number
 }
 type Row = {
@@ -94,7 +94,7 @@ function moduleRow(m: Module): Row {
       槽位: m.slot,
       已启用: m.enabled,
       待更新: m.update_pending,
-      可回退: m.has_previous,
+      存在另一代: m.has_alternate,
       激活错误码: m.activation_error,
     },
   }
@@ -645,16 +645,16 @@ function Inventory({
                   {mod?.enabled !== false && <button onClick={() => deploy('enable', false)}>禁用</button>}
                   <button onClick={() => deploy('activate')}>激活</button>
                   <button
-                    disabled={mod?.has_previous === false}
-                    onClick={() => confirm('回退版本', () => deploy('rollback'))}
+                    disabled={!mod?.has_alternate || mod.update_pending}
+                    onClick={() => confirm('切换版本', () => deploy('switch_generation'), id + ' 将切换到另一代，可能启用之前取消的更新')}
                   >
-                    回退版本
+                    切换版本
                   </button>
                   <button
                     disabled={mod?.update_pending === false}
-                    onClick={() => confirm('取消待生效更新', () => deploy('cancel'))}
+                    onClick={() => confirm('取消待生效切换', () => deploy('cancel'))}
                   >
-                    取消待生效更新
+                    取消待生效切换
                   </button>
                 </div>
               )}

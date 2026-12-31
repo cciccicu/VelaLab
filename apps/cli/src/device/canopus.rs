@@ -19,8 +19,8 @@ pub enum Command {
     Disable { id: String },
     /// 请求激活模块
     Activate { id: String },
-    /// 回退到上一个版本
-    Rollback { id: String },
+    /// 切换到另一代模块，可能启用之前取消的更新
+    SwitchGeneration { id: String },
     /// 取消待生效的版本切换
     CancelPending { id: String },
     /// 移除模块
@@ -49,7 +49,7 @@ impl Command {
             Self::Enable { id } => target.session()?.set_module_enabled(&id, true).await?,
             Self::Disable { id } => target.session()?.set_module_enabled(&id, false).await?,
             Self::Activate { id } => target.session()?.activate_module(&id).await?,
-            Self::Rollback { id } => target.session()?.rollback_module(&id).await?,
+            Self::SwitchGeneration { id } => target.session()?.switch_module_generation(&id).await?,
             Self::CancelPending { id } => target.session()?.cancel_pending_module(&id).await?,
             Self::Remove { id } => target.session()?.remove_module(&id).await?,
         };

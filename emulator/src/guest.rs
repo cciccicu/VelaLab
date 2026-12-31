@@ -254,7 +254,12 @@ impl Session {
     /// Confirm that the actual system task can process a message. No
     /// assumptions about dial layout, splash images or the screen state.
     pub(crate) async fn system_ready(&self) -> Result<bool> {
-        let mut client = self.guest_until(Instant::now() + UI_WAIT).await?;
+        // Waiting behind a diagnostic request is not a failed firmware
+        // handshake. Start the UI deadline only after owning the mailbox.
+        let (mut client, _) = self
+            .greeting(getrandom::u32()?, self.device.boot_wait_limit(false), None)
+            .await?;
+        client.deadline = Some(Instant::now() + UI_WAIT);
         client.system_ready().await
     }
 

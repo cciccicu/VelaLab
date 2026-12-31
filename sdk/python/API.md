@@ -75,7 +75,7 @@ with s.subscribe_status() as changes:
 | `tree.at(x, y)`、`tree.find_all(text, exact=True)`、`tree.find_one(...)` | 按几何位置或文本查找。唯一匹配要求失败时抛 `LookupError`。节点含 `parent`、`properties`、`bounds`、`unclipped_bounds`、`center`、`visible`。边界含端点，未知可见性为 `None`，命中矩形不能证明可点击 |
 | `tree.children(node=None)`、`tree.ancestors(node)` | 返回直接子节点或从最近的父节点到根的路径。省略 `node` 时，`children()` 列出根。只接受同一次观察中的节点，传入旧页面的节点会报 `ValueError` |
 | `s.model.screen_point(x, y, rotation=...)` | 从控件逻辑坐标映射到屏幕，显式指定顺时针 0、90、180 或 270 度。越过矩形边界会报 `ValueError`，圆形或圆角裁切还需用 `visible_span` 判断 |
-| `s.wake()` | `WakeResult.sent` 为假表示无需发送。机型的 `wake` 决定唤醒方式 |
+| `s.wake()` | `WakeResult.sent` 为假表示无需发送。可读取唤醒设置时按当前策略操作，`slide_up` 标记本次上滑，其余动作看 `taps` 和 `button` |
 | `s.tap(x, y, duration_ms=100)`、`s.swipe(x, y, to_x, to_y, duration_ms=300)` | 像素坐标。先用 `x in s.model.visible_span(y)` 判断屏幕轮廓。长按可设置更长的持续时间 |
 | `s.touch_down(x, y)` | 同一触点用 `move_to(x, y)` 顺序移动，`up()` 释放。推荐上下文管理器，包括 `async with await s.aio.touch_down(x,y) as finger` |
 | `s.button(name, duration_ms=100)` | 在 `s.model.buttons` 列出的实体键中选择 |
@@ -226,7 +226,7 @@ for device in batch.devices:
 
 `s.canopus.status()`、`environment()`、`info()`、`modules()` 分别查询综合状态、设备环境、Supervisor 信息和模块列表。核对 `target_id`、安全模式和框架版本。详见 [Canopus 环境准备](../../docs/CANOPUS.md)。其他调试能力无需安装 Canopus。
 
-`s.canopus.install(module)` 安装模块。按模块 ID 调用 `enable`、`disable`、`activate`、`rollback`、`cancel_pending`、`uninstall`。检查 `Deployment.result`、`confirmed`、`reboot_required` 和 `observed`。排队时是否需要重启可能未知。若仍为 `update_pending`，应由调用方决定如何处理。SDK 不会为了完成切换自动重启设备或加载 Manager。
+`s.canopus.install(module)` 安装模块。按模块 ID 调用 `enable`、`disable`、`activate`、`switch_generation`、`cancel_pending`、`uninstall`。`has_alternate` 表示存在另一代，可能是已取消的新版本。检查 `Deployment.result`、`confirmed`、`reboot_required` 和 `observed`。排队时是否需要重启可能未知。若仍为 `update_pending`，应由调用方决定如何处理。SDK 不会为了完成切换自动重启设备或加载 Manager。
 
 ## 伴侣和消息
 

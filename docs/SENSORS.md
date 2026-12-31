@@ -77,13 +77,13 @@ CLI 子命令使用短横线，如 `battery-level`。MCP 的 `type` 使用下划
 
 用 `device.model().hardware()` 查看可写项，停机时也可查。运行时 `session.hardware().await?` 返回每项的 `input`、当前 `value` 和 `samples`。Rust 用 [InputSpec](../emulator/src/hardware.rs) 表示写入格式，`HardwareValue` 表示读写值。写入 GNSS 使用 `HardwareInput::Gnss(Some(fix))` 或 `HardwareInput::Gnss(None)`，读回的 `HardwareValue::Gnss` 只提供布尔值 `signal`。
 
-总 IMU 采样次数包含陀螺仪活动，所以加速度的 `samples` 为空。需要芯片级数据时用 `session.raw_hardware().await?`。[RawHardware](../emulator/src/sensors.rs) 区分 BES 与玄戒。两种平台的 `gnss` 都返回信号状态和采样计数，BES 未接入接收器时为 `None`。BES 的 `readings` 单独记录运动和环境传感器，`magnetic_nt`、`light_adc`、`baro_pa` 为空分别表示未接入磁场、光照或气压，相关计数也为空。`imu_fifo_bytes` 和 `mag_consumed` 分别记录固件从运动传感器 FIFO 读取的字节数和取走的磁场样本数。
+BES 和玄戒均用 `imu_samples` 记录加速度采样次数，用 `gyro_samples` 记录陀螺仪采样次数。两路各自更新，`samples` 只表示芯片采样。需要芯片级数据时用 `session.raw_hardware().await?`。[RawHardware](../emulator/src/sensors.rs) 区分 BES 与玄戒。两种平台的 `gnss` 都返回信号状态和采样计数，BES 未接入接收器时为 `None`。BES 的 `readings` 单独记录运动和环境传感器，`magnetic_nt`、`light_adc`、`baro_pa` 为空分别表示未接入磁场、光照或气压，相关计数也为空。`imu_fifo_bytes` 和 `mag_consumed` 分别记录固件从运动传感器 FIFO 读取的字节数和取走的磁场样本数。
 
 模拟器 MCP 使用 `device_hardware`。查询时传 `{"instance":"s5","action":"get"}`。返回的 `hardware` 数组中，每一项都给出可写格式。例如加速度和气压计的读数如下。
 
 ```json
 [
-  {"type":"acceleration","input":{"kind":"integer","min":-16000,"max":16000,"unit":"mg","count":3},"value":[500,-725,810],"samples":null},
+  {"type":"acceleration","input":{"kind":"integer","min":-16000,"max":16000,"unit":"mg","count":3},"value":[500,-725,810],"samples":25},
   {"type":"barometer","input":{"kind":"object","nullable":false,"fields":[
     {"name":"pa","min":30000,"max":110000,"unit":"Pa","count":1},
     {"name":"centi_c","min":-4000,"max":8500,"unit":"0.01 °C","count":1}

@@ -117,6 +117,12 @@ impl Session {
                 wake_available = true;
                 deadline = Instant::now() + STOP_WINDOW;
             }
+            if sent.is_some()
+                && tracked.last_state.as_deref() == Some("background")
+                && self.device.probe(&self.active()?).await?.screen_state() != crate::ScreenState::Awake
+            {
+                bail!("{} 的任务 {pid} 已转入后台且屏幕已休眠，未确认退出", tracked.package);
+            }
             let swipe = page.swipe_ms(sent.is_none() && tracked.ready_for_back(), now);
             // A buffered foreground transition can reach the saved log
             // together with the display going to sleep. Allow one wake
@@ -134,6 +140,13 @@ impl Session {
                     deadline = Instant::now() + STOP_WINDOW;
                 } else if awake && let Some(duration) = swipe {
                     ensure!(steps < 16, "页面层次过深，退出操作中止");
+                    // The app can report onShow beneath a system dialog.
+                    // The tree reader already ignores empty overlays and icons.
+                    ensure!(
+                        self.inspect().await?.layer == crate::WidgetLayer::Active,
+                        "{} 被上层窗口遮挡，请先处理提示，未发送返回手势",
+                        tracked.package
+                    );
                     self.swipe([w / 32, h / 2], [w - w / 32 - 1, h / 2], duration)
                         .await?;
                     steps += 1;
@@ -143,6 +156,7 @@ impl Session {
                     deadline = Instant::now() + Duration::from_secs(15);
                 }
             }
+            sleep(Duration::from_millis(160)).await;
             if Instant::now() >= deadline {
                 let message = if steps == 0 {
                     format!(
@@ -152,9 +166,12 @@ impl Session {
                 } else {
                     "应用仍在运行，可能拦截了返回操作或没有报告页面变化".to_owned()
                 };
-                bail!(ErrorCode::Timeout.with_message(message));
+                bail!(ErrorCode::Timeout.with_message(format!(
+                    "{message}，任务 {pid}，最后状态 {}，页面 {}",
+                    tracked.last_state.as_deref().unwrap_or("未知"),
+                    tracked.pages.last().map(String::as_str).unwrap_or("未知")
+                )));
             }
-            sleep(Duration::from_millis(160)).await;
         }
     }
 }

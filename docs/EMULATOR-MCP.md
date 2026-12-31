@@ -98,7 +98,7 @@
 |---|---|
 | `device_screenshot` | 直接返回 PNG、采集时间、尺寸和 `raw`，不写入磁盘。屏幕轮廓外默认透明，`raw:true` 返回完整画布。需要保存文件时可用 CLI 的 `screenshot` |
 | `device_widget_tree` | 按 `text` 子串筛选，或用 `at:[x,y]` 查该点上的控件。`offset` 默认 0，`limit` 默认 100，`next_offset` 为下一页起点。`bounds` 按左、上、右、下排列，节点 ID 仅当次有效。`bounds` 和 `at` 均为页面逻辑坐标，若固件旋转了画面，先对照截图换算触点 |
-| `device_interact` | 顺序执行非空 `actions` 数组。`type` 支持 `wake`、`tap`、`swipe`、`button`、`crown` 和 `delay`。参数见[连续操作](MCP-DESIGN.md#连续操作) |
+| `device_interact` | 顺序执行非空 `actions` 数组。`type` 支持 `wake`、`tap`、`swipe`、`button`、`crown` 和 `delay`。`wake` 在已适配的触摸唤醒设备上按当前设置上滑或点屏。参数见[连续操作](MCP-DESIGN.md#连续操作) |
 | `device_hardware` | `get` 返回 `hardware` 数组，每项含 `type`、可写格式 `input`、当前读数 `value` 和采样数 `samples`。`set` 必须传 `type` 和 `value`。`accepted:true` 表示硬件已接受，采样和应用处理要分别观察 |
 | `device_set_time` | `time` 支持 `09:30`、`2026-12-31 23:58:00` 和带偏移的 RFC 3339。使用宿主时区，可传 `hour_cycle` 指定 12 或 24，省略时沿用 Guest Tools 可读取的设备时制。`time_sent` 表示请求已入队，下次开机重新同步宿主时间 |
 
@@ -211,7 +211,7 @@ GNSS 只读回 `{"signal":true}` 或 `{"signal":false}`。写入定位信息时�
 |---|---|
 | `device_quickapp` | `list` 可按 `package` 筛选。`install` 安装 RPK。其余动作均传 `package`。`launch`、`restart` 可选 `page`。`stop` 正常退出，`uninstall` 卸载。`data_info` 查数据目录，`export_data`、`import_data` 传 ZIP 绝对路径 `archive`，`clear_data` 清除数据并保留程序，`removed_entries` 为删除的条目数。导出、导入和清空前先退出应用 |
 | `device_watchface` | `list` 查看已装表盘。`install` 回执中的 `watchface.current` 为 `true` 表示已选中，`false` 表示未选中，`null` 表示设备未报告唯一的当前表盘。手动切换用 `select`，卸载用 `uninstall`，传完整 `id` 并保留前导零 |
-| `device_canopus` | `development` 使用嵌套的 `request`，例如 `{"action":"resolve"}`。`completed:false` 时检查 `development.error` 和已完成的步骤。 `status` 查询 `environment`、`supervisor` 和 `modules`。构建目标见 `supervisor.target_id`。`install` 安装模块。其余操作传 `id`，支持 `enable`、`disable`、`activate`、`rollback`、`cancel_pending` 和 `uninstall` |
+| `device_canopus` | `development` 使用嵌套的 `request`，例如 `{"action":"resolve"}`。`completed:false` 时检查 `development.error` 和已完成的步骤。 `status` 查询 `environment`、`supervisor` 和 `modules`。构建目标见 `supervisor.target_id`。`install` 安装模块。其余操作传 `id`，支持 `enable`、`disable`、`activate`、`switch_generation`、`cancel_pending` 和 `uninstall`。另一代可能是已取消的更新 |
 
 快应用 `list` 的 `apps` 按包名关联登记状态 `registered`、登记版本 `registered_version`、程序文件 `program_present`、程序版本 `program_version`、运行状态 `running`、任务号 `pid` 和近期页面。指定包名时，缺少登记和程序清单也能查到同名任务。`last_state` 和 `page_shown` 来自最近一次观察到的应用状态与页面事件。要确认当前画面，请查看截图或控件树。
 

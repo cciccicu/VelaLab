@@ -73,6 +73,7 @@ def _action(action: InputAction) -> dict[str, Any]:
 class WakeResult:
     taps: int
     sent: bool
+    slide_up: bool
     button: Button | None = None
 
 

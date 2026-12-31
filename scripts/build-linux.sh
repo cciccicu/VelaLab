@@ -66,8 +66,8 @@ publish_file() (
 
 # Never reset a checkout or apply the Windows bootstrap to a prepared source tree.
 checkout() (
-    local url=$1 rev=$2 dir=$3 tmp
-    if [[ ! -d $dir ]]; then
+    local url=$1 rev=$2 dir=$3 cached=${4:-false} tmp actual
+    if [[ ! -d $dir && $cached == false ]]; then
         mkdir -p "$(dirname "$dir")"
         tmp=$(mktemp -d "$dir.checkout-XXXXXX")
         trap 'rm -rf -- "$tmp"' EXIT
@@ -77,8 +77,9 @@ checkout() (
         git -C "$tmp" checkout -q --detach FETCH_HEAD
         mv -T "$tmp" "$dir"
     fi
-    [[ -e $dir/.git ]] || fail "已有目录不是 Git 工作树 $dir"
-    [[ $(git -C "$dir" rev-parse HEAD) == "$rev" ]] || fail "$dir 不是指定版本 $rev"
+    [[ -e $dir/.git ]] || fail "找不到 Git 工作树 $dir"
+    actual=$(git -C "$dir" rev-parse HEAD)
+    [[ $actual == "$rev" ]] || fail "$dir 当前版本 $actual，要求 $rev"
 )
 
 astrobox=$root/third_party/astrobox
@@ -120,11 +121,11 @@ HASHES
 }
 
 populate_qemu() {
-    local dir=$1 sub rev
+    local dir=$1 sub rev cached=${2:-false}
     if [[ $mode == --qemu-archives ]]; then
         tar -xzf "$archives/qemu-miwear.tar.gz" -C "$dir" --strip-components=1
     else
-        checkout "$qemu_repo" "$qemu_rev" "$dir/src"
+        checkout "$qemu_repo" "$qemu_rev" "$dir/src" "$cached"
         dir=$dir/src
     fi
     for sub in dtc keycodemapdb berkeley-softfloat-3 berkeley-testfloat-3; do
@@ -133,9 +134,9 @@ populate_qemu() {
         else
             rev=$(awk '$1 == "revision" {print $3}' "$dir/subprojects/$sub.wrap")
             [[ $rev =~ ^[[:xdigit:]]{40}$ ]] || fail "$sub 未固定源码提交"
-            checkout "https://gitlab.com/qemu-project/$sub.git" "$rev" "$dir/subprojects/$sub"
+            checkout "https://gitlab.com/qemu-project/$sub.git" "$rev" "$dir/subprojects/$sub" "$cached"
         fi
-        if [[ $sub == berkeley-* ]]; then
+        if [[ $sub == berkeley-* && $cached == false ]]; then
             cp -r "$dir/subprojects/packagefiles/$sub/." "$dir/subprojects/$sub/"
         fi
     done
@@ -158,7 +159,10 @@ prepare_pinned_qemu() {
     fi
     mkdir -p "$cache"
     src=$cache/linux-qemu-${qemu_rev:0:12}-${mode#--}
-    if [[ ! -d $src ]]; then
+    if [[ $mode == --fetch && -d $src ]]; then
+        # checkout verifies the cached fork and each pinned wrap in place.
+        populate_qemu "$src" true
+    elif [[ ! -d $src ]]; then
         (
             stage=$(mktemp -d "$cache/.qemu-XXXXXX")
             trap 'rm -rf -- "$stage"' EXIT

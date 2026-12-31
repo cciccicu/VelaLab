@@ -226,15 +226,16 @@ impl Session {
             .map_err(Failure::from)
     }
 
-    /// Request the previous generation only when no switch is pending.
-    pub async fn rollback_module(&self, id: &str) -> Result<Deployment, Failure> {
+    /// Schedule the other stored generation. It may be a cancelled update,
+    /// not an older version. Cancellation only clears the pending switch.
+    pub async fn switch_module_generation(&self, id: &str) -> Result<Deployment, Failure> {
         self.module_command(
             id,
             Operation::RollbackModule {
                 id: id.to_owned(),
                 cancel_pending: false,
             },
-            "回滚",
+            "切换模块版本",
         )
         .await
         .map_err(Failure::from)

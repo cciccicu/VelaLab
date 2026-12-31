@@ -81,6 +81,7 @@ pub struct Diagnostics {
     pub magnetic_nt: [i32; 3],
     pub imu_reads: u64,
     pub imu_writes: u64,
+    /// Accelerometer conversions only.
     pub imu_samples: u64,
     pub imu_fifo_bytes: u64,
     /// Regular samples discarded at FIFO capacity.
@@ -204,5 +205,6 @@ pub(super) async fn probe(socket: &mut crate::qmp::Socket) -> anyhow::Result<cra
         bt_page_scan,
         xring: Some(snapshot.diagnostics),
         firmware_aod: None,
+        slide_up: None,
     })
 }

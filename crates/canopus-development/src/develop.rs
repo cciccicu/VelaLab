@@ -220,7 +220,7 @@ mod tests {
             enabled: Some(true),
             lifecycle_class: 0,
             flags: 0,
-            has_previous: false,
+            has_alternate: false,
             update_pending: false,
             activation_error: 0,
         };

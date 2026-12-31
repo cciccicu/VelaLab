@@ -96,9 +96,9 @@ class Canopus:
         return Request(self._native.activate_module(module_id), Deployment._read)
 
     @operation
-    def rollback(self, module_id: str) -> Request[Deployment]:
-        """Request rollback to the preceding module generation."""
-        return Request(self._native.rollback_module(module_id), Deployment._read)
+    def switch_generation(self, module_id: str) -> Request[Deployment]:
+        """Schedule the other generation, which may be a cancelled update."""
+        return Request(self._native.switch_module_generation(module_id), Deployment._read)
 
     @operation
     def cancel_pending(self, module_id: str) -> Request[Deployment]:
@@ -120,6 +120,6 @@ class AsyncCanopus(AsyncView[Canopus]):
     enable: Final = asynchronous(Canopus.enable)
     disable: Final = asynchronous(Canopus.disable)
     activate: Final = asynchronous(Canopus.activate)
-    rollback: Final = asynchronous(Canopus.rollback)
+    switch_generation: Final = asynchronous(Canopus.switch_generation)
     cancel_pending: Final = asynchronous(Canopus.cancel_pending)
     uninstall: Final = asynchronous(Canopus.uninstall)
