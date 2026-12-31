@@ -40,16 +40,17 @@
     </div>
     <aside aria-label="设备操作" hidden>
       <button id="switch" title="关机"><svg><use href="#power"/></svg></button>
+      <button id="execution" title="暂停运行"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
       <button id="wake" title="唤醒"><svg><use href="#sun"/></svg></button>
       <button id="capture" title="保存截图"><svg><use href="#camera"/></svg></button>
-      <button id="pick" title="从画面选取控件" aria-pressed="false"><svg><use href="#target"/></svg></button>
+      <button id="pick" title="选取控件，也可直接右键点击画面" aria-pressed="false"><svg><use href="#target"/></svg></button>
       <div id="keys"></div>
     </aside>
   </main>
   <div id="notice" role="status" hidden><span></span><button title="关闭消息">×</button></div>
   <footer hidden>
     <button id="smaller" title="缩小">−</button>
-    <button id="zoom" title="原始尺寸">100%</button>
+    <button id="zoom" title="恢复 100% · Ctrl + 滚轮缩放，中键拖动平移">100%</button>
     <button id="larger" title="放大">+</button>
     <button id="fitScreen" title="适应视图"><svg><use href="#fit"/></svg></button>
     <button id="case" title="显示表壳" aria-pressed="true" hidden><svg><use href="#watch"/></svg></button>

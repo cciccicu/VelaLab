@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from . import _native
+from .official import OfficialHost
+from .storage import AsyncPartition, Partition, ResetResult
 from ._calls import AsyncView, Request, asynchronous, nothing, operation
 from ._types import ArtifactSource, LocalPath, source
 from .apps import Apps, AsyncApps
@@ -84,17 +86,29 @@ class Host:
         if root is None:
             root = _installation()
         self._native = _native.Host(root)
+        self.official = OfficialHost(root)
 
     @classmethod
     def from_paths(cls, *, worker: LocalPath, qemu: LocalPath, instances: LocalPath) -> Host:
         """Use explicit host executables and instance directory, overriding path defaults."""
         host = cls.__new__(cls)
         host._native = _native.Host.from_paths(worker, qemu, instances)
+        host.official = OfficialHost(Path(worker).resolve().parent.parent)
         return host
 
     @property
     def aio(self) -> AsyncHost:
         return AsyncHost(self)
+
+    @operation
+    def firmware_cache(self) -> Request[dict[str, Any]]:
+        """Group cached downloads by filename, including all associated board versions."""
+        return Request(self._native.firmware_cache(), dict)
+
+    @operation
+    def remove_cached_firmware(self, board: str, version: str) -> Request[dict[str, Any]]:
+        """Remove only a verified managed download, shared across any matching boards."""
+        return Request(self._native.remove_cached_firmware(board, version), dict)
 
     @operation
     def devices(self) -> Request[list[DeviceInfo | DeviceIssue]]:
@@ -184,6 +198,25 @@ class Device:
         """
         update = _native.Update(display_name, debug_service, setup, clear_setup)
         return Request(self._native.update_config(update), DeviceConfig._read)
+
+    def partition(self, name: str, *, romfs: bool = False) -> Partition:
+        """Select a partition for offline work. File operations require the instance to be stopped."""
+        return Partition(self._native, name, romfs)
+
+    @operation
+    def clone_to(self, name: str, *, display_name: str | None = None) -> Request[InstanceIdentity]:
+        """Copy a stopped instance and its writable storage to a new instance."""
+        return Request(self._native.clone_to(name, display_name), lambda row: InstanceIdentity(**row))
+
+    @operation
+    def factory_reset(self, *, ota: LocalPath | None = None) -> Request[ResetResult]:
+        """Erase the stopped instance and rebuild from the selected local firmware."""
+        return Request(self._native.factory_reset(ota), lambda row: ResetResult(InstanceIdentity(**row[0]), row[1]))
+
+    @operation
+    def canopus_development(self, /, action: str, **options: Any) -> Request[dict[str, Any]]:
+        """Execute a development action and preserve per-stage receipts, including partial failures."""
+        return Request(self._native.canopus_development({"action": action, **options}), dict)
 
     @operation
     def delete(self) -> Request[None]:
@@ -315,6 +348,21 @@ class Session:
     def status(self) -> Request[Status]:
         """Read this run only. boot_generation changes on an in-process firmware reset."""
         return Request(self._native.status(), _status)
+
+    @operation
+    def pause(self) -> Request[bool]:
+        """Pause this run. False means it was already paused. Host deadlines keep running."""
+        return Request(self._native.pause(), bool)
+
+    @operation
+    def resume(self) -> Request[bool]:
+        """Resume this run. False means it was already running."""
+        return Request(self._native.resume(), bool)
+
+    @operation
+    def nsh_commands(self) -> Request[dict[str, list[str]]]:
+        """Read supported commands and built-in apps from the current NSH session."""
+        return Request(self._native.nsh_commands(), dict)
 
     @operation
     def wait_ready(self, *, timeout: float | None = None) -> Request[Status]:
@@ -563,6 +611,8 @@ class Session:
 
 
 class AsyncHost(AsyncView[Host]):
+    firmware_cache: Final = asynchronous(Host.firmware_cache)
+    remove_cached_firmware: Final = asynchronous(Host.remove_cached_firmware)
     devices: Final = asynchronous(Host.devices)
     device: Final = asynchronous(Host.device)
     create: Final = asynchronous(Host.create)
@@ -570,6 +620,12 @@ class AsyncHost(AsyncView[Host]):
 
 
 class AsyncDevice(AsyncView[Device]):
+    def partition(self, name: str, *, romfs: bool = False) -> AsyncPartition:
+        return self._client.partition(name, romfs=romfs).aio
+
+    clone_to: Final = asynchronous(Device.clone_to)
+    factory_reset: Final = asynchronous(Device.factory_reset)
+    canopus_development: Final = asynchronous(Device.canopus_development)
     config: Final = asynchronous(Device.config)
     settings_catalog: Final = asynchronous(Device.settings_catalog)
     update_config: Final = asynchronous(Device.update_config)
@@ -587,6 +643,9 @@ class AsyncDevice(AsyncView[Device]):
 
 
 class AsyncSession(AsyncView[Session]):
+    pause: Final = asynchronous(Session.pause)
+    resume: Final = asynchronous(Session.resume)
+    nsh_commands: Final = asynchronous(Session.nsh_commands)
     @property
     def interconnect(self) -> AsyncInterconnect:
         return self._client.interconnect.aio

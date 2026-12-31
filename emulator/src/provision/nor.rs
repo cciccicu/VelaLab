@@ -10,6 +10,19 @@ use crc::{CRC_16_XMODEM, CRC_32_ISO_HDLC, Crc};
 use std::{fs, path::Path};
 use uuid::Uuid;
 
+const FSN: std::ops::Range<usize> = 0x13f..0x14f;
+const VARIANT: std::ops::Range<usize> = 3..5;
+
+pub(crate) fn factory_flash(model: &Model) -> Result<(&'static str, usize)> {
+    Ok(match model.storage {
+        Storage::Yaffs { .. } | Storage::IndexedYaffs { .. } => ("nor.img", 8 << 20),
+        Storage::DualNorEmmc { .. } => ("bth-nor.img", 4 << 20),
+        Storage::Resource { .. } => ("nor.img", 16 << 20),
+        Storage::Emmc { sensor_mib, .. } => ("sensor-nor.img", (sensor_mib as usize) << 20),
+        Storage::XringEmmc { .. } => anyhow::bail!("{} 用独立的 XRING eMMC 初始化", model.board),
+    })
+}
+
 pub(super) fn create(dir: &Path, model: &Model, binding: &Binding) -> Result<String> {
     let id = Uuid::new_v4();
     // Locally administered unicast, distinct from the HCI bridge. Use 46
@@ -31,18 +44,12 @@ pub(super) fn create(dir: &Path, model: &Model, binding: &Binding) -> Result<Str
         )
     };
 
-    let (name, size) = match model.storage {
-        Storage::Yaffs { .. } | Storage::IndexedYaffs { .. } => ("nor.img", 8 << 20),
-        Storage::DualNorEmmc { .. } => ("bth-nor.img", 4 << 20),
-        Storage::Resource { .. } => ("nor.img", 16 << 20),
-        Storage::Emmc { sensor_mib, .. } => ("sensor-nor.img", (sensor_mib as usize) << 20),
-        Storage::XringEmmc { .. } => anyhow::bail!("{} 用独立的 XRING eMMC 初始化", model.board),
-    };
+    let (name, size) = factory_flash(model)?;
     let mut flash = vec![0xff; size];
     match model.factory {
         Factory::Xring => anyhow::bail!("{} 不能使用 BES 出厂镜像", model.board),
         Factory::SerFlash => ser_flash(&mut flash, &mac, &did.to_string(), &psn)?,
-        Factory::RawInfo => {
+        Factory::RawInfo { fsn_code } => {
             let rec = &mut flash[16368 * 512..][..1292];
             put(rec, 0, &0x9a55u16.to_le_bytes());
             // n66 and o66 ReadBoardId prefer the factory byte at +0xe2
@@ -52,6 +59,15 @@ pub(super) fn create(dir: &Path, model: &Model, binding: &Binding) -> Result<Str
             }
             put(rec, 0x8a, &addr);
             put(rec, 0x92, did.to_string().as_bytes());
+            if let Some(code) = fsn_code {
+                // FSN precedes the independent PSN. Keep this a synthetic
+                // factory record, including when a product needs a variant.
+                let fsn = &mut rec[FSN];
+                fsn.fill(0);
+                put(fsn, 0, b"EMU");
+                fsn[VARIANT].copy_from_slice(&code);
+                put(fsn, VARIANT.end, suffix.as_bytes());
+            }
             rec[0x14f..0x14f + 24].fill(0);
             put(rec, 0x14f, psn.as_bytes());
             let mut crc = CRC.digest_with_initial(0);
@@ -85,10 +101,10 @@ pub(super) fn create(dir: &Path, model: &Model, binding: &Binding) -> Result<Str
                 }
             }
             match model.sensors.gnss {
-                Some(GnssReceiver::UartWithChip { chip, .. }) => {
+                Some(GnssReceiver::UartWithChip { chip }) => {
                     props.push_str(&format!("ro.factory.gnss.chip={chip}\n"));
                 }
-                Some(GnssReceiver::UartWithFlash(_)) => {
+                Some(GnssReceiver::UartWithFlash) => {
                     let bytes = fs::read(dir.join(crate::peripheral::GNSS_IMAGE))?;
                     let version = crate::peripheral::ag3335_version(&bytes)?;
                     props.push_str(&format!("persist.gnss_firmware={version}\n"));
@@ -141,12 +157,18 @@ const CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISO_HDLC);
 // Only the root metadata pair is needed. Tags are big-endian deltas,
 // while revision counters, the superblock and CRC words are little-endian.
 // https://github.com/littlefs-project/littlefs/blob/master/SPEC.md
-fn littlefs(part: &mut [u8], props: &[u8], sensor: bool) -> Result<()> {
-    let (block, count, io, version) = if sensor {
-        (4096usize, 64, 256usize, 0x20000)
+pub(crate) fn root_block_size(sensor: bool) -> usize {
+    if sensor { 4096 } else { 8192 }
+}
+
+pub(crate) fn littlefs(part: &mut [u8], props: &[u8], sensor: bool) -> Result<()> {
+    let block = root_block_size(sensor);
+    let (count, io, version) = if sensor {
+        (64, 256usize, 0x20000)
     } else {
-        (8192usize, 16, 512usize, 0x20001)
+        (16, 512usize, 0x20001)
     };
+    ensure!(part.len() >= 2 * block, "littlefs 根元数据对越界");
     ensure!(
         props.len() <= (block / 8).min(1022),
         "factory.prop 超过 littlefs 内联文件限制"
@@ -287,4 +309,100 @@ pub(super) fn coprocessors(
         bth.write_all(&data)?;
     }
     Ok(())
+}
+
+/// Carry only the immutable manufacturing record into a freshly prepared
+/// NOR. Other flash pages (AP, user data and peripherals) remain fresh.
+pub(crate) fn retain_record(model: &Model, mac: &str, old: &[u8], new: &mut [u8]) -> Result<()> {
+    let (_, size) = factory_flash(model)?;
+    ensure!(old.len() == size && new.len() == size, "工厂 NOR 容量不符");
+    let hex = mac.replace(':', "");
+    let addr: [u8; 6] = hex::decode(&hex)?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("实例 MAC 无效"))?;
+    let range = match model.factory {
+        Factory::RawInfo { fsn_code } => {
+            let start = 16368 * 512;
+            let rec = &old[start..][..1292];
+            let mut crc = CRC.digest_with_initial(0);
+            crc.update(&rec[12..1291]);
+            ensure!(
+                rec[..2] == 0x9a55u16.to_le_bytes()
+                    && rec[4..8] == (!crc.finalize()).to_le_bytes()
+                    && rec[0x8a..0x90] == addr
+                    && model.board_id.is_none_or(|id| rec[0xe2] == id)
+                    && fsn_code.is_none_or(|code| rec[FSN][VARIANT] == code),
+                "RawInfo 工厂信息校验失败"
+            );
+            start..start + 1292
+        }
+        Factory::SerFlash => {
+            let rec = &old[0x7c000..0x7c400];
+            let crc = Crc::<u16>::new(&CRC_16_XMODEM);
+            ensure!(
+                rec[0] == 0xa5
+                    && rec[0xc0] == 0xa5
+                    && rec[0x39..0x45] == *hex.as_bytes()
+                    && rec[0xfe..0x100] == crc.checksum(&rec[0xc0..0xfe]).to_le_bytes()
+                    && rec[0x3fe] == crc.checksum(&rec[..0x3fe]) as u8,
+                "SER_FLASH 工厂信息校验失败"
+            );
+            0x7c000..0x7c400
+        }
+        Factory::WatchRecord => {
+            let rec = &old[0xcc0000..][..256];
+            ensure!(
+                rec[8..14] == addr && rec[77..].starts_with(model.model_number.as_bytes()),
+                "手表工厂信息与实例不符"
+            );
+            0xcc0000..0xcc0100
+        }
+        _ => anyhow::bail!("{} 不使用固定工厂记录", model.board),
+    };
+    new[range.clone()].copy_from_slice(&old[range]);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(velalab_device_lab)]
+    #[test]
+    fn shared_board_rejects_the_other_factory_variant() -> Result<()> {
+        let first = Model::find("o66glt")?;
+        let second = Model::find("o66glp")?;
+        let (name, size) = factory_flash(first)?;
+        let tmp = tempfile::tempdir()?;
+        let mac = create(tmp.path(), first, &Binding::generate()?)?;
+        let old = fs::read(tmp.path().join(name))?;
+        let mut new = vec![0xff; size];
+        let rec = &old[16368 * 512..];
+        assert!(rec[FSN].starts_with(b"EMUT8"));
+        assert!(rec[FSN.end..].starts_with(b"QEMU"));
+        assert_eq!(first.board_id, second.board_id);
+        assert!(retain_record(second, &mac, &old, &mut new).is_err());
+        assert!(new.iter().all(|b| *b == 0xff));
+        retain_record(first, &mac, &old, &mut new)?;
+        assert_eq!(old, new);
+        Ok(())
+    }
+
+    #[test]
+    fn retain_only_the_expected_factory_record() -> Result<()> {
+        for board in ["n66", "n67", "p65"] {
+            let model = Model::find(board)?;
+            let (name, size) = factory_flash(model)?;
+            let temp = tempfile::tempdir()?;
+            let mac = create(temp.path(), model, &Binding::generate()?)?;
+            let mut source = fs::read(temp.path().join(name))?;
+            let mut dest = vec![0xff; size];
+            assert!(retain_record(model, "00:00:00:00:00:00", &source, &mut dest).is_err());
+            source[128] = 1;
+            retain_record(model, &mac, &source, &mut dest)?;
+            source[128] = 0xff;
+            assert!(source == dest);
+        }
+        Ok(())
+    }
 }

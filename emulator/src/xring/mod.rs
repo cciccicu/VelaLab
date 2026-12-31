@@ -186,7 +186,7 @@ pub(super) async fn probe(socket: &mut crate::qmp::Socket) -> anyhow::Result<cra
         diagnostics: Diagnostics,
     }
 
-    let status = socket.execute("query-status", json!({})).await?;
+    let (qmp, bt_page_scan) = socket.run_and_scan().await?;
     let raw = socket
         .execute(
             "qom-get",
@@ -196,35 +196,13 @@ pub(super) async fn probe(socket: &mut crate::qmp::Socket) -> anyhow::Result<cra
         .context("读取 XRING 设备状态")?;
     let snapshot: Snapshot = serde_json::from_value(raw).context("XRING 设备状态格式无效")?;
     Ok(crate::Probe {
-        qmp: status["status"]
-            .as_str()
-            .context("QMP 状态无效")?
-            .to_owned(),
+        qmp,
         panel_visible: snapshot.panel_visible,
         last_frame: (snapshot.last_frame_ms != 0)
             .then(|| crate::timestamp(snapshot.last_frame_ms))
             .transpose()?,
-        bt_page_scan: socket
-            .execute(
-                "qom-get",
-                json!({"path":"/machine/btss","property":"page-scan"}),
-            )
-            .await?
-            .as_bool()
-            .context("读取 XRING 蓝牙扫描状态")?,
+        bt_page_scan,
         xring: Some(snapshot.diagnostics),
+        firmware_aod: None,
     })
-}
-
-/// The S4 welcome animation has a complete LVGL screen and pageview, but
-/// its sole content is a frameanim object. Do not mistake it for a usable
-/// page. The firmware can keep the animation attached behind later pages.
-pub(super) fn starting_animation(nodes: &[crate::WidgetNode]) -> bool {
-    nodes.iter().any(|n| n.kind == "frameanim")
-        && nodes.iter().all(|n| {
-            matches!(
-                n.kind.as_str(),
-                "object" | "eventdispatch" | "pageview" | "frameanim"
-            )
-        })
 }

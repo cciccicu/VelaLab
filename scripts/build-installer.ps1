@@ -8,6 +8,7 @@ if (!(Test-Path -LiteralPath "$root/libexec/qemu/qemu-system-arm.exe")) {
     throw '请先运行 scripts/build-qemu.sh 准备模拟器。'
 }
 & "$PSScriptRoot/build.ps1" -Release -EmulatorUI
+npm ci --prefix "$root/libexec/official/inspector" --omit=dev --ignore-scripts --no-audit --no-fund
 $workspace = cargo metadata --locked --no-deps --format-version 1 --manifest-path "$root/Cargo.toml" | ConvertFrom-Json
 $appVersion = ($workspace.packages | Where-Object name -eq 'velalab-cli').version
 

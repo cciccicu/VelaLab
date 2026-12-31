@@ -88,6 +88,16 @@ impl Host {
         )))
     }
 
+    fn firmware_cache(&self) -> Task {
+        let host = self.0.clone();
+        Task::blocking(move || host.firmware_cache())
+    }
+
+    fn remove_cached_firmware(&self, board: String, version: String) -> Task {
+        let host = self.0.clone();
+        Task::blocking(move || host.remove_cached_firmware(&board, &version))
+    }
+
     fn devices(&self) -> Task {
         let host = self.0.clone();
         Task::blocking(move || host.devices())
@@ -147,6 +157,85 @@ impl Device {
         let d = self.0.clone();
         let update = update.0.clone();
         Task::blocking(move || d.update_config(update))
+    }
+
+    fn clone_to(&self, name: String, display_name: Option<String>) -> Task {
+        let device = self.0.clone();
+        Task::blocking(move || device.offline()?.clone_to(&name, display_name))
+    }
+
+    fn factory_reset(&self, ota: Option<PathBuf>) -> Task {
+        let device = self.0.clone();
+        Task::blocking(move || {
+            let reset = device.offline()?.factory_reset(ota.as_deref())?;
+            Ok((reset.identity, reset.cleanup_error.map(|e| e.to_string())))
+        })
+    }
+
+    fn canopus_development(&self, request: &Bound<'_, PyAny>) -> PyResult<Task> {
+        let device = self.0.clone();
+        let action = parse(request)?;
+        Ok(Task::data(async move {
+            velalab_canopus_development::execute(&device, action).await
+        }))
+    }
+
+    fn offline_list(&self, partition: String, path: String, romfs: bool) -> Task {
+        let device = self.0.clone();
+        Task::blocking(move || {
+            let offline = device.offline()?;
+            if romfs {
+                offline.romfs(&partition)?.list(&path)
+            } else {
+                offline.files(&partition)?.list(&path)
+            }
+        })
+    }
+
+    fn offline_read(&self, partition: String, path: String, romfs: bool) -> Task {
+        let device = self.0.clone();
+        Task::object(async move {
+            tokio::task::spawn_blocking(move || {
+                let offline = device.offline()?;
+                if romfs {
+                    Ok(offline.romfs(&partition)?.read(&path, usize::MAX)?.to_vec())
+                } else {
+                    offline.files(&partition)?.read(&path, usize::MAX)
+                }
+            })
+            .await?
+        })
+    }
+
+    fn offline_edit(
+        &self,
+        partition: String,
+        op: &str,
+        path: String,
+        to: String,
+        data: Vec<u8>,
+        replace: bool,
+    ) -> Task {
+        let device = self.0.clone();
+        let op = op.to_owned();
+        Task::blocking(move || {
+            use emulator::offline::Edit;
+            let edit = match op.as_str() {
+                "put" => Edit::Put {
+                    path: &path,
+                    data: &data,
+                    replace,
+                },
+                "mkdir" => Edit::Mkdir(&path),
+                "rename" => Edit::Rename {
+                    from: &path,
+                    to: &to,
+                },
+                "remove" => Edit::Remove(&path),
+                _ => anyhow::bail!("未知的文件操作"),
+            };
+            device.offline()?.edit_files(&partition, &[edit])
+        })
     }
 
     fn delete(&self) -> Task {
@@ -266,6 +355,21 @@ impl Session {
     fn status(&self) -> Task {
         let s = self.0.clone();
         Task::data(async move { s.status().await.map(status) })
+    }
+
+    fn pause(&self) -> Task {
+        let s = self.0.clone();
+        Task::data(async move { s.pause().await })
+    }
+
+    fn resume(&self) -> Task {
+        let s = self.0.clone();
+        Task::data(async move { s.resume().await })
+    }
+
+    fn nsh_commands(&self) -> Task {
+        let s = self.0.clone();
+        Task::data(async move { s.nsh_commands().await })
     }
 
     fn wait_ready(&self, timeout: Option<f64>) -> PyResult<Task> {

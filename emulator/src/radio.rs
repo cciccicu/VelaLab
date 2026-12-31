@@ -70,7 +70,7 @@ impl Session {
             }
             _ => {}
         }
-        timeout(limit, protocol::radio(&run, op))
+        timeout(limit, protocol::radio(&run, op, self.sequence_generation))
             .await
             .context("等待蓝牙请求完成超时，请检查固件启动和蓝牙连接状态")?
     }

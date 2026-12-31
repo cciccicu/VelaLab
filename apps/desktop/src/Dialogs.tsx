@@ -5,9 +5,11 @@ import type { Controller } from './useDevice'
 import { pickFile, type Preferences } from './api'
 import { Picker } from './Picker'
 import { DeviceSystem } from './DeviceSystem'
+import { useOfficialCreate } from './OfficialCreate'
 import { CreationView, useCreation } from './CreationView'
+import { FirmwareCache } from './Maintenance'
 
-export type DialogName = 'new' | 'settings' | 'config' | 'system' | 'delete' | 'force' | 'restart'
+export type DialogName = 'new' | 'official' | 'settings' | 'config' | 'system' | 'delete' | 'force' | 'restart' | 'clone' | 'reset'
 type Service = 'enabled' | 'disabled' | 'removed'
 type Config = { display_name: string; debug_service: Service; development_setup: { language: string } | null }
 
@@ -29,10 +31,13 @@ const languages = new Map([
 ])
 const titles = {
   new: '新建设备',
-  settings: '窗口设置',
-  config: '设备配置',
-  system: '设备配置',
+  official: '新建设备',
+  settings: '设置',
+  config: '实例配置',
+  system: '设备系统设置',
   delete: '删除设备',
+  clone: '克隆设备',
+  reset: '恢复出厂设置',
   force: '强制关机',
   restart: '重启设备',
 }
@@ -82,28 +87,29 @@ type Props = {
 }
 
 export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props) {
-  const [section, setSection] = useState(
-    page === 'system' ? '设备系统' : page === 'config' ? '实例配置' : '外观与布局',
-  )
-  const system = section === '设备系统'
+  const [section, setSection] = useState('外观与布局')
+  const system = page === 'system'
   const ref = useRef<HTMLDialogElement>(null)
   const [busy, setBusy] = useState(false)
   const creation = useCreation()
+  const sdk = page === 'official'
+  const official = useOfficialCreate(ctl, sdk)
   const [error, setError] = useState('')
   const create = page === 'new',
-    config = page === 'config' || page === 'system',
+    config = page === 'config',
     settings = page === 'settings'
   const locked = config && ctl.running
   const [loaded, setLoaded] = useState(!config)
-  const { models, items } = ctl.catalogue
-  const [model, setModel] = useState(ctl.model || models[0])
+  const { items } = ctl.catalogue
+  const models = ctl.catalogue.models.filter((m) => !m.official)
+  const [model, setModel] = useState(ctl.model && (!create || !ctl.model.official) ? ctl.model : models[0])
   const [version, setVersion] = useState(model.versions[0])
   const [editedName, setEditedName] = useState<string>()
   const [ota, setOta] = useState('')
   const [service, setService] = useState<Service>('enabled')
   const [language, setLanguage] = useState('zh_CN')
   const [setup, setSetup] = useState(create)
-  const instance = create
+  const instance = create || page === 'clone'
     ? available(
         items.map((d) => d.instance.toLowerCase()),
         (n) => 'device-' + n,
@@ -111,7 +117,9 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
     : ctl.instance
   const name =
     editedName ??
-    (create
+    (page === 'clone'
+      ? available(items.map((d) => d.display_name), (n) => ctl.current!.display_name + ' 副本 ' + n)
+      : create
       ? available(
           items.map((d) => d.display_name),
           (n) => (n === 1 ? model.name : model.name + '（' + n + '）'),
@@ -145,6 +153,32 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
       live = false
     }
   }, [config, instance])
+  const firmwareFile = (
+    <label className="field">
+      本地全量固件
+      <div className="row">
+        <input
+          placeholder={create ? '留空使用缓存或自动下载' : '留空使用原先的全量包'}
+          value={ota}
+          onChange={(e) => setOta(e.target.value)}
+        />
+        <button
+          type="button"
+          className="outline"
+          onClick={() =>
+            pickFile()
+              .then((path) => {
+                if (path) setOta(path)
+              })
+              .catch((e) => setError(String(e)))
+          }
+        >
+          <FolderOpen />
+          浏览
+        </button>
+      </div>
+    </label>
+  )
   async function save() {
     if (busy || system) return
     if (settings || locked) {
@@ -153,7 +187,13 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
     }
     setBusy(true)
     setError('')
+    let warning: string | null = null
     try {
+      if (sdk) {
+        await ctl.refresh(await official.create(), true)
+        onPage()
+        return
+      }
       const settings = {
         display_name: name.trim(),
         service,
@@ -168,10 +208,15 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
           ota: ota.trim().replace(/^"|"$/g, '') || null,
           settings,
         })
+      } else if (page === 'clone') {
+        await invoke('clone_device', { instance: ctl.instance, destination: instance, name: name.trim() })
+      } else if (page === 'reset') {
+        warning = await invoke<string | null>('reset_device', { instance, ota: ota.trim().replace(/^"|"$/g, '') || null })
       } else if (config) {
         await invoke('configure', { instance, settings })
       } else await invoke('power', { instance, action: page })
       await ctl.refresh(instance, true)
+      if (warning) ctl.fail('已重置，但清理旧文件失败 · ' + warning)
       onPage()
     } catch (e) {
       setError(String(e))
@@ -180,7 +225,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
     }
   }
   const form = (children: ReactNode) => <fieldset disabled={busy || locked || !loaded}>{children}</fieldset>
-  const dangerous = page === 'delete' || page === 'force'
+  const dangerous = page === 'reset' || page === 'delete' || page === 'force'
   async function chooseFolder() {
     setError('')
     try {
@@ -194,7 +239,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
     <dialog
       ref={ref}
       className="prefs"
-      data-page={config ? 'config' : page}
+      data-page={page}
       aria-label={titles[page]}
       onCancel={(e) => {
         e.preventDefault()
@@ -211,16 +256,22 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
         }}
       >
         <header>
-          <h2>{create && busy ? '正在创建设备' : titles[page]}</h2>
-          {config && <span className="config-name">{ctl.current?.display_name}</span>}
+          <h2>{(create || sdk) && busy ? '正在创建设备' : titles[page]}</h2>
+          {(config || system) && <span className="config-name">{ctl.current?.display_name}</span>}
           <div className="spacer" />
           <button type="button" className="icon" disabled={busy} aria-label="关闭" onClick={() => onPage()}>
             <X />
           </button>
         </header>
-        {(settings || config) && (
+        {(create || sdk) && (
           <nav className="pref-tabs">
-            {(config ? ['实例配置', '设备系统'] : ['外观与布局', '截图', '快捷键']).map((item) => (
+            <button type="button" aria-pressed={create} disabled={busy} onClick={() => onPage('new')}>真机固件模拟器</button>
+            <button type="button" aria-pressed={sdk} disabled={busy} onClick={() => onPage('official')}>官方模拟器</button>
+          </nav>
+        )}
+        {settings && (
+          <nav className="pref-tabs">
+            {['外观与布局', '截图', '快捷键', '固件缓存'].map((item) => (
               <button
                 type="button"
                 key={item}
@@ -234,6 +285,16 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
           </nav>
         )}
         <div className={system ? 'dialog-content system-content' : 'dialog-content'} key={section}>
+          {sdk && (busy ? official.progress : form(official.fields()))}
+          {settings && section === '固件缓存' && <FirmwareCache ctl={ctl} busy={busy} setBusy={setBusy} />}
+          {page === 'clone' && (
+            <label className="field">
+              <span>从「{ctl.current?.display_name}」复制存档，新设备名称</span>
+              <input autoFocus value={name} disabled={busy} onChange={(e) => setEditedName(e.target.value)} required />
+            </label>
+          )}
+          {page === 'reset' && <p>将清除「{name}」的应用、设置和存档，并使用当前版本的固件重新制备设备。此操作无法撤销。</p>}
+          {page === 'reset' && form(firmwareFile)}
           {settings && section === '外观与布局' && (
             <>
               <h3>主题</h3>
@@ -252,13 +313,6 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
               </div>
               <h3>模拟器画面</h3>
               <Switch
-                label="显示表壳与表带"
-                detail={prefs.raw ? '关闭原始画布后可显示设备外观' : '使用本机 SDK 中匹配的设备外观'}
-                value={prefs.skin}
-                disabled={prefs.raw}
-                onChange={(skin) => change({ skin })}
-              />
-              <Switch
                 label="显示原始画布"
                 detail="查看屏幕轮廓外的像素，截图也会保留这些内容"
                 value={prefs.raw}
@@ -266,7 +320,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
               />
               <div className="switch-row">
                 <span>
-                  窗口布局<small>展开设备栏，调试工具停靠到右侧</small>
+                  窗口布局<small>展开设备栏，恢复右侧栏和底栏的默认工具组</small>
                 </span>
                 <button type="button" className="outline" onClick={resetLayout}>
                   恢复默认布局
@@ -305,8 +359,9 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
               {[
                 ['截取屏幕', 'Ctrl', 'Shift', 'S'],
                 ['显示或隐藏设备栏', 'Ctrl', 'B'],
-                ['打开窗口设置', 'Ctrl', ','],
-                ['按菜单顺序切换调试工具', 'Ctrl', '1 – 8'],
+                ['打开设置', 'Ctrl', ','],
+                ['显示或隐藏底栏', 'Ctrl', 'J'],
+                ['打开对应的调试工具', 'Ctrl', '1 – 9、0'],
                 ['定位当前工具的搜索框或文件路径', 'Ctrl', 'F'],
               ].map(([action, ...keys]) => (
                 <div className="switch-row" key={action}>
@@ -323,7 +378,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
           {system && (
             <DeviceSystem
               ctl={ctl}
-              tools={loaded ? service === 'enabled' : undefined}
+              tools={ctl.status?.tools}
               languages={languages}
               busy={busy}
               setBusy={setBusy}
@@ -337,7 +392,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
               source={creation.source}
             />
           )}
-          {((create && !busy) || (config && !system)) &&
+          {((create && !busy) || config) &&
             form(
               <>
                 {create ? (
@@ -374,7 +429,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                     {model.name} · {ctl.current?.version}
                     <small>
                       {locked
-                        ? '关机后可修改实例配置。运行中的系统偏好可在「设备系统」修改。'
+                        ? '关机后可修改实例配置。运行中的系统偏好可在「设备系统设置」修改。'
                         : '实例配置在下次开机时生效。'}
                     </small>
                   </div>
@@ -413,30 +468,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                           }}
                         />
                       </div>
-                      <label className="field">
-                        本地全量固件
-                        <div className="row">
-                          <input
-                            placeholder="留空使用缓存或自动下载"
-                            value={ota}
-                            onChange={(e) => setOta(e.target.value)}
-                          />
-                          <button
-                            type="button"
-                            className="outline"
-                            onClick={() =>
-                              pickFile()
-                                .then((path) => {
-                                  if (path) setOta(path)
-                                })
-                                .catch((e) => setError(String(e)))
-                            }
-                          >
-                            <FolderOpen />
-                            浏览
-                          </button>
-                        </div>
-                      </label>
+                      {firmwareFile}
                     </>
                   )}
                   <div className="field inline">
@@ -514,9 +546,9 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
               type={system ? 'button' : 'submit'}
               onClick={system ? () => onPage() : undefined}
               className={dangerous ? 'destructive' : 'primary'}
-              disabled={busy || (!system && (!loaded || ((create || config) && !name.trim())))}
+              disabled={busy || (sdk && !official.ready) || (!system && (!loaded || ((create || config || page === 'clone') && !name.trim())))}
             >
-              {settings || locked || system ? '完成' : create ? '创建设备' : config ? '保存' : titles[page]}
+              {settings || locked || system ? '完成' : create || sdk ? '创建设备' : config ? '保存' : titles[page]}
             </button>
           </footer>
         )}

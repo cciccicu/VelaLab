@@ -2,12 +2,12 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "o63",
-    sensors: SensorSet::ENVIRONMENT.with_gnss(GnssReceiver::Spi("gps/gnss_CM4.bin")),
+    sensors: SensorSet::ENVIRONMENT.with_gnss(GnssReceiver::Spi),
     name: "小米 Watch S4 41mm",
     model_number: "M2502W1",
     astrobox_id: "xmws441",
     product: "miwear.watch.o63",
-    versions: &[catalog::O63_3_100_032],
+    versions: &[catalog::O63_3_100_032, catalog::O63_3_100_006],
     platform: Platform::Bes,
     xring: None,
     chip: "best1600",

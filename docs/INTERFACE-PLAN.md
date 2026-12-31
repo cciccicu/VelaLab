@@ -77,7 +77,7 @@
 
 ## 三、模拟器 MCP
 
-原 42 个工具已合并为[21 个工具](MCP-DESIGN.md#工具与参数)。MCP 专注单设备自动化。工程、构建和工具链继续由 CLI 提供。
+原 42 个工具已合并为[23 个工具](MCP-DESIGN.md#工具与参数)。MCP 专注单设备自动化。工程、构建和工具链继续由 CLI 提供。
 
 - **组织工具。** 同一资源的操作通过 `action` 选择，只需一次查询的工具直接接受查询条件。把实例配置、生命周期、观测和运行时设置分清。安装分别进入 `device_quickapp`、`device_watchface`、`device_canopus`，只传一个实例。
 - **查询结果。** `device_status` 默认给摘要，可用 `include` 和 `storage` 请求明细。日志、快应用与 Canopus 查询使用 Rust 提供的结果，无需调用者选择 `online`、`runtime` 或 `diagnostics`。结构化保留缺失原因、游标、回执和错误。

@@ -2,6 +2,7 @@
 //! startup volume, ABI and pairing controls have all been verified.
 //! Instruction addresses are even. They are never probed at boot.
 use super::{
+    AppExit::{self, Foreground, Named},
     Confirmation, Imports, Layout,
     LogControl::{Builtin, Mask},
     LogReader::{Ring, Saved},
@@ -9,6 +10,21 @@ use super::{
 };
 
 use super::super::controls::catalog as preferences;
+use crate::firmware::catalog as ota;
+use crate::guest::abi::PageLookup;
+
+mod n66;
+mod n67;
+mod o65;
+mod o66;
+mod p62;
+mod p65;
+mod p67;
+mod q63;
+#[cfg(velalab_device_lab)]
+mod q65;
+mod q66;
+mod s4;
 
 const RING: Logging = Logging {
     reader: Ring,
@@ -30,6 +46,10 @@ const STAT24: Layout = Layout {
     rom: 0x0a000000,
     ram: 0x2a000000,
 };
+const STAT24_NAME95: Layout = Layout {
+    dirent_bytes: Some(95),
+    ..STAT24
+};
 const STAT32: Layout = Layout {
     stat_size: 32,
     ..STAT24
@@ -46,62 +66,89 @@ const PSRAM_WINDOW: Layout = Layout {
 
 use super::super::abi::TaskApi::{Create, Spawn};
 
+// These stock builds inline the system decision. A standalone
+// framework response pairs successfully but can leave the reminder
+// above every app. Complete the original prompt exactly once instead.
+const RECT_432: Pairing = Pairing {
+    cancel: [122, 458],
+    accept: [310, 458],
+    expected: 0xe42a8257,
+};
+
 const ROUND_466: Pairing = Pairing {
     cancel: [158, 382],
     accept: [310, 382],
     expected: 0x56859082,
 };
 
+// Model selection owns the allowed packages and their order. Here an
+// immutable package digest maps to exactly one reviewed AP. Several
+// packages can carry the same AP, including different regional releases.
+struct Binding {
+    packages: &'static [crate::Firmware],
+    profile: Profile,
+}
+
+const fn bind(packages: &'static [crate::Firmware], profile: Profile) -> Binding {
+    Binding { packages, profile }
+}
+
+fn bindings() -> impl Iterator<Item = &'static Binding> {
+    [
+        OTHER,
+        n66::IMAGES,
+        n67::IMAGES,
+        o65::IMAGES,
+        o66::IMAGES,
+        p62::IMAGES,
+        p65::IMAGES,
+        p67::IMAGES,
+        q63::IMAGES,
+        #[cfg(velalab_device_lab)]
+        q65::IMAGES,
+        q66::IMAGES,
+        s4::IMAGES,
+    ]
+    .into_iter()
+    .flatten()
+}
+
+pub(super) fn lookup(firmware: &crate::Firmware) -> Option<&'static Profile> {
+    bindings()
+        .find(|b| b.packages.iter().any(|fw| fw.sha256 == firmware.sha256))
+        .map(|b| &b.profile)
+}
+
+#[cfg(test)]
+#[test]
+fn each_installed_package_has_one_reviewed_ap() {
+    use std::collections::BTreeSet;
+    let selected = crate::model::registered()
+        .flat_map(|board| board.versions.iter().map(|fw| fw.sha256))
+        .collect::<BTreeSet<_>>();
+    let mut packages = BTreeSet::new();
+    let mut images = BTreeSet::new();
+    for binding in bindings() {
+        assert!(!binding.packages.is_empty());
+        assert!(
+            images.insert(binding.profile.sha256),
+            "duplicate AP {}",
+            binding.profile.sha256
+        );
+        for fw in binding.packages {
+            assert!(packages.insert(fw.sha256), "ambiguous OTA {}", fw.sha256);
+        }
+    }
+    assert_eq!(selected, packages);
+}
+
 #[rustfmt::skip]
-pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
-    Some(match (board, version) {
-        ("n66" | "n66nfc", "3.1.32") => Profile {
-            sha256: "9c02dab4020b2cc9666ee7d34cf27d311b76aadcec519a38361bbcbd94c53264",
-            confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c46b688, finish: 0x0c324490 },
-            controls: &preferences::N66_32,
-            nor: Some(0x100000), layout: Layout { dirent_bytes: Some(95), ..STAT24 }, log: saved(Some(0x0c227070)),
-            imports: Imports {
-                task: Create(0xc13ef48), usleep: 0xc1688d0, clock_gettime: 0xc13b1d8, errno: 0xc15f0c8,
-                open: 0xc3942a0, read: 0xc393466, write: 0xc39349e, close: 0xc39025c,
-                lseek: 0xc3932bc, stat: 0xc391f32, statfs: 0xc391f70,
-                opendir: 0xc15f0e0, readdir: 0xc15f140, closedir: 0xc15f118,
-                mkdir: 0xc39146c, rename: 0xc391974, unlink: 0xc3920fc, rmdir: 0xc391c58,
-                mkfifo: 0xc503740, sh: 0xc1cad64, fcntl: None,
-                property_get: 0xc3e6b08, property_set: 0xc3e4f7c,
-            },
-        },
-        ("o66" | "o66nfc", "3.1.33") => Profile {
-            sha256: "f8d5e314c6297e43d24078c5dc1f3b7205612d9a49f8d29d2ec45a2f959b9df7",
-            confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 1, pending: 0x0c472a28, finish: 0x0c34b4a8 },
-            controls: &preferences::O66,
-            nor: Some(0xa0000), layout: Layout { dirent_bytes: Some(95), ..STAT24 }, log: RING,
-            imports: Imports {
-                task: Create(0xc0ed0a0), usleep: 0xc11ed98, clock_gettime: 0xc0ea200, errno: 0xc112e00,
-                open: 0xc39547c, read: 0xc3955dc, write: 0xc395ac6, close: 0xc394d10,
-                lseek: 0xc395374, stat: 0xc3959b8, statfs: 0xc3959f4,
-                opendir: 0xc112e18, readdir: 0xc112e78, closedir: 0xc112e50,
-                mkdir: 0xc3953c0, rename: 0xc39561c, unlink: 0xc395aa8, rmdir: 0xc3958fc,
-                mkfifo: 0xc53a1a8, sh: 0xc17a4a8, fcntl: Some(0xc394d2c),
-                property_get: 0xc4d3d90, property_set: 0xc4da8f4,
-            },
-        },
-        ("n67", "3.1.190") => Profile {
-            sha256: "3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f",
-            confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c45b5e8, finish: 0x0c303d58 },
-            controls: &preferences::N67,
-            nor: Some(0x80000), layout: STAT24, log: saved(Some(0x0c152114)),
-            imports: Imports {
-                task: Create(0xc0c0010), usleep: 0xc0ee82c, clock_gettime: 0xc0bb094, errno: 0xc0e4120,
-                open: 0xc37e30c, read: 0xc37f458, write: 0xc37f0fc, close: 0xc37dba4,
-                lseek: 0xc37e1f4, stat: 0xc37fc38, statfs: 0xc37fc74,
-                opendir: 0xc0e4138, readdir: 0xc0e4198, closedir: 0xc0e4170,
-                mkdir: 0xc37e248, rename: 0xc37f490, unlink: 0xc37fe00, rmdir: 0xc37f774,
-                mkfifo: 0xc4fdbbc, sh: 0xc103178, fcntl: None,
-                property_get: 0xc49d7c0, property_set: 0xc497d3a,
-            },
-        },
-        ("n62", "4.8.0") => Profile {
+static OTHER: &[Binding] = &[
+    bind(
+        &[ota::N62_4_8_0],
+        Profile {
             sha256: "30ad2cbebc0b12849441e135508b7488899000c15eed6a85dd46c286c8559646",
+            app_exit: Named { resolve: 0x2c69b0ec, finish: 0x2c69d634 },
             confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c6c4274, finish: 0x2c5a1748 },
             controls: &preferences::N62,
             nor: None, layout: STAT24, log: RING,
@@ -115,41 +162,13 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x2c742494, property_set: 0x2c73f170,
             },
         },
-        ("p65", "3.100.043") => Profile {
-            sha256: "a19b601477569765103eaf468b937bd8026b4d68ffa5c896bde222a79e475858",
-            confirmation: Confirmation::Framework { create: 0x0c0f1918, confirm: 0x0c0f9048, delete: 0x0c0f19b4 },
-            controls: &preferences::P65,
-            nor: Some(0xc0000), layout: STAT24, log: RING,
-            imports: Imports {
-                task: Create(0xc4c8b78), usleep: 0xc5098b0, clock_gettime: 0xc4c205c, errno: 0xc4f793c,
-                open: 0xc8bef00, read: 0xc8beaf0, write: 0xc8be040, close: 0xc8bdba8,
-                lseek: 0xc8bc178, stat: 0xc8bd290, statfs: 0xc8beb78,
-                opendir: 0xc4f7884, readdir: 0xc4f78ec, closedir: 0xc4f78c0,
-                mkdir: 0xc8bd850, rename: 0xc8bdf88, unlink: 0xc8befd0, rmdir: 0xc8bbe78,
-                mkfifo: 0xc4f8d48, sh: 0xc5ad858, fcntl: None,
-                property_get: 0xcb93434, property_set: 0xcb93928,
-            },
-        },
-        // The unpaired animation runs miwear at FIFO 102 long enough to
-        // starve both the console and the mailbox on single-threaded TCG.
-        ("q63", "4.101.020") => Profile {
-            sha256: "b85ea1f94d907805b8af1e4b52329ef977c1833399a181b337caf74b15dcccc7",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x11093aac, finish: 0x10d7ff98 },
-            controls: &preferences::Q63,
-            nor: None, layout: Layout { priority: 104, ..STAT32 }, log: RING,
-            imports: Imports {
-                task: Create(0x10872d8c), usleep: 0x10859a70, clock_gettime: 0x1086d5c0, errno: 0x1084a7bc,
-                open: 0x10847de0, read: 0x108483b8, write: 0x1084906e, close: 0x1083c55c,
-                lseek: 0x10847aa8, stat: 0x10848b7c, statfs: 0x10848d8c,
-                opendir: 0x1084a6b6, readdir: 0x1084a716, closedir: 0x1084a6ee,
-                mkdir: 0x10847ad4, rename: 0x108483d0, unlink: 0x10848f5c, rmdir: 0x108486a0,
-                mkfifo: 0x1084c5c8, sh: 0x10e94e64, fcntl: None,
-                property_get: 0x10beab54, property_set: 0x10beb018,
-            },
-        },
-        ("o65m", "3.110.078") => Profile {
+    ),
+    bind(
+        &[ota::O65M_3_110_078],
+        Profile {
             sha256: "5854008a0df5e2d2a04e0dc1187403bcbf56c7b0254d6c5d589cbb311457f400",
-            confirmation: Confirmation::Framework { create: 0x610d425c, confirm: 0x610d513c, delete: 0x610d42f8 },
+            app_exit: AppExit::Service { slot: 0x61a7d788, lookup: PageLookup::Standard, finish: 0x60ea5738 },
+            confirmation: Confirmation::Screen(RECT_432),
             controls: &preferences::O65M_078,
             nor: None, layout: Layout { dirent_bytes: Some(96), ..STAT24 }, log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
             imports: Imports {
@@ -162,23 +181,12 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x6116ef34, property_set: 0x6116f4ac,
             },
         },
-        ("n66" | "n66nfc", "3.1.35") => Profile {
-            sha256: "03e838857f68a98688173053c19990571c44a561cbb90d92a7fa798c85a32522",
-            confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c46b800, finish: 0x0c324470 },
-            controls: &preferences::N66_35,
-            nor: Some(0x100000), layout: Layout { dirent_bytes: Some(95), ..STAT24 }, log: saved(Some(0x0c2260f8)),
-            imports: Imports {
-                task: Create(0xc13ef3c), usleep: 0xc1688c0, clock_gettime: 0xc13b1cc, errno: 0xc15f0b8,
-                open: 0xc394420, read: 0xc3935e6, write: 0xc39361e, close: 0xc3903dc,
-                lseek: 0xc39343c, stat: 0xc3920b2, statfs: 0xc3920f0,
-                opendir: 0xc15f0d0, readdir: 0xc15f130, closedir: 0xc15f108,
-                mkdir: 0xc3915ec, rename: 0xc391af4, unlink: 0xc39227c, rmdir: 0xc391dd8,
-                mkfifo: 0xc5038e4, sh: 0xc1c85a8, fcntl: None,
-                property_get: 0xc3e6c88, property_set: 0xc3e50fc,
-            },
-        },
-        ("n67gl", "2.1.59") => Profile {
+    ),
+    bind(
+        &[ota::N67GL_2_1_59],
+        Profile {
             sha256: "70e6ec72112965e496c00df811f433737fe62335e96c6d6cf2e5fd575132ab61",
+            app_exit: Foreground,
             confirmation: Confirmation::System { topic: 0x0022_0006, br_edr: 0, pending: 0x0c3f6d44, finish: 0x0c2c0dd4 },
             controls: &preferences::N67GL,
             nor: Some(0x80000), layout: STAT24, log: saved(None),
@@ -192,54 +200,13 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0xc434d10, property_set: 0xc43492a,
             },
         },
-        ("p67", "3.101.043") => Profile {
-            sha256: "519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x0ca998d4, finish: 0x0c5e4158 },
-            controls: &preferences::P67,
-            nor: Some(0xc0000), layout: Layout { dirent_bytes: Some(95), ..STAT32 }, log: Logging { enable_info: Some(Mask(0x0c1f0ce0)), ..RING },
-            imports: Imports {
-                task: Create(0xc208ad8), usleep: 0xc1f5d0c, clock_gettime: 0xc201fe0, errno: 0xc1e45bc,
-                open: 0xc1d0a98, read: 0xc1d129c, write: 0xc1d2640, close: 0xc1b9e48,
-                lseek: 0xc1d0524, stat: 0xc1d1e9c, statfs: 0xc1d2250,
-                opendir: 0xc1e4528, readdir: 0xc1e4590, closedir: 0xc1e4564,
-                mkdir: 0xc1d05e8, rename: 0xc1d12e8, unlink: 0xc1d2444, rmdir: 0xc1d1648,
-                mkfifo: 0xc1e6d6c, sh: 0xc6ee7b4, fcntl: None,
-                property_get: 0xc3da854, property_set: 0xc3dad64,
-            },
-        },
-        ("q66" | "q66nfc", "4.100.179") => Profile {
-            sha256: "307adabe0ff61c77be73d045a8260e279cddd131c7a535a2678eb34199278a2b",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x0c6aaec8, finish: 0x0c5e317c },
-            controls: &preferences::Q66_179,
-            nor: Some(0xc0000), layout: STAT32, log: RING,
-            imports: Imports {
-                task: Create(0xc358870), usleep: 0xc34cb8c, clock_gettime: 0xc34d4dc, errno: 0xc349488,
-                open: 0xc342c1c, read: 0xc33d74c, write: 0xc33dc16, close: 0xc33818c,
-                lseek: 0xc33d4d8, stat: 0xc33e8f4, statfs: 0xc33db00,
-                opendir: 0xc351510, readdir: 0xc3494ba, closedir: 0xc34cc90,
-                mkdir: 0xc33d52c, rename: 0xc33d764, unlink: 0xc33dbb4, rmdir: 0xc33da44,
-                mkfifo: 0xc9133b4, sh: 0xc7153e6, fcntl: None,
-                property_get: 0xc8cbb9e, property_set: 0xc4adfbe,
-            },
-        },
-        ("q66nfc" | "q66", "4.100.211") => Profile {
-            sha256: "88b17bc5b6f7942985b59421ff0521ca37d14d51b388f0d8ad1ec2932e61126b",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x0c6b92dc, finish: 0x0c5e5e74 },
-            controls: &preferences::Q66_211,
-            nor: Some(0xc0000), layout: STAT32, log: RING,
-            imports: Imports {
-                task: Create(0xc358024), usleep: 0xc34cc3c, clock_gettime: 0xc34d58c, errno: 0xc349538,
-                open: 0xc342c98, read: 0xc33ff54, write: 0xc3404ce, close: 0xc3382c8,
-                lseek: 0xc33fce0, stat: 0xc340308, statfs: 0xc3403b8,
-                opendir: 0xc351748, readdir: 0xc34956a, closedir: 0xc34cd40,
-                mkdir: 0xc33fd34, rename: 0xc33ff6c, unlink: 0xc34046c, rmdir: 0xc34024c,
-                mkfifo: 0xc924c3c, sh: 0xc72262e, fcntl: None,
-                property_get: 0xc8dd566, property_set: 0xc4af06a,
-            },
-        },
-        ("o65m", "3.110.075") => Profile {
+    ),
+    bind(
+        &[ota::O65M_3_110_075],
+        Profile {
             sha256: "34483d1796430a60148b204188cf52f6951ecefff7d4c5f31a0705b0901b0597",
-            confirmation: Confirmation::Framework { create: 0x610d42fc, confirm: 0x610d51dc, delete: 0x610d4398 },
+            app_exit: AppExit::Service { slot: 0x61a7d848, lookup: PageLookup::Standard, finish: 0x60ea57d8 },
+            confirmation: Confirmation::Screen(RECT_432),
             controls: &preferences::O65M_075,
             nor: None, layout: STAT24, log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
             imports: Imports {
@@ -252,9 +219,13 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x6116efd4, property_set: 0x6116f54c,
             },
         },
-        ("o65m", "3.110.029") => Profile {
+    ),
+    bind(
+        &[ota::O65M_3_110_029],
+        Profile {
             sha256: "5855970beb89ab811ee841ffb4d61bb414cc018a1a50350d245fd73a12031bb6",
-            confirmation: Confirmation::Framework { create: 0x610ca86c, confirm: 0x610cb74c, delete: 0x610ca908 },
+            app_exit: AppExit::Service { slot: 0x61a6f358, lookup: PageLookup::Standard, finish: 0x60e9d370 },
+            confirmation: Confirmation::Screen(RECT_432),
             controls: &preferences::O65M_029,
             nor: None, layout: STAT24, log: Logging { enable_info: Some(Mask(0x6060650c)), ..RING },
             imports: Imports {
@@ -267,8 +238,12 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x6116554c, property_set: 0x61165ac4,
             },
         },
-        ("n62car", "5.3.0") => Profile {
+    ),
+    bind(
+        &[ota::N62CAR_5_3_0],
+        Profile {
             sha256: "4f92fd88a7b3c8f8e22aa36c8c060faef241800b9bdcd53b37d1f9552d44a48c",
+            app_exit: Named { resolve: 0x2c6ca3b0, finish: 0x2c6ce5c8 },
             confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c70f2f4, finish: 0x2c5c6ec4 },
             controls: &preferences::N62CAR,
             nor: None, layout: STAT24, log: RING,
@@ -282,8 +257,12 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x2c7d86ec, property_set: 0x2c7d416c,
             },
         },
-        ("n62cg", "5.4.0") => Profile {
+    ),
+    bind(
+        &[ota::N62CG_5_4_0],
+        Profile {
             sha256: "fb5d9798d685718947b3a60a338ca1aa0821309ead033f417c3617148651ac47",
+            app_exit: Named { resolve: 0x2c6c962c, finish: 0x2c6cd274 },
             confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c70f14c, finish: 0x2c5c545c },
             controls: &preferences::N62CG,
             nor: None, layout: STAT24, log: RING,
@@ -297,8 +276,12 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x2c7d8544, property_set: 0x2c7d3fc4,
             },
         },
-        ("n62lte", "4.7.0") => Profile {
+    ),
+    bind(
+        &[ota::N62LTE_4_7_0],
+        Profile {
             sha256: "ae71d608a3a55b75b2e6c296927b2d3b086e281a042517162bb42fd2bb6e2eed",
+            app_exit: Named { resolve: 0x2c6c9ce4, finish: 0x2c6cdc4c },
             confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c70f3bc, finish: 0x2c5c6eb4 },
             controls: &preferences::N62LTE,
             nor: None, layout: STAT24, log: RING,
@@ -312,69 +295,13 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x2c7d878c, property_set: 0x2c7d420c,
             },
         },
-        ("o62", "3.201.79") => Profile {
-            sha256: "cfcfe7de7c320c7188977a211fbf145af7b9122274502a5d2f31426eb89f81df",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c64197c, finish: 0x2c4ef148 },
-            controls: &preferences::O62,
-            nor: None, layout: STAT24, log: RING,
-            imports: Imports {
-                task: Create(0x2c1f3518), usleep: 0x2c20dc10, clock_gettime: 0x2c1f1000, errno: 0x2c1fefec,
-                open: 0x2c55d838, read: 0x2c55d5e0, write: 0x2c55d61a, close: 0x2c55af94,
-                lseek: 0x2c55ceb0, stat: 0x2c55b592, statfs: 0x2c55b8ec,
-                opendir: 0x2c1ff008, readdir: 0x2c1ff068, closedir: 0x2c1ff040,
-                mkdir: 0x2c55bbb8, rename: 0x2c55bc7c, unlink: 0x2c55c3ee, rmdir: 0x2c55bf58,
-                mkfifo: 0x2c71a8da, sh: 0x2c224cce, fcntl: None,
-                property_get: 0x2c6a1968, property_set: 0x2c69de40,
-            },
-        },
-        ("o62lte", "3.202.79") => Profile {
-            sha256: "19c3b196413213acdb4d9fab7d902fcf5e3bae0f4dc17759d6368981c98c0703",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c6c2314, finish: 0x2c540274 },
-            controls: &preferences::O62LTE,
-            nor: None, layout: STAT24, log: RING,
-            imports: Imports {
-                task: Create(0x2c1fe7a0), usleep: 0x2c20f1ac, clock_gettime: 0x2c1f9b54, errno: 0x2c204de4,
-                open: 0x2c5b7584, read: 0x2c5b7304, write: 0x2c5b733e, close: 0x2c5b4a40,
-                lseek: 0x2c5b6b98, stat: 0x2c5b50be, statfs: 0x2c5b5424,
-                opendir: 0x2c204e00, readdir: 0x2c204e60, closedir: 0x2c204e38,
-                mkdir: 0x2c5b5754, rename: 0x2c5b5818, unlink: 0x2c5b604e, rmdir: 0x2c5b5af4,
-                mkfifo: 0x2c844ec8, sh: 0x2c251f80, fcntl: None,
-                property_get: 0x2c7b075c, property_set: 0x2c7a94dc,
-            },
-        },
-        ("o63", "3.100.032") => Profile {
-            sha256: "a75f4f5b3a4e89adebdea3b1e0a9c7ea9091fcd1621db74656dcff353e7406c7",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c63bec4, finish: 0x2c4e38b0 },
-            controls: &preferences::O63,
-            nor: None, layout: STAT24, log: RING,
-            imports: Imports {
-                task: Create(0x2c1f2058), usleep: 0x2c20bde4, clock_gettime: 0x2c1efb80, errno: 0x2c1fdd34,
-                open: 0x2c54f440, read: 0x2c54f1e8, write: 0x2c54f222, close: 0x2c54d3bc,
-                lseek: 0x2c54eb52, stat: 0x2c54d92c, statfs: 0x2c54d968,
-                opendir: 0x2c1fdd50, readdir: 0x2c1fddb0, closedir: 0x2c1fdd88,
-                mkdir: 0x2c54d4cc, rename: 0x2c54d590, unlink: 0x2c54da20, rmdir: 0x2c54d86c,
-                mkfifo: 0x2c70b6ba, sh: 0x2c2f117a, fcntl: None,
-                property_get: 0x2c69b428, property_set: 0x2c699a98,
-            },
-        },
-        ("p65gl", "3.200.085") => Profile {
-            sha256: "8efdd1867126c7ed4a674e0a0ce5f44d92d53b19da2e5acc532c5752cb0bd98b",
-            confirmation: Confirmation::Framework { create: 0x0c0efcfc, confirm: 0x0c0f6f68, delete: 0x0c0efd98 },
-            controls: &preferences::P65GL,
-            nor: Some(0xc0000), layout: STAT24, log: RING,
-            imports: Imports {
-                task: Create(0xc4b6d50), usleep: 0xc4f79f8, clock_gettime: 0xc4b0994, errno: 0xc4e5adc,
-                open: 0xc8acd90, read: 0xc8ac698, write: 0xc8ad1c8, close: 0xc8ab4a0,
-                lseek: 0xc8abe00, stat: 0xc8acef8, statfs: 0xc8aaab8,
-                opendir: 0xc4e5a24, readdir: 0xc4e5a8c, closedir: 0xc4e5a60,
-                mkdir: 0xc8ab288, rename: 0xc8ad320, unlink: 0xc8ac8e0, rmdir: 0xc8aabf0,
-                mkfifo: 0xc4e6ee8, sh: 0xc5fc63c, fcntl: None,
-                property_get: 0xca8878c, property_set: 0xca88c80,
-            },
-        },
-        ("o62gl", "5.4.2") => Profile {
+    ),
+    bind(
+        &[ota::O62GL_5_4_2],
+        Profile {
             sha256: "44eaac5831cbae612ead1e371e26a5c142965605a8065605ec0db701a50b3c82",
-            confirmation: Confirmation::Framework { create: 0x2c883694, confirm: 0x2c884544, delete: 0x2c883708 },
+            app_exit: AppExit::Service { slot: 0x3c219ea8, lookup: PageLookup::Standard, finish: 0x2c7dc9b0 },
+            confirmation: Confirmation::Screen(ROUND_466),
             controls: &preferences::O62GL,
             nor: None, layout: STAT24, log: RING,
             imports: Imports {
@@ -387,8 +314,12 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x2c880f9c, property_set: 0x2c881514,
             },
         },
-        ("n62s", "3.111.032") => Profile {
+    ),
+    bind(
+        &[ota::N62S_3_111_032],
+        Profile {
             sha256: "86a8580db2f603101de017607b509b1968c10122c62c33323684bc13a54b9158",
+            app_exit: Named { resolve: 0x2c75c2e4, finish: 0x2c75f59c },
             confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x2c7a3d48, finish: 0x2c642bac },
             controls: &preferences::N62S,
             nor: None, layout: STAT24, log: RING,
@@ -402,23 +333,12 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x2c867a54, property_set: 0x2c863178,
             },
         },
-        ("o65", "3.100.105") => Profile {
-            sha256: "1e510ba5d1cfa5ff49e58aeb89ffcc39fe9742ac1331929c314ad69ee21f3174",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x0c64ef04, finish: 0x0c4f03cc },
-            controls: &preferences::O65,
-            nor: Some(0x80000), layout: STAT24, log: Logging { enable_info: Some(Builtin(0x0c300a98)), ..RING },
-            imports: Imports {
-                task: Spawn(0xc6d96c8), usleep: 0xc284088, clock_gettime: 0xc25b2c0, errno: 0xc2781c8,
-                open: 0xc55b498, read: 0xc55b230, write: 0xc55b270, close: 0xc55a660,
-                lseek: 0xc55a738, stat: 0xc558b56, statfs: 0xc558f30,
-                opendir: 0xc2781e0, readdir: 0xc278240, closedir: 0xc278218,
-                mkdir: 0xc5591a8, rename: 0xc559264, unlink: 0xc5596e0, rmdir: 0xc559544,
-                mkfifo: 0xc6fd492, sh: 0xc2f8ce2, fcntl: None,
-                property_get: 0xc696c7c, property_set: 0xc69589c,
-            },
-        },
-        ("o62m", "3.1.115") => Profile {
+    ),
+    bind(
+        &[ota::O62M_3_1_115],
+        Profile {
             sha256: "c60ec97e12de3959b03a5963f05ade29f7843af835e83a528d4ef1b55f3d6428",
+            app_exit: Named { resolve: 0x60ad9394, finish: 0x60add824 },
             confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x60b1f6b4, finish: 0x6094aa1c },
             controls: &preferences::O62M,
             nor: None, layout: STAT24, log: RING,
@@ -432,8 +352,12 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x60d07c5a, property_set: 0x60d07b60,
             },
         },
-        ("n62w", "2.6.0") => Profile {
+    ),
+    bind(
+        &[ota::N62W_2_6_0],
+        Profile {
             sha256: "0e946be972597db779a3fc980fd3a553d037a8078cb97637ddd17b3e608cf709",
+            app_exit: Foreground,
             confirmation: Confirmation::Screen(ROUND_466),
             controls: &preferences::N62W,
             nor: None, layout: PSRAM_WINDOW, log: saved(None),
@@ -447,36 +371,5 @@ pub(super) fn lookup(board: &str, version: &str) -> Option<Profile> {
                 property_get: 0x2c714428, property_set: 0x2c714858,
             },
         },
-        ("p62", "4.103.055") => Profile {
-            sha256: "bdcb435f793d536f8eaf7397f72ce04d6bd1eac0efa82ecf199bc25d2026ff37",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x10af0cb4, finish: 0x10a5329c },
-            controls: &preferences::P62,
-            nor: None, layout: NUTTX_12_7, log: RING,
-            imports: Imports {
-                task: Create(0x10be61fc), usleep: 0x10bc688c, clock_gettime: 0x10be26bc, errno: 0x10bb3ad0,
-                open: 0x10bbd6e0, read: 0x10bbb640, write: 0x10bbba80, close: 0x10bb3af0,
-                lseek: 0x10bb3b24, stat: 0x10bb96dc, statfs: 0x10bb4b10,
-                opendir: 0x10bbd724, readdir: 0x10bbb654, closedir: 0x10bb3ba2,
-                mkdir: 0x10bbb0a4, rename: 0x10bbc718, unlink: 0x10bbc1a4, rmdir: 0x10bbbfb4,
-                mkfifo: 0x10bb4c0c, sh: 0x1053f2ec, fcntl: None,
-                property_get: 0x10cefb3c, property_set: 0x1085cbf8,
-            },
-        },
-        ("p62lte", "4.113.071") => Profile {
-            sha256: "bfcd1a26547e0c367e3b5117666efc9b2ff3044703bd994a451abc6601f9ffdc",
-            confirmation: Confirmation::System { topic: 0x0022_0007, br_edr: 1, pending: 0x10bd6494, finish: 0x10b1d324 },
-            controls: &preferences::P62LTE,
-            nor: None, layout: NUTTX_12_7, log: RING,
-            imports: Imports {
-                task: Create(0x10cc8b20), usleep: 0x10ca9668, clock_gettime: 0x10cc5454, errno: 0x10c927e0,
-                open: 0x10ca2c80, read: 0x10ca02f4, write: 0x10ca10fa, close: 0x10c9d976,
-                lseek: 0x10c9e2b8, stat: 0x10c947a0, statfs: 0x10c9365c,
-                opendir: 0x10ca2cc4, readdir: 0x10ca0308, closedir: 0x10c9d990,
-                mkdir: 0x10c9eb54, rename: 0x10c9f9e4, unlink: 0x10c9f4de, rmdir: 0x10c9f2a8,
-                mkfifo: 0x10c937c2, sh: 0x105a58e0, fcntl: None,
-                property_get: 0x10de280c, property_set: 0x108f44fa,
-            },
-        },
-        _ => return None,
-    })
-}
+    ),
+];

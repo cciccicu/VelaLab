@@ -52,6 +52,7 @@ Windows 与 Linux 构建脚本均会生成扩展所需的 Rust 后端。准备 V
 | `bin/velalab.exe` | [命令行](CLI.md)，内置快应用构建适配、Canopus 构建逻辑和表盘编译器 |
 | `bin/velalab-emulator-ui.exe` | 可选的 [VelaLab Emulator UI](DESKTOP.md)，可从终端运行 `velalab-emulator-ui` |
 | `bin/velalab-mcp.exe` | [模拟器 MCP](EMULATOR-MCP.md)，默认使用 stdio，可加 `--http 17867` |
+| `libexec/official/` | [官方 SDK 独立后端](OFFICIAL.md)及 Inspector，按需用 Node.js 启动 |
 | `libexec/velalab-emulator.exe` | [模拟器管理进程](../emulator/src/main.rs)，每个运行中的实例独立启动一个 |
 | `libexec/velalab-vscode.exe` | [VS Code 扩展后端](../apps/vscode/backend/)，扩展按需启动，通过 stdio 通信 |
 | `libexec/qemu/` | QEMU、动态库与键盘映射，由管理进程启动 |
@@ -128,6 +129,19 @@ bash scripts/test-guest-rom.sh
 
 最后一条命令分别按两个 ROM 窗口链接同一份源码，比较可执行字节。设备程序只依赖 Rust `core`，采用 Thumb 小端、位置无关的只读代码和数据。链接脚本拒绝静态可写段。构建不需要 Vela SDK、Canopus 或额外的 ARM 链接器。安装与运行时都检查接口版本，改动共用的 ABI 或协议后请一起重编宿主和设备程序。
 
+### 未公开的实验板型
+
+有完整固件的板型仍可能缺少对应的 AstroBox 表盘目标，或尚未完成应用验证。它们只供内部测试使用。普通构建无法创建这些板型，公开的 `MODELS` 保持原有清单。不要借用其他产品的表盘目标。使用不同的构建目录和独立 `VELALAB_HOME`，测试程序与后台进程都要启用同一编译条件。运行前按上文准备匹配的 QEMU、Guest Tools 与 AstroBox 源码。
+
+```bash
+export CARGO_TARGET_DIR="$PWD/.local/device-lab"
+export RUSTFLAGS="--cfg velalab_device_lab"
+cargo build --locked -p velalab-emulator --release --bin velalab-emulator --example guest_matrix
+cargo test --locked -p velalab-emulator --release --lib public_and_lab_boards_have_unique_names
+```
+
+把编译出的 `release/velalab-emulator` 用作**独立测试目录**中 `libexec/velalab-emulator`，与配套的 `libexec/qemu` 和 `libexec/velalab-guest.elf` 一同使用。在该目录运行 `release/examples/guest_matrix`，显式指定板型与版本。每次运行的成功范围以[原厂实测](GUEST_RESULTS.md)为准。
+
 ## 本地联调 QEMU
 
 两个平台共用 [QEMU 版本文件](../scripts/qemu-source.sh)。默认构建按提交缓存源码，Fork 上有新提交时仍使用指定版本。改动硬件模型时可直接编译本地工作树，包括尚未提交的修改。路径相对执行命令时的目录，避免空格和冒号。
@@ -156,7 +170,7 @@ bash scripts/build-linux.sh --release --guest --qemu-source ../qemu-miwear
 .\bin\velalab.exe device dev10 start
 ```
 
-`emulator create` 从原厂全量 OTA 生成独立的设备镜像和本地虚拟伴侣配置。创建后设备保持关机。`device dev10 start` 默认等待固件就绪，按机型检查送帧、蓝牙和开机页面。超时会保留进程和日志。加 `--no-wait` 可提前返回，后台仍会检查开机状态。手表首次启动可能需要完成或跳过引导。出现配对请求时请按[首次连接](#首次连接)操作。
+`emulator create` 从原厂全量 OTA 生成独立的设备镜像和本地虚拟伴侣配置。创建后设备保持关机。`device dev10 start` 默认等待固件就绪，分别检查原厂系统服务与蓝牙是否可连接。[服务检查](DEVELOPMENT_SETUP.md#系统启动与画面)不要求亮屏。读取画面时另行检查首帧和面板。超时会保留进程和日志。加 `--no-wait` 可提前返回，后台仍会检查开机状态。手表首次启动可能需要完成或跳过引导。出现配对请求时请按[首次连接](#首次连接)操作。
 
 ### 选择固件
 

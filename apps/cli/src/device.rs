@@ -5,6 +5,7 @@ mod files;
 mod hardware;
 mod interconnect;
 mod logs;
+mod offline;
 mod quickapp;
 mod settings;
 mod status;
@@ -42,6 +43,15 @@ pub enum Button {
 
 #[derive(Subcommand)]
 pub enum Action {
+    /// 暂停设备处理器，宿主计时继续
+    Pause,
+    /// 继续当前已暂停的设备
+    Resume,
+    /// 查看固件实际提供的 NSH 命令和内置程序
+    Commands,
+    /// 对已关机的实例进行分区和文件操作
+    #[command(subcommand)]
+    Offline(offline::Action),
     /// 开机，默认等待固件就绪
     Start {
         /// 本次开放 GDB 和串口，配合已启用的调试服务可使用 shell 和 settings
@@ -257,6 +267,38 @@ impl Action {
     pub async fn run(self, name: &str) -> Result<()> {
         let target = Target(name);
         match self {
+            Self::Pause => {
+                println!(
+                    "{}",
+                    if target.session()?.pause().await? {
+                        "已暂停"
+                    } else {
+                        "设备已处于暂停状态"
+                    }
+                );
+            }
+            Self::Resume => {
+                println!(
+                    "{}",
+                    if target.session()?.resume().await? {
+                        "已继续运行"
+                    } else {
+                        "设备正在运行"
+                    }
+                );
+            }
+            Self::Commands => {
+                let names = target.session()?.nsh_commands().await?;
+                println!(
+                    "NSH 命令  {}",
+                    names.commands.into_iter().collect::<Vec<_>>().join("  ")
+                );
+                println!(
+                    "内置程序  {}",
+                    names.apps.into_iter().collect::<Vec<_>>().join("  ")
+                );
+            }
+            Self::Offline(action) => action.run(&target.device()?)?,
             Self::Start {
                 no_wait,
                 debug,

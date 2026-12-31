@@ -44,10 +44,10 @@ dialog.prefs {
 .prefs[data-page='settings'] .dialog-content {
   height: 330px;
 }
-.prefs[data-page='config'] {
+.prefs[data-page='system'] {
   width: min(660px, 92vw);
 }
-.prefs[data-page='config'] .dialog-content {
+.prefs[data-page='system'] .dialog-content {
   height: 405px;
 }
 .prefs[data-page='config'] fieldset {
@@ -504,7 +504,7 @@ label.switch-row {
   border-radius: 6px;
   accent-color: var(--accent);
 }
-.creation-transfer progress:determinate {
+.creation-transfer progress[value] {
   appearance: none;
 }
 .creation-transfer progress::-webkit-progress-bar {
@@ -514,4 +514,27 @@ label.switch-row {
   background: var(--accent);
   border-radius: 6px;
   transition: width 220ms linear;
+}
+
+.cache-entry, .maintenance-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+.cache-entry {
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.cache-entry small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.cache-entry button, .maintenance-actions button {
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  white-space: nowrap;
 }

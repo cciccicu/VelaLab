@@ -255,6 +255,8 @@ pub struct Accessor {
 pub const WIDE_TOPIC: u32 = 1;
 /// Older KVDB servers finish the commit by closing without a status.
 pub const COMMIT_NO_REPLY: u32 = 2;
+/// Missing automatic timeout property selects the stored manual value.
+pub const MANUAL_IF_UNSET: u32 = 4;
 
 #[cfg(target_os = "none")]
 #[repr(C)]

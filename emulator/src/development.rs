@@ -45,6 +45,7 @@ impl Host {
         let host = self.clone();
         let instance = name.to_owned();
         let staging = provision::prepare(&dest)?;
+        let explicit = ota.is_some();
         let (path, download) = match ota {
             Some(path) => {
                 report(CreateProgress::Local);
@@ -67,13 +68,13 @@ impl Host {
                 "请提供原厂全量 OTA 文件 {}",
                 source.display()
             );
+            let _source_lock = firmware::cache::hold(source, explicit)?;
             report(CreateProgress::Verifying);
             let mut config = provision::from_ota(dir, source, selected, &mut report)
                 .with_context(|| format!("从 {} 创建开发实例 {}", path.display(), instance))?;
             config.identity.display_name = display_name;
             if let Some(tmp) = download {
-                tmp.persist(&path)
-                    .with_context(|| format!("保存固件 {}", path.display()))?;
+                firmware::cache::publish(tmp, &path, selected.firmware)?;
                 config.identity.firmware = path.to_string_lossy().into_owned();
             }
             if let Some(settings) = guest {

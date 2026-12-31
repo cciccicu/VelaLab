@@ -35,6 +35,17 @@ fn optional<T>(value: Result<T>) -> Result<Option<T>> {
     }
 }
 
+// Built-in VWF packages extract resources into v<version_code>/ next to
+// resource.bin. Public Manager 2.1.1 uses the flat layout instead. Inventory
+// only these two levels. Never descend into arbitrary watchface directories.
+fn version_folder(entry: &GuestEntry) -> bool {
+    entry.kind == 4
+        && entry
+            .name
+            .strip_prefix('v')
+            .is_some_and(|v| v.parse::<u32>().is_ok_and(|code| code.to_string() == v))
+}
+
 fn targets(entries: Vec<GuestEntry>) -> Vec<String> {
     let mut out = Vec::new();
     for entry in entries {
@@ -52,6 +63,7 @@ fn targets(entries: Vec<GuestEntry>) -> Vec<String> {
         }
     }
     out.sort();
+    out.dedup();
     out
 }
 
@@ -84,11 +96,17 @@ impl Session {
         let mut installers = BTreeMap::new();
         for face in optional(self.files().list(market).await)?.unwrap_or_default() {
             if face.kind == 4 && face.name.bytes().all(|b| b.is_ascii_digit()) {
-                let images = targets(
-                    self.files()
-                        .list(&format!("{market}/{}", face.name))
-                        .await?,
-                );
+                let dir = format!("{market}/{}", face.name);
+                let mut resources = self.files().list(&dir).await?;
+                let versions: Vec<_> = resources
+                    .iter()
+                    .filter(|entry| version_folder(entry))
+                    .map(|entry| format!("{dir}/{}", entry.name))
+                    .collect();
+                for path in versions {
+                    resources.extend(self.files().list(&path).await?);
+                }
+                let images = targets(resources);
                 if !images.is_empty() {
                     installers.insert(face.name, images);
                 }
@@ -158,14 +176,21 @@ mod tests {
             kind,
             name: name.to_owned(),
         };
+        assert!(version_folder(&entry(4, "v65537")));
+        assert!(!version_folder(&entry(8, "v65537")));
+        for name in ["v", "v+1", "v01", "v4294967296", "v1.next", "v1/other"] {
+            assert!(!version_folder(&entry(4, name)));
+        }
         assert_eq!(
             targets(vec![
                 entry(4, "canopus_supervisor-fake.bin"),
                 entry(8, "canopus_supervisor-.bin"),
                 entry(8, "canopus_supervisor-xiaomi-band-10-3.1.33.bin"),
                 entry(8, "canopus_supervisor-other.bin.tmp"),
+                entry(8, "canopus_supervisor-xiaomi-band-10-3.1.33.bin"),
+                entry(8, "canopus_supervisor-xiaomi-band-10-3.1.28.bin"),
             ]),
-            ["xiaomi-band-10-3.1.33"]
+            ["xiaomi-band-10-3.1.28", "xiaomi-band-10-3.1.33"]
         );
         assert!(
             optional::<()>(Err(GuestError(-2).into()))
@@ -173,5 +198,83 @@ mod tests {
                 .is_none()
         );
         assert!(optional::<()>(Err(GuestError(-13).into())).is_err());
+    }
+
+    #[test]
+    fn inbox_scan_is_a_mutation_with_its_own_ack() -> Result<()> {
+        use companion::{ModuleAck, ModuleError, Operation, Outcome};
+        assert!(Operation::ScanCanopus.needs_boot());
+        for result in [
+            Ok(ModuleAck::Completed),
+            Ok(ModuleAck::Queued),
+            Ok(ModuleAck::RebootRequired),
+            Err(ModuleError::Rejected),
+            Err(ModuleError::Disallowed),
+            Err(ModuleError::Failed),
+        ] {
+            let wire = serde_json::to_vec(&Outcome::CanopusScan { result })?;
+            let Outcome::CanopusScan { result: actual } = serde_json::from_slice(&wire)? else {
+                anyhow::bail!("扫描回执类型不符")
+            };
+            assert_eq!(actual, result);
+        }
+        Ok(())
+    }
+
+    /// Explicitly opt into a single scan on a dedicated developer fixture.
+    /// A command reply is printed before any optional readback. Never put
+    /// files into an inbox or substitute a list operation for an actual scan.
+    #[tokio::test]
+    #[ignore = "requires a paired canopus_scan development fixture, Band 11 4.100.179"]
+    async fn live_inbox_scan() -> Result<()> {
+        use anyhow::ensure;
+        use companion::{ModuleAck, Operation, Outcome};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let session = crate::Host::at_root(&root)?
+            .device("canopus_scan")?
+            .session()?;
+        let before = session.canopus_info().await?;
+        ensure!(
+            !before.safe_mode && before.target_id.as_deref() == Some("xiaomi-band-11-4.100.179"),
+            "请使用配套的开发版测试实例"
+        );
+        let faces = session.watchfaces().await?;
+        ensure!(
+            faces.iter().any(|f| f.id == "000000000031")
+                && faces.iter().all(|f| f.id != "000000000000"),
+            "扫描夹具只使用独立的开发版 Manager"
+        );
+        let inbox = session.canopus_environment().await?.inbox;
+        ensure!(
+            inbox.is_empty()
+                || inbox == ["lab_meter.cmi", "lab_meter.ko"]
+                || inbox
+                    == [
+                        "lab_meter.cmi",
+                        "lab_meter.ko",
+                        "lab_water.cmi",
+                        "lab_water.ko"
+                    ],
+            "测试仅接受空收件箱或专用 Meter、Hydration 样例"
+        );
+        let Outcome::CanopusScan { result } = session.radio(Operation::ScanCanopus).await? else {
+            anyhow::bail!("扫描回执类型不符")
+        };
+        println!(
+            "{}",
+            serde_json::json!({"session": session.id(), "inbox": inbox, "scan": result})
+        );
+        if result == Ok(ModuleAck::Completed) {
+            let rows = session.canopus_modules().await?;
+            println!("{}", serde_json::json!({"observed": rows}));
+            if !inbox.is_empty() {
+                ensure!(
+                    rows.iter()
+                        .any(|row| row.id == "lab_meter" && row.version == 1),
+                    "扫描后无法确认 Meter 版本"
+                );
+            }
+        }
+        Ok(())
     }
 }

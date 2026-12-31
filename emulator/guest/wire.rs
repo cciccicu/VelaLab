@@ -4,13 +4,18 @@ pub const HEADER: usize = 6 * 4;
 pub const CAPACITY: usize = 16384;
 pub const ABI_OFFSET: usize = 0x3c00;
 pub const ROM_SIZE: usize = 0x4000;
-pub const VERSION: u32 = 10;
+pub const VERSION: u32 = 12;
+// A normal response from the stock pairing service, never a transport
+// error. The owner has not seen a request and has not sent a decision.
+pub const NO_PAIR_REQUEST: u32 = 11;
 pub const ZONE_SIZE: usize = 64;
 pub const INFO_WORDS: usize = 12;
 pub const DEBUG: u32 = 1;
 pub const SETUP: u32 = 2;
 pub const INDEPENDENT_KMSG: u32 = 4;
 pub const LAUNCHER_GUIDE: u32 = 8;
+pub const WAIT_FOR_PROPERTIES: u32 = 16;
+pub const DEVICE_TYPE: &core::ffi::CStr = c"ro.product.device.devicetype";
 pub const LAUNCHER_KEY: &core::ffi::CStr = c"persist.launcher.guide";
 
 // Catch stale host/service builds before calling even the first import.
@@ -69,7 +74,8 @@ operations! {
     Preference = 18,
     CommitPreferences = 19,
     SetupConfirmation = 20,
-    SetupPending = 21,
-    SetupReady = 22,
+    SystemReady = 22,
     ClockFormat = 23,
+    AppPage = 24,
+    AppExit = 25,
 }

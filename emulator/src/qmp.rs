@@ -1,12 +1,37 @@
 //! Each monitor has one owner, so event notifications never consume a reply.
 use crate::{Probe, timestamp};
 use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use std::ops::Range;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, Lines};
 use tokio::net::{
     TcpStream,
     tcp::{OwnedReadHalf, OwnedWriteHalf},
 };
+
+const CAPABILITIES: &str = "qmp_capabilities";
+
+fn page_scan() -> (&'static str, Value) {
+    (
+        "qom-get",
+        json!({"path":"/machine/btss","property":"page-scan"}),
+    )
+}
+
+fn decode_run_and_scan(status: &Value, scan: &Value) -> Result<(String, bool)> {
+    let state = status["status"].as_str().context("QMP 状态无效")?;
+    Ok((
+        state.to_owned(),
+        scan.as_bool().context("QMP 蓝牙扫描状态无效")?,
+    ))
+}
+
+fn has_reply_fields(value: &Value) -> bool {
+    ["id", "return", "error"]
+        .iter()
+        .any(|k| value.get(*k).is_some())
+}
 
 pub(crate) fn socket_port(chardevs: &Value, label: &str) -> Result<u16> {
     chardevs
@@ -30,6 +55,23 @@ pub struct Monitor<R, W> {
 }
 
 pub type Socket = Monitor<OwnedReadHalf, OwnedWriteHalf>;
+
+/// Only a negative acknowledgement with the matching request ID proves
+/// QEMU refused the command. A lost or malformed reply remains uncertain.
+#[derive(Debug)]
+pub(crate) struct Rejected(String);
+
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Rejected {}
+
+// x-query-ram in the pinned qemu-miwear accepts ordinary RAM only. These
+// limits bound one monitor command, not the size of the guest's memory.
+pub(crate) const RAM_BYTES: usize = 1 << 20;
+pub(crate) const RAM_RANGES: usize = 256;
 
 /// Each worker channel has its own socket and owner. A failed or
 /// cancelled exchange drops that socket with any pending replies. Only a
@@ -93,6 +135,40 @@ impl Socket {
 }
 
 impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Monitor<R, W> {
+    /// One live scatter read in ascending address order. Never fall back to
+    /// physical reads on rejection, which could touch device registers.
+    pub(crate) async fn read_ram(&mut self, ranges: &[Range<u32>]) -> Result<Vec<u8>> {
+        ensure!(
+            (1..=RAM_RANGES).contains(&ranges.len()),
+            "QMP 内存范围数无效"
+        );
+        let mut bytes = 0;
+        let mut end = 0;
+        let mut list = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            ensure!(
+                range.start >= end && !range.is_empty() && range.len() <= RAM_BYTES - bytes,
+                "QMP 内存范围无效"
+            );
+            bytes += range.len();
+            end = range.end;
+            list.push(json!({"addr": range.start, "size": range.len()}));
+        }
+        let reply = self.execute("x-query-ram", json!({"ranges":list})).await?;
+        let data = STANDARD.decode(reply["data"].as_str().context("QMP 缺少内存数据")?)?;
+        ensure!(data.len() == bytes, "QMP 返回的内存长度不符");
+        Ok(data)
+    }
+
+    /// Both hardware families publish the scan flag on the controller.
+    /// Query the CPU and radio in one write, independent of the display.
+    pub(crate) async fn run_and_scan(&mut self) -> Result<(String, bool)> {
+        let [status, scan] = self
+            .commands([("query-status", json!({})), page_scan()])
+            .await?;
+        decode_run_and_scan(&status, &scan)
+    }
+
     async fn bes_probe(&mut self) -> Result<Probe> {
         // In-band QMP commands execute in order. Submit the four reads in
         // one write so guest work between round trips cannot skew the probe.
@@ -102,22 +178,18 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Monitor<R, W> {
                 ("query-status", json!({})),
                 ("qom-get", json!({"path":lcd,"property":"panel-visible"})),
                 ("qom-get", json!({"path":lcd,"property":"last-frame-ms"})),
-                (
-                    "qom-get",
-                    json!({"path":"/machine/btss","property":"page-scan"}),
-                ),
+                page_scan(),
             ])
             .await?;
         let ms = ms.as_i64().context("last-frame-ms 无效")?;
+        let (qmp, bt_page_scan) = decode_run_and_scan(&status, &scan)?;
         Ok(Probe {
-            qmp: status["status"]
-                .as_str()
-                .context("QMP 状态无效")?
-                .to_owned(),
+            qmp,
             panel_visible: serde_json::from_value(panel)?,
             last_frame: if ms == 0 { None } else { Some(timestamp(ms)?) },
-            bt_page_scan: serde_json::from_value(scan)?,
+            bt_page_scan,
             xring: None,
+            firmware_aod: None,
         })
     }
 
@@ -168,9 +240,33 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Monitor<R, W> {
             request_id: 0,
             reason: None,
         };
-        ensure!(m.read().await?.get("QMP").is_some(), "未收到 QMP greeting");
-        m.execute("qmp_capabilities", json!({})).await?;
+        // A VNC client can connect while QEMU is opening this monitor.
+        // Its notification may precede the greeting on the same socket.
+        let greeting = m.next_non_event(true).await?;
+        ensure!(
+            greeting["QMP"].is_object() && !has_reply_fields(&greeting),
+            "未收到 QMP greeting"
+        );
+        m.execute(CAPABILITIES, json!({})).await?;
         Ok(m)
+    }
+
+    async fn next_non_event(&mut self, negotiating: bool) -> Result<Value> {
+        loop {
+            let value = self.read().await?;
+            let Some(event) = value.get("event") else {
+                return Ok(value);
+            };
+            let event = event.as_str().context("QMP 事件名无效")?;
+            ensure!(
+                !event.is_empty() && value.get("QMP").is_none() && !has_reply_fields(&value),
+                "QMP 事件格式无效"
+            );
+            ensure!(
+                !negotiating || !matches!(event, "RESET" | "SHUTDOWN"),
+                "QMP 握手期间收到 {event}"
+            );
+        }
     }
     async fn read(&mut self) -> Result<Value> {
         let line = self.lines.next_line().await?.ok_or_else(|| {
@@ -216,10 +312,7 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Monitor<R, W> {
         // A cancelled movement can leave its acknowledgement in flight.
         // The following release must wait for its own result.
         loop {
-            let mut value = self.read().await?;
-            if value.get("event").is_some() {
-                continue;
-            }
+            let mut value = self.next_non_event(command == CAPABILITIES).await?;
             if let Some(reply) = value["id"].as_u64() {
                 if reply < id {
                     continue;
@@ -232,7 +325,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Monitor<R, W> {
                 return Ok(v.take());
             }
             if let Some(e) = value.get("error") {
-                bail!("{command}: {}", e["desc"]);
+                let message = format!("{command}: {}", e["desc"]);
+                if e["desc"].is_string() {
+                    return Err(Rejected(message).into());
+                }
+                bail!(message);
             }
             bail!("{command}: QMP 响应没有结果");
         }
@@ -254,6 +351,74 @@ mod tests {
 
     type Client = Monitor<ReadHalf<DuplexStream>, WriteHalf<DuplexStream>>;
 
+    #[tokio::test]
+    async fn notifications_before_greeting_do_not_consume_capabilities() -> Result<()> {
+        let (local, mut peer) = duplex(4096);
+        let (r, w) = split(local);
+        for message in [
+            json!({"event":"VNC_CONNECTED"}),
+            json!({"event":"VNC_INITIALIZED"}),
+            json!({"QMP":{}}),
+            json!({"event":"VNC_DISCONNECTED"}),
+            json!({"return":{}, "id":1}),
+        ] {
+            peer.write_all(format!("{message}\r\n").as_bytes()).await?;
+        }
+        drop(Monitor::init(r, w).await?);
+        let mut input = BufReader::new(peer).lines();
+        let command: Value = serde_json::from_str(&input.next_line().await?.unwrap())?;
+        assert_eq!(command["execute"], "qmp_capabilities");
+        assert_eq!(command["id"], 1);
+        assert!(input.next_line().await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn greeting_rejects_unexpected_replies_and_lifecycle_changes() -> Result<()> {
+        for message in [
+            json!({"event":"RESET"}),
+            json!({"event":"SHUTDOWN"}),
+            json!({"event":"VNC_CONNECTED","id":3,"return":{}}),
+            json!({"return":{}, "id":0}),
+            json!({"error":{}}),
+            json!({"QMP":null}),
+            json!({"QMP":{}, "id":1}),
+            json!({"event":""}),
+            json!({"event":null}),
+            json!({"event":"VNC_CONNECTED","QMP":{}}),
+        ] {
+            let (local, mut peer) = duplex(4096);
+            let (r, w) = split(local);
+            peer.write_all(format!("{message}\r\n").as_bytes()).await?;
+            peer.write_all(b"{\"QMP\":{}}\r\n{\"return\":{},\"id\":1}\r\n")
+                .await?;
+            peer.shutdown().await?;
+            let error = Monitor::init(r, w).await.err().expect("invalid greeting");
+            assert!(error.to_string().contains("QMP"));
+            assert!(BufReader::new(peer).lines().next_line().await?.is_none());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn negotiation_does_not_cross_a_reset_or_shutdown() -> Result<()> {
+        for event in ["RESET", "SHUTDOWN"] {
+            let (local, mut peer) = duplex(4096);
+            let (r, w) = split(local);
+            for message in [
+                json!({"QMP":{}}),
+                json!({"event":event}),
+                json!({"return":{}, "id":1}),
+            ] {
+                peer.write_all(format!("{message}\r\n").as_bytes()).await?;
+            }
+            peer.shutdown().await?;
+            let error = Monitor::init(r, w).await.err().expect("interrupted");
+            assert!(error.to_string().contains(event));
+        }
+        Ok(())
+    }
+
     async fn pair() -> Result<(Client, BufReader<DuplexStream>)> {
         let (local, mut peer) = duplex(4096);
         peer.write_all(b"{\"QMP\":{}}\r\n{\"return\":{},\"id\":1}\r\n")
@@ -267,6 +432,40 @@ mod tests {
         assert_eq!(greeting["execute"], "qmp_capabilities");
         assert_eq!(greeting["id"], 1);
         Ok((client, peer))
+    }
+
+    #[tokio::test]
+    async fn ram_reads_are_bounded_ordered_and_exact() -> Result<()> {
+        let (mut client, mut peer) = pair().await?;
+        for ranges in [
+            vec![],
+            vec![1..1, 2..4],
+            vec![1..4, 2..3],
+            vec![0..1, 1..(RAM_BYTES as u32 + 1)],
+            (0..=RAM_RANGES as u32).map(|i| i..i + 1).collect(),
+        ] {
+            assert!(client.read_ram(&ranges).await.is_err());
+        }
+        let plan = [1..3, 7..8];
+        for (id, data) in [(2, "YWJj"), (3, "YQ=="), (4, "YWJjZA=="), (5, "?")] {
+            let reply = json!({"id":id, "return":{"data":data}});
+            peer.write_all(format!("{reply}\r\n").as_bytes()).await?;
+            let read = client.read_ram(&plan).await;
+            if id == 2 {
+                assert_eq!(read?, b"abc");
+            } else {
+                assert!(read.is_err());
+            }
+            let mut line = String::new();
+            peer.read_line(&mut line).await?;
+            assert_eq!(
+                serde_json::from_str::<Value>(&line)?,
+                json!({"id":id, "execute":"x-query-ram", "arguments":{
+                    "ranges":[{"addr":1,"size":2},{"addr":7,"size":1}]
+                }})
+            );
+        }
+        Ok(())
     }
 
     #[tokio::test]
@@ -323,6 +522,12 @@ mod tests {
                 let msg: Value = serde_json::from_str(&line)?;
                 assert_eq!(msg["id"], id);
                 assert_eq!(msg["execute"], name);
+                if name == "qom-get" {
+                    assert_eq!(
+                        msg["arguments"],
+                        json!({"path":"/machine/btss","property":"page-scan"})
+                    );
+                }
             }
             peer.write_all(
                 concat!(
@@ -335,16 +540,25 @@ mod tests {
             .await?;
             Ok::<_, anyhow::Error>(())
         };
-        let query = client.commands([("query-status", json!({})), ("qom-get", json!({}))]);
-        let ([status, panel], ()) =
-            tokio::time::timeout(std::time::Duration::from_secs(2), async {
-                tokio::try_join!(query, server)
-            })
-            .await??;
-        assert_eq!(status["status"], "running");
-        assert_eq!(panel, true);
+        let query = client.run_and_scan();
+        let ((status, scan), ()) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            tokio::try_join!(query, server)
+        })
+        .await??;
+        assert_eq!(status, "running");
+        assert!(scan);
         assert_eq!(client.reason.as_deref(), Some("host-qmp-quit"));
         Ok(())
+    }
+
+    #[test]
+    fn run_and_scan_rejects_missing_or_untyped_state() {
+        assert!(decode_run_and_scan(&json!({}), &json!(true)).is_err());
+        assert!(decode_run_and_scan(&json!({"status":"running"}), &json!(0)).is_err());
+        let (state, scan) =
+            decode_run_and_scan(&json!({"status":"paused"}), &json!(false)).unwrap();
+        assert_eq!(state, "paused");
+        assert!(!scan);
     }
 
     #[tokio::test]
@@ -361,7 +575,8 @@ mod tests {
         )
         .await?;
         let err = client.execute("release", json!({})).await.unwrap_err();
-        assert!(err.to_string().contains("not released"));
+        assert!(err.is::<Rejected>());
+        assert_eq!(err.to_string(), r#"release: "not released""#);
         Ok(())
     }
 
@@ -372,10 +587,16 @@ mod tests {
             peer.write_all(format!("{reply}\r\n").as_bytes()).await?;
             let err = client.execute("query-status", json!({})).await.unwrap_err();
             assert!(err.to_string().contains("序号"));
+            assert!(!err.is::<Rejected>());
         }
+        let (mut client, mut peer) = pair().await?;
+        peer.write_all(b"{\"id\":2,\"error\":{}}\r\n").await?;
+        let err = client.execute("query-status", json!({})).await.unwrap_err();
+        assert!(!err.is::<Rejected>());
         let (mut client, peer) = pair().await?;
         drop(peer);
-        assert!(client.execute("query-status", json!({})).await.is_err());
+        let err = client.execute("query-status", json!({})).await.unwrap_err();
+        assert!(!err.is::<Rejected>());
         Ok(())
     }
 }

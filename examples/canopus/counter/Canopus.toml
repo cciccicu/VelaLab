@@ -1,0 +1,20 @@
+schema = 1
+
+[module]
+id = "lab_counter"
+version = "1.0.0"
+version_code = 1
+kind = "target"
+language = "c"
+lifecycle = "removable"
+canopus_abi = "2"
+description = "Count training sets using built-in labels and one byte of private storage"
+
+[build]
+sources = ["src/counter.c"]
+
+[targets]
+include = [
+  "xiaomi-band-10-pro-3.101.036",
+  "xiaomi-band-10-pro-3.101.043",
+]

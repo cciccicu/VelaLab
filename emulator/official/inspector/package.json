@@ -1,0 +1,9 @@
+{
+  "name": "velalab-internal-inspector",
+  "private": true,
+  "dependencies": {
+    "aedes": "0.51.3",
+    "selfsigned": "3.0.1",
+    "ws": "8.23.4"
+  }
+}

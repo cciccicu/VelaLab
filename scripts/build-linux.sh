@@ -199,6 +199,11 @@ fi
 target=${CARGO_TARGET_DIR:-$root/target}
 cargo build --locked --bin velalab --bin velalab-mcp --bin velalab-emulator --bin velalab-vscode -j "$jobs" "${profile_args[@]}" --target-dir "$target"
 mkdir -p bin libexec
+mkdir -p libexec/official/inspector
+for module in emulator/official/*.mjs emulator/official/inspector/{*.mjs,package*.json}; do
+    [[ $module == *.test.mjs ]] && continue
+    publish_file 644 "$module" "libexec/${module#emulator/}"
+done
 publish_file 755 "$target/$profile/velalab" bin/velalab
 publish_file 755 "$target/$profile/velalab-mcp" bin/velalab-mcp
 publish_file 755 "$target/$profile/velalab-emulator" libexec/velalab-emulator

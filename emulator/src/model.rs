@@ -44,10 +44,9 @@ pub(crate) enum GnssReceiver {
     /// The AP chooses a receiver by factory name and reads its version over UART.
     UartWithChip {
         chip: &'static str,
-        program: &'static str,
     },
-    UartWithFlash(&'static str),
-    Spi(&'static str),
+    UartWithFlash,
+    Spi,
 }
 
 /// Sensors connected to this board. Power and platform inputs are independent.
@@ -96,17 +95,42 @@ impl SensorSet {
     };
 }
 
-/// Serialized boards use an instruction clock on Linux and on XRING.
+/// Single-threaded boards use an instruction clock on Linux and on XRING.
+/// Modelling VGLite completion also requires that clock on every host.
 /// The shift is log2 nanoseconds per instruction across all virtual CPUs.
 /// Wall timers and the firmware's RTC are independent of this budget.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Tcg {
     Parallel,
-    Single { shift: u8 },
+    Single { shift: u8, timed_graphics: bool },
 }
 
 impl Tcg {
-    const SINGLE: Self = Self::Single { shift: 4 };
+    const SINGLE: Self = Self::single(4);
+
+    // Timed VGLite completion uses the same 125 MIPS instruction budget
+    // on every host. Only the experimental boards use it so far.
+    #[cfg(any(velalab_device_lab, test))]
+    pub(crate) const VGLITE: Self = Self::Single {
+        shift: 3,
+        timed_graphics: true,
+    };
+
+    pub(crate) fn uses_instruction_clock(self, xring: bool) -> bool {
+        match self {
+            Self::Parallel => false,
+            Self::Single { timed_graphics, .. } => {
+                timed_graphics || xring || cfg!(target_os = "linux")
+            }
+        }
+    }
+
+    const fn single(shift: u8) -> Self {
+        Self::Single {
+            shift,
+            timed_graphics: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -152,7 +176,10 @@ pub enum Storage {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Factory {
     Xring,
-    RawInfo,
+    RawInfo {
+        // Optional two-byte hardware variant inside the factory serial.
+        fsn_code: Option<[u8; 2]>,
+    },
     SerFlash,
     WatchRecord,
     LittleFs {
@@ -261,18 +288,60 @@ boards!(
     o62lte, o62gl, n62s, o63, o62m, p62, p62lte, q63, o65, o65m, p65, p65gl,
 );
 
+// A verified test board may still lack a published watchface target.
+// Do not publish it in MODELS or reuse another device's AstroBox ID.
+// The worker and test driver must be built with the same private cfg.
+macro_rules! lab_boards {
+    ($($board:ident),* $(,)?) => {
+        $(#[cfg(velalab_device_lab)] mod $board;)*
+        static LAB_MODELS: &[Model] = &[$(#[cfg(velalab_device_lab)] $board::PRESET),*];
+    };
+}
+
+lab_boards!(
+    o63w, q63gl, p62g, q66gl, o65w, q66gln, q66glt, q66glu, n66gl, o66gl, o66glt, o66glp, n66gln,
+    o66gln, n66tc, p67tc, p67gl, p67gln, p67glt, o66tc, q66ys, q66tc, q66u, q65, p65gln, o66lj,
+    o6610, q65gl
+);
+
+pub(crate) fn registered() -> impl Iterator<Item = &'static Model> {
+    MODELS.iter().chain(LAB_MODELS)
+}
+
+#[cfg(test)]
+#[test]
+fn public_and_lab_boards_have_unique_names() {
+    let mut boards = std::collections::BTreeSet::new();
+    for model in registered() {
+        assert!(
+            boards.insert(model.board),
+            "duplicate board {}",
+            model.board
+        );
+        assert!(std::ptr::eq(Model::find(model.board).unwrap(), model));
+    }
+    for model in LAB_MODELS {
+        assert!(model.experimental);
+    }
+}
+
 impl Model {
-    /// Relative to the vendor or resource volume of the selected firmware.
-    pub(crate) fn gnss_program(&self) -> Option<&'static str> {
+    // The wired receiver determines whether an image is attached. The
+    // selected firmware determines where that image lives in the OTA.
+    pub(crate) fn needs_gnss_image(&self) -> bool {
         use GnssReceiver::*;
-        match self.sensors.gnss? {
-            Uart => None,
-            UartWithChip { program, .. } | UartWithFlash(program) | Spi(program) => Some(program),
-        }
+        matches!(
+            self.sensors.gnss,
+            Some(UartWithChip { .. } | UartWithFlash | Spi)
+        )
     }
 
     pub(crate) fn is_xring(&self) -> bool {
         self.platform == Platform::Xring
+    }
+
+    pub(crate) fn uses_bes_instruction_clock(&self) -> bool {
+        self.platform == Platform::Bes && self.tcg.uses_instruction_clock(false)
     }
 
     pub fn from_identity(config: &InstanceIdentity) -> Result<&'static Self> {
@@ -293,8 +362,7 @@ impl Model {
     }
 
     pub fn find(board: &str) -> Result<&'static Self> {
-        MODELS
-            .iter()
+        registered()
             .find(|m| m.board == board)
             .with_context(|| format!("不支持的设备预设 {board}"))
     }
@@ -313,10 +381,10 @@ impl Model {
             Storage::DualNorEmmc { .. } => &["nor.img", "bth-nor.img", "emmc.img"],
             _ => &["nor.img", "nand.img"],
         };
-        storage
-            .iter()
-            .copied()
-            .chain(self.gnss_program().map(|_| crate::peripheral::GNSS_IMAGE))
+        storage.iter().copied().chain(
+            self.needs_gnss_image()
+                .then_some(crate::peripheral::GNSS_IMAGE),
+        )
     }
 
     pub(crate) fn machine(&self) -> String {

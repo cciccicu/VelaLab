@@ -51,6 +51,10 @@ pub(crate) enum Request {
         timeout_secs: u8,
     },
     Cpu,
+    Execution {
+        generation: u64,
+        target: crate::worker::execution::Target,
+    },
     WaitBoot,
     Inspect,
     Interconnect {
@@ -58,14 +62,35 @@ pub(crate) enum Request {
         after: u64,
         follow: bool,
     },
-    Radio(Operation),
-    InputGeneration,
+    Radio(Operation, Option<u64>),
+    BootGeneration,
     Button(crate::Button, u32, Option<u64>),
     Crown(i16, Option<u64>),
     Physical(crate::sensors::Physical),
     Peripheral(crate::hardware::io::Operation),
     Down([u16; 2], Option<u64>),
 }
+
+impl Request {
+    /// Unbound window operations follow the live boot. A sequence can only
+    /// join the exact generation selected by its caller.
+    pub(super) fn generation(&self, current: u64) -> Result<u64> {
+        let expected = match self {
+            Self::Execution { generation, .. } => Some(*generation),
+            Self::Radio(_, generation)
+            | Self::Button(_, _, generation)
+            | Self::Crown(_, generation)
+            | Self::Down(_, generation) => *generation,
+            _ => None,
+        };
+        ensure!(
+            expected.is_none_or(|value| value == current),
+            OperationError::changed()
+        );
+        Ok(current)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Motion {
     Move([u16; 2]),
@@ -147,15 +172,66 @@ pub(crate) async fn wait_boot(run: &Run) -> Result<()> {
 pub(crate) async fn inspect(run: &Run) -> Result<crate::inspection::Page> {
     request(run, Request::Inspect).await
 }
-pub(crate) async fn radio(run: &Run, op: Operation) -> Result<companion::Outcome> {
-    request(run, Request::Radio(op)).await
+pub(crate) async fn radio(
+    run: &Run,
+    op: Operation,
+    generation: Option<u64>,
+) -> Result<companion::Outcome> {
+    request(run, Request::Radio(op, generation)).await
 }
-pub(crate) async fn input_generation(run: &Run) -> Result<u64> {
-    request(run, Request::InputGeneration).await
+pub(crate) async fn boot_generation(run: &Run) -> Result<u64> {
+    request(run, Request::BootGeneration).await
 }
 pub(crate) async fn physical(
     run: &Run,
     input: crate::sensors::Physical,
 ) -> Result<Option<crate::RawHardware>> {
     request(run, Request::Physical(input)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn launch(generation: Option<u64>) -> Request {
+        Request::Radio(
+            Operation::Launch {
+                package: "org.velalab.test".into(),
+                page: "pages/index".into(),
+            },
+            generation,
+        )
+    }
+
+    #[test]
+    fn sequence_generation_survives_transport_and_rejects_a_different_boot() -> Result<()> {
+        for request in [
+            launch(Some(0)),
+            Request::Radio(Operation::Apps, Some(0)),
+            Request::Button(crate::Button::Home, 100, Some(0)),
+            Request::Down([1, 2], Some(0)),
+            Request::Crown(1, Some(0)),
+        ] {
+            let wire = serde_json::to_vec(&request)?;
+            let request: Request = serde_json::from_slice(&wire)?;
+            assert_eq!(request.generation(0)?, 0);
+            let error = request.generation(1).unwrap_err();
+            assert_eq!(
+                OperationError::classify(&error).code,
+                crate::ErrorCode::SessionChanged
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unbound_radio_uses_the_current_boot() -> Result<()> {
+        for request in [launch(None), Request::Radio(Operation::Apps, None)] {
+            let wire = serde_json::to_vec(&request)?;
+            let request: Request = serde_json::from_slice(&wire)?;
+            assert_eq!(request.generation(0)?, 0);
+            assert_eq!(request.generation(2)?, 2);
+        }
+        Ok(())
+    }
 }

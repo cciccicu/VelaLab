@@ -120,7 +120,20 @@ pub(super) fn schema(name: &str) -> Option<Value> {
                 ),
             ],
         ),
-        "device_canopus" => variants(&common, [typed::<emulator::CanopusStatus>(), deployment()]),
+        "device_canopus" => variants(
+            &common,
+            [
+                typed::<emulator::CanopusStatus>(),
+                deployment(),
+                object(
+                    &[
+                        ("development", json!({"type":"object"})),
+                        ("completed", boolean()),
+                    ],
+                    &[],
+                ),
+            ],
+        ),
         _ => return None,
     })
 }

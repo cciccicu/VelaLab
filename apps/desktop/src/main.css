@@ -231,11 +231,12 @@ button svg {
   align-items: center;
 }
 .brand {
-  gap: 9px;
+  white-space: nowrap;
+  gap: clamp(3px, 2vw - 18px, 8px);
   height: 44px;
   flex: none;
-  padding-left: 10px;
-  font-size: 19px;
+  padding-left: 4px;
+  font-size: clamp(14px, 1.3vw, 17px);
   letter-spacing: -0.55px;
   font-weight: 650;
 }
@@ -258,7 +259,36 @@ button svg {
   overflow: auto;
   flex: 1;
 }
-.devices > button,
+.device-row {
+  position: relative;
+}
+.device-row .action-menu {
+  position: absolute;
+  right: 6px;
+  top: 10px;
+  opacity: 0;
+  pointer-events: none;
+}
+.device-row:is(:hover, :focus-within, :has([aria-expanded='true'])) .action-menu {
+  opacity: 1;
+  pointer-events: auto;
+}
+.device-row:is(:hover, :focus-within, :has([aria-expanded='true'])) .device-select i {
+  visibility: hidden;
+}
+.device-select i {
+  flex: none;
+  margin-left: 12px;
+}
+.device-menu-note {
+  display: block;
+  padding: 6px 10px;
+  max-width: 175px;
+  line-height: 1.55;
+  white-space: normal;
+  color: var(--muted);
+}
+.device-select,
 .settings-btn {
   width: 100%;
   height: 52px;
@@ -268,14 +298,14 @@ button svg {
   margin-bottom: 3px;
   padding: 0 12px;
 }
-.devices > button[aria-current='true'] {
+.device-select[aria-current='true'] {
   background: var(--selected);
 }
-.devices > button:focus-visible,
+.device-select:focus-visible,
 .tool-tab:focus-visible {
   outline-offset: -2px;
 }
-.devices > button:disabled {
+.device-select:disabled {
   opacity: 1;
 }
 .device-label {
@@ -398,14 +428,8 @@ i.fault {
   top: 11px;
   left: 14px;
 }
-.workbench[data-position='bottom'],
 .stage {
   flex-direction: column;
-}
-.workbench[data-mode='full'] .stage {
-  display: none;
-}
-.stage {
   container: stage / size;
 }
 .blank {
@@ -448,9 +472,20 @@ i.fault {
 .workspace-bar > .icon {
   margin-left: -6px;
 }
-.workspace-bar .show-tools {
+.workspace-bar .area-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 7px;
+  border-left: 1px solid var(--line);
+}
+.area-controls button[aria-pressed='true'] {
   color: var(--fg);
-  margin-right: -8px;
+  background: var(--panel);
+}
+.workspace-bar .gdb-status {
+  color: var(--good);
+  padding: 0 4px;
 }
 .model-name {
   color: var(--muted);
@@ -549,7 +584,13 @@ i.fault {
   margin: 4px 6px;
   background: var(--line);
 }
-@container stage (max-height: 425px) {
+.device-tools .spin {
+  animation: installing 0.9s linear infinite;
+}
+@keyframes installing {
+  to { transform: rotate(360deg); }
+}
+@container stage (max-height: 525px) {
   .stage-viewport {
     margin: 8px 110px 0 16px;
   }
@@ -667,4 +708,12 @@ i.fault {
   user-select: text;
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+.stage-frame.panning,
+.stage-frame.panning * {
+  cursor: grabbing;
+}
+.zoom .icon[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--fg);
 }

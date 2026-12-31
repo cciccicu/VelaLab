@@ -1,5 +1,6 @@
 use crate::{device, message};
 use emulator::{Device, Session, Touch};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use tauri::{
@@ -8,7 +9,7 @@ use tauri::{
 };
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Input {
     Down { xy: [u16; 2], raw: bool },
@@ -22,6 +23,7 @@ pub enum Input {
 struct Binding {
     token: String,
     session: Option<Session>,
+    official: Option<official::Session>,
     input: UnboundedSender<Input>,
     lifetime: tokio::sync::watch::Sender<()>,
     status: JoinHandle<()>,
@@ -36,6 +38,15 @@ impl Drop for Binding {
     }
 }
 static ACTIVE: Mutex<Option<Binding>> = Mutex::new(None);
+
+pub fn sdk_session(token: &str) -> Option<official::Session> {
+    ACTIVE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|a| a.token == token)
+        .and_then(|a| a.official.clone())
+}
 
 pub fn session(token: &str) -> Result<Session, String> {
     ACTIVE
@@ -66,15 +77,48 @@ pub fn close() {
 }
 
 #[tauri::command]
-pub fn bind(
+pub async fn bind(
     instance: String,
     token: String,
     running: bool,
     updates: Channel<Value>,
 ) -> Result<bool, String> {
+    // Reading the SDK status is asynchronous. A later selection must retain ownership.
+    static SELECT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _selection = SELECT.lock().await;
     close();
     if instance.is_empty() {
         return Ok(false);
+    }
+    if official::is_official(&instance) {
+        let d = official::Device::load(&instance).map_err(message)?;
+        let state = d.status().await.map_err(message)?;
+        let official = state.session.as_deref().map(|id| d.bind(id));
+        let connected = official.is_some();
+        let (input, events) = mpsc::unbounded_channel();
+        if let Some(s) = official.clone() {
+            let out = updates.clone();
+            spawn(async move {
+                if let Err(e) = crate::sdk::input(s, events).await {
+                    let _ = out.send(json!({"error":message(e)}));
+                }
+            });
+        }
+        let status = spawn(async move {
+            if let Err(e) = crate::sdk::observe(d, state, &updates).await {
+                let _ = updates.send(json!({"error":message(e)}));
+            }
+        });
+        *ACTIVE.lock().unwrap() = Some(Binding {
+            lifetime: tokio::sync::watch::channel(()).0,
+            token,
+            session: None,
+            official,
+            input,
+            status,
+            frames: None,
+        });
+        return Ok(connected);
     }
     let d = device(&instance)?;
     let s = if running {
@@ -107,6 +151,7 @@ pub fn bind(
         lifetime: tokio::sync::watch::channel(()).0,
         token,
         session: s,
+        official: None,
         input,
         status,
         frames: None,
@@ -138,7 +183,7 @@ async fn observe(device: Device, updates: &Channel<Value>) -> Result<(), String>
             if updates
                 .send(json!({"status":{
                     "pid":s.device.pid,"started":s.started,"session":s.session,"running":s.device.pid.is_some(),
-                    "panel":panel,"bluetooth":s.bluetooth,"boot":s.boot,"fault":error,
+                    "paused":s.probe.as_ref().is_some_and(|p|p.paused()),"panel":panel,"bluetooth":s.bluetooth,"boot":s.boot,"fault":error,
                     "generation":s.boot_generation, "debug":s.debug.is_some(), "tools":tools,
                     "displayed":s.probe.as_ref().is_some_and(|p| p.last_frame.is_some())
                 }}))
@@ -166,6 +211,17 @@ pub fn watch_frames(
         .as_mut()
         .filter(|b| b.token == token)
         .ok_or("设备连接已改变")?;
+    if let Some(s) = binding.official.clone() {
+        if let Some(old) = binding.frames.take() {
+            old.abort()
+        }
+        binding.frames = Some(spawn(async move {
+            if let Err(e) = crate::sdk::frames(s, frames).await {
+                let _ = errors.send(message(e));
+            }
+        }));
+        return Ok(());
+    }
     let session = binding.session.clone().ok_or("设备未运行")?;
     if let Some(previous) = binding.frames.take() {
         previous.abort();

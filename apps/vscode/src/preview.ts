@@ -9,7 +9,7 @@ type ViewMessage = { id?: string; session?: string } & (
   | { type: 'input'; token: string; event: object }
   | { type: 'key'; button: Button; duration: number }
   | { type: 'pick'; xy: [number, number] }
-  | { type: 'ready' | 'select' | 'refresh' | 'reconnect' | 'start' | 'stop' | 'screenshot' | 'wake' }
+  | { type: 'ready' | 'select' | 'refresh' | 'reconnect' | 'start' | 'stop' | 'screenshot' | 'wake' | 'pause' | 'resume' }
 )
 
 type Frame = { png: string } | { error: string }
@@ -139,6 +139,8 @@ export function registerPreview(w: Workbench) {
             }
             const ref = w.current?.ref
             if (!ref || data.session !== ref.session) return
+            if (data.type === 'pause') return w.client.call('device/pause', ref)
+            if (data.type === 'resume') return w.client.call('device/resume', ref)
             if (data.type === 'pick') return vscode.commands.executeCommand('velalab.pickWidgetAt', data.xy)
             if (data.type === 'wake') await w.client.call('device/wake', ref)
             if (data.type === 'key') {

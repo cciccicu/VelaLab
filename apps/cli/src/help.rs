@@ -28,6 +28,7 @@ pub(super) const HOME: &str = concat!(
   环境与设备
     toolchain <操作>      检查、安装和更新编译工具
     emulator <操作>       查看机型和固件，创建或管理模拟器实例
+    official <操作>       管理独立的官方 SDK 镜像，调试快应用
     device <实例> <操作>  控制设备、安装应用和表盘、读取日志
 
   快速开始 · 在空目录中为小米手环 10 开发表盘
@@ -89,6 +90,7 @@ pub(super) const TOOLCHAIN: &str = "示例
 
 pub(super) const EMULATOR: &str = "示例 · 创建小米手环 10 调试实例
   velalab emulator presets
+  velalab emulator cache
   velalab emulator create o66 band10 --debug-service enabled --setup zh_CN
   velalab device band10 start --debug
 
@@ -96,6 +98,9 @@ pub(super) const EMULATOR: &str = "示例 · 创建小米手环 10 调试实例
 
 pub(super) const DEVICE: &str = "示例 · 查看设备状态与快应用日志
   velalab device band10 status
+  velalab device band10 pause
+  velalab device band10 resume
+  velalab device band10 commands
   velalab device band10 screenshot screen.png
   velalab device band10 logs --source quickapp --follow
 

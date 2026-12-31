@@ -10,10 +10,7 @@ import {
   HardDrive,
   List,
   Monitor,
-  Play,
   RefreshCw,
-  Terminal,
-  Usb,
   Wrench,
 } from 'lucide-react'
 import { bytes, modelLabel, type Device, type Status } from './api'
@@ -46,20 +43,10 @@ const groups = [
       ['guest', '调试服务', Wrench],
     ],
   ],
-  [
-    '调试',
-    [
-      ['script', 'GDB 脚本', Code2],
-      ['actions', '连续操作', Play],
-      ['shell', '单次 NSH', Terminal],
-      ['serial', '串口命令', Usb],
-    ],
-  ],
 ] as const
 type Kind = (typeof groups)[number][1][number][0]
 const labels = new Map<Kind, string>()
 for (const [, items] of groups) for (const [kind, label] of items) labels.set(kind, label)
-const structured = (kind: Kind) => !['script', 'shell', 'serial'].includes(kind)
 const hex = (n: number) => '0x' + n.toString(16).padStart(8, '0')
 type Scalar = string | number | boolean | null | undefined
 function Fields({ items }: { items: Record<string, Scalar> }) {
@@ -326,14 +313,6 @@ type Responses = {
     fs_type: number
   }
   hardware: { readings: Record<string, Scalar | number[]> | null; [k: string]: unknown }
-  actions: {
-    type: 'wake' | 'delay' | 'tap' | 'swipe' | 'button' | 'crown'
-    duration_ms?: number
-    sent?: boolean
-  }[]
-  shell: string
-  serial: string
-  script: string
 }
 type Response = { [K in Kind]: { kind: K; data: Responses[K] } }[Kind]
 function Report({ kind, data }: Response) {
@@ -422,25 +401,6 @@ function Report({ kind, data }: Response) {
       ])
       return <Fields items={Object.fromEntries(fields)} />
     }
-    case 'actions':
-      return (
-        <ol>
-          {data.map((step, i) => (
-            <li key={i}>
-              {
-                {
-                  wake: step.sent ? '已发送唤醒操作' : '无需唤醒',
-                  delay: '已等待 ' + step.duration_ms + ' ms',
-                  tap: '已点击',
-                  swipe: '已滑动',
-                  button: '已按键',
-                  crown: '已旋转表冠',
-                }[step.type]
-              }
-            </li>
-          ))}
-        </ol>
-      )
   }
 }
 
@@ -451,13 +411,9 @@ export function Diagnostics(props: Props) {
 
 function DiagnosticPanel({ instance, token, raw, active, status, overview }: Props) {
   const [kind, setKind] = useState<Kind>('overview')
-  const [args, setArgs] = useState<Record<string, string>>({
-    storage: '/data',
-    actions: '[{"type":"wake"}, {"type":"delay","duration_ms":300}]',
-  })
+  const [path, setPath] = useState('/data')
   const [result, setResult] = useState<Response>()
-  const asText = () =>
-    typeof result?.data === 'string' ? result.data : JSON.stringify(result?.data, null, 2)
+  const asText = () => JSON.stringify(result?.data, null, 2)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [source, setSource] = useState(false)
@@ -468,22 +424,16 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
     return () => clearTimeout(timer)
   }, [copied])
   const sequence = useRef(0)
-  const actions = kind === 'actions'
-  const command = actions || kind === 'serial' || kind === 'shell'
   function unavailable(target: Kind) {
     if (target === 'overview') return false
     if (target === 'faults') return !status?.session
     if (!token) return true
-    if (['shell', 'serial', 'script'].includes(target) && !status?.debug) return true
     return (
-      ['system', 'tasks', 'storage', 'guest', 'shell'].includes(target) &&
+      ['system', 'tasks', 'storage', 'guest'].includes(target) &&
       (!status?.tools || status.boot?.state === 'starting')
     )
   }
   const blocked = unavailable(kind)
-  const arg = args[kind] ?? ''
-  const setArg = (value: string) => setArgs({ ...args, [kind]: value })
-
   async function query(target: Kind, background = false) {
     const id = ++sequence.current
     if (!background) {
@@ -498,7 +448,7 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
         token,
         kind: target,
         raw,
-        arg: args[target] ?? '',
+        arg: target === 'storage' ? path : '',
       })
       if (sequence.current === id) setResult({ kind: target, data } as Response)
     } catch (e) {
@@ -509,7 +459,7 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
   }
 
   useEffect(() => {
-    if (active && !blocked && !command && !busy) void query(kind, !!result)
+    if (active && !blocked && !busy) void query(kind, !!result)
   }, [active, kind, blocked])
 
   useEffect(() => {
@@ -601,25 +551,21 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
               })),
             )}
           />
-          {kind === 'storage' || (command && !actions) ? (
+          {kind === 'storage' ? (
             <input
-              placeholder={kind === 'storage' ? '设备路径，默认 /data' : '输入单行命令'}
-              required={command}
-              value={arg}
-              onChange={(e) => setArg(e.target.value)}
+              data-search
+              placeholder="设备路径，默认 /data"
+              value={path}
+              onChange={(e) => setPath(e.target.value)}
               disabled={busy}
             />
           ) : (
-            <strong className={actions ? 'action-unit' : undefined}>
-              {actions ? '设备像素 · 宿主时间 (ms)' : labels.get(kind)}
-            </strong>
+            <strong>{labels.get(kind)}</strong>
           )}
-          {structured(kind) && (
-            <button type="button" aria-pressed={source} onClick={() => setSource(!source)}>
-              <Code2 size={15} />
-              {source ? '查看摘要' : '原始结果'}
-            </button>
-          )}
+          <button type="button" aria-pressed={source} onClick={() => setSource(!source)}>
+            <Code2 size={15} />
+            {source ? '查看摘要' : '原始结果'}
+          </button>
           <button
             type="button"
             className="icon"
@@ -629,37 +575,16 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
           >
             {copied ? <Check size={15} /> : <Clipboard size={15} />}
           </button>
-          <button
-            type="submit"
-            className={command ? 'primary' : ''}
-            disabled={blocked || busy || (command && !arg.trim())}
-          >
-            {command ? <Play size={14} /> : <RefreshCw size={14} />}
-            {command ? '执行' : '刷新'}
+          <button type="submit" disabled={blocked || busy}>
+            <RefreshCw size={14} />
+            刷新
           </button>
         </form>
-        {actions && (
-          <textarea
-            aria-label="连续操作数组"
-            spellCheck={false}
-            value={arg}
-            onChange={(e) => setArg(e.target.value)}
-            disabled={busy}
-          />
-        )}
         <div className="diag-output" key={kind}>
           {blocked && <p>此项在当前设备状态下暂不可用</p>}
           {!blocked && error && <pre className="diag-error">{error}</pre>}
-          {busy && <p>{command ? '正在执行…' : '正在读取…'}</p>}
-          {!blocked &&
-            result !== undefined &&
-            (result.data === '' ? (
-              <p>已执行，无输出</p>
-            ) : source || !structured(kind) ? (
-              <pre>{asText()}</pre>
-            ) : (
-              <Report {...result} />
-            ))}
+          {busy && <p>正在读取…</p>}
+          {!blocked && result && (source ? <pre>{asText()}</pre> : <Report {...result} />)}
         </div>
       </section>
     </div>

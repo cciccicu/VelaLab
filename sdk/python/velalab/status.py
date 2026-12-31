@@ -220,6 +220,11 @@ class Probe:
     bt_page_scan: bool
     screen_state: ScreenState
     xring: XringDiagnostics | None = None
+    firmware_aod: bool | None = None
+
+    @property
+    def paused(self) -> bool:
+        return self.qmp == "paused"
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,6 +272,7 @@ def _status(sample: tuple[dict[str, Any], ScreenState | None]) -> Status:
             last_frame=data.pop("last_frame"),
             bt_page_scan=data.pop("bt_page_scan"),
             screen_state=screen,
+            firmware_aod=data.pop("firmware_aod", None),
             xring=XringDiagnostics(**xr) if xr else None,
         )
     if boot := data.get("boot"):

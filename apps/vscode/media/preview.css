@@ -232,3 +232,8 @@ footer {
     flex-wrap: wrap;
   }
 }
+
+#stage.panning,
+#stage.panning * {
+  cursor: grabbing;
+}

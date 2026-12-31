@@ -56,6 +56,9 @@ Source: "apps\desktop\src-tauri\icons\icon.ico"; DestDir: "{app}"; DestName: "Ve
 Source: "bin\velalab.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "bin\velalab-mcp.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "bin\velalab-emulator-ui.exe"; DestDir: "{app}\bin"; Components: window; Flags: ignoreversion
+Source: "libexec\official\*.mjs"; DestDir: "{app}\libexec\official"; Flags: ignoreversion
+Source: "libexec\official\inspector\*.mjs"; DestDir: "{app}\libexec\official\inspector"; Flags: ignoreversion
+Source: "libexec\official\inspector\node_modules\*"; DestDir: "{app}\libexec\official\inspector\node_modules"; Flags: ignoreversion recursesubdirs
 Source: "libexec\velalab-emulator.exe"; DestDir: "{app}\libexec"; Flags: ignoreversion
 Source: "libexec\velalab-vscode.exe"; DestDir: "{app}\libexec"; Flags: ignoreversion
 Source: "libexec\velalab-guest.elf"; DestDir: "{app}\libexec"; Flags: ignoreversion

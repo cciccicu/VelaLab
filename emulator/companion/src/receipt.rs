@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Keep an ACK even if the following query is cancelled by the radio timeout
-//! or a link event. A transport error before any ACK conveys no such evidence.
+//! Keep confirmed progress if a readback is cancelled by the radio timeout
+//! or a link event. Local queueing and device acknowledgement are distinct.
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -30,30 +30,63 @@ impl fmt::Display for ReadbackFailure {
 impl std::error::Error for ReadbackFailure {}
 
 #[derive(Default)]
-pub(crate) struct Progress {
-    accepted: Option<(String, Option<bool>)>,
+pub(crate) enum Progress {
+    #[default]
+    Pending,
+    UninstallQueued(String),
+    Accepted {
+        id: String,
+        reboot_required: Option<bool>,
+    },
 }
 
 impl Progress {
+    pub(crate) fn uninstall_queued(&mut self, package: &str) {
+        *self = Self::UninstallQueued(package.to_owned());
+    }
+
     pub(crate) fn accepted(&mut self, id: &str, reboot_required: Option<bool>) {
-        self.accepted = Some((id.to_owned(), reboot_required));
+        *self = Self::Accepted {
+            id: id.to_owned(),
+            reboot_required,
+        };
     }
 
     pub(crate) fn failure(self, error: anyhow::Error) -> Result<ReadbackFailure> {
-        let Some((id, reboot_required)) = self.accepted else {
-            return Err(error);
-        };
-        Ok(ReadbackFailure {
-            id,
-            reboot_required,
-            reason: format!("{error:#}"),
-        })
+        match self {
+            Self::Pending => Err(error),
+            Self::UninstallQueued(package) => {
+                Err(error.context(format!("快应用 {package} 的卸载请求已入队，未确认移除")))
+            }
+            Self::Accepted {
+                id,
+                reboot_required,
+            } => Ok(ReadbackFailure {
+                id,
+                reboot_required,
+                reason: format!("{error:#}"),
+            }),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_removal_preserves_disconnect_without_claiming_ack() {
+        let mut progress = Progress::default();
+        progress.uninstall_queued("org.velalab.pulsepad");
+        let lost = crate::CompanionDisconnected("连接已断开");
+        let error = progress.failure(lost.into()).unwrap_err();
+        assert!(error.is::<crate::CompanionDisconnected>());
+        let message = format!("{error:#}");
+        assert!(message.contains("org.velalab.pulsepad"));
+        assert!(message.contains("已入队，未确认移除"));
+        assert!(message.contains("连接已断开"));
+        assert!(!message.contains("已获回执"));
+    }
 
     #[test]
     fn lost_link_does_not_erase_an_ack_or_invent_one() {

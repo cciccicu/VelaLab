@@ -24,7 +24,7 @@ import { useFileDrop } from './useFileDrop'
 import { pickFile } from './api'
 import './assets.css'
 
-type Props = { token: string; active: boolean; folder?: { path: string } }
+type Props = { offline?: string; token: string; active: boolean; folder?: { path: string } }
 type Entry = { name: string; kind: number }
 type Stat = { mode: number; mtime: number; size: number }
 type Item = Entry & { path: string }
@@ -36,7 +36,7 @@ function resolve(folder: string, name: string) {
   return name.startsWith('/') ? name : (folder === '/' ? '/' : folder + '/') + name
 }
 
-export function Files({ token, active, folder: requested }: Props) {
+export function Files({ token, offline, active, folder: requested }: Props) {
   const opened = useRef<Props['folder']>(undefined)
   const [folder, setFolder] = useState('/')
   const [address, setAddress] = useState('/')
@@ -75,6 +75,7 @@ export function Files({ token, active, folder: requested }: Props) {
   }
 
   function request<T>(op: string, path: string, args = {}) {
+    if (offline) return invoke<T>('offline_files', { instance: offline, path, request: { op, ...args } })
     return invoke<T>('file_action', { token, path, request: { op, ...args } })
   }
 
@@ -340,6 +341,7 @@ export function Files({ token, active, folder: requested }: Props) {
 
   return (
     <section className="assets-pane" aria-label="设备文件" {...drop} data-drop={'松开以上传到 ' + target}>
+      {offline && <div className="assets-status">离线编辑 · /data 数据卷</div>}
       <form
         className="assets-bar"
         onSubmit={(e) => {
@@ -475,8 +477,8 @@ export function Files({ token, active, folder: requested }: Props) {
         <div className="assets-bar assets-meta">
           <strong title={info.path}>{info.path}</strong>
           <span>{info.stat.size.toLocaleString()} B</span>
-          <span>模式 {info.stat.mode.toString(8)}</span>
-          <span>修改于 {new Date(info.stat.mtime * 1000).toLocaleString()}</span>
+          {!offline && <span>模式 {info.stat.mode.toString(8)}</span>}
+          {!offline && <span>修改于 {new Date(info.stat.mtime * 1000).toLocaleString()}</span>}
           <button className="icon" aria-label="关闭属性" onClick={() => setInfo(undefined)}>
             <X />
           </button>

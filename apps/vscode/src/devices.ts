@@ -1,10 +1,11 @@
 import * as vscode from 'vscode'
 import * as path from 'node:path'
-import { Artifact, Device, Kind, Preset, Session, Source, State } from './api'
-import { Client, message } from './client'
+import type { OpenPanel } from './panels'
+import { Artifact, CreateDevice, Device, Kind, Preset, Session, State } from './api'
+import { configureOfficial } from './official'
+import { Client } from './client'
 import { choose, progress } from './ui'
 
-const sources = { quickapp: '快应用', navigation: '页面导航', system: '系统' }
 const cleanName = (text: string, board: string) => text.replace(' (' + board.toUpperCase() + ')', '')
 const label = (item: Preset) => cleanName(item.name, item.board)
 
@@ -12,13 +13,12 @@ export class Devices {
   items: Device[] = []
   private selected?: string
   private identifiers = new Set<string>()
-  private readonly log = vscode.window.createOutputChannel('VelaLab · 设备日志')
-  private stream?: vscode.CancellationTokenSource
   private generation = 0
 
   constructor(
     private client: Client,
     private state: vscode.Memento,
+    private openPanel: OpenPanel,
     private changed: () => void,
   ) {
     this.selected = state.get<string>('device')
@@ -44,14 +44,12 @@ export class Devices {
         })
     }
     if (!this.current) {
-      this.stopLogs()
       if (!this.selected && this.items.length === 1) this.selected = this.items[0].id
     }
     this.changed()
   }
 
   select(device: Device) {
-    if (this.selected !== device.id) this.stopLogs()
     this.selected = device.id
     void this.state.update('device', device.id)
     this.changed()
@@ -76,7 +74,83 @@ export class Devices {
     return pick.device ? this.select(pick.device) : await this.create()
   }
 
+  private nextId() {
+    let n = 1
+    while (this.identifiers.has('device-' + n)) n++
+    return 'device-' + n
+  }
+
+  async clone(d: Device) {
+    const name = (await choose(vscode.window.showInputBox({
+      title: '克隆设备 · ' + d.name, value: d.name + ' 副本',
+      validateInput: (value) => value.trim() ? undefined : '请输入设备名称',
+    }))).trim()
+    await this.refresh()
+    const destination = this.nextId()
+    await progress('正在复制设备存档', () => this.client.call('device/clone', { id: d.id, name, destination }))
+    await this.refresh()
+    const copy = this.items.find((item) => item.id === destination)
+    if (copy) this.select(copy)
+  }
+
+  async reset(d: Device) {
+    const choice = await choose(vscode.window.showWarningMessage('恢复「' + d.name + '」的出厂设置？', {
+      modal: true, detail: '将清除设备存档，使用当前版本的固件重新制备。此操作不可撤销。',
+    }, '清除并重置', '用本地全量包重置…'))
+    const ota = choice === '用本地全量包重置…'
+      ? (await choose(vscode.window.showOpenDialog({ title: '选择相同版本的原厂全量包', canSelectMany: false })))[0].fsPath
+      : undefined
+    const warning = await progress('正在重置设备', () => this.client.call('device/reset', { id: d.id, ota }))
+    await this.refresh()
+    if (warning) void vscode.window.showWarningMessage('已重置，但清理旧文件失败 · ' + warning)
+  }
+
+  async firmwareCache() {
+    const [cache, models] = await Promise.all([this.client.call('device/cache', {}), this.client.call('device/presets', {})])
+    const size = (n: number) => (n / 1048576).toFixed(1) + ' MiB'
+    const files = Object.entries(cache.files).filter(([, row]) => row.state !== 'missing')
+    if (!files.length) return vscode.window.showInformationMessage('暂无固件缓存')
+    const { row, label } = await choose(vscode.window.showQuickPick(files.map(([file, row]) => ({
+      label: [...new Set(row.versions.map(({ board, version }) => (models.find((m) => m.board === board)?.name || board) + ' · ' + version))].join('、'),
+      description: size(row.cached_bytes) + (row.managed ? '' : ' · 非托管'), detail: file, row,
+    })), { title: '固件缓存 · ' + size(cache.cached_bytes), placeHolder: '选择要删除的托管下载包' }))
+    if (!row.managed) return vscode.window.showInformationMessage('非托管文件，已保留。')
+    await choose(vscode.window.showWarningMessage('删除固件下载包？', { modal: true, detail: label + '。设备存档不会受影响。' }, '删除'))
+    const result = await progress('清理固件缓存', () => this.client.call('device/removeFirmware', row.versions[0]))
+    if (result.marker_error) return vscode.window.showWarningMessage('已删除，清理缓存记录失败 · ' + result.marker_error)
+    void vscode.window.showInformationMessage(result.result === 'removed' ? '已删除固件下载包' : result.result === 'protected' ? '文件受保护，已保留' : '下载包已不存在')
+  }
+
+  async canopus(d: Device) {
+    const { action, label } = await choose(vscode.window.showQuickPick([
+      { label: '查询固件目标', action: 'resolve' },
+      { label: '检查运行环境', action: 'probe' },
+      { label: '准备工程', action: 'prepare_project', detail: '下载缺少的工具和开发版管理器' },
+      { label: '首次部署并启用', action: 'develop', detail: '准备工程、安装管理器、切换表盘并启用新模块' },
+    ], { title: 'Canopus 开发 · ' + d.name }))
+    const request: { action: string; path?: string; prepare_tools?: boolean } = { action }
+    if (action === 'develop' || action === 'prepare_project') {
+      request.path = (await choose(vscode.window.showOpenDialog({
+        title: '选择 Canopus 工程目录', canSelectFiles: false, canSelectFolders: true, canSelectMany: false,
+      })))[0].fsPath
+      request.prepare_tools = true
+    }
+    const report = await progress(label, () => this.client.call('device/canopusDevelopment', { id: d.id, request }))
+    this.client.output.appendLine(JSON.stringify(report, null, 2))
+    if (report.error) throw new Error(report.error.message)
+    if (report.target_id) void vscode.window.showInformationMessage('Canopus 目标 · ' + report.target_id)
+    else this.client.output.show(true)
+  }
+
   async create() {
+    const type = await choose(vscode.window.showQuickPick(['真机固件模拟器', '官方模拟器'], { title: '新建设备 · 选择模拟器类型' }))
+    if (type === '官方模拟器') {
+      const args = await configureOfficial(this.client)
+      await this.refresh()
+      let n = 1
+      while (this.identifiers.has('official/sdk-' + n)) n++
+      return this.finishCreate({ ...args, id: 'official/sdk-' + n })
+    }
     const models = await this.client.call('device/presets', {})
     const { model } = await choose(
       vscode.window.showQuickPick(
@@ -116,13 +190,14 @@ export class Devices {
           .fsPath
       : undefined
     await this.refresh()
-    let n = 1
-    while (this.identifiers.has('device-' + n)) n++
-    const id = 'device-' + n
+    return this.finishCreate({ id: this.nextId(), name, board: model.board, version, ota })
+  }
+
+  private async finishCreate(args: CreateDevice) {
+    const { name, version, id } = args
     const output = this.client.output
-    output.appendLine(`\n创建设备 · ${name} · 固件 ${version}`)
+    output.appendLine(`\n创建设备 · ${name} · ${version}`)
     return progress('创建设备 ' + name, async (_, status) => {
-      const args = { id, name, board: model.board, version, ota }
       await this.client.createDevice(args, ({ message, live }) => {
         status.report({ message })
         if (!live) output.appendLine(`[${name}] ${message}`)
@@ -224,7 +299,6 @@ export class Devices {
 
   async stop(d: Device) {
     await choose(vscode.window.showWarningMessage('关闭设备「' + d.name + '」？', { modal: true }, '关机'))
-    if (this.selected === d.id) this.stopLogs()
     await progress('正在关机', async () => {
       const result = await this.client.call('device/stop', { id: d.id })
       await this.refresh()
@@ -282,6 +356,7 @@ export class Devices {
   }
 
   async deploy(d: Device, artifact: Artifact, run: boolean) {
+    if (d.board === 'official' && artifact.kind !== 'quickapp') throw new Error('官方模拟器仅支持快应用')
     const { ref, state } = await this.session(d)
     const { kind } = artifact
     const out = this.client.output
@@ -295,6 +370,7 @@ export class Devices {
       accepted: '设备已接收，尚未确认安装版本',
       skipped: '内容相同，已跳过安装',
     }[receipt.status]
+    let launchedPid: number | undefined
     let text = resource + ' · ' + stateText
     let notify = receipt.rebootRequired || receipt.status === 'accepted'
     if (receipt.rebootRequired) text += '，需要重启设备'
@@ -328,6 +404,7 @@ export class Devices {
             : result.status === 'sent'
               ? '启动请求已发送'
               : '设备已接收，尚未确认激活')
+      launchedPid = result.pid
       if (result.pid != null) text += ' · PID ' + result.pid
       notify = result.rebootRequired || result.status === 'accepted'
     }
@@ -335,86 +412,8 @@ export class Devices {
     void vscode.commands.executeCommand('velalab.refreshResources')
     if (notify) void vscode.window.showInformationMessage(text)
     else vscode.window.setStatusBarMessage(text, 4500)
-    if (
-      run &&
-      kind === 'quickapp' &&
-      state.tools &&
-      !receipt.rebootRequired &&
-      this.current?.id === d.id &&
-      !this.stream
-    ) {
-      await this.follow(d, 'quickapp', ref)
+    if (run && kind === 'quickapp' && state.tools && !receipt.rebootRequired && this.current?.id === d.id) {
+      await this.openPanel('logView', { source: 'quickapp', task: launchedPid, automatic: true })
     }
-  }
-
-  async logs(d: Device) {
-    const source = (
-      await choose(
-        vscode.window.showQuickPick(
-          (Object.keys(sources) as Source[]).map((source) => ({ label: sources[source], source })),
-          { title: '跟随设备日志 · ' + d.name },
-        ),
-      )
-    ).source
-    const { ref, state } = await this.session(d)
-    if (!state.tools) {
-      void vscode.window.showInformationMessage('请先关机，在设备右键菜单的「设备配置」中启用调试工具。')
-      return
-    }
-    return this.follow(d, source, ref)
-  }
-
-  private async follow(d: Device, source: Source, ref: Session) {
-    this.select(d)
-    this.stopLogs()
-    const stream = (this.stream = new vscode.CancellationTokenSource())
-    void vscode.commands.executeCommand('setContext', 'velalab.logging', true)
-    this.log.show(true)
-    this.log.appendLine('\n── ' + d.name + ' · ' + sources[source] + ' ──')
-    let cursor: unknown
-    const read = async () => {
-      if (this.stream !== stream) return
-      try {
-        const batch = await this.client.call('device/logs', { ...ref, source, cursor }, stream.token)
-        if (this.stream !== stream) return
-        if (batch.gap) this.log.appendLine('… 无法确认日志续读位置，部分记录可能重复或缺失 …')
-        if (batch.truncated) this.log.appendLine('… 较早的记录已截断 …')
-        if (batch.entries.length)
-          this.log.appendLine(
-            batch.entries
-              .map(
-                (e) =>
-                  [e.time, e.task, e.level, e.tag]
-                    .filter((x) => x != null)
-                    .map((v) => '[' + v + ']')
-                    .join(' ') +
-                  ' ' +
-                  e.message,
-              )
-              .join('\n'),
-          )
-        cursor = batch.cursor
-        setTimeout(read, 500)
-      } catch (e) {
-        if (this.stream !== stream) return
-        this.log.appendLine(message(e))
-        this.stopLogs()
-      }
-    }
-    await read()
-  }
-
-  stopLogs() {
-    if (!this.stream) return
-    this.stream.cancel()
-    this.stream.dispose()
-    this.stream = undefined
-    this.log.appendLine('── 已停止跟随 ──')
-    void vscode.commands.executeCommand('setContext', 'velalab.logging', false)
-  }
-
-  dispose() {
-    this.stopLogs()
-    this.log.dispose()
   }
 }

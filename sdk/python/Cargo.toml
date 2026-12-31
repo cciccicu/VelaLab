@@ -13,6 +13,8 @@ test = false
 doctest = false
 
 [dependencies]
+official.workspace = true
+velalab-canopus-development.workspace = true
 anyhow.workspace = true
 emulator.workspace = true
 pyo3 = { version = "0.30", features = ["abi3-py310", "generate-import-lib", "multiple-pymethods"] }

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-fn notify(out: &Sender, token: &Value, value: Value) -> Result<()> {
+pub(crate) fn notify(out: &Sender, token: &Value, value: Value) -> Result<()> {
     let mut progress = json!({"jsonrpc":"2.0","method":"$/progress","params":{"token":token}});
     progress["params"]["value"] = value;
     out.send(progress)?;

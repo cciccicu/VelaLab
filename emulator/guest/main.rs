@@ -77,14 +77,13 @@ fn velalab_dispatch(
     setup_errno: i32,
     state: &mut Service,
 ) -> Result<usize, i32> {
-    if packet.op == Op::SetupReady as u32 {
-        if fw.flags & SETUP == 0 {
-            return Err(1);
-        }
+    if packet.op == Op::SystemReady as u32 {
+        // A read-only loop barrier. Pairing, settings and log changes keep
+        // their own authorization checks, including on a manual first boot.
         if packet.len as usize != wire::HEADER || packet.arg != 0 {
             return Err(22);
         }
-        packet.arg = match dispatch::run(fw, Op::SetupReady, 0, 0) {
+        packet.arg = match dispatch::run(fw, Op::SystemReady, 0, 0) {
             // The phone can see page scan before the system task's
             // queues and timer loop are registered.
             Err(2 | 11) => 0,
@@ -92,7 +91,7 @@ fn velalab_dispatch(
         };
         return Ok(0);
     }
-    if packet.op == Op::SetupConfirmation as u32 || packet.op == Op::SetupPending as u32 {
+    if packet.op == Op::SetupConfirmation as u32 {
         return fw.setup_confirmation(packet, &mut state.confirmed);
     }
     if packet.op == Op::AppEvents as u32 {
@@ -133,6 +132,17 @@ fn velalab_dispatch(
     }
     if packet.op == Op::CommitPreferences as u32 {
         return controls::commit(fw, packet);
+    }
+    if packet.op == Op::AppPage as u32 || packet.op == Op::AppExit as u32 {
+        if fw.flags & DEBUG == 0 {
+            return Err(1);
+        }
+        let name = &packet.data[..packet.len as usize - HEADER];
+        if packet.arg != 0 {
+            return Err(22);
+        }
+        packet.arg = dispatch::app_page(fw, name, packet.op == Op::AppExit as u32)?;
+        return Ok(0);
     }
     if packet.op == Op::Preference as u32 {
         return controls::access(fw, packet);
@@ -198,7 +208,8 @@ pub extern "C" fn velalab() -> i32 {
         return -1;
     }
     let fw = unsafe { &*imports() };
-    // Give NuttX a dedicated 6 KiB stack after the 2 KiB scratch area.
+    // Request a 6 KiB stack. Use the dedicated extension RAM after the
+    // scratch area when the task API takes an explicit stack address.
     // Keep the mailbox above its diagnostic shell and use the board's
     // verified FIFO priority, including while waiting for pairing.
     let pid = unsafe {

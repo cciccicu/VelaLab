@@ -17,7 +17,30 @@ export type TerminalMethods = {
 export class Terminals implements vscode.Disposable {
   private readonly active = new Map<string, vscode.Terminal>()
 
-  constructor(private client: Client) {}
+  private readonly debuggers = new Set<vscode.Terminal>()
+  private readonly status = vscode.window.createStatusBarItem(
+    'velalab.debugger',
+    vscode.StatusBarAlignment.Left,
+    46,
+  )
+
+  constructor(private client: Client) {
+    this.status.command = 'velalab.activeDebugger'
+    this.status.tooltip = 'GDB 终端已打开，设备可能处于暂停状态。点击返回终端。'
+  }
+  async showDebugger() {
+    const items = [...this.debuggers].map((terminal) => ({ label: terminal.name, terminal }))
+    const item =
+      items.length === 1 ? items[0] : await vscode.window.showQuickPick(items, { title: '选择 GDB 终端' })
+    item?.terminal.show()
+  }
+  private update() {
+    this.status.text =
+      '$(debug-alt) ' +
+      (this.debuggers.size === 1 ? [...this.debuggers][0].name : 'GDB × ' + this.debuggers.size)
+    if (this.debuggers.size) this.status.show()
+    else this.status.hide()
+  }
 
   async open(tool: ConsoleTool | 'gdb', device: Device, ref: Session): Promise<void> {
     const key = `${ref.id}/${ref.session}/${tool}`
@@ -50,10 +73,15 @@ export class Terminals implements vscode.Disposable {
       terminal = vscode.window.createTerminal({ ...options, pty })
     }
     this.active.set(key, terminal)
+    if (tool === 'gdb') {
+      this.debuggers.add(terminal)
+      this.update()
+    }
     const listener = vscode.window.onDidCloseTerminal((closed) => {
       if (closed !== terminal) return
       listener.dispose()
       this.active.delete(key)
+      if (this.debuggers.delete(terminal)) this.update()
       if (script) void unlink(script).catch((e) => this.client.output.appendLine(message(e)))
     })
     terminal.show()
@@ -62,6 +90,7 @@ export class Terminals implements vscode.Disposable {
   dispose() {
     for (const terminal of this.active.values()) terminal.dispose()
     this.active.clear()
+    this.status.dispose()
   }
 }
 

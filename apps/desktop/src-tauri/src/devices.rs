@@ -8,16 +8,16 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 #[tauri::command]
-pub fn catalogue() -> Result<Value, String> {
+pub async fn catalogue() -> Result<Value, String> {
     let mut issues = Vec::new();
     let mut items = Vec::new();
     for result in HOST.get().unwrap().devices().map_err(crate::message)? {
         match result {
-            Ok(info) => items.push(info),
+            Ok(info) => items.push(json!(info)),
             Err(e) => issues.push(format!("{} · {}", e.instance, e.error)),
         }
     }
-    let models: Vec<_> = MODELS
+    let mut models: Vec<_> = MODELS
         .iter()
         .map(|m| {
             json!({
@@ -28,6 +28,9 @@ pub fn catalogue() -> Result<Value, String> {
             })
         })
         .collect();
+    if let Err(error) = crate::sdk::append(&mut items, &mut models, &mut issues).await {
+        issues.push(crate::message(error));
+    }
     let mut args = std::env::args().skip(1);
     let initial = args
         .any(|arg| arg == "--instance")
@@ -102,6 +105,11 @@ pub async fn power(
     action: String,
     battery_level: Option<u8>,
 ) -> Result<(), String> {
+    if official::is_official(&instance) {
+        return crate::sdk::power(&instance, &action)
+            .await
+            .map_err(crate::message);
+    }
     let d = device(&instance)?;
     change_power(d, &action, battery_level)
         .await
@@ -152,36 +160,72 @@ pub async fn operate(
     screenshot_dir: Option<String>,
     duration_ms: Option<u32>,
 ) -> Result<String, String> {
+    if action == "capture" {
+        let (name, png) = if let Some(s) = crate::live::sdk_session(&token) {
+            (
+                s.device.name.clone(),
+                s.screenshot().await.map_err(crate::message)?,
+            )
+        } else {
+            let s = session(&token)?.with_raw_screen(raw);
+            (
+                s.device().instance().to_owned(),
+                s.frame()
+                    .await
+                    .map_err(crate::message)?
+                    .png()
+                    .map_err(crate::message)?,
+            )
+        };
+        let name = format!(
+            "{}-{}.png",
+            name,
+            chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")
+        );
+        let path = match screenshot_dir {
+            Some(dir) => Path::new(&dir).join(name),
+            None => {
+                let file = rfd::AsyncFileDialog::new()
+                    .set_parent(&window)
+                    .add_filter("PNG 图片", &["png"])
+                    .set_file_name(name)
+                    .save_file()
+                    .await;
+                let Some(file) = file else {
+                    return Ok(String::new());
+                };
+                file.path().to_owned()
+            }
+        };
+        std::fs::write(&path, png)
+            .map_err(|e| format!("保存截图到 {} 失败 · {e}", path.display()))?;
+        return Ok(path.display().to_string());
+    }
+    if let Some(s) = crate::live::sdk_session(&token) {
+        match action.as_str() {
+            "pause" | "resume" => s.call(&action, Value::Null).await,
+            "home" => {
+                s.call(
+                    "press",
+                    json!({"key":102,"duration":duration_ms.unwrap_or(120)}),
+                )
+                .await
+            }
+            _ => return Err("官方镜像不支持此操作".to_owned()),
+        }
+        .map_err(crate::message)?;
+        return Ok(String::new());
+    }
     let s = session(&token)?.with_raw_screen(raw);
     match action.as_str() {
+        "pause" => {
+            s.pause().await.map_err(crate::message)?;
+        }
+        "resume" => {
+            s.resume().await.map_err(crate::message)?;
+        }
         "wake" => {
             s.wake().await.map_err(crate::message)?;
-        }
-        "capture" => {
-            let frame = s.frame().await.map_err(crate::message)?;
-            let name = format!(
-                "{}-{}.png",
-                s.device().instance(),
-                chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")
-            );
-            let path = match screenshot_dir {
-                Some(dir) => Path::new(&dir).join(name),
-                None => {
-                    let file = rfd::AsyncFileDialog::new()
-                        .set_parent(&window)
-                        .add_filter("PNG 图片", &["png"])
-                        .set_file_name(name)
-                        .save_file()
-                        .await;
-                    let Some(file) = file else {
-                        return Ok(String::new());
-                    };
-                    file.path().to_owned()
-                }
-            };
-            std::fs::write(&path, frame.png().map_err(crate::message)?)
-                .map_err(|e| format!("保存截图到 {} 失败 · {e}", path.display()))?;
-            return Ok(path.display().to_string());
         }
         "home" | "down" | "sport" => {
             let key = match action.as_str() {
@@ -212,11 +256,14 @@ pub async fn pick_file(
     window: tauri::Window,
     save: bool,
     name: Option<String>,
+    resources: Option<Vec<String>>,
 ) -> Result<Option<String>, String> {
     let selected = tauri::async_runtime::spawn_blocking(move || {
         let dialog = rfd::FileDialog::new().set_parent(&window);
         if save {
             dialog.set_file_name(name.unwrap_or_default()).save_file()
+        } else if let Some(extensions) = resources {
+            dialog.add_filter("可安装资源", &extensions).pick_file()
         } else {
             dialog.pick_file()
         }

@@ -1,9 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 
 // Keep the panel in its dialog's focus scope, above scroll and container clipping.
-export function usePopup(placement: 'start' | 'end' | 'left' = 'start') {
+export function usePopup(placement: 'start' | 'end' | 'left' = 'start', anchor?: RefObject<HTMLButtonElement | null>) {
   const id = useId()
-  const trigger = useRef<HTMLButtonElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const trigger = anchor ?? buttonRef
   const panel = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
 

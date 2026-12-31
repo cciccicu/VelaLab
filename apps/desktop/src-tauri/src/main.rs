@@ -7,9 +7,11 @@ mod hardware;
 mod inspect;
 mod live;
 mod logs;
+mod maintenance;
 mod phone;
 mod preview;
 mod resources;
+mod sdk;
 mod settings;
 mod skin;
 mod terminal;
@@ -43,10 +45,17 @@ fn main() -> anyhow::Result<()> {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             devices::catalogue,
+            sdk::official_manage,
+            sdk::official_action,
             devices::create_device,
             devices::configure,
             devices::power,
             devices::operate,
+            maintenance::clone_device,
+            maintenance::reset_device,
+            maintenance::firmware_cache,
+            maintenance::remove_firmware,
+            maintenance::offline_files,
             devices::pick_file,
             devices::pick_folder,
             live::bind,

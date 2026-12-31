@@ -2,6 +2,7 @@ import * as path from 'node:path'
 import * as vscode from 'vscode'
 import { Device, Project, kinds } from './api'
 import { Client, message } from './client'
+import { debugOfficial } from './official'
 import { Devices } from './devices'
 import { Projects, entries, projectName } from './projects'
 import { List } from './ui'
@@ -10,6 +11,8 @@ import { Terminals } from './terminals'
 import { registerHardware } from './hardware'
 import { registerInspector } from './inspector'
 import { registerResources } from './resources'
+import { registerFiles } from './files'
+import { registerPanels } from './panels'
 import { registerPreview } from './preview'
 
 const prefix = 'velalab.'
@@ -25,7 +28,8 @@ export function activate(context: vscode.ExtensionContext) {
   )
   const projects = new Projects(client, workspaceState, render)
   const workspace = new Workbench(context, client, register, render)
-  const devices = new Devices(client, workspaceState, () => {
+  const openPanel = registerPanels(workspace, registerHardware(workspace))
+  const devices = new Devices(client, workspaceState, openPanel, () => {
     workspace.select(devices.current)
     render()
   })
@@ -55,8 +59,8 @@ export function activate(context: vscode.ExtensionContext) {
       const item = new vscode.TreeItem(d.name)
       item.id = d.id
       item.description = (d.running ? '运行中' : '已关机') + ' · ' + d.version
-      item.tooltip = d.model + ' · 固件 ' + d.version
-      item.contextValue = d.running ? 'running' : 'stopped'
+      item.tooltip = d.model + (d.board === 'official' ? ' · 镜像 ' : ' · 固件 ') + d.version
+      item.contextValue = (d.board === 'official' ? 'official-' : '') + (d.running ? 'running' : 'stopped')
       item.iconPath = new vscode.ThemeIcon(devices.current === d ? 'check' : 'device-mobile')
       item.command = command('selectDevice', d)
       return item
@@ -73,11 +77,10 @@ export function activate(context: vscode.ExtensionContext) {
   const entry = status('selectProject', 45)
   const target = status('selectDevice', 44)
   let available = false
-  subscriptions.push(workspace, terminals, devices, client, projectList, deviceList, projectView, deviceView)
+  subscriptions.push(workspace, terminals, client, projectList, deviceList, projectView, deviceView)
   registerPreview(workspace)
   registerInspector(workspace)
-  registerResources(workspace)
-  registerHardware(workspace)
+  registerResources(workspace, registerFiles(workspace), openPanel)
 
   function render() {
     const p = projects.current()
@@ -92,16 +95,15 @@ export function activate(context: vscode.ExtensionContext) {
       entry.text =
         '$(layers) ' + (p ? [projectName(p), projects.summary(p)].filter(Boolean).join(' · ') : '选择工程')
       entry.tooltip = p ? p.entry + '\n切换工程入口' : '选择 Vela 工程'
+      entry.show()
+    } else entry.hide()
+    if (available && (devices.items.length || projects.items.length)) {
       target.text = '$(device-mobile) ' + (d?.name || '选择设备')
       target.tooltip = d
         ? d.model + ' · ' + (d.running ? '运行中' : '已关机') + '\n切换目标设备'
         : '选择目标设备'
-      entry.show()
       target.show()
-    } else {
-      entry.hide()
-      target.hide()
-    }
+    } else target.hide()
   }
 
   async function refreshProjects() {
@@ -130,7 +132,6 @@ export function activate(context: vscode.ExtensionContext) {
     workspace.select()
     available = await client.discover()
     if (!available) {
-      devices.stopLogs()
       projects.items = []
       devices.items = []
     }
@@ -172,7 +173,12 @@ export function activate(context: vscode.ExtensionContext) {
     })
   }
   function deviceAction(id: string, fn: (d: Device) => unknown) {
-    register<Device>(id, async (arg) => fn(arg?.board ? arg : await devices.pick()))
+    register<Device>(id, async (arg) => {
+      const d = arg?.board ? arg : await devices.pick()
+      if (d.board === 'official' && ['deviceSettings','cloneDevice','resetDevice','canopusDevelopment','wake','gdb','uart'].includes(id))
+        throw new Error('此操作仅适用于真机固件模拟器')
+      return fn(d)
+    })
   }
   register('configure', () => client.configure())
   register('refresh', refresh)
@@ -220,6 +226,20 @@ export function activate(context: vscode.ExtensionContext) {
     await devices.configure(d)
     if (d.id === devices.current?.id) workspace.select(devices.current, true)
   })
+  deviceAction('officialDebug', async (d) => {
+    if (d.board !== 'official') throw new Error('请先选择官方模拟器')
+    devices.select(d)
+    const { ref, state } = await devices.session(d)
+    await debugOfficial(client, d, ref, state)
+  })
+  register('officialConsole', () => client.officialConsole())
+  register('firmwareCache', () => devices.firmwareCache())
+  deviceAction('cloneDevice', (d) => devices.clone(d))
+  deviceAction('resetDevice', async (d) => {
+    await devices.reset(d)
+    if (devices.current?.id === d.id) workspace.select(devices.current, true)
+  })
+  deviceAction('canopusDevelopment', (d) => devices.canopus(d))
   deviceAction('deleteDevice', (d) => devices.remove(d))
   deviceAction('start', async (d) => {
     await revealPreview(d)
@@ -229,14 +249,35 @@ export function activate(context: vscode.ExtensionContext) {
   for (const tool of ['nsh', 'gdb', 'uart'] as const) {
     deviceAction(tool, async (d) => {
       const { ref, state } = await devices.session(d)
-      if (tool === 'nsh' && !state.tools) throw new Error('请先关机，在「设备配置」中启用调试工具。')
+      if (tool === 'nsh' && !state.official && !state.tools) throw new Error('请先关机，在「设备配置」中启用调试工具。')
       await terminals.open(tool, d, ref)
     })
   }
   deviceAction('stop', (d) => devices.stop(d))
   deviceAction('screenshot', (d) => devices.screenshot(d))
-  deviceAction('logs', (d) => devices.logs(d))
-  register('stopLogs', () => devices.stopLogs())
+  const panels = {
+    logs: 'logView',
+    showPhone: 'phone',
+    showDiagnostics: 'diagnostics',
+    showSystem: 'system',
+    showActions: 'actions',
+    showControls: 'controls',
+  } as const
+  for (const [command, panel] of Object.entries(panels))
+    deviceAction(command, async (d) => {
+      if (devices.current?.id !== d.id) devices.select(d)
+      await openPanel(panel)
+    })
+  register<string>('editInput', (type) => openPanel('controls', { type }))
+  deviceAction('gdbScript', async (d) => {
+    const { ref } = await devices.session(d)
+    const script = await client.call('terminal/gdb', ref)
+    await vscode.window.showTextDocument(
+      await vscode.workspace.openTextDocument({ content: script, language: 'plaintext' }),
+      { preview: true },
+    )
+  })
+  register('activeDebugger', () => terminals.showDebugger())
   register<vscode.Uri>('install', (uri) => devices.installFile(uri instanceof vscode.Uri ? uri : undefined))
   register('output', () => client.output.show())
 
@@ -264,7 +305,6 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration('velalab.installRoot')) return
-      devices.stopLogs()
       workspace.select()
       client.disconnect()
       projects.items = []

@@ -3,15 +3,7 @@ import type { Session } from './api'
 import { message } from './client'
 import { choose } from './ui'
 import type { Workbench } from './workbench'
-import {
-  editReading,
-  editSignal,
-  names,
-  summary,
-  type Reading,
-  type Signal,
-  type Value,
-} from './hardware/inputs'
+import { fields, editSignal, names, summary, type Reading, type Signal, type Value } from './hardware/inputs'
 import { audioItems, audioCommand, type Audio, type AudioInput, type AudioRow } from './hardware/audio'
 
 type Optical = { enabled: boolean; rate: number; count: number }
@@ -133,6 +125,12 @@ export function registerHardware(w: Workbench) {
     clearTimeout(timer)
     const request = ++revision
     if (!view.visible) return
+    if (w.current?.state.official) {
+      items = []
+      view.message = '硬件模拟仅适用于真机固件模拟器。'
+      changed.fire()
+      return
+    }
     const ref = w.current?.ref
     if (!ref) {
       items = []
@@ -178,7 +176,7 @@ export function registerHardware(w: Workbench) {
     void refresh()
   }
 
-  async function change(item: Item, reset: boolean) {
+  async function change(item: Item, reset: boolean, input?: Value) {
     const { ref, reading } = item
     const check = () => {
       if (!isCurrent(ref)) throw new Error('目标设备已改变，请重新选择硬件输入。')
@@ -210,7 +208,11 @@ export function registerHardware(w: Workbench) {
       await w.client.call('device/hardware/optical', { ...ref, signal })
     } else if (reading) {
       const type = reading.type
-      const value = reset ? (type === 'gnss' ? null : originals.get(type)) : await editReading(reading)
+      if (!reset && input === undefined) {
+        await vscode.commands.executeCommand('velalab.editInput', type)
+        return
+      }
+      const value = reset ? (type === 'gnss' ? null : originals.get(type)) : input
       if (value === undefined) return
       check()
       await w.client.call('device/hardware/set', { ...ref, input: { type, value } })
@@ -237,4 +239,27 @@ export function registerHardware(w: Workbench) {
     },
   )
   bind()
+  return async (ref: Session, type?: string, value?: Value, reset = false) => {
+    async function read() {
+      const data = await w.client.call('device/hardware/read', ref)
+      if (!isCurrent(ref)) throw new vscode.CancellationError()
+      return data.readings
+    }
+    let rows = await read()
+    if (type && (reset || value !== undefined)) {
+      const reading = rows.find((r) => r.type === type)
+      if (!reading) throw new Error('该设备没有对应的硬件输入')
+      await change({ ref, reading, id: type, label: names[type] }, reset, value)
+      rows = await read()
+    }
+    return rows.map((row) => ({
+      type: row.type,
+      label: names[row.type],
+      fields: fields(row),
+      value: row.value,
+      summary: summary(row),
+      reset: row.type === 'gnss' || originals.has(row.type),
+      kind: row.input.kind,
+    }))
+  }
 }

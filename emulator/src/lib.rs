@@ -19,6 +19,7 @@ pub mod interconnect;
 mod lifecycle;
 mod model;
 mod nsh;
+pub mod offline;
 mod overview;
 mod peripheral;
 pub mod phone;
@@ -28,6 +29,8 @@ mod qmp;
 mod radio;
 mod screen;
 mod sensors;
+#[cfg(windows)]
+mod sparse;
 mod worker;
 mod xring;
 
@@ -36,6 +39,10 @@ pub use config::{ConfigUpdate, DebugService, DevelopmentSetup, DeviceConfig, Set
 pub use console::{LogBatch, LogEntry, LogSource};
 pub use creation::CreateProgress;
 pub use error::{ErrorCode, InstanceError, OperationError};
+pub use firmware::cache::{
+    Entry as CacheEntry, Inventory as FirmwareCache, State as CacheState, Version as CachedVersion,
+    managed::Cleanup as CacheRemoval,
+};
 pub use firmware::{Firmware, QuickAppNote};
 pub use guest::controls::settings;
 pub use guest::{AppActionError, AppStep, QuickApp, QuickApps, StopOutcome};
@@ -54,6 +61,7 @@ pub use protocol::BootState;
 pub use radio::HourCycle;
 pub use screen::{Frame, Screenshot};
 pub use sensors::{GnssReading, MotionReadings, RawHardware};
+pub use worker::execution::{Receipt as ExecutionReceipt, Target as ExecutionTarget};
 pub use xring::Diagnostics as XringDiagnostics;
 
 use anyhow::{Context, Result};
@@ -212,7 +220,7 @@ pub struct Session {
     device: Device,
     id: String,
     raw_screen: bool,
-    input_generation: Option<u64>,
+    sequence_generation: Option<u64>,
 }
 
 impl Session {
@@ -252,7 +260,7 @@ impl Device {
             device: self.clone(),
             id,
             raw_screen: false,
-            input_generation: None,
+            sequence_generation: None,
         }
     }
 

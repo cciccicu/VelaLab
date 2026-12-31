@@ -4,8 +4,16 @@
 //! Use --unpaired to exercise the service before onboarding, including
 //! when a new image has no approved pairing controls yet. Check a second
 //! non-debug boot and verify a file persisted across the two sessions.
+//! With --interact and the repository PulsePad RPK, set a 30-second
+//! screen timeout on the disposable device, select and restore
+//! a stock watchface, tap the keypad, and restart from the second page.
 //! One fresh instance per target. JSON lines on stdout.
 //! Keep screenshots locally and keep failed instances for diagnosis.
+#[path = "guest_matrix/batch.rs"]
+mod batch;
+#[path = "guest_matrix/interaction.rs"]
+mod interaction;
+
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde::Serialize;
@@ -15,10 +23,7 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use velalab_emulator::{
-    BluetoothState, ConfigUpdate, DebugService, DevelopmentSetup, Device, Host, LogSource, MODELS,
-    Session, SetupChange, StartOptions,
-};
+use velalab_emulator::{BluetoothState, Device, Host, LogSource, MODELS, Session, StartOptions};
 
 async fn transfer(d: &Session, out: &Path) -> Result<usize> {
     let mut payload = vec![0; 32785];
@@ -90,20 +95,19 @@ fn observe<T: Serialize>(row: &mut Value, key: &str, result: Result<T>) {
 }
 
 // A sleeping panel can have a complete widget tree and a black frame.
-// Wake at most once and wait for a non-black frame on this subscription.
+// The caller wakes once, then observes the frame and tree concurrently.
 // Its actual contents must still be checked against the expected app.
 async fn capture(session: &Session, path: &Path) -> Result<bool> {
-    session.wake().await?;
     let mut frames = session.subscribe_frames().await?;
     let frame = tokio::time::timeout(
-        std::time::Duration::from_secs(3),
+        std::time::Duration::from_secs(10),
         frames.wait_for(|result| match result {
             Ok(f) => f.rgb.iter().any(|&channel| channel != 0),
             Err(_) => true,
         }),
     )
     .await
-    .context("三秒内未观察到非黑画面")??;
+    .context("十秒内未观察到非黑画面")??;
     fs::write(
         path,
         frame
@@ -114,9 +118,96 @@ async fn capture(session: &Session, path: &Path) -> Result<bool> {
     Ok(true)
 }
 
-// These checks deliberately use only public Rust APIs. An unsupported app
-// launch must not prevent checking the uninstall or the final guest nonce.
-async fn application(session: &Session, rpk: &Path, out: &Path, row: &mut Value) -> Result<()> {
+async fn page(
+    session: &Session,
+    path: &Path,
+    row: &mut Value,
+    key: &str,
+) -> Result<velalab_emulator::WidgetTree> {
+    let wake = session.wake().await;
+    observe(row, "wake", wake);
+    let stable = async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            session.wait_for_widgets(None, None),
+        )
+        .await
+        .context("控件树未稳定")?
+    };
+    let (tree, frame) = tokio::join!(stable, capture(session, path));
+    observe(row, key, frame);
+    tree
+}
+
+// Registration and a live task come from independent sources. A failed
+// scheduler observation must not be reported as an application exit.
+fn check_task(apps: &velalab_emulator::QuickApps, package: &str, pid: u32) -> Result<()> {
+    if let Some(issue) = ["guest", "tasks", package]
+        .iter()
+        .find_map(|&key| apps.issues.get(key))
+    {
+        return Err(issue.clone()).context("无法确认快应用任务状态");
+    }
+    let row = apps
+        .apps
+        .iter()
+        .find(|app| app.package == package)
+        .context("任务检查未返回目标快应用")?;
+    ensure!(row.running.is_some(), "快应用任务状态未知");
+    ensure!(row.running == Some(true), "快应用任务未持续运行");
+    ensure!(
+        row.pid == Some(pid),
+        "快应用任务号已改变，预期 {pid}，读到 {:?}",
+        row.pid
+    );
+    Ok(())
+}
+
+#[test]
+fn missing_task_evidence_is_distinct_from_exit() {
+    use velalab_emulator::{ErrorCode, QuickApp, QuickApps};
+    let package = "org.velalab.example";
+    let mut apps = QuickApps {
+        apps: vec![QuickApp {
+            package: package.into(),
+            ..Default::default()
+        }],
+        issues: Default::default(),
+    };
+    let check = |apps: &QuickApps| check_task(apps, package, 7);
+    assert_eq!(check(&apps).unwrap_err().to_string(), "快应用任务状态未知");
+    for source in ["guest", "tasks", package] {
+        apps.issues.insert(
+            source.into(),
+            ErrorCode::Timeout.with_message("sample expired"),
+        );
+        assert!(format!("{:#}", check(&apps).unwrap_err()).contains("sample expired"));
+        apps.issues.clear();
+    }
+    apps.apps[0].running = Some(false);
+    assert_eq!(
+        check(&apps).unwrap_err().to_string(),
+        "快应用任务未持续运行"
+    );
+    apps.apps[0].running = Some(true);
+    apps.apps[0].pid = Some(8);
+    assert!(check(&apps).is_err());
+    apps.apps[0].pid = Some(7);
+    apps.issues.insert(
+        "logs".into(),
+        ErrorCode::Timeout.with_message("logs expired"),
+    );
+    check(&apps).unwrap();
+}
+
+// An unsupported launch must not prevent checking the uninstall or the final guest nonce.
+async fn application(
+    session: &Session,
+    rpk: &Path,
+    out: &Path,
+    row: &mut Value,
+    interact: bool,
+) -> Result<()> {
     let d = session;
     let installed = d
         .install_resource(velalab_emulator::install::ResourceKind::QuickApp, rpk, true)
@@ -145,43 +236,61 @@ async fn application(session: &Session, rpk: &Path, out: &Path, row: &mut Value)
     );
     row["skipped"] = json!(same.verification);
     observe(row, "data", d.app_data(package).await);
+    // A PID does not say whether a page appeared, the task was listed,
+    // or a second launch was ever attempted. Record the actual operation.
+    let mut phase = "enable_events";
     let runtime = async {
         row["app_events_requested"] = json!(d.enable_app_events().await?);
+        phase = "launch";
         let pid = d.restart_app(package, None).await?;
         row["pid"] = json!(pid);
-        // A PID precedes presentation. Account for slow TCG targets in
-        // guest time, with a separate wall-clock bound on the observation.
-        let first = d.guest_info(pid).await?;
-        let start = Instant::now();
-        loop {
-            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            let sample = d.guest_info(pid).await?;
-            ensure!(
-                sample.service_start_ms == first.service_start_ms,
-                "观察页面时固件已复位"
-            );
-            if sample.uptime_ms >= first.uptime_ms + 1500 {
-                break;
+        phase = "first_page";
+        if interact {
+            // A framework pairing prompt can stay on the system layer even
+            // after the application reports foreground. Never tap through
+            // it, take its screenshot for the application, or restart into
+            // it just because the scheduled task has already started.
+            let start = Instant::now();
+            let first = interaction::first_page(session, package, &mut row["input"]).await?;
+            row["sample_ms"] = json!(start.elapsed().as_millis());
+            row["nodes"] = json!(first.nodes.len());
+            row["layer"] = json!(first.layer);
+            observe(row, "screen", capture(session, &out.join("app.png")).await);
+            let result = interaction::pulsepad(session, &first, &mut row["input"]).await;
+            observe(row, "pulsepad", result);
+        } else {
+            // A PID precedes presentation. Account for slow TCG targets in
+            // guest time, with a separate wall-clock bound on the observation.
+            let first = d.guest_info(pid).await?;
+            let start = Instant::now();
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                let sample = d.guest_info(pid).await?;
+                ensure!(
+                    sample.service_start_ms == first.service_start_ms,
+                    "观察页面时固件已复位"
+                );
+                if sample.uptime_ms >= first.uptime_ms + 1500 {
+                    break;
+                }
+                ensure!(
+                    start.elapsed().as_secs() < 20,
+                    "等待页面时固件时钟未充分推进"
+                );
             }
-            ensure!(
-                start.elapsed().as_secs() < 20,
-                "等待页面时固件时钟未充分推进"
-            );
+            row["sample_ms"] = json!(start.elapsed().as_millis());
+            let tree = page(session, &out.join("app.png"), row, "screen").await;
+            observe(row, "nodes", tree.map(|t| t.nodes.len()));
         }
-        row["sample_ms"] = json!(start.elapsed().as_millis());
-        observe(row, "screen", capture(session, &out.join("app.png")).await);
-        observe(row, "nodes", session.inspect().await.map(|t| t.nodes.len()));
+        phase = "task";
         let apps = d.quickapps(Some(package)).await?;
         row["state"] = json!(apps);
-        ensure!(
-            apps.apps
-                .iter()
-                .any(|a| a.package == *package && a.pid == Some(pid)),
-            "快应用任务未持续运行"
-        );
+        check_task(&apps, package, pid)?;
+        phase = "restart";
         let next = d.restart_app(package, None).await?;
         ensure!(next != pid, "任务号未更换");
         row["restart"] = json!(next);
+        phase = "stop";
         ensure!(
             d.stop_app(package).await? == velalab_emulator::StopOutcome::Stopped,
             "应用自行退出"
@@ -189,19 +298,19 @@ async fn application(session: &Session, rpk: &Path, out: &Path, row: &mut Value)
         Ok(true)
     }
     .await;
-    if runtime.is_err()
-        && let Ok(log) = d.read_log(LogSource::Quickapp, 256, false, None).await
-    {
-        fs::write(out.join("app-log.json"), serde_json::to_vec(&log)?)?;
-    }
-    let phase = if row["pid"].is_null() {
-        "launch"
-    } else if row["restart"].is_null() {
-        "restart"
-    } else {
-        "stop"
-    };
+    let failed = runtime.is_err();
     observe(row, phase, runtime);
+    if failed {
+        // A failed diagnostic must not mask the original error or prevent
+        // the independent uninstall and final Guest Tools check.
+        let saved = async {
+            let log = d.read_log(LogSource::Quickapp, 256, false, None).await?;
+            fs::write(out.join("app-log.json"), serde_json::to_vec(&log)?)?;
+            Ok(true)
+        }
+        .await;
+        observe(row, "failure_log", saved);
+    }
     d.uninstall_app(package).await?;
     ensure!(
         !d.registered_apps()
@@ -224,6 +333,7 @@ async fn check(
     row: &mut Value,
     unpaired: bool,
     rpk: Option<&Path>,
+    interact: bool,
 ) -> Result<()> {
     let t = Instant::now();
     let boot = d
@@ -319,12 +429,11 @@ async fn check(
         "locale":s.preferences.locale, "tutorial":s.preferences.tutorial, "setup_errno":s.preferences.setup_errno,
         "time_zone":s.preferences.time_zone, "time_zone_offset":s.preferences.time_zone_offset,
     })));
-    observe(
-        row,
-        "screenshot",
-        capture(&session, &out.join("screen.png")).await,
-    );
-    match session.inspect().await {
+    if interact {
+        let timeout = interaction::screen_timeout(d, &mut row["timeout_change"]).await;
+        observe(row, "screen_timeout", timeout);
+    }
+    match page(&session, &out.join("screen.png"), row, "screenshot").await {
         Ok(tree) => {
             row["layer"] = json!(tree.layer);
             row["nodes"] = json!(tree.nodes.len());
@@ -364,16 +473,22 @@ async fn check(
         connected
     };
     if paired {
-        observe(
-            extra,
-            "faces",
-            d.watchfaces().await.map(|faces| {
-                json!({
+        // Reuse the exact list we report as the baseline. A failed
+        // observation does not authorize another query or a change.
+        match d.watchfaces().await {
+            Ok(faces) => {
+                extra["faces"] = json!({
                     "count":faces.len(),
                     "current":faces.iter().find(|f| f.current==Some(true)),
-                })
-            }),
-        );
+                });
+                if interact {
+                    let change =
+                        interaction::watchfaces(d, &faces, &mut extra["face_change"]).await;
+                    observe(extra, "face_roundtrip", change);
+                }
+            }
+            Err(error) => extra["errors"]["faces"] = json!(format!("{error:#}")),
+        }
         observe(
             extra,
             "apps",
@@ -381,7 +496,7 @@ async fn check(
         );
         if let Some(rpk) = rpk {
             if extra["apps"].is_number() {
-                let result = application(&session, rpk, out, &mut extra["app"]).await;
+                let result = application(&session, rpk, out, &mut extra["app"], interact).await;
                 extra["application"] = json!(result.is_ok());
                 if let Err(e) = result {
                     extra["errors"]["application"] = json!(format!("{e:#}"));
@@ -413,6 +528,9 @@ struct Options {
     /// 部署、重启并卸载这个测试用快应用
     #[arg(long)]
     rpk: Option<PathBuf>,
+    /// 临时设备亮屏设为 30 秒，检查 PulsePad 输入、二级页面和原厂表盘切换
+    #[arg(long, requires = "rpk")]
+    interact: bool,
     #[arg(required_unless_present = "all", value_name = "型号@版本")]
     targets: Vec<String>,
 }
@@ -421,17 +539,16 @@ struct Options {
 async fn main() -> Result<()> {
     let root = env::current_dir()?;
     let host = Host::at_root(&root)?;
-    let Options {
-        all,
-        mut targets,
-        unpaired,
-        rpk,
-    } = Options::parse();
-    if let Some(path) = &rpk {
-        artifacts::rpk(&artifacts::read_file(path)?)?;
+    let mut options = Options::parse();
+    if let Some(path) = &options.rpk {
+        let app = artifacts::rpk(&artifacts::read_file(path)?)?;
+        ensure!(
+            !options.interact || app.package == interaction::PACKAGE,
+            "交互检查仅适用于 PulsePad"
+        );
     }
-    if all {
-        targets = MODELS
+    if options.all {
+        options.targets = MODELS
             .iter()
             .flat_map(|m| {
                 m.versions
@@ -445,68 +562,19 @@ async fn main() -> Result<()> {
         .join(uuid::Uuid::new_v4().to_string());
     eprintln!("本地截图目录 {}", results.display());
     let mut failed = 0;
-    for (i, target) in targets.into_iter().enumerate() {
-        let (board, version) = target.split_once('@').context("请指定机型和固件版本")?;
-        let name = format!("check-{}", uuid::Uuid::new_v4());
-        if let Err(e) = host
-            .create(
-                board,
-                Some(version),
-                &name,
-                None,
-                ConfigUpdate {
-                    debug_service: Some(DebugService::Enabled),
-                    development_setup: if unpaired {
-                        SetupChange::Keep
-                    } else {
-                        SetupChange::Set(DevelopmentSetup {
-                            language: "zh_CN".into(),
-                        })
-                    },
-                    ..Default::default()
-                },
-            )
-            .await
-        {
-            failed += 1;
-            println!(
-                "{}",
-                json!({"target":target, "errors":{"create":format!("{e:#}")}})
-            );
-            continue;
-        }
-        let d = host.device(&name)?;
+    for (i, target) in options.targets.iter().enumerate() {
         let out = results.join(format!("{i:02}-{target}"));
-        fs::create_dir_all(&out)?;
-        eprintln!("验证 {target}  {name}");
-        let mut row = json!({"target":target,"errors":{}});
-        let result = check(&d, &out, &mut row, unpaired, rpk.as_deref()).await;
-        observe(&mut row, "completed", result.map(|_| true));
-        probe(&d, &mut row, "faults").await;
-        if unpaired && row["errors"] == json!({}) {
-            let previous = row["faults"]["session"].as_str().context("缺少运行会话")?;
-            let after = reboot(&d, &out, previous).await;
-            observe(&mut row, "reboot", after);
-            probe(&d, &mut row, "after_faults").await;
+        let mut row = json!({"target":target, "errors":{}});
+        if let Err(error) = batch::run(&host, target, &options, &out, &mut row).await {
+            let phase = if row.get("instance").is_some() {
+                "prepare"
+            } else {
+                "create"
+            };
+            row["errors"][phase] = json!(format!("{error:#}"));
         }
-        observe(&mut row, "stopped", d.stop(false).await.map(|_| true));
-        if unpaired && row["errors"] == json!({}) {
-            observe(
-                &mut row,
-                "removed",
-                d.update_config(ConfigUpdate {
-                    debug_service: Some(DebugService::Removed),
-                    ..Default::default()
-                })
-                .map(|_| true),
-            );
-        }
-        let app_ok = rpk.is_none() || row["optional"]["application"] == true;
-        if row["errors"] == json!({}) && app_ok {
-            d.delete()?;
-        } else {
+        if !batch::passed(&row, &options) {
             failed += 1;
-            row["instance"] = json!(name);
         }
         println!("{row}");
     }
@@ -515,26 +583,4 @@ async fn main() -> Result<()> {
         "{failed} 个组合有检查未通过，已创建的失败实例保留供诊断"
     );
     Ok(())
-}
-
-// Probe even on failed starts or a stalled guest, before shutdown.
-async fn probe(d: &Device, row: &mut Value, key: &str) {
-    let evidence = d.faults().await;
-    if let Ok(report) = &evidence {
-        if !report.uart.is_empty() {
-            row["errors"]["uart"] = json!("串口存在异常记录");
-        }
-        if report.last_reset.is_some() {
-            row["errors"]["reset"] = json!("运行中出现非预期复位");
-        }
-        if report.live.is_none() {
-            row["errors"]["cpu"] = json!(
-                report
-                    .live_error
-                    .as_ref()
-                    .map_or("已停止", |error| error.message.as_str())
-            );
-        }
-    }
-    observe(row, key, evidence);
 }

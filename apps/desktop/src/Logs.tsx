@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  Route,
   X,
 } from 'lucide-react'
 import { Picker } from './Picker'
@@ -73,7 +74,8 @@ function append(previous: Row[], batch: Batch, start: number): Row[] {
   const rows = previous.slice()
   const last = previous.at(-1)?.entry
   const first = batch.entries[0]
-  if (batch.gap) rows.push({ id: start++, marker: true, text: '无法确认日志续读位置，部分记录可能重复或缺失' })
+  if (batch.gap)
+    rows.push({ id: start++, marker: true, text: '无法确认日志续读位置，部分记录可能重复或缺失' })
   if (batch.truncated) rows.push({ id: start++, marker: true, text: '较早的记录已截断' })
   // The cursor can replay the last record with a newly arrived stack trace.
   if (
@@ -142,26 +144,27 @@ const LogRow = memo(function LogRow({
 })
 
 export function LogViewer({ filter, ...props }: Props) {
-  const [source, choose] = useState<Source>('quickapp')
-  const [target, setTarget] = useState(filter)
+  const initial = props.instance.startsWith('official/') ? 'qemu' : 'quickapp'
+  const [source, setSource] = useState<Source>(initial)
+  const [visited, setVisited] = useState<Source[]>([initial])
+  function choose(next: Source) {
+    if (!visited.includes(next)) setVisited([...visited, next])
+    setSource(next)
+  }
   useEffect(() => {
-    if (filter) {
-      choose('quickapp')
-      setTarget(filter)
-    }
+    if (filter) choose('quickapp')
   }, [filter])
-  return (
-    <LogStream
-      key={props.token + '/' + source}
-      {...props}
-      filter={target}
-      source={source}
-      choose={(next) => {
-        setTarget(undefined)
-        choose(next)
-      }}
-    />
-  )
+  return visited.map((id) => (
+    <div key={props.token + '/' + id} hidden={source !== id} className="log-source">
+      <LogStream
+        {...props}
+        active={props.active && source === id}
+        filter={id === 'quickapp' ? filter : undefined}
+        source={id}
+        choose={choose}
+      />
+    </div>
+  ))
 }
 
 function LogStream({
@@ -182,27 +185,32 @@ function LogStream({
   const anchor = useRef<number | null>(null)
   const [origin, setOrigin] = useState('')
   const [error, setError] = useState('')
+  const [enabling, setEnabling] = useState(false)
   const [notice, setNotice] = useState('')
   const [refresh, reload] = useState(0)
   const [follow, setFollow] = useState(true)
   const [task, setTask] = useState(filter?.task ?? '')
   const [tag, setTag] = useState('')
   const [level, setLevel] = useState('')
-  const [more, setMore] = useState(!!filter?.task)
+  const [more, setMore] = useState(false)
   const [query, setQuery] = useState('')
   const [bottom, setBottom] = useState(true)
   const view = useRef<HTMLDivElement>(null)
   const cursor = useRef<object | null>(null)
   const sequence = useRef(0)
-  const live = guest(source) && !!token
+  const hostRefresh = useRef<number | undefined>(undefined)
+  const sdk = instance.startsWith('official/')
+  const sdkCursor = useRef<number | undefined>(undefined)
+  const live = (sdk || guest(source)) && !!token
   const pending = guest(source) && (waiting || disabled)
   const canFollow = live && !pending
 
   useEffect(() => {
     if (!filter) return
+    unselect()
     setBottom(true)
     setTask(filter.task)
-    setMore(!!filter.task)
+    setMore(false)
     setTag('')
     setLevel('')
     setQuery('')
@@ -214,9 +222,22 @@ function LogStream({
     let timer: number
     async function read() {
       try {
-        if (!guest(source)) {
+        if (sdk) {
+          if (!token || (!follow && sdkCursor.current != null && hostRefresh.current === refresh)) return
+          const batch = await invoke<{ cursor: number; entries: { source: string; text: string }[] }>(
+            'official_action', { token, action: 'logs', arg: { cursor: sdkCursor.current, limit: 500 } },
+          )
+          if (stopped) return
+          sdkCursor.current = batch.cursor
+          hostRefresh.current = refresh
+          const lines = batch.entries.map((e) => ({ text: '[' + e.source + '] ' + e.text, id: sequence.current++ }))
+          if (lines.length) setRows((prev) => [...prev, ...lines].slice(-5000))
+          if (follow) timer = window.setTimeout(read, 500)
+        } else if (!guest(source)) {
+          if (hostRefresh.current === refresh) return
           const logs = await invoke<Host>('host_logs', { instance })
           if (stopped) return
+          hostRefresh.current = refresh
           setOrigin((logs.running ? '本次运行' : '上次运行') + ' · ' + logs.path)
           const text = logs[source].replace(/\r?\n$/, '')
           setRows(text ? text.split(/\r?\n/).map((text, id) => ({ text, id })) : [])
@@ -245,7 +266,7 @@ function LogStream({
       stopped = true
       clearTimeout(timer)
     }
-  }, [active, instance, token, source, pending, follow, refresh])
+  }, [active, instance, token, source, pending, follow, refresh, sdk])
 
   const matches = useMemo(() => {
     const keyword = query.trim().toLowerCase()
@@ -306,6 +327,17 @@ function LogStream({
       setNotice(String(e))
     }
   }, [])
+  async function enableEvents() {
+    setEnabling(true)
+    try {
+      const supported = await invoke<boolean>('resource_action', { token, request: { op: 'events' } })
+      setNotice(supported ? '已启用页面事件' : '当前固件不支持页面事件开关')
+    } catch (e) {
+      setNotice(String(e))
+    } finally {
+      setEnabling(false)
+    }
+  }
   async function save() {
     try {
       const path = await invoke<string | null>('export_log', { text: output })
@@ -314,11 +346,17 @@ function LogStream({
       setNotice(String(e))
     }
   }
+  const filters = [task.trim() && '任务 ' + task, tag.trim() && '标签 ' + tag].filter(Boolean).join(' · ')
+  function clearFilters() {
+    setTask('')
+    setTag('')
+  }
+
   const count = matches.filter((row) => !row.marker).length
   return (
     <div className="vl-logs">
       <header>
-        <Picker label="日志来源" value={source} onChange={choose} options={options} />
+        {sdk ? <span>官方模拟器</span> : <Picker label="日志来源" value={source} onChange={choose} options={options} />}
         {guest(source) && (
           <Picker
             label="日志级别"
@@ -334,7 +372,56 @@ function LogStream({
             ]}
           />
         )}
-        <div className="spacer" />
+        <div className="log-search">
+          <input
+            data-search
+            type="search"
+            aria-label="搜索日志"
+            placeholder="搜索日志…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {guest(source) && (
+            <button
+              className="icon"
+              aria-label="筛选任务和标签"
+              aria-pressed={more}
+              onClick={() => setMore(!more)}
+            >
+              <Filter />
+            </button>
+          )}
+          {!more && filters && (
+            <button className="log-conditions" data-hint={filters + ' · 点击清除'} onClick={clearFilters}>
+              <span>{filters}</span>
+              <X />
+            </button>
+          )}
+          {more && (
+            <div className="log-filter">
+              <input
+                type="search"
+                placeholder="任务 ID"
+                aria-label="任务 ID"
+                value={task}
+                onChange={(e) => setTask(e.target.value)}
+              />
+              <input
+                type="search"
+                placeholder="标签"
+                aria-label="标签"
+                value={tag}
+                onChange={(e) => setTag(e.target.value)}
+              />
+              <button onClick={clearFilters}>重置</button>
+            </div>
+          )}
+        </div>
+        {source === 'navigation' && (
+          <button className="icon" aria-label="启用页面事件" disabled={!canFollow || enabling} onClick={enableEvents}>
+            <Route />
+          </button>
+        )}
         {canFollow && !error && (
           <button
             className="icon"
@@ -378,52 +465,6 @@ function LogStream({
           </button>
         </ActionMenu>
       </header>
-      <div className="log-search">
-        <input
-          data-search
-          type="search"
-          aria-label="搜索日志"
-          placeholder="搜索日志…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        {guest(source) && (
-          <button
-            className="icon"
-            aria-label="筛选任务和标签"
-            aria-pressed={more}
-            onClick={() => setMore(!more)}
-          >
-            <Filter />
-          </button>
-        )}
-        {more && (
-          <div className="log-filter">
-            <input
-              type="search"
-              placeholder="任务 ID"
-              aria-label="任务 ID"
-              value={task}
-              onChange={(e) => setTask(e.target.value)}
-            />
-            <input
-              type="search"
-              placeholder="标签"
-              aria-label="标签"
-              value={tag}
-              onChange={(e) => setTag(e.target.value)}
-            />
-            <button
-              onClick={() => {
-                setTask('')
-                setTag('')
-              }}
-            >
-              重置
-            </button>
-          </div>
-        )}
-      </div>
       {error && <div className="log-error">{error}</div>}
       <div
         className="log-body"
@@ -502,10 +543,7 @@ function LogStream({
             </button>
           </>
         ) : (
-          <>
-            {!more && (task || tag) && <button onClick={() => setMore(true)}>已筛选</button>}
-            <span>{count} 条</span>
-          </>
+          <span>{count} 条</span>
         )}
         <button className={bottom ? 'chosen' : ''} aria-pressed={bottom} onClick={() => setBottom(!bottom)}>
           <ArrowDownToLine />

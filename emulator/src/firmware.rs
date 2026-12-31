@@ -10,6 +10,7 @@ use std::{
 use tempfile::NamedTempFile;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
+pub(crate) mod cache;
 pub(crate) mod catalog;
 pub(crate) mod layout;
 
@@ -18,6 +19,10 @@ pub struct Firmware {
     pub version: &'static str,
     pub url: &'static str,
     pub quick_app_note: Option<QuickAppNote>,
+    #[serde(skip)]
+    pub(crate) bytes: u64,
+    #[serde(skip)]
+    pub(crate) sha256: &'static str,
     #[serde(skip)]
     pub(crate) layout: &'static layout::Layout,
 }
@@ -42,6 +47,12 @@ impl std::fmt::Display for QuickAppNote {
                 "固件初始化快应用界面时会崩溃重启，已禁用快应用启动命令。仍可查询、安装或卸载快应用"
             ),
         }
+    }
+}
+
+impl Firmware {
+    pub(crate) fn filename(&self) -> &'static str {
+        self.url.rsplit('/').next().expect("static release URL")
     }
 }
 
@@ -125,4 +136,42 @@ pub(super) async fn fetch(
         finished: true,
     });
     Ok((path, Some(tmp)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn files_are_pinned_and_shareable_without_changing_public_metadata() {
+        let mut files = HashMap::new();
+        let mut sizes = HashMap::new();
+        for model in crate::model::registered() {
+            for fw in model.versions {
+                let name = fw.filename();
+                assert!(!name.is_empty() && !name.contains(['\\', ':']));
+                assert_eq!(Path::new(name).file_name(), Some(name.as_ref()));
+                assert!(fw.bytes > 0);
+                assert!(hex::decode_to_slice(fw.sha256, &mut [0u8; 32]).is_ok());
+                if let Some((bytes, sha)) =
+                    files.insert(name.to_ascii_lowercase(), (fw.bytes, fw.sha256))
+                {
+                    assert_eq!(
+                        (bytes, sha),
+                        (fw.bytes, fw.sha256),
+                        "conflicting cache key {name}"
+                    );
+                }
+                if let Some(bytes) = sizes.insert(fw.sha256, fw.bytes) {
+                    assert_eq!(bytes, fw.bytes);
+                }
+                let json = serde_json::to_value(fw).unwrap();
+                assert_eq!(json.as_object().unwrap().len(), 3);
+                assert_eq!(json["url"], fw.url);
+                assert_eq!(json["version"], fw.version);
+                assert!(json.get("quick_app_note").is_some());
+            }
+        }
+    }
 }

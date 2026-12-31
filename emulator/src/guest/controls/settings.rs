@@ -1,7 +1,7 @@
 //! System preferences of the running firmware. Writes do not commit the database.
 pub use super::super::preferences::Key as SettingKey;
 use super::super::preferences::{DIMMER_4800, DIMMER_5000};
-use super::{Client, DAY, Domain, HOME_DELAYS, Key, PREFERENCE_TIMEOUT};
+use super::{Client, DAY, Domain, HOME_DELAYS, Key};
 use crate::{ErrorCode, OperationError, Session};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -257,8 +257,14 @@ impl Settings<'_> {
         limit: Duration,
     ) -> Result<SettingReading, PublicationError> {
         let mut last = write.observed.clone();
+        // A publication wait owns its budget, including the greeting and
+        // any handoff between samples. A slow UI frame must not truncate it.
+        let deadline = tokio::time::Instant::now().checked_add(limit);
         let wait = async {
-            let mut client = self.0.guest().await?;
+            let mut client = match deadline {
+                Some(until) => self.0.guest_until(until).await?,
+                None => self.0.guest().await?, // unrepresentable absolute deadline
+            };
             ensure!(client.boot == write.boot, OperationError::changed());
             client.observe_setting(write.requested, &mut last).await
         };
@@ -274,7 +280,10 @@ impl Settings<'_> {
         let can_commit = self.0.preference_bindings()?.property_connect != 0;
         let (mut client, mut last) = self.dispatch(requested).await?;
         let wait = client.observe_setting(requested, &mut last);
-        let last = publication(tokio::time::timeout(PREFERENCE_TIMEOUT, wait).await, last)?;
+        let last = publication(
+            tokio::time::timeout(self.0.preference_wait(), wait).await,
+            last,
+        )?;
         if !can_commit {
             return Ok((last, None));
         }

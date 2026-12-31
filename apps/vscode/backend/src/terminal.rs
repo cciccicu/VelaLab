@@ -68,7 +68,6 @@ pub async fn handle(host: &Host, method: &str, params: Value, out: crate::Sender
         return Ok(Value::Null);
     }
     ensure!(method == "terminal/open", "未知终端操作 {method}");
-    let session = crate::device::session(host, &params)?;
     let (tx, mut rx) = mpsc::unbounded_channel();
     {
         let mut inputs = INPUTS.lock().unwrap();
@@ -80,6 +79,16 @@ pub async fn handle(host: &Host, method: &str, params: Value, out: crate::Sender
         token: token.to_owned(),
         out,
     };
+    if params["id"].as_str().is_some_and(official::is_official) {
+        ensure!(params["tool"] == "nsh", "官方模拟器仅支持 NSH 终端");
+        let session = crate::sdk::session(&params)?;
+        output.send(None)?;
+        session
+            .terminal(rx, |bytes| output.send(Some(&bytes)))
+            .await?;
+        return Ok(Value::Null);
+    }
+    let session = crate::device::session(host, &params)?;
     match params["tool"].as_str() {
         Some("nsh") => {
             // The request can be cancelled while opening, reading or writing.

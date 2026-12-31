@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { usePopup } from './usePopup'
 
@@ -8,6 +8,7 @@ export function ActionMenu({
   label,
   disabled,
   placement,
+  anchor,
   children,
 }: {
   title: string
@@ -15,9 +16,10 @@ export function ActionMenu({
   label?: string
   disabled?: boolean
   placement?: 'end' | 'left'
+  anchor?: RefObject<HTMLButtonElement | null>
   children: ReactNode
 }) {
-  const popup = usePopup(placement ?? 'end')
+  const popup = usePopup(placement ?? 'end', anchor)
   return (
     <div className="action-menu" onKeyDown={popup.keyDown}>
       <button

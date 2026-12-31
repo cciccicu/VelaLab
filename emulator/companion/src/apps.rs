@@ -25,9 +25,7 @@ pub(super) async fn list(addr: String) -> Result<Vec<App>> {
     })
     .await
     .context("No app list service")?;
-    let apps = timeout(Duration::from_secs(12), rx)
-        .await
-        .context("App list timeout")???;
+    let apps = rx.await.context("应用列表响应通道已关闭")??;
     let mut packages = std::collections::HashSet::new();
     for app in &apps {
         ensure!(
@@ -44,6 +42,14 @@ pub(super) async fn list(addr: String) -> Result<Vec<App>> {
             version: a.version_code.into(),
         })
         .collect())
+}
+
+// Radio bounds a standalone query. Keep the shorter substep budget for
+// an action that also needs to send a command or verify an installation.
+async fn action_list(addr: String) -> Result<Vec<App>> {
+    timeout(Duration::from_secs(12), list(addr))
+        .await
+        .context("App list timeout")?
 }
 
 // The upstream component is scoped to this connection and is also the
@@ -67,7 +73,7 @@ pub(super) async fn require_app(addr: &str, package: &str) -> Result<()> {
     ensure!(cached <= 1, "设备列表中有多个同名应用 {package}");
     if cached == 0 {
         ensure!(
-            observed_app(list(addr.to_owned()).await?, package)?.is_some(),
+            observed_app(action_list(addr.to_owned()).await?, package)?.is_some(),
             "未安装快应用 {package}"
         );
     }
@@ -140,27 +146,32 @@ pub(super) async fn install(
     );
     install_app(addr.clone(), data, package.clone()).await?;
     progress.accepted(&package, None);
-    let rows = list(addr).await.context("读回应用列表失败")?;
+    let rows = action_list(addr).await.context("读回应用列表失败")?;
     Ok(Outcome::AppReadback {
         observed_app: observed_app(rows, &package)?,
         installed_package: package,
     })
 }
 
-pub(super) async fn uninstall(addr: String, package: String) -> Result<Outcome> {
+pub(super) async fn uninstall(
+    addr: String,
+    package: String,
+    progress: &mut Progress,
+) -> Result<Outcome> {
     ensure!(
-        observed_app(list(addr.clone()).await?, &package)?.is_some(),
+        observed_app(action_list(addr.clone()).await?, &package)?.is_some(),
         "未安装快应用 {package}"
     );
     device::thirdparty_app::uninstall(addr.clone(), package.clone()).await?;
     // Xiaomi queues the request. Confirm removal from the package list.
+    progress.uninstall_queued(&package);
     for _ in 0..15 {
         tokio::time::sleep(Duration::from_secs(1)).await;
-        if observed_app(list(addr.clone()).await?, &package)?.is_none() {
+        if observed_app(action_list(addr.clone()).await?, &package)?.is_none() {
             return Ok(Outcome::Uninstall {
                 removed_package: package,
             });
         }
     }
-    bail!("已请求卸载，设备列表中仍有快应用 {package}")
+    bail!("设备列表中仍有快应用 {package}")
 }

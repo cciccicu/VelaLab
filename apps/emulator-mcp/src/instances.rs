@@ -191,6 +191,18 @@ impl From<Config> for ConfigUpdate {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 #[schemars(extend("type" = "object"))]
 enum Instances {
+    /// 从已关机的 instance 克隆出独立实例 destination。
+    Clone {
+        instance: String,
+        destination: String,
+        display_name: Option<String>,
+    },
+    /// 永久清除指定关机实例的数据并用原厂固件重建。必须明确确认。
+    Reset {
+        instance: String,
+        confirm: bool,
+        ota: Option<PathBuf>,
+    },
     List(Filter),
     /// 创建后保持关机。
     Create {
@@ -219,15 +231,56 @@ struct Configure {
     config: Config,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(extend("type" = "object"))]
+enum Firmware {
+    List {
+        model: Option<String>,
+    },
+    /// 删除已核验的受管缓存。同一份固件可能被多个型号共用。
+    Remove {
+        model: String,
+        version: String,
+    },
+}
+
 #[tool_router(router = instance_tools, vis = "pub(super)")]
 impl Server {
+    /// 统计当前固件缓存，按完整包去重。remove 仅移除指定机型、版本的受管全量包，不会删除本地源文件。
+    #[tool(annotations(destructive_hint = true))]
+    async fn emulator_firmware(&self, Parameters(p): Parameters<Firmware>) -> CallToolResult {
+        let host = self.host.clone();
+        let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+            Ok(match p {
+                Firmware::List { model } => {
+                    let mut cache = host.firmware_cache()?;
+                    cache.files.retain(|_, e| match &model {
+                        Some(board) => e.versions.iter().any(|v| v.board == board),
+                        None => e.state != emulator::CacheState::Missing,
+                    });
+                    cache.cached_bytes = cache.files.values().map(|e| e.cached_bytes).sum();
+                    json!({"cache":cache})
+                }
+                Firmware::Remove { model, version } => {
+                    json!({"removal":host.remove_cached_firmware(&model, &version)?})
+                }
+            })
+        })
+        .await;
+        reply(
+            result.unwrap_or_else(|e| Err(e.into())),
+            "firmware_cache_failed",
+        )
+    }
+
     /// 查找可创建的机型、固件版本、屏幕和表盘目标。创建实例使用 model。需要硬件输入规格时传 include_hardware:true。
     #[tool(annotations(read_only_hint = true))]
     async fn emulator_models(&self, Parameters(p): Parameters<ModelQuery>) -> CallToolResult {
         reply(models(p), "model_query_failed")
     }
 
-    /// list 列出实例，create 从原厂固件创建关机实例，delete 永久删除已停机实例及其存档。
+    /// list 列出实例，create 从原厂固件创建关机实例，clone 克隆关机实例，reset 清除数据并恢复出厂，delete 永久删除实例。
     #[tool(annotations(destructive_hint = true))]
     async fn emulator_instances(&self, Parameters(p): Parameters<Instances>) -> CallToolResult {
         match p {
@@ -262,6 +315,20 @@ impl Server {
                     ))
                 };
                 device_reply(&instance, create.await, "instance_create_failed")
+            }
+            Instances::Clone { instance, destination, display_name } => {
+                self.on_device(&instance, |d| async move {
+                    let id = destination.clone();
+                    let copy = tokio::task::spawn_blocking(move || d.offline()?.clone_to(&id, display_name)).await??;
+                    Ok(json!({"destination":destination,"model":copy.board,"version":copy.version}))
+                }).await
+            }
+            Instances::Reset { instance, confirm, ota } => {
+                self.on_device(&instance, |d| async move {
+                    anyhow::ensure!(confirm,"恢复出厂设置需要 confirm:true");
+                    let reset = tokio::task::spawn_blocking(move || d.offline()?.factory_reset(ota.as_deref())).await??;
+                    Ok(json!({"reset":true,"cleanup_error":reset.cleanup_error.map(|e|e.to_string())}))
+                }).await
             }
             Instances::Delete { instance } => {
                 self.on_device(&instance, |d| async move {

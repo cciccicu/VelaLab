@@ -17,9 +17,16 @@ defines = ["LIMIT=99"]
 
 [targets]
 include = [
+  "xiaomi-band-10-3.1.28",
   "xiaomi-band-10-3.1.33",
+  "xiaomi-band-10-pro-3.101.036",
   "xiaomi-band-10-pro-3.101.043",
+  "xiaomi-band-11-4.100.139",
+  "xiaomi-band-11-4.100.155",
   "xiaomi-band-11-4.100.179",
+  "xiaomi-band-11-4.100.188",
+  "xiaomi-band-11-4.100.211",
+  "xiaomi-band-11-4.100.230",
   "xiaomi-band-9-3.1.32",
   "xiaomi-band-9-pro-3.1.190",
   "redmi-watch-6-3.100.043",
@@ -29,5 +36,11 @@ include = [
 files = ["assets/goal.txt"]
 
 [resources.targets]
-"xiaomi-band-11-4.100.179" = ["assets/band11/goal.txt"]
+"xiaomi-band-10-pro-3.101.036" = ["assets/pro/goal.txt"]
 "xiaomi-band-10-pro-3.101.043" = ["assets/pro/goal.txt"]
+"xiaomi-band-11-4.100.139" = ["assets/band11/goal.txt"]
+"xiaomi-band-11-4.100.155" = ["assets/band11/goal.txt"]
+"xiaomi-band-11-4.100.179" = ["assets/band11/goal.txt"]
+"xiaomi-band-11-4.100.188" = ["assets/band11/goal.txt"]
+"xiaomi-band-11-4.100.211" = ["assets/band11/goal.txt"]
+"xiaomi-band-11-4.100.230" = ["assets/band11/goal.txt"]

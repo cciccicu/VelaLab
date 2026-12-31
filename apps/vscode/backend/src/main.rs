@@ -1,10 +1,14 @@
 //! Private JSON-RPC peer for one VS Code extension host. The emulator worker
 //! owns device lifetime, so EOF here only ends this client's jobs.
+mod debug;
 mod device;
+mod files;
 mod hardware;
 mod inspect;
+mod phone;
 mod preview;
 mod project;
+mod sdk;
 mod terminal;
 
 use anyhow::{Context, Result};
@@ -95,6 +99,12 @@ async fn dispatch(
             .await
         }
         _ if method.starts_with("project/") => project::handle(method, msg.params).await,
+        "device/officialPresets" => sdk::presets().await,
+        _ if method.starts_with("device/")
+            && msg.params["id"].as_str().is_some_and(official::is_official) =>
+        {
+            sdk::handle(method, msg.params, out, input).await
+        }
         "device/observe" => preview::observe(&host, msg.params, out).await,
         "device/preview" => preview::show(&host, msg.params, out, input.unwrap()).await,
         _ if method.starts_with("terminal/") => {
@@ -157,9 +167,16 @@ async fn main() -> Result<()> {
         let host = host.clone();
         let out = out.clone();
         tokio::spawn(async move {
-            let result = tokio::select! {
-                _ = cancelled => Err(json!({"code":-32800,"message":"操作已取消"})),
-                result = dispatch(host, id, msg, out.clone(), events) => result,
+            // Let the current gesture release before stopping an input sequence.
+            let result = if msg.method == "device/actions" {
+                device::actions(&host, msg.params, cancelled)
+                    .await
+                    .map_err(failure)
+            } else {
+                tokio::select! {
+                    _ = cancelled => Err(json!({"code":-32800,"message":"操作已取消"})),
+                    result = dispatch(host, id, msg, out.clone(), events) => result,
+                }
             };
             let _ = out.send(match result {
                 Ok(value) => json!({"jsonrpc":"2.0","id":id,"result":value}),

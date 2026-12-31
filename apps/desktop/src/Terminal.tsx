@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { Eraser, Keyboard, Play, Unplug } from 'lucide-react'
+import { Code2, Copy, Eraser, Keyboard, Play, Unplug, X } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
-import { Picker } from './Picker'
 
+type Kind = 'nsh' | 'uart' | 'gdb'
 type Props = {
+  kind: Kind
+  instance: string
+  focused: boolean
+  onConnection: (kind: Kind, connected: boolean) => void
   token: string
   active: boolean
   tools: boolean
@@ -111,39 +115,17 @@ type Stage = 'idle' | 'connecting' | 'online' | 'closing'
 type Packet = { id: number } | ArrayBuffer
 const disconnect = (id: number) => invoke<void>('terminal_input', { id, data: null })
 
-const sessions = [
-  { value: 'nsh', label: 'NSH', detail: '系统终端' },
-  { value: 'uart', label: 'UART', detail: '调试串口' },
-  { value: 'gdb', label: 'GDB', detail: '连接会暂停设备' },
-] as const
-type Kind = (typeof sessions)[number]['value']
-
-export function Terminal(props: Props) {
-  const [selected, select] = useState<Kind>('nsh')
-  const [open, setOpen] = useState<Kind[]>(['nsh'])
-  function switchTo(kind: Kind) {
-    if (!open.includes(kind)) setOpen([...open, kind])
-    select(kind)
-  }
-  return open.map((kind) => (
-    <Pane key={props.token + kind} {...props} kind={kind} selected={kind === selected} select={switchTo} />
-  ))
-}
-
-function Pane({
+export function Terminal({
   token,
   kind,
-  selected,
   active,
   ready,
   tools,
   dark,
-  select,
-}: Props & {
-  kind: Kind
-  selected: boolean
-  select: (kind: Kind) => void
-}) {
+  focused,
+  onConnection,
+  instance,
+}: Props) {
   const gdb = kind === 'gdb'
   const host = useRef<HTMLDivElement>(null)
   const screen = useRef<XTerm | null>(null)
@@ -152,8 +134,19 @@ function Pane({
   const attempted = useRef(false)
   const [stage, setStage] = useState<Stage>('idle')
   const [raw, setRaw] = useState(false)
+  const [showCommand, setShowCommand] = useState(false)
+  const [command, setCommand] = useState('')
+  const [output, setOutput] = useState('')
+  const [commandError, setCommandError] = useState('')
+  const [pending, setPending] = useState(false)
   const connected = stage === 'online'
   const idle = stage === 'idle'
+
+  useEffect(() => {
+    if (!connected) return
+    onConnection(kind, true)
+    return () => onConnection(kind, false)
+  }, [kind, connected, onConnection])
 
   function failure(message: unknown) {
     screen.current?.write('\r\n\x1b[31m' + String(message) + '\x1b[0m\r\n')
@@ -228,8 +221,8 @@ function Pane({
   useEffect(() => {
     const term = screen.current!
     term.options.disableStdin = !connected
-    if (active && selected && connected) term.focus()
-  }, [active, selected, connected, raw])
+    if (active && focused && connected && !showCommand) term.focus()
+  }, [active, focused, connected, raw, showCommand])
 
   async function connect() {
     const term = screen.current!
@@ -261,13 +254,13 @@ function Pane({
   }
 
   useEffect(() => {
-    if (!active || !selected || !idle || attempted.current) return
+    if (!active || !idle || attempted.current) return
     const term = screen.current
     queueMicrotask(() => {
       if (screen.current !== term || attempted.current) return
       if (kind === 'nsh' && token && ready && tools) void connect()
     })
-  }, [active, selected, idle, token, ready, tools, kind])
+  }, [active, idle, token, ready, tools, kind])
 
   function toggle() {
     const id = handle.current
@@ -277,6 +270,33 @@ function Pane({
       failure(err)
       setStage('online')
     })
+  }
+
+  async function execute() {
+    setPending(true)
+    setOutput('')
+    setCommandError('')
+    try {
+      if (kind === 'nsh' && instance.startsWith('official/')) {
+        const { stdout, stderr } = await invoke<{ stdout: string; stderr: string }>('official_action', {
+          token, action: 'shell', arg: command,
+        })
+        setOutput([stdout, stderr].filter(Boolean).join('\n') || '已执行，无输出')
+        return
+      }
+      const result = await invoke<string>('diagnostic', {
+        token,
+        instance,
+        kind: gdb ? 'script' : kind === 'uart' ? 'serial' : 'shell',
+        raw: false,
+        arg: command,
+      })
+      setOutput(result || '已执行，无输出')
+    } catch (e) {
+      setCommandError(String(e))
+    } finally {
+      setPending(false)
+    }
   }
 
   const title =
@@ -297,13 +317,26 @@ function Pane({
                   : '未连接'
 
   return (
-    <div className="vl-terminal" hidden={!selected}>
+    <div className="vl-terminal">
       <div className="term-actions">
-        <Picker<Kind> label="终端会话" value={kind} onChange={select} options={[...sessions]} />
         <span title={title} className={connected ? 'term-state online' : 'term-state'}>
           {title}
         </span>
-        {kind === 'nsh' && connected && (
+        <button
+          className="icon"
+          aria-label={gdb ? '查看 GDB 脚本' : '单次命令'}
+          disabled={
+            !showCommand && (pending || (kind === 'uart' ? !idle : kind === 'nsh' && (!ready || !tools)))
+          }
+          aria-pressed={showCommand}
+          onClick={() => {
+            setShowCommand(!showCommand)
+            if (gdb && !showCommand) void execute()
+          }}
+        >
+          <Code2 />
+        </button>
+        {kind === 'nsh' && connected && !showCommand && (
           <button
             aria-pressed={raw}
             aria-label="按键直通"
@@ -318,7 +351,7 @@ function Pane({
             <span className="term-direct">按键直通</span>
           </button>
         )}
-        {connected && (
+        {connected && !showCommand && (
           <button
             onClick={() => {
               const term = screen.current!
@@ -331,6 +364,7 @@ function Pane({
         )}
         <button
           className="icon"
+          hidden={showCommand}
           aria-label="清屏"
           onClick={() => {
             screen.current?.clear()
@@ -340,14 +374,74 @@ function Pane({
           <Eraser size={15} />
         </button>
         <button
+          hidden={showCommand && !connected}
           onClick={toggle}
-          disabled={(!idle && !connected) || !token || (!connected && kind === 'nsh' && (!ready || !tools))}
+          disabled={
+            (kind === 'uart' && (showCommand || pending)) ||
+            (!idle && !connected) ||
+            !token ||
+            (!connected && kind === 'nsh' && (!ready || !tools))
+          }
         >
           {connected ? <Unplug size={14} /> : <Play size={13} />}
           {connected ? '断开' : '连接'}
         </button>
       </div>
-      <div className="term-screen" data-raw={raw} ref={host} />
+      {showCommand && (
+        <section className="term-command">
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (command.trim() && !pending) void execute()
+            }}
+          >
+            {gdb ? (
+              <strong>GDB 脚本</strong>
+            ) : (
+              <>
+                <input
+                  aria-label="单次命令"
+                  placeholder="单次命令"
+                  autoFocus
+                  value={command}
+                  disabled={pending}
+                  onChange={(e) => setCommand(e.target.value)}
+                />
+                <button type="submit" disabled={!command.trim() || pending}>
+                  执行
+                </button>
+              </>
+            )}
+            <div className="spacer" hidden={!gdb} />
+            {output && (
+              <button
+                type="button"
+                className="icon"
+                aria-label="复制输出"
+                onClick={() => navigator.clipboard.writeText(output).catch((e) => setCommandError(String(e)))}
+              >
+                <Copy />
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon"
+              aria-label="返回交互终端"
+              onClick={() => {
+                setShowCommand(false)
+                screen.current?.focus()
+              }}
+            >
+              <X />
+            </button>
+          </form>
+          {pending && <small>正在读取…</small>}
+          {output && <pre>{output}</pre>}
+          {commandError && <pre className="error-line">{commandError}</pre>}
+        </section>
+      )}
+      <div className="term-screen" hidden={showCommand} data-raw={raw} ref={host} />
     </div>
   )
 }

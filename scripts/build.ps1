@@ -62,6 +62,12 @@ if ($LASTEXITCODE -ne 0) { throw "VelaLab build failed" }
 $bin = Join-Path $root 'bin'
 $libexec = Join-Path $root 'libexec'
 New-Item -ItemType Directory -Path $bin, $libexec -Force | Out-Null
+$official = Join-Path $libexec 'official'
+$inspector = Join-Path $official 'inspector'
+New-Item -ItemType Directory -Path $inspector -Force | Out-Null
+Copy-Item -Path "$root/emulator/official/*.mjs" -Destination $official -Force
+Copy-Item -Path "$root/emulator/official/inspector/*.mjs" -Exclude '*.test.mjs' -Destination $inspector -Force
+Copy-Item -Path "$root/emulator/official/inspector/package*.json" -Destination $inspector -Force
 foreach ($program in 'velalab', 'velalab-mcp') {
     Copy-Item -LiteralPath "$target/$profile/$program.exe" -Destination $bin -Force
 }

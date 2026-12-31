@@ -31,7 +31,7 @@ pub(super) const PRESET: Model = Model {
             ("nv", 32),
         ],
         nv_prefix: "c00/",
-        gnss: "gps/gnss_CM4.bin",
+        gnss: "gnss_CM4.bin",
         touch: "hyn_o62m_9217_fw.bin",
         nfc: Nfc::Sn220,
     }),

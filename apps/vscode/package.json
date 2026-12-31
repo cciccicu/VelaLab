@@ -2,7 +2,7 @@
   "name": "velalab",
   "displayName": "VelaLab for VS Code",
   "description": "在原厂固件模拟器上开发、构建和调试 Vela 快应用、表盘与 Canopus 模块。",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "publisher": "cciccicu",
   "repository": {
     "type": "git",
@@ -133,14 +133,8 @@
       {
         "command": "velalab.logs",
         "category": "VelaLab",
-        "title": "跟随设备日志…",
+        "title": "查看设备日志",
         "icon": "$(list-flat)"
-      },
-      {
-        "command": "velalab.stopLogs",
-        "category": "VelaLab",
-        "title": "停止跟随日志",
-        "icon": "$(debug-stop)"
       },
       {
         "command": "velalab.screenshot",
@@ -279,6 +273,180 @@
         "category": "VelaLab",
         "title": "停止模拟",
         "icon": "$(debug-stop)"
+      },
+      {
+        "command": "velalab.showSystem",
+        "category": "VelaLab",
+        "title": "设备系统设置",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "velalab.showPhone",
+        "category": "VelaLab",
+        "title": "手机伴侣与 Interconnect",
+        "icon": "$(device-mobile)"
+      },
+      {
+        "command": "velalab.showActions",
+        "category": "VelaLab",
+        "title": "连续操作",
+        "icon": "$(list-ordered)"
+      },
+      {
+        "command": "velalab.showDiagnostics",
+        "category": "VelaLab",
+        "title": "设备诊断",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "velalab.showControls",
+        "category": "VelaLab",
+        "title": "硬件输入",
+        "icon": "$(settings)"
+      },
+      {
+        "command": "velalab.gdbScript",
+        "category": "VelaLab",
+        "title": "查看 GDB 脚本",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "velalab.findWidget",
+        "category": "VelaLab",
+        "title": "查找控件",
+        "icon": "$(search)"
+      },
+      {
+        "command": "velalab.waitWidget",
+        "category": "VelaLab",
+        "title": "等待控件或页面变化",
+        "icon": "$(watch)"
+      },
+      {
+        "command": "velalab.files.open",
+        "category": "VelaLab",
+        "title": "打开设备目录…",
+        "icon": "$(go-to-file)"
+      },
+      {
+        "command": "velalab.files.up",
+        "category": "VelaLab",
+        "title": "上级目录",
+        "icon": "$(arrow-up)"
+      },
+      {
+        "command": "velalab.files.refresh",
+        "category": "VelaLab",
+        "title": "刷新设备文件",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "velalab.files.upload",
+        "category": "VelaLab",
+        "title": "上传文件…",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "velalab.files.mkdir",
+        "category": "VelaLab",
+        "title": "新建目录…",
+        "icon": "$(new-folder)"
+      },
+      {
+        "command": "velalab.files.download",
+        "category": "VelaLab",
+        "title": "下载文件…",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "velalab.files.copy",
+        "category": "VelaLab",
+        "title": "复制设备路径",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "velalab.files.stat",
+        "category": "VelaLab",
+        "title": "查看属性",
+        "icon": "$(info)"
+      },
+      {
+        "command": "velalab.files.rename",
+        "category": "VelaLab",
+        "title": "重命名或移动…",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "velalab.files.remove",
+        "category": "VelaLab",
+        "title": "删除…",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "velalab.app.logs",
+        "category": "VelaLab",
+        "title": "查看应用日志",
+        "icon": "$(list-flat)"
+      },
+      {
+        "command": "velalab.app.directories",
+        "category": "VelaLab",
+        "title": "打开应用目录…",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "velalab.app.export",
+        "category": "VelaLab",
+        "title": "导出应用数据…",
+        "icon": "$(export)"
+      },
+      {
+        "command": "velalab.app.import",
+        "category": "VelaLab",
+        "title": "导入应用数据…",
+        "icon": "$(import)"
+      },
+      {
+        "command": "velalab.app.clear",
+        "category": "VelaLab",
+        "title": "清空应用数据…",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "velalab.firmwareCache",
+        "category": "VelaLab",
+        "title": "管理固件缓存…",
+        "icon": "$(database)"
+      },
+      {
+        "command": "velalab.cloneDevice",
+        "category": "VelaLab",
+        "title": "克隆设备…",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "velalab.resetDevice",
+        "category": "VelaLab",
+        "title": "恢复出厂设置…",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "velalab.canopusDevelopment",
+        "category": "VelaLab",
+        "title": "Canopus 开发…",
+        "icon": "$(extensions)"
+      },
+      {
+        "command": "velalab.officialDebug",
+        "title": "官方模拟器 · 快应用与调试",
+        "category": "VelaLab",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "velalab.officialConsole",
+        "category": "VelaLab",
+        "title": "打开官方模拟器终端",
+        "icon": "$(terminal)"
       }
     ],
     "viewsContainers": {
@@ -293,6 +461,13 @@
         {
           "id": "velalab-preview",
           "title": "VelaLab 模拟器",
+          "icon": "media/velalab.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "velalab-debug",
+          "title": "VelaLab",
           "icon": "media/velalab.svg"
         }
       ]
@@ -327,6 +502,13 @@
           "visibility": "collapsed",
           "icon": "$(circuit-board)",
           "contextualTitle": "VelaLab"
+        },
+        {
+          "id": "velalab.files",
+          "name": "设备文件",
+          "visibility": "collapsed",
+          "icon": "$(folder)",
+          "contextualTitle": "VelaLab"
         }
       ],
       "velalab-preview": [
@@ -336,6 +518,56 @@
           "type": "webview",
           "icon": "media/velalab.svg",
           "contextualTitle": "VelaLab"
+        }
+      ],
+      "velalab-debug": [
+        {
+          "id": "velalab.logView",
+          "name": "设备日志",
+          "type": "webview",
+          "icon": "$(list-flat)",
+          "contextualTitle": "VelaLab",
+          "visibility": "visible"
+        },
+        {
+          "id": "velalab.controls",
+          "name": "硬件输入",
+          "type": "webview",
+          "icon": "$(settings)",
+          "contextualTitle": "VelaLab",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "velalab.phone",
+          "name": "手机伴侣",
+          "type": "webview",
+          "icon": "$(device-mobile)",
+          "contextualTitle": "VelaLab",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "velalab.actions",
+          "name": "连续操作",
+          "type": "webview",
+          "icon": "$(list-ordered)",
+          "contextualTitle": "VelaLab",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "velalab.diagnostics",
+          "name": "设备诊断",
+          "type": "webview",
+          "icon": "$(pulse)",
+          "contextualTitle": "VelaLab",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "velalab.system",
+          "name": "系统设置",
+          "type": "webview",
+          "icon": "$(gear)",
+          "contextualTitle": "VelaLab",
+          "visibility": "collapsed"
         }
       ]
     },
@@ -389,11 +621,6 @@
           "group": "navigation@2"
         },
         {
-          "command": "velalab.stopLogs",
-          "when": "view == velalab.devices && velalab.logging",
-          "group": "navigation@1"
-        },
-        {
           "command": "velalab.refresh",
           "when": "view == velalab.devices",
           "group": "navigation@3"
@@ -420,12 +647,7 @@
         },
         {
           "command": "velalab.logs",
-          "when": "view == velalab.preview && velalab.running && !velalab.logging",
-          "group": "navigation@1"
-        },
-        {
-          "command": "velalab.stopLogs",
-          "when": "view == velalab.preview && velalab.logging",
+          "when": "view == velalab.preview && velalab.selected",
           "group": "navigation@1"
         },
         {
@@ -472,6 +694,86 @@
           "command": "velalab.hardware.refresh",
           "when": "view == velalab.hardware",
           "group": "navigation"
+        },
+        {
+          "command": "velalab.showSystem",
+          "when": "view == velalab.preview && velalab.running",
+          "group": "navigation@3"
+        },
+        {
+          "command": "velalab.showPhone",
+          "when": "view == velalab.preview && velalab.running",
+          "group": "2_debug@1"
+        },
+        {
+          "command": "velalab.showActions",
+          "when": "view == velalab.preview && velalab.running",
+          "group": "2_debug@2"
+        },
+        {
+          "command": "velalab.showDiagnostics",
+          "when": "view == velalab.preview && velalab.selected",
+          "group": "2_debug@3"
+        },
+        {
+          "command": "velalab.showControls",
+          "when": "view == velalab.preview && velalab.running",
+          "group": "2_debug@4"
+        },
+        {
+          "command": "velalab.gdbScript",
+          "when": "view == velalab.preview && velalab.running",
+          "group": "2_debug@5"
+        },
+        {
+          "command": "velalab.showControls",
+          "when": "view == velalab.hardware",
+          "group": "navigation@0"
+        },
+        {
+          "command": "velalab.findWidget",
+          "when": "view == velalab.inspector",
+          "group": "navigation@3"
+        },
+        {
+          "command": "velalab.waitWidget",
+          "when": "view == velalab.inspector",
+          "group": "navigation@4"
+        },
+        {
+          "command": "velalab.files.open",
+          "when": "view == velalab.files",
+          "group": "navigation@0"
+        },
+        {
+          "command": "velalab.files.up",
+          "when": "view == velalab.files",
+          "group": "navigation@1"
+        },
+        {
+          "command": "velalab.files.refresh",
+          "when": "view == velalab.files",
+          "group": "navigation@2"
+        },
+        {
+          "command": "velalab.files.upload",
+          "when": "view == velalab.files",
+          "group": "navigation@3"
+        },
+        {
+          "command": "velalab.files.mkdir",
+          "when": "view == velalab.files",
+          "group": "navigation@4"
+        },
+        {
+          "command": "velalab.officialConsole",
+          "when": "view == velalab.devices && velalab.ready",
+          "group": "3_tools"
+        },
+        {
+          "command": "velalab.firmwareCache",
+          "when": "view == velalab.devices && velalab.ready",
+          "group": "3_tools"
         }
       ],
       "view/item/context": [
@@ -507,22 +809,22 @@
         },
         {
           "command": "velalab.start",
-          "when": "view == velalab.devices && viewItem == stopped",
+          "when": "view == velalab.devices && (viewItem == stopped || viewItem == official-stopped)",
           "group": "inline@1"
         },
         {
           "command": "velalab.logs",
-          "when": "view == velalab.devices && viewItem == running",
+          "when": "view == velalab.devices && (viewItem == running || viewItem == official-running)",
           "group": "inline@1"
         },
         {
           "command": "velalab.screenshot",
-          "when": "view == velalab.devices && viewItem == running",
+          "when": "view == velalab.devices && (viewItem == running || viewItem == official-running)",
           "group": "1_device@1"
         },
         {
           "command": "velalab.stop",
-          "when": "view == velalab.devices && viewItem == running",
+          "when": "view == velalab.devices && (viewItem == running || viewItem == official-running)",
           "group": "2_power@1"
         },
         {
@@ -537,7 +839,7 @@
         },
         {
           "command": "velalab.deleteDevice",
-          "when": "view == velalab.devices && viewItem == stopped",
+          "when": "view == velalab.devices && (viewItem == stopped || viewItem == official-stopped)",
           "group": "3_delete@1"
         },
         {
@@ -547,7 +849,7 @@
         },
         {
           "command": "velalab.nsh",
-          "when": "view == velalab.devices && viewItem == running",
+          "when": "view == velalab.devices && (viewItem == running || viewItem == official-running)",
           "group": "1_terminal@0"
         },
         {
@@ -604,6 +906,126 @@
           "command": "velalab.hardware.clear",
           "when": "view == velalab.hardware && viewItem == hardwareReset",
           "group": "inline@2"
+        },
+        {
+          "command": "velalab.showSystem",
+          "when": "view == velalab.devices && viewItem == running",
+          "group": "2_debug@0"
+        },
+        {
+          "command": "velalab.showPhone",
+          "when": "view == velalab.devices && viewItem == running",
+          "group": "2_debug@1"
+        },
+        {
+          "command": "velalab.showActions",
+          "when": "view == velalab.devices && viewItem == running",
+          "group": "2_debug@2"
+        },
+        {
+          "command": "velalab.showDiagnostics",
+          "when": "view == velalab.devices && viewItem == running",
+          "group": "2_debug@3"
+        },
+        {
+          "command": "velalab.showControls",
+          "when": "view == velalab.devices && viewItem == running",
+          "group": "2_debug@4"
+        },
+        {
+          "command": "velalab.gdbScript",
+          "when": "view == velalab.devices && viewItem == running",
+          "group": "2_debug@5"
+        },
+        {
+          "command": "velalab.files.open",
+          "when": "view == velalab.files && viewItem == directory",
+          "group": "1_file@0"
+        },
+        {
+          "command": "velalab.files.upload",
+          "when": "view == velalab.files && viewItem == directory",
+          "group": "1_file@3"
+        },
+        {
+          "command": "velalab.files.mkdir",
+          "when": "view == velalab.files && viewItem == directory",
+          "group": "1_file@4"
+        },
+        {
+          "command": "velalab.files.download",
+          "when": "view == velalab.files && viewItem == file",
+          "group": "1_file@5"
+        },
+        {
+          "command": "velalab.files.copy",
+          "when": "view == velalab.files",
+          "group": "1_file@6"
+        },
+        {
+          "command": "velalab.files.stat",
+          "when": "view == velalab.files",
+          "group": "1_file@7"
+        },
+        {
+          "command": "velalab.files.rename",
+          "when": "view == velalab.files",
+          "group": "2_edit@8"
+        },
+        {
+          "command": "velalab.files.remove",
+          "when": "view == velalab.files",
+          "group": "2_edit@9"
+        },
+        {
+          "command": "velalab.app.logs",
+          "when": "view == velalab.resources && viewItem =~ /^(app|runningApp)$/",
+          "group": "2_data@0"
+        },
+        {
+          "command": "velalab.app.logs",
+          "when": "view == velalab.resources && viewItem =~ /^(app|runningApp)$/",
+          "group": "inline@4"
+        },
+        {
+          "command": "velalab.app.directories",
+          "when": "view == velalab.resources && viewItem =~ /^(app|runningApp)$/",
+          "group": "2_data@1"
+        },
+        {
+          "command": "velalab.app.export",
+          "when": "view == velalab.resources && viewItem =~ /^(app|runningApp)$/",
+          "group": "2_data@2"
+        },
+        {
+          "command": "velalab.app.import",
+          "when": "view == velalab.resources && viewItem =~ /^(app|runningApp)$/",
+          "group": "2_data@3"
+        },
+        {
+          "command": "velalab.app.clear",
+          "when": "view == velalab.resources && viewItem =~ /^(app|runningApp)$/",
+          "group": "2_data@4"
+        },
+        {
+          "command": "velalab.officialDebug",
+          "when": "view == velalab.devices && viewItem == official-running",
+          "group": "inline@3"
+        },
+        {
+          "command": "velalab.cloneDevice",
+          "when": "view == velalab.devices && viewItem == stopped",
+          "group": "2_power@2"
+        },
+        {
+          "command": "velalab.resetDevice",
+          "when": "view == velalab.devices && viewItem == stopped",
+          "group": "3_delete@0"
+        },
+        {
+          "command": "velalab.canopusDevelopment",
+          "when": "view == velalab.devices && viewItem != official-running && viewItem != official-stopped",
+          "group": "2_power@3"
         }
       ],
       "editor/title": [
@@ -631,10 +1053,6 @@
         }
       ],
       "commandPalette": [
-        {
-          "command": "velalab.stopLogs",
-          "when": "velalab.logging"
-        },
         {
           "command": "velalab.copyWidget",
           "when": "false"
@@ -669,6 +1087,74 @@
         },
         {
           "command": "velalab.hardware.clear",
+          "when": "false"
+        },
+        {
+          "command": "velalab.findWidget",
+          "when": "false"
+        },
+        {
+          "command": "velalab.waitWidget",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.open",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.up",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.refresh",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.upload",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.mkdir",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.download",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.copy",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.stat",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.rename",
+          "when": "false"
+        },
+        {
+          "command": "velalab.files.remove",
+          "when": "false"
+        },
+        {
+          "command": "velalab.app.logs",
+          "when": "false"
+        },
+        {
+          "command": "velalab.app.directories",
+          "when": "false"
+        },
+        {
+          "command": "velalab.app.export",
+          "when": "false"
+        },
+        {
+          "command": "velalab.app.import",
+          "when": "false"
+        },
+        {
+          "command": "velalab.app.clear",
           "when": "false"
         }
       ]

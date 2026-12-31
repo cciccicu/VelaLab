@@ -91,7 +91,7 @@ pub(super) fn initialize(fw: &Firmware) {
 }
 
 fn initialize_topic<const N: usize>() {
-    const { assert!(0x5440 + size_of::<Topic<N>>() + size_of::<Subscriber>() <= 0x5800) };
+    const { assert!(0x5440 + size_of::<Topic<N>>() + size_of::<Subscriber>() <= 0x5600) };
     let topic = topic().cast::<Topic<N>>();
     let sub = unsafe { topic.add(1).cast::<Subscriber>() };
     unsafe {
@@ -143,14 +143,17 @@ unsafe extern "C" fn execute(_: *const u8, _: *mut u8) {
         // The system loop starts before the Bluetooth pairing model is
         // listening. booting_completed_cb releases its startup session
         // once initialization is complete. Observe on that same loop.
-        Ok(Op::SetupReady) => {
+        Ok(Op::SystemReady) => {
             u32::from(unsafe { fw.preferences.boot_session.read_volatile() } == 0)
         }
+        Ok(op @ (Op::AppPage | Op::AppExit)) => {
+            u32::from(unsafe { fw.app_exit.request(package(), op == Op::AppExit) })
+        }
         Ok(Op::Preference) => crate::controls::apply(fw, first as usize, second),
-        Ok(op @ (Op::SetupPending | Op::SetupConfirmation)) => {
+        Ok(Op::SetupConfirmation) => {
             let [a, b, c, d] = first.to_le_bytes();
             let [e, f, _, _] = second.to_le_bytes();
-            fw.pairing_request([a, b, c, d, e, f], op == Op::SetupConfirmation)
+            fw.pairing_request([a, b, c, d, e, f])
         }
         _ => unreachable!(),
     };
@@ -161,6 +164,28 @@ unsafe extern "C" fn execute(_: *const u8, _: *mut u8) {
 // Only validated, fixed operations can be issued by the guest service.
 // The host cannot enqueue event payloads or function pointers.
 pub(super) fn run(fw: &Firmware, operation: Op, first: u32, second: u32) -> Result<u32, i32> {
+    enqueue(fw, operation, first, second, &[])
+}
+
+// The event may still be running after its sender timed out. Reserve a
+// dedicated, NUL-terminated package name outside the mailbox and stack.
+const _: () = assert!(0x5600 + 256 <= 0x5800);
+fn package() -> *mut u8 {
+    ram(0x5600) as _
+}
+
+pub(super) fn app_page(fw: &Firmware, name: &[u8], exit: bool) -> Result<u32, i32> {
+    if name.is_empty() || name.len() > 255 || name.contains(&0) {
+        return Err(22);
+    }
+    if matches!(fw.app_exit, crate::abi::AppExit::Foreground) {
+        return Err(38);
+    }
+    let op = if exit { Op::AppExit } else { Op::AppPage };
+    enqueue(fw, op, 0, 0, name)
+}
+
+fn enqueue(fw: &Firmware, operation: Op, first: u32, second: u32, name: &[u8]) -> Result<u32, i32> {
     let prefs = &fw.preferences;
     let open = prefs.mq_open.ok_or(38)?;
     let send = prefs.mq_send.ok_or(38)?;
@@ -170,7 +195,7 @@ pub(super) fn run(fw: &Firmware, operation: Op, first: u32, second: u32) -> Resu
     }
     let reply = completion();
     let state = reply.state.load(Acquire);
-    if operation == Op::SetupReady {
+    if operation == Op::SystemReady {
         // The one startup event can sit behind initial application imports.
         // Poll it without monopolising the Guest Tools mailbox, cancelling
         // work or sending another event while this one is in flight.
@@ -193,6 +218,12 @@ pub(super) fn run(fw: &Firmware, operation: Op, first: u32, second: u32) -> Resu
     if !matches!(state, IDLE | FINISHED) {
         return Err(16);
     }
+    if !name.is_empty() {
+        unsafe {
+            ptr::copy_nonoverlapping(name.as_ptr(), package(), name.len());
+            package().add(name.len()).write(0);
+        }
+    }
     const WRONLY_NONBLOCK: i32 = 2 | 64;
     let fd = unsafe { open(c"ui_data_msg".as_ptr().cast(), WRONLY_NONBLOCK) };
     if fd < 0 {
@@ -208,11 +239,11 @@ pub(super) fn run(fw: &Firmware, operation: Op, first: u32, second: u32) -> Resu
     reply.first.store(first, Release);
     reply.second.store(second, Release);
     reply.state.store(QUEUED, Release);
-    // The first settings request can still queue behind application
-    // imports after boot. Keep the pairing decision on its shorter budget.
+    // Pairing observes and answers in one callback on the stock
+    // service's loop, within the original observation budget.
     let budget = match operation {
-        Op::SetupPending => 6000,
-        Op::Preference => 4000,
+        Op::SetupConfirmation => 6000,
+        Op::Preference | Op::AppPage | Op::AppExit => 4000,
         _ => 1500,
     };
     let started = virtual_ms();
@@ -223,7 +254,7 @@ pub(super) fn run(fw: &Firmware, operation: Op, first: u32, second: u32) -> Resu
         reply.state.store(IDLE, Release);
         return Err(errno);
     }
-    if operation == Op::SetupReady {
+    if operation == Op::SystemReady {
         return Ok(0);
     }
     loop {

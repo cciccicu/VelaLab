@@ -8,7 +8,7 @@ mod transport;
 mod tree;
 
 use crate::{
-    Device, ErrorCode, Model, OperationError, Session, lifecycle, protocol, qmp, screen::Viewer,
+    Device, ErrorCode, Model, OperationError, Session, lifecycle::SystemSignals, protocol, qmp,
 };
 use anyhow::{Context, Result, ensure};
 use display::{Layout, Locator};
@@ -189,7 +189,6 @@ impl Session {
 struct State {
     generation: u64,
     seen_page: bool,
-    before_display: Option<String>,
     connection: Option<qmp::Endpoint>,
     map: Option<Arc<Map>>,
     hint: Option<Hint>,
@@ -234,29 +233,31 @@ pub(crate) struct Inspector {
     layout: &'static crate::firmware::layout::Layout,
     path: PathBuf,
     port: u16,
-    vnc: u16,
+    signals: Option<SystemSignals>,
     state: Mutex<State>,
 }
 
-async fn check_panel(q: &mut qmp::Socket, model: &Model) -> Result<crate::Probe> {
-    let p = q.probe(model).await?;
-    ensure!(p.qmp == "running", "QEMU 当前状态为 {}", p.qmp);
-    ensure!(p.last_frame.is_some(), "固件尚未输出首帧");
-    match p.screen_state() {
-        crate::ScreenState::Off => anyhow::bail!("屏幕未点亮，请先唤醒后再观察"),
-        crate::ScreenState::AlwaysOn => anyhow::bail!("息屏表盘不提供活动控件树，请先唤醒后再观察"),
-        crate::ScreenState::Awake => Ok(p),
-    }
-}
-
 impl Inspector {
-    pub fn new(d: &Device, port: u16, vnc: u16) -> Self {
+    async fn check_panel(&self, q: &mut qmp::Socket) -> Result<crate::Probe> {
+        let p = crate::Probe::observe(q, self.model, self.layout, self.signals).await?;
+        ensure!(p.qmp == "running", "QEMU 当前状态为 {}", p.qmp);
+        ensure!(p.last_frame.is_some(), "固件尚未输出首帧");
+        match p.screen_state() {
+            crate::ScreenState::Off => anyhow::bail!("屏幕未点亮，请先唤醒后再观察"),
+            crate::ScreenState::AlwaysOn => {
+                anyhow::bail!("息屏表盘不提供活动控件树，请先唤醒后再观察")
+            }
+            crate::ScreenState::Awake => Ok(p),
+        }
+    }
+
+    pub fn new(d: &Device, port: u16, signals: Option<SystemSignals>) -> Self {
         Self {
             model: d.model,
             layout: d.firmware.layout,
             path: d.path.clone(),
             port,
-            vnc,
+            signals,
             state: Mutex::default(),
         }
     }
@@ -284,13 +285,12 @@ impl Inspector {
             .connection
             .get_or_insert_with(|| qmp::Endpoint::new(self.port));
         let mut q = endpoint.take().await?;
-        let panel = check_panel(&mut q, self.model).await?;
+        let panel = self.check_panel(&mut q).await?;
         // A firmware-initiated reset can leave the old PSRAM intact across
         // the next boot logo without changing the worker's session ID.
         if state.generation != generation {
             state.hint = None;
             state.seen_page = false;
-            state.before_display = None;
             ensure!(
                 panel.bt_page_scan || connected,
                 "固件复位后仍在启动，暂不能确认活动页面"
@@ -298,23 +298,14 @@ impl Inspector {
             state.generation = generation;
         }
         let model = self.model;
-        // LVGL can construct a dial before the panel has replaced its logo.
-        // Check the worker's live display on the first read of each boot,
-        // including clients that did not wait for startup. No wake
-        // or per-sample video subscription is involved.
-        let first_page = (cfg!(target_os = "linux") || model.is_xring()) && !state.seen_page;
-        if first_page {
-            // The first interactive tree may exist in RAM before its
-            // first transfer. An LCD timestamp observed before the driver
-            // existed cannot describe that page, even after radio startup.
+        // The first tree can exist in RAM while startup still owns the
+        // screen. Observe the stock service independently of radio and VNC.
+        if !state.seen_page
+            && let Some(boot) = self.signals
+        {
             ensure!(
-                state.before_display != panel.last_frame,
-                "正在等待界面注册后的 LCD 送帧"
-            );
-            let mut viewer = Viewer::open(self.vnc, model, true).await?;
-            ensure!(
-                !lifecycle::boot_image(&viewer.next().await?, self.layout.splash_crc),
-                "屏幕仍在显示开机画面"
+                boot.ready(&mut q).await?,
+                "原厂系统仍在启动，暂不能确认活动页面"
             );
         }
         let layout = Layout::of(model.screen, self.layout.widgets);
@@ -360,9 +351,6 @@ impl Inspector {
                 spawn_blocking(move || Observation::read(snapshot, layout, locator)).await?;
             let current = match current {
                 Ok(Observation::NoDisplay) => {
-                    if first_page {
-                        state.before_display = panel.last_frame;
-                    }
                     anyhow::bail!("尚未找到匹配的显示驱动，可能仍在启动或固件布局不匹配");
                 }
                 Ok(Observation::Complete(sample)) => sample,
@@ -376,7 +364,7 @@ impl Inspector {
                         pending("活动页面仍为空或正在排版")
                     );
                     tokio::time::sleep(Duration::from_millis(20)).await;
-                    check_panel(&mut q, self.model).await?;
+                    self.check_panel(&mut q).await?;
                     plan = Some((loc, if locator.is_some() { ranges } else { pages }));
                     last = None;
                     continue;
@@ -417,9 +405,8 @@ impl Inspector {
             };
             walks += 1;
             if last.as_ref().is_some_and(|s| s.agrees(&current)) {
-                check_panel(&mut q, self.model).await?;
+                self.check_panel(&mut q).await?;
                 state.seen_page = true;
-                state.before_display = None;
                 state.hint = Some(Hint::learned(map, &current, state.hint.take()));
                 endpoint.release(q);
                 return Ok(Page {

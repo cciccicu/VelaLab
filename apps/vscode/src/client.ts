@@ -1,4 +1,5 @@
 import * as vscode from 'vscode'
+import * as path from 'node:path'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -47,6 +48,15 @@ export class Client {
     await vscode.workspace
       .getConfiguration('velalab')
       .update('installRoot', uri.fsPath, vscode.ConfigurationTarget.Global)
+  }
+
+  officialConsole() {
+    const terminal = vscode.window.createTerminal({
+      name: 'VelaLab · 官方模拟器',
+      shellPath: path.join(this.root(), 'bin', process.platform === 'win32' ? 'velalab.exe' : 'velalab'),
+      shellArgs: ['official', 'console'],
+    })
+    terminal.show()
   }
 
   private root() {

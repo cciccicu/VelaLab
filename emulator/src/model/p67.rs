@@ -2,15 +2,19 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "p67",
-    sensors: SensorSet::IMU.with_gnss(GnssReceiver::UartWithChip {
-        chip: "AG3335M",
-        program: "gps/ag3335m_firmware/gnss_demo.bin",
-    }),
+    sensors: SensorSet::IMU.with_gnss(GnssReceiver::UartWithChip { chip: "AG3335M" }),
     name: "小米手环 10 Pro",
     model_number: "M2551B1",
     astrobox_id: "xmb10p",
     product: "miwear.watch.p67cn",
-    versions: &[catalog::P67_3_101_043],
+    versions: &[
+        catalog::P67_3_101_043,
+        catalog::P67_4_103_060,
+        catalog::P67_4_103_053,
+        catalog::P67_3_101_036,
+        catalog::P67_3_101_028,
+        catalog::P67_3_101_021,
+    ],
     platform: Platform::Bes,
     xring: None,
     chip: "best1503",

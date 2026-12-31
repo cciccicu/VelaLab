@@ -1,7 +1,7 @@
 //! Fixed, validated system preferences on the firmware's own event loop.
 use crate::{
     Firmware, Packet,
-    preferences::{COMMIT_NO_REPLY, DAY, Domain, HOME_DELAYS, Key, Method},
+    preferences::{COMMIT_NO_REPLY, DAY, Domain, HOME_DELAYS, Key, MANUAL_IF_UNSET, Method},
     wire::{DEBUG, HEADER, Op},
 };
 const READ: u32 = 0x00ff_ffff;
@@ -286,8 +286,7 @@ pub(super) fn access(fw: &Firmware, packet: &mut Packet) -> Result<usize, i32> {
     // The system loop already returned a live value. A subsequent
     // property read has its own status and must not erase that value.
     let (status, data) = packet.data.split_at_mut(4);
-    let (errno, size) = match published(fw, *key, control.domain, control.method, packet.arg, data)
-    {
+    let (errno, size) = match published(fw, *key, control.domain, packet.arg, data) {
         Ok(n) => (0, n),
         Err(errno) => (errno, 0),
     };
@@ -299,7 +298,6 @@ fn published(
     fw: &Firmware,
     key: Key,
     domain: Domain,
-    method: Method,
     live: u32,
     out: &mut [u8],
 ) -> Result<usize, i32> {
@@ -326,9 +324,9 @@ fn published(
                 return Ok(1);
             }
             b"0" => {}
-            // The combined setter is used by builds where an unset
-            // automatic flag selects the stored manual duration.
-            b"" if matches!(method, Method::Timeout(..)) => {}
+            // Both single and split setters can default to manual.
+            // An unset flag on other firmware does not confirm a write.
+            b"" if fw.preferences.flags & MANUAL_IF_UNSET != 0 => {}
             b"" => return Ok(0),
             _ => return Err(5),
         }

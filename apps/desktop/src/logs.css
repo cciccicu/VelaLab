@@ -1,3 +1,17 @@
+.log-source {
+  height: 100%;
+}
+.vl-logs .log-conditions {
+  background: var(--panel);
+  color: var(--accent);
+  max-width: 42%;
+  padding-inline: 7px;
+}
+.log-conditions span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
 .vl-logs {
   height: 100%;
   display: flex;
@@ -10,7 +24,9 @@
   gap: 5px;
 }
 .vl-logs header {
-  padding: 9px 10px 5px;
+  padding: 7px 10px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
 }
 .vl-logs :is(button, input) {
   height: 29px;
@@ -20,14 +36,15 @@
   width: 102px;
 }
 .log-search {
-  padding: 0 10px 9px;
-  border-bottom: 1px solid var(--line);
+  flex: 1 1 0;
+  min-width: 0;
 }
 .log-search input {
   flex: 1;
 }
 .log-filter {
   flex: 1.6;
+  min-width: 0;
 }
 .vl-logs .log-search [aria-pressed='true'] {
   background: var(--selected);
@@ -133,6 +150,15 @@
     min-width: 0;
   }
 }
+@container tools (max-width: 650px) {
+  .vl-logs .log-search {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .vl-logs header > .picker:has(+ .log-search) {
+    margin-right: auto;
+  }
+}
 @container tools (max-width: 480px) {
   .vl-logs header {
     gap: 2px;
@@ -159,4 +185,20 @@
 }
 .log-body:focus-visible {
   outline: none;
+}
+@container tools (max-width: 345px) {
+  .vl-logs header {
+    padding-inline: 6px;
+    gap: 3px 1px;
+  }
+  .vl-logs .picker {
+    width: 76px;
+  }
+  .vl-logs .picker-button {
+    gap: 2px;
+    padding: 0 4px;
+  }
+  .vl-logs header .icon {
+    width: 25px;
+  }
 }

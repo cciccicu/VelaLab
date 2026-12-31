@@ -374,7 +374,7 @@
 .assets-pane {
   position: relative;
 }
-.assets-pane[data-dragging='true']::after {
+[data-drop][data-dragging='true']::after {
   content: attr(data-drop);
   position: absolute;
   inset: 7px;

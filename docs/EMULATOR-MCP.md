@@ -1,10 +1,26 @@
 # VelaLab 模拟器 MCP
 
-模拟器 MCP 与本机的 [VelaLab CLI](CLI.md) 共用实例。AI 可用 **21 个工具**管理实例、操作一台设备和验证结果。工程构建和工具链管理使用 CLI。
+模拟器 MCP 与本机的 [VelaLab CLI](CLI.md) 共用实例。AI 可用 **23 个工具**管理实例、操作一台设备和验证结果。工程构建和工具链管理使用 CLI。
 
 客户端通过 stdio 启动 `velalab-mcp`，无需参数。若未继承 PATH，可填 `bin/velalab-mcp` 的绝对路径，Windows 上加 `.exe`。也可运行 `velalab-mcp --http 17867`，连接 `http://127.0.0.1:17867/mcp`。两种方式的 `serverInfo.name` 均为 `velalab-mcp`，工具及参数相同。使用独立开发目录时，给服务进程设置与 CLI 相同的 [`VELALAB_HOME`](BUILD.md#程序与数据目录)。接入方法见[接入 AI](../README.md#接入-ai)。
 
-除查机型和列实例外，每次调用传一个实例标识 `instance`。同一资源有多个操作时用 `action` 选择，只传该动作需要的参数。下面每行都是一条独立的 `tools/call` 请求的 `params`。
+真机固件模拟器除查机型和列实例外，每次调用传一个实例标识 `instance`。同一资源有多个操作时用 `action` 选择，只传该动作需要的参数。下面每行都是一条独立的 `tools/call` 请求的 `params`。
+
+## 官方模拟器
+
+`official_emulator` 单独管理[小米 SDK 开发镜像](OFFICIAL.md)。用 `name` 选定设备。`presets` 返回镜像、推荐运行时和 DPI。`list` 列出设备及状态。以下各行独立调用，使用已有设备时跳过创建和开机。
+
+```jsonl
+{"name":"official_emulator","arguments":{"action":"presets"}}
+{"name":"official_emulator","arguments":{"action":"create","name":"lab50","image":"vela-watch-5.0@20261106","screen":{"shape":"rect","width":336,"height":480,"density":340,"flavor":"band"}}}
+{"name":"official_emulator","arguments":{"action":"start","name":"lab50"}}
+{"name":"official_emulator","arguments":{"action":"screenshot","name":"lab50"}}
+```
+
+- `start` 默认等待就绪。传 `wait=false` 可先返回，再读 `status`。电源操作有 `pause`、`resume`、`stop` 和强制关机 `kill`。关机后可 `delete`。
+- `tap` 传 `x`、`y`，`swipe` 传 `from`、`to` 两个坐标数组，`press` 传 `key`。时长用 `duration_ms`。`shell` 传 `command`。`logs` 可用上次的 `cursor` 继续读取。
+- `install` 传宿主机上 RPK 的绝对路径 `path`。`launch`、`stop_app` 和 `inspect` 传 `package`。调试连接建立后可读 `tree`、`heap`，用 `detach` 断开。
+- 成功回执位于 `structuredContent.result`。`screenshot` 返回宽高和独立的 PNG 图片内容。
 
 ## 在模拟器上验证快应用
 
@@ -36,7 +52,8 @@
 | 工具 | 参数与效果 |
 |---|---|
 | `emulator_models` | 按 `query` 查找机型，省略时列出全部。`models` 默认返回代号 `model`、名称 `model_name`、固件版本、屏幕、按键、表冠和表盘目标 `watchface_target`。传 `include_hardware:true` 附加硬件输入规格 |
-| `emulator_instances` | `list` 可按 `query` 查找，返回 `instances`，无法读取的实例列在 `issues`。`create` 传 `instance` 和 `model`，可指定 `version`、本地原厂全量固件 `ota`、初始 `config`，创建后保持关机。`delete` 永久删除已停机实例及全部存档 |
+| `emulator_firmware` | `list` 按包统计缓存，可指定 `model`。`remove` 需要 `model`、`version`，仅清理已核验的托管下载。 |
+| `emulator_instances` | `clone` 传关机实例和 `destination`。`reset` 需要 `confirm:true`，清除关机实例数据，使用已记录的全量包或显式 `ota`。 `list` 可按 `query` 查找，返回 `instances`，无法读取的实例列在 `issues`。`create` 传 `instance` 和 `model`，可指定 `version`、本地原厂全量固件 `ota`、初始 `config`，创建后保持关机。`delete` 永久删除已停机实例及全部存档 |
 | `emulator_config` | 关机时直接传需要更改的 `display_name`、`debug_service`、`development_setup`，未传项保持原值，返回保存后的 `config` |
 
 `instance` 是用于定位设备的 ASCII 标识，`display_name` 是可修改的显示名称。`query` 忽略空白和英文大小写。完整机型代号或表盘目标精确匹配，机型名称按子串查找。实例列表也可按标识和显示名称查找，无法读取的实例只按标识筛选。`screen` 是像素宽高，`shape` 为 `pill`、`rounded_rect` 或 `round`，`corner_radius` 是以像素为单位的[圆角半径](DEVICES.md#屏幕形状与遮罩)。
@@ -59,7 +76,7 @@
 
 | 工具 | 参数与效果 |
 |---|---|
-| `device_lifecycle` | `start`、`restart` 默认等待固件就绪，自动连接并校时一次。`wait:false` 提前返回。仅等待时可选正数 `timeout_seconds`，超时后后台继续启动。`debug:true` 仅本次开放本机调试端口。使用 `device_shell` 或通过 `device_settings` 读写设置须启用调试服务，并在启动或重启时传 `debug:true`。`stop`、`restart` 可选 `force:true` 处理失联实例 |
+| `device_lifecycle` | `pause`、`resume` 仅控制当前运行，返回 `paused` 和 `changed`。 `start`、`restart` 默认等待固件就绪，自动连接并校时一次。`wait:false` 提前返回。仅等待时可选正数 `timeout_seconds`，超时后后台继续启动。`debug:true` 仅本次开放本机调试端口。使用 `device_shell` 或通过 `device_settings` 读写设置须启用调试服务，并在启动或重启时传 `debug:true`。`stop`、`restart` 可选 `force:true` 处理失联实例 |
 | `device_status` | 只传实例标识即可查看运行、屏幕、蓝牙、校时、配置、进程资源、设备诊断和故障摘要。`include` 数组可选 `tasks`、`registers`、`debug_connection`、`hour_cycle`。时制读数为 12、24 或 `null`，未能读取时查看 `issues.hour_cycle`。`storage` 另查一个挂载点，如 `/data` |
 | `device_logs` | 默认取最近一次运行的串口、模拟器和蓝牙日志，`session` 标明所属运行，`running:false` 表示该次运行已结束。`source` 可选 `quickapp`（Console、JS 异常及栈）、`navigation`（页面和路由事件）、`system`（系统日志）。`lines` 默认 40，范围 1 至 500。指定分类后可选 `errors_only:true` 或用 `cursor` 续读 |
 | `device_enable_app_events` | 显式请求本次开机的系统 INFO 日志，需授权开发初始化。每次开机首次请求生效，部分固件会覆盖 DEBUG。`requested:false` 表示该固件未配置日志级别控制 |
@@ -141,8 +158,8 @@ GNSS 只读回 `{"signal":true}` 或 `{"signal":false}`。写入定位信息时�
 
 | 工具 | 参数与效果 |
 |---|---|
-| `device_files` | `path` 为设备绝对路径。`list` 用 `offset`、`limit` 分页，默认从 0 起读 100 项，最多 500 项。`stat` 查属性。`upload`、`download` 传服务端绝对路径 `local`，只有上传可用 `replace:true` 允许覆盖。`mkdir` 新建目录，`move` 指定 `to` 且禁止覆盖，`remove` 只删除单个文件或空目录 |
-| `device_shell` | 向已启用调试服务并用 `debug:true` 启动的设备发送单行 NSH 命令 `command`。检查 `output` 中的命令结果，不从文本推断退出码 |
+| `device_files` | 关机时传 `offline_partition` 和以卷根为起点的 `path`。`list` 返回 `offline_entries`，不支持在线属性 `stat`。 `path` 为设备绝对路径。`list` 用 `offset`、`limit` 分页，默认从 0 起读 100 项，最多 500 项。`stat` 查属性。`upload`、`download` 传服务端绝对路径 `local`，只有上传可用 `replace:true` 允许覆盖。`mkdir` 新建目录，`move` 指定 `to` 且禁止覆盖，`remove` 只删除单个文件或空目录 |
+| `device_shell` | 省略 `command` 时返回本机命令 `commands` 和内置应用 `apps`。向已启用调试服务并用 `debug:true` 启动的设备发送单行 NSH 命令 `command`。检查 `output` 中的命令结果，不从文本推断退出码 |
 | `device_companion` | `astrobox` 释放内置连接并请求打开本机 AstroBox，连接结果由外部客户端确认。外部断开后用 `builtin` 切回。`disconnect` 断开内置连接。其他动作见[手机侧操作](#手机侧操作) |
 | `device_interconnect` | 通过当前内置伴侣 `send` 发送消息、`messages` 读取双向记录、`set_peer` 模拟指定包在手机端的状态 |
 
@@ -194,7 +211,7 @@ GNSS 只读回 `{"signal":true}` 或 `{"signal":false}`。写入定位信息时�
 |---|---|
 | `device_quickapp` | `list` 可按 `package` 筛选。`install` 安装 RPK。其余动作均传 `package`。`launch`、`restart` 可选 `page`。`stop` 正常退出，`uninstall` 卸载。`data_info` 查数据目录，`export_data`、`import_data` 传 ZIP 绝对路径 `archive`，`clear_data` 清除数据并保留程序，`removed_entries` 为删除的条目数。导出、导入和清空前先退出应用 |
 | `device_watchface` | `list` 查看已装表盘。`install` 回执中的 `watchface.current` 为 `true` 表示已选中，`false` 表示未选中，`null` 表示设备未报告唯一的当前表盘。手动切换用 `select`，卸载用 `uninstall`，传完整 `id` 并保留前导零 |
-| `device_canopus` | `status` 查询 `environment`、`supervisor` 和 `modules`。构建目标见 `supervisor.target_id`。`install` 安装模块。其余操作传 `id`，支持 `enable`、`disable`、`activate`、`rollback`、`cancel_pending` 和 `uninstall` |
+| `device_canopus` | `development` 使用嵌套的 `request`，例如 `{"action":"resolve"}`。`completed:false` 时检查 `development.error` 和已完成的步骤。 `status` 查询 `environment`、`supervisor` 和 `modules`。构建目标见 `supervisor.target_id`。`install` 安装模块。其余操作传 `id`，支持 `enable`、`disable`、`activate`、`rollback`、`cancel_pending` 和 `uninstall` |
 
 快应用 `list` 的 `apps` 按包名关联登记状态 `registered`、登记版本 `registered_version`、程序文件 `program_present`、程序版本 `program_version`、运行状态 `running`、任务号 `pid` 和近期页面。指定包名时，缺少登记和程序清单也能查到同名任务。`last_state` 和 `page_shown` 来自最近一次观察到的应用状态与页面事件。要确认当前画面，请查看截图或控件树。
 

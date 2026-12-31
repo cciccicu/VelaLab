@@ -1,3 +1,5 @@
+import type { FileMethods } from './files'
+import type { DebugMethods } from './panels'
 import type { TerminalMethods } from './terminals'
 import type { HardwareMethods } from './hardware'
 import type { InspectorMethods } from './inspector'
@@ -29,12 +31,17 @@ export type Device = {
 }
 export type Preset = { board: string; name: string; versions: string[]; experimental: boolean }
 type Instance = { id: string }
-export type CreateDevice = Instance & { name: string; board: string; version: string; ota?: string }
+export type CreateDevice = Instance & { name: string; board: string; version: string; ota?: string; runtime?: string; screen?: Record<string, string | number> }
 export type CreateProgress = { message: string; live: boolean }
 export type Session = Instance & { session: string }
 export type State = {
+  official?: boolean
+  inspecting?: boolean
+  canStopApp?: boolean
+  paused: boolean
   running: boolean
   ready: boolean
+  hasLogs: boolean
   session: string | null
   fault: string | null
   bluetooth: string | null
@@ -63,16 +70,30 @@ export type Skin = { width: number; height: number; x: number; y: number; body: 
 type Service = 'enabled' | 'disabled' | 'removed'
 type Config = { display_name: string; debug_service: Service; development_setup: { language: string } | null }
 
-export type Methods = TerminalMethods &
+export type Methods = FileMethods &
+  DebugMethods &
+  TerminalMethods &
   HardwareMethods &
   InspectorMethods &
   ResourceMethods & {
+    'device/officialPresets': [{}, import('./official').OfficialPresets]
+    'device/officialAction': [Session & { action: string; arg?: string }, unknown]
     'device/observe': [Instance & { token: string }, void]
     'device/preview': [Session & { token: string }, void]
     'device/display': [Instance, Display]
     'device/skin': [Instance, Skin | null]
     'device/button': [Session & { button: Button; duration: number }, void]
     'device/wake': [Session, void]
+    'device/pause': [Session, boolean]
+    'device/resume': [Session, boolean]
+    'device/clone': [Instance & { name: string; destination: string }, void]
+    'device/reset': [Instance & { ota?: string }, string | null]
+    'device/cache': [{}, { cached_bytes: number; files: Record<string, {
+      managed: boolean; cached_bytes: number; versions: { board: string; version: string }[]; state: string
+    }> }]
+    'device/removeFirmware': [{ board: string; version: string }, { result: string; marker_error?: string }]
+    'device/canopusDevelopment': [Instance & { request: { action: string; path?: string; prepare_tools?: boolean } },
+      { target_id?: string; active?: boolean; prepared?: boolean; error?: { message: string } }]
     'device/delete': [Instance, void]
     'device/config': [Instance, Config]
     'device/configure': [Instance & { name?: string; service?: Service; language?: string }, Config]

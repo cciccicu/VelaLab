@@ -337,9 +337,10 @@ function SessionTree({ token, active, pick, onMark }: Props) {
     if (!active || !token) return
     const at = pick && pick !== lastPick.current ? pick : undefined
     let mounted = true
-    void read(at).then(() => {
-      if (mounted) lastPick.current = pick
-    })
+    if (at || follow || !tree)
+      void read(at).then(() => {
+        if (mounted) lastPick.current = pick
+      })
     return () => {
       mounted = false
       cancel()

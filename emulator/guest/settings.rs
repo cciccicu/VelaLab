@@ -2,7 +2,7 @@
 //! Use the same property client as the firmware's getprop and setprop.
 use crate::{
     Firmware, Packet,
-    wire::{LAUNCHER_GUIDE, LAUNCHER_KEY, SETUP},
+    wire::{DEVICE_TYPE, LAUNCHER_GUIDE, LAUNCHER_KEY, SETUP, WAIT_FOR_PROPERTIES},
 };
 use core::ffi::CStr;
 
@@ -53,6 +53,25 @@ impl Firmware {
         buf.iter().position(|v| *v == 0).ok_or(5)
     }
 
+    // rc.sysinit starts kvdbd in the background. The three-argument
+    // property_get returns the empty fallback even on connection failure.
+    // Observe a known, non-empty stock value before testing for absent
+    // preferences. Never resubmit a write, including a failed first write.
+    fn wait_for_properties(&self) -> Result<(), i32> {
+        let start = crate::virtual_ms();
+        loop {
+            match self.property(DEVICE_TYPE, &mut [0; 256]) {
+                Ok(0) | Err(111) => {}
+                Ok(_) => return Ok(()),
+                Err(e) => return Err(e),
+            }
+            if crate::virtual_ms().wrapping_sub(start) >= 1500 {
+                return Err(110);
+            }
+            unsafe { (self.imports.usleep)(10_000) };
+        }
+    }
+
     fn default_property(&self, key: &CStr, value: &CStr) -> Result<(), i32> {
         if self.property(key, &mut [0; 256])? != 0 {
             return Ok(());
@@ -67,14 +86,14 @@ impl Firmware {
     // Query the stock system service on its owning loop. It keeps the
     // request until finish_pair_req(answer) dispatches the decision to GAP.
     // We never call a button handler, modify the request or read a passkey.
-    pub(super) fn pairing_request(&self, peer: [u8; 6], submit: bool) -> u32 {
+    pub(super) fn pairing_request(&self, peer: [u8; 6]) -> u32 {
         let (Some(pending), Some(finish)) = (self.pending_reminder, self.finish_pair_req) else {
             return 38;
         };
         unsafe {
             let request = pending(self.pairing_topic);
             if request.is_null() {
-                return 11;
+                return crate::wire::NO_PAIR_REQUEST;
             }
             if u32::from(request.read()) != self.pairing_br_edr {
                 return 22;
@@ -82,9 +101,7 @@ impl Firmware {
             if request.add(12).cast::<[u8; 6]>().read() != peer {
                 return 1;
             }
-            if submit {
-                finish(true);
-            }
+            finish(true);
             0
         }
     }
@@ -108,21 +125,19 @@ impl Firmware {
             return Err(22);
         }
         use crate::wire::Op;
-        let operation = Op::decode(packet.op)?;
+        // An uncertain dispatch must consume this boot's single decision.
+        // Only an explicit "no request" response is safe to observe again.
+        *submitted = true;
         if self.pending_reminder.is_some() {
-            *submitted = operation == Op::SetupConfirmation;
             let first = u32::from_le_bytes(packet.data[..4].try_into().unwrap());
             let second = u16::from_le_bytes(packet.data[4..6].try_into().unwrap());
-            packet.arg = crate::dispatch::run(self, operation, first, second.into())?;
+            packet.arg = crate::dispatch::run(self, Op::SetupConfirmation, first, second.into())?;
+            *submitted = packet.arg != crate::wire::NO_PAIR_REQUEST;
             return Ok(0);
-        }
-        if operation != Op::SetupConfirmation {
-            return Err(38);
         }
         let create = self.bluetooth_create_instance.ok_or(38)?;
         let confirm = self.bt_device_set_pairing_confirmation.ok_or(38)?;
         let delete = self.bluetooth_delete_instance.ok_or(38)?;
-        *submitted = true;
         const BR_EDR: u8 = 1;
         unsafe {
             let instance = create();
@@ -139,6 +154,9 @@ impl Firmware {
     pub(super) fn initialize(&self) -> Result<(), i32> {
         if self.flags & SETUP == 0 {
             return Ok(());
+        }
+        if self.flags & WAIT_FOR_PROPERTIES != 0 {
+            self.wait_for_properties()?;
         }
         self.default_property(GUIDE, c"false")?;
         // The app-list tutorial is separate from the system introduction.

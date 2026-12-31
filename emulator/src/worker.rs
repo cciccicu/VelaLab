@@ -18,10 +18,15 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 
+mod clock;
+pub(crate) mod execution;
+
 pub(super) struct Service {
     session: crate::Session,
     radio: Radio,
+    guest: bool,
     setup: Option<String>,
+    signals: Option<crate::lifecycle::SystemSignals>,
     startup: watch::Sender<Startup>,
     probe: Mutex<qmp::Endpoint>,
     input: Mutex<qmp::Endpoint>,
@@ -124,11 +129,10 @@ impl Service {
         if generation != 0 {
             self.radio.reset().await;
         }
-        let setup = self.setup.as_ref().map(|_| &self.session);
         if let Err(e) = self
             .session
             .device()
-            .wait_for_firmware(self, logs, generation != 0, setup)
+            .wait_for_firmware(self, logs, generation != 0)
             .await
         {
             let error = OperationError::new(e, ErrorCode::BootFailed);
@@ -147,8 +151,9 @@ impl Service {
             },
             generation,
         );
-        let result = if let Some(session) = setup {
-            crate::guest::setup::with_confirmation(session, &self.radio, &self.probe, sync).await
+        let result = if self.setup.is_some() {
+            crate::guest::setup::with_confirmation(&self.session, &self.radio, &self.probe, sync)
+                .await
         } else {
             eprintln!("正在连接设备，若出现配对请求请在设备上确认");
             sync.await
@@ -169,11 +174,18 @@ impl Service {
         });
     }
 
-    async fn wait_ready(&self, io: &mut Channel, request: &Request) -> Result<u64> {
+    async fn request_generation(&self, io: &mut Channel, request: &Request) -> Result<u64> {
         let starting = matches!(request, Request::WaitBoot);
+        let radio_action = matches!(request, Request::Radio(op, _) if op.needs_boot());
+        if !starting && !radio_action {
+            return request.generation(self.startup.borrow().generation);
+        }
         let wait_clock = !starting || self.setup.is_some();
         let mut rx = self.startup.subscribe();
         let before = rx.borrow().clone();
+        // Reject an obsolete sequence before waiting on another boot. The
+        // same snapshot anchors both this check and the reset observer.
+        request.generation(before.generation)?;
         // The client owns the wait. Never run a queued device action after
         // its client has timed out and closed this one-request connection.
         let ready = tokio::select! {
@@ -206,11 +218,21 @@ impl Service {
         Ok(ready.generation)
     }
 
-    pub(super) async fn probe(&self, timeout_secs: u8) -> Result<Probe> {
+    pub(super) async fn guest_ready(&self) -> Result<bool> {
+        Ok(!self.guest || self.session.system_ready().await?)
+    }
+
+    // The boot observer and host status share a channel, not a sample.
+    // Only return the socket to the pool after a complete exchange.
+    pub(super) async fn read_probe<T>(
+        &self,
+        timeout_secs: u8,
+        read: impl AsyncFnOnce(&mut qmp::Socket, Option<crate::lifecycle::SystemSignals>) -> Result<T>,
+    ) -> Result<T> {
         timeout(Duration::from_secs(timeout_secs.into()), async {
             let mut endpoint = self.probe.lock().await;
             let mut monitor = endpoint.take().await?;
-            let result = monitor.probe(self.session.model()).await?;
+            let result = read(&mut monitor, self.signals).await?;
             endpoint.release(monitor);
             Ok(result)
         })
@@ -343,21 +365,17 @@ impl Service {
             .await
             .context("等待管理请求超时")??;
         ensure!(session == self.session.id(), OperationError::changed());
-        let generation = match &req {
-            Request::Radio(op) if !op.needs_boot() => self.startup.borrow().generation,
-            Request::WaitBoot | Request::Radio(_) => self.wait_ready(io, &req).await?,
-            _ => self.startup.borrow().generation,
-        };
-        match &req {
-            Request::Button(_, _, Some(expected))
-            | Request::Crown(_, Some(expected))
-            | Request::Down(_, Some(expected)) => {
-                ensure!(*expected == generation, OperationError::changed());
-            }
-            _ => {}
-        }
+        let generation = self.request_generation(io, &req).await?;
         match req {
-            Request::InputGeneration => send(io, Ok::<_, OperationError>(generation)).await,
+            Request::BootGeneration => send(io, Ok::<_, OperationError>(generation)).await,
+            Request::Execution { target, .. } => {
+                let receipt = tokio::select! {
+                    biased;
+                    _ = io.fill_buf() => anyhow::bail!("等待执行状态切换的客户端已断开"),
+                    result = self.execution(generation, target) => result?,
+                };
+                send(io, Ok::<_, OperationError>(receipt)).await
+            }
             Request::WaitBoot => send(io, Ok::<_, OperationError>(())).await,
             Request::Interconnect {
                 package,
@@ -391,8 +409,11 @@ impl Service {
                 send(io, Ok::<_, OperationError>(sample)).await
             }
             Request::Status { timeout_secs } => {
+                let d = self.session.device();
                 let probe = self
-                    .probe(timeout_secs)
+                    .read_probe(timeout_secs, async |monitor, signals| {
+                        Probe::observe(monitor, d.model, d.firmware.layout, signals).await
+                    })
                     .await
                     .map_err(|e| OperationError::new(e, ErrorCode::DeviceOperationFailed));
                 let startup = self.startup.borrow().clone();
@@ -408,7 +429,7 @@ impl Service {
                 };
                 send(io, Ok::<_, OperationError>(health)).await
             }
-            Request::Radio(op) => {
+            Request::Radio(op, _) => {
                 let result = self.radio(op, generation).await?;
                 if let Outcome::Time { time_sent } = &result {
                     ensure!(
@@ -484,6 +505,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     // Keep ownership of the images even if current.json is lost.
     let ownership = d.startup_lock()?;
     let (kernel, settings) = d.guest_boot(debug)?;
+    let signals = d.system_signals(settings.is_some())?;
     let logs = d.path.join("runs").join(session);
     let api = TcpListener::bind((LOCAL, 0)).await?;
     let service = api.local_addr()?.port();
@@ -521,7 +543,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     }
     if d.model.is_xring() {
         cmd.args(crate::xring::QEMU_ARGS);
-    } else if d.model.gnss_program().is_some() {
+    } else if d.model.needs_gnss_image() {
         cmd.arg("-drive").arg(format!(
             "if=none,id=bes-gnss,format=raw,readonly=on,file={}",
             crate::peripheral::GNSS_IMAGE
@@ -537,13 +559,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
         "-global",
         "driver=bes.btss,property=chardev,value=bt",
     ]);
-    if let crate::model::Tcg::Single { shift } = d.model.tcg {
-        cmd.args(["-accel", "tcg,thread=single"]);
-        // Host scheduling must not advance guest timers during boot.
-        if d.model.is_xring() || cfg!(target_os = "linux") {
-            cmd.arg("-icount").arg(format!("shift={shift}"));
-        }
-    }
+    clock::configure(&mut cmd, d.model.tcg, d.model.is_xring());
     // Match bes_btss.c's two timing constraints on Linux TCG. AppBringUp
     // closes the temporary RX mailbox immediately after taking TX-done:
     // a late vendor response asserts in hal_intersys_rx_irq_handler.
@@ -627,12 +643,14 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     let state = Arc::new(Service {
         session: d.bind_session(session.to_owned()),
         radio,
+        guest: guest.is_some(),
         setup: settings.and_then(|s| s.setup),
+        signals,
         startup: watch::channel(Startup::new(0)).0,
         probe: Mutex::new(qmp::Endpoint::new(port("probe")?)),
         input: Mutex::new(qmp::Endpoint::new(port("input")?)),
         peripherals: tokio::sync::OnceCell::new(),
-        inspector: Inspector::new(&d, port("inspect")?, vnc),
+        inspector: Inspector::new(&d, port("inspect")?, signals),
     });
     let watch = Arc::clone(&state);
     let reset_path = logs.join("last-reset.json");

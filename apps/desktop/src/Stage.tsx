@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core'
 import {
   Activity,
   Camera,
+  LoaderCircle,
+  PackagePlus,
   ChevronDown,
   ChevronUp,
   CircleArrowDown,
@@ -13,17 +15,19 @@ import {
   Plus,
   Power,
   PowerOff,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   Scan,
   Settings,
-  Settings2,
   Square,
   Sun,
-  Trash2,
   Watch,
 } from 'lucide-react'
 import type { DialogName } from './Dialogs'
+import { useResourceDrop, type Installer } from './Installer'
+import { useViewport } from './useViewport'
 import { ActionMenu } from './ActionMenu'
 import { sendInput, type Box, type Point, type Preferences, type Skin } from './api'
 import type { Controller } from './useDevice'
@@ -34,7 +38,7 @@ interface Props {
   mark: Box | null
   onPick: (p: Point) => void
   open: (id: DialogName) => void
-  onSkin: () => void
+  installer: Installer
 }
 
 const keys = {
@@ -43,33 +47,35 @@ const keys = {
   sport: ['运动键', Activity],
 } as const
 
-export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
+export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
   const { model, frame, frameError, token, fail, running, busy, status, operate } = ctl
   const [skin, setSkin] = useState<Skin | null>(null)
-  const [zoom, setZoom] = useState(1)
   const [picking, setPicking] = useState(false)
-  const [size, setSize] = useState({ w: 1, h: 1 })
   const [ready, setReady] = useState(false)
-  const view = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const pointer = useRef<number | null>(null)
   const keyStart = useRef(0)
   const [w, h] = model!.screen
-  const shell = prefs.skin && !prefs.raw ? skin : null
+  const official = model!.official
+  const drop = useResourceDrop(installer)
+  const skinKey = 'skin/' + ctl.instance
+  const [showSkin, setShowSkin] = useState(() => localStorage.getItem(skinKey) !== 'false')
+  const shell = showSkin && !prefs.raw ? skin : null
   const body = shell ?? { width: w, height: h, x: 0, y: 0 }
-  const fit = Math.min(size.w / body.width, size.h / body.height)
-  const max = Math.min(size.w / w, size.h / h)
-  const scale = Math.min(max, fit * zoom)
+  const {
+    scale,
+    adjust,
+    auto,
+    reset,
+    transform,
+    frame: viewport,
+  } = useViewport(ctl.instance, body.width, body.height)
   const send = (event: object) => {
     if (token) void sendInput(token, event).catch(fail)
   }
-  useLayoutEffect(() => {
-    const observer = new ResizeObserver(([{ contentRect: r }]) => setSize({ w: r.width, h: r.height }))
-    observer.observe(view.current!)
-    return () => observer.disconnect()
-  }, [])
   useEffect(() => {
     let live = true
+    if (official) return
     invoke<Skin | null>('skin', { model: model!.id })
       .then((s) => {
         if (live) setSkin(s)
@@ -127,10 +133,10 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
     return [x, y]
   }
   function down(e: PointerEvent<HTMLCanvasElement>) {
-    if (!token || frameError || !ready || pointer.current != null) return
+    if (status?.paused || e.button === 1 || !token || frameError || !ready || pointer.current != null) return
     const [x, y] = coords(e)
     if (e.button === 2 || picking) {
-      if (status?.panel !== 'awake') return
+      if (official || status?.panel !== 'awake') return
       onPick({ x, y })
       setPicking(false)
       return
@@ -148,12 +154,15 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
   }
   const booting = status?.boot?.state === 'starting'
   const sleep = status?.panel === 'off'
-  const online = !!token && !busy
+  const online = !!token && !busy && !status?.paused && (!official || status?.boot?.state === 'ready')
   return (
-    <main className="stage">
-      <div className="stage-viewport" ref={view}>
-        <div className="stage-frame">
-          <div className="watch-body" style={{ width: body.width * scale, height: body.height * scale }}>
+    <main className="stage" {...drop} data-drop={official ? '松开以安装快应用' : '松开以安装资源'}>
+      <div className="stage-viewport">
+        <div {...viewport}>
+          <div
+            className="watch-body"
+            style={{ width: body.width * scale, height: body.height * scale, transform }}
+          >
             {shell && <img src={shell.body} draggable={false} />}
             <div
               className="glass"
@@ -180,7 +189,8 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
                 onLostPointerCapture={up}
                 onContextMenu={(e) => e.preventDefault()}
                 onWheel={(e) => {
-                  if (model!.crown && e.deltaY) send({ kind: 'wheel', steps: Math.sign(e.deltaY) })
+                  if (online && !e.ctrlKey && model!.crown && e.deltaY)
+                    send({ kind: 'wheel', steps: Math.sign(e.deltaY) })
                 }}
               />
               {token && !frameError && mark && !sleep && (
@@ -195,29 +205,36 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
                 />
               )}
             </div>
-            {(!token || frameError || !ready || sleep) && (
-              <div className="screen-cta">
-                {!token ? (
-                  <button disabled={!!ctl.busy} onClick={() => void ctl.power(running ? 'connect' : 'start')}>
-                    <Power />
-                    {ctl.busy ? '处理中' : running ? '连接' : '开机'}
-                  </button>
-                ) : frameError ? (
-                  <button title={frameError} onClick={ctl.reconnectFrames}>
-                    <RefreshCw />
-                    重连画面
-                  </button>
-                ) : booting || !ready ? (
-                  <span>{booting ? '启动中' : '连接中'}</span>
-                ) : (
-                  <button onClick={() => ctl.operate('wake')}>
-                    <Sun />
-                    唤醒
-                  </button>
-                )}
-              </div>
-            )}
           </div>
+          {(!token || frameError || !ready || sleep || status?.paused) && (
+            <div className="screen-cta">
+              {official && ctl.busy === 'start' ? (
+                <span>正在启动官方模拟器…</span>
+              ) : !token ? (
+                <button disabled={!!ctl.busy} onClick={() => void ctl.power(running ? 'connect' : 'start')}>
+                  <Power />
+                  {ctl.busy ? '处理中' : running ? '连接' : '开机'}
+                </button>
+              ) : status?.paused ? (
+                <button onClick={() => operate('resume')}>
+                  <Play />
+                  继续运行
+                </button>
+              ) : frameError ? (
+                <button title={frameError} onClick={ctl.reconnectFrames}>
+                  <RefreshCw />
+                  重连画面
+                </button>
+              ) : booting || !ready ? (
+                <span>{booting ? '启动中' : '连接中'}</span>
+              ) : (
+                <button onClick={() => ctl.operate('wake')}>
+                  <Sun />
+                  唤醒
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div
           role="toolbar"
@@ -244,14 +261,16 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
               <RefreshCw />
             </button>
           )}
-          <button
-            className="icon"
-            aria-label="唤醒屏幕"
-            disabled={!online || booting}
-            onClick={() => operate('wake')}
-          >
-            <Sun />
-          </button>
+          {!official && <>
+            <button
+              className="icon"
+              aria-label="唤醒屏幕"
+              disabled={!online || booting}
+              onClick={() => operate('wake')}
+            >
+              <Sun />
+            </button>
+          </>}
           {model!.buttons.map((id) => {
             const [title, Icon] = keys[id]
             return (
@@ -288,79 +307,86 @@ export function Stage({ ctl, prefs, mark, onPick, open, onSkin }: Props) {
           <i />
           <button
             className="icon"
+            aria-label={installer.busy ? '正在安装…' : '安装资源'}
+            data-hint={official ? '安装资源 · 选择或拖入 RPK' : '安装资源 · 选择或拖入快应用、表盘或 Canopus 模块'}
+            disabled={!installer.enabled}
+            onClick={installer.pick}
+          >
+            {installer.busy ? <LoaderCircle className="spin" /> : <PackagePlus />}
+          </button>
+          <button
+            className="icon"
             aria-label={prefs.shortcuts ? '截取屏幕 · Ctrl+Shift+S' : '截取屏幕'}
-            disabled={!online}
+            disabled={!token || !!busy}
             onClick={() => operate('capture', prefs.raw, prefs.screenshotDir)}
           >
             <Camera />
           </button>
-          <button
-            className="icon"
-            aria-label="拾取控件 · 也可右键点击设备画面"
-            disabled={!online || status?.panel !== 'awake'}
-            aria-pressed={picking}
-            onClick={() => setPicking(!picking)}
-          >
-            <Crosshair />
-          </button>
-          <button className="icon" aria-label="设备系统设置" disabled={!!busy} onClick={() => open('system')}>
-            <Settings />
-          </button>
-          <ActionMenu title="更多设备操作" icon={<Ellipsis />} placement="left">
-            <button disabled={!!busy} onClick={() => open('config')}>
-              <Settings2 />
-              设备配置
+          {!official && <>
+            <button
+              className="icon"
+              aria-label="拾取控件 · 也可右键点击设备画面"
+              disabled={!online || status?.panel !== 'awake'}
+              aria-pressed={picking}
+              onClick={() => setPicking(!picking)}
+            >
+              <Crosshair />
             </button>
-            {skin && !prefs.raw && (
-              <button onClick={onSkin}>
-                {shell ? <Watch /> : <Square />}
-                {shell ? '隐藏表壳' : '显示表壳'}
+            <button className="icon" aria-label="设备系统设置" disabled={!online || status?.boot?.state !== 'ready'} onClick={() => open('system')}>
+              <Settings />
+            </button>
+          </>}
+          {running && (
+            <ActionMenu title="更多设备操作" icon={<Ellipsis />} placement="left">
+              <button disabled={!token || !!busy} onClick={() => operate(status?.paused ? 'resume' : 'pause')}>
+                {status?.paused ? <Play /> : <Pause />}
+                {status?.paused ? '继续运行' : '暂停运行'}
               </button>
-            )}
-            {running ? (
-              <>
+              {!official && (
                 <button disabled={!!busy} onClick={() => open('restart')}>
                   <RotateCcw />
                   重启设备
                 </button>
-                <button disabled={!!busy} className="danger" onClick={() => open('force')}>
-                  <PowerOff />
-                  强制关机
-                </button>
-              </>
-            ) : (
-              <button disabled={!!busy} className="danger" onClick={() => open('delete')}>
-                <Trash2 />
-                删除设备
+              )}
+              <button disabled={!!busy} className="danger" onClick={() => open('force')}>
+                <PowerOff />
+                强制关机
               </button>
-            )}
-          </ActionMenu>
+            </ActionMenu>
+          )}
         </div>
       </div>
       <footer className="zoom">
-        <button
-          className="icon"
-          aria-label="缩小"
-          disabled={zoom <= 0.4}
-          onClick={() => setZoom(Math.max(0.4, scale / fit / 1.15))}
-        >
+        <button className="icon" aria-label="缩小" disabled={scale <= 0.1} onClick={() => adjust(1 / 1.2)}>
           <Minus />
         </button>
-        <button className="zoom-text" data-hint="恢复自适应大小" onClick={() => setZoom(1)}>
+        <button
+          className="zoom-text"
+          data-hint="恢复 100% · Ctrl + 滚轮缩放，中键拖动平移"
+          onClick={() => reset(1)}
+        >
           {Math.round(scale * 100)}%
         </button>
-        <button
-          className="icon"
-          aria-label="放大"
-          disabled={scale >= max}
-          onClick={() => setZoom((scale / fit) * 1.15)}
-        >
+        <button className="icon" aria-label="放大" disabled={scale >= 8} onClick={() => adjust(1.2)}>
           <Plus />
         </button>
         <i />
-        <button className="icon" aria-label="适应窗口" onClick={() => setZoom(1)}>
+        <button className="icon" aria-label="适应窗口" aria-pressed={auto} onClick={() => reset(null)}>
           <Scan />
         </button>
+        {skin && !prefs.raw && (
+          <button
+            className="icon"
+            aria-label={shell ? '隐藏表壳' : '显示表壳'}
+            aria-pressed={showSkin}
+            onClick={() => {
+              localStorage.setItem(skinKey, String(!showSkin))
+              setShowSkin(!showSkin)
+            }}
+          >
+            {shell ? <Watch /> : <Square />}
+          </button>
+        )}
       </footer>
     </main>
   )

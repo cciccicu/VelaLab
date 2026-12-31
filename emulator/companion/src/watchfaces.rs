@@ -45,10 +45,7 @@ pub(super) async fn list(addr: &str) -> Result<Vec<Watchface>> {
     .await
     .context("设备不支持表盘列表")?;
     // Do not hold the ECS runtime while waiting for its own packet dispatcher.
-    let items = tokio::time::timeout(Duration::from_secs(15), rx)
-        .await
-        .context("等待读取设备表盘列表超时")?
-        .context("表盘列表响应通道已关闭")??;
+    let items = rx.await.context("表盘列表响应通道已关闭")??;
     let mut faces: Vec<_> = items
         .into_iter()
         .map(|face| Watchface {
@@ -60,6 +57,13 @@ pub(super) async fn list(addr: &str) -> Result<Vec<Watchface>> {
         .collect();
     normalize(&mut faces)?;
     Ok(faces)
+}
+
+async fn readback(addr: &str) -> Result<Vec<Watchface>> {
+    tokio::time::timeout(Duration::from_secs(15), list(addr))
+        .await
+        .context("等待读取设备表盘列表超时")?
+        .context("读回表盘列表失败")
 }
 
 fn verify_install(faces: Vec<Watchface>, id: &str, version: u32) -> Result<Watchface> {
@@ -105,7 +109,7 @@ pub(super) async fn install(
         .await
         .with_context(|| format!("表盘 {id} 安装未获成功回执"))?;
     progress.accepted(&id, None);
-    let faces = list(addr).await.context("读回表盘列表失败")?;
+    let faces = readback(addr).await?;
     verify_install(faces, &id, version)
 }
 
@@ -139,7 +143,7 @@ pub(super) async fn change(
             .with_context(|| format!("卸载表盘 {id} 未获成功回执"))?;
     }
     progress.accepted(id, None);
-    let faces = list(addr).await.context("读回表盘列表失败")?;
+    let faces = readback(addr).await?;
     verify_change(&faces, id, select)
 }
 

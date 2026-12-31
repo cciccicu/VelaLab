@@ -272,8 +272,18 @@ impl Radio {
         }
         if link.is_none() {
             controller_ready.await?;
-            let session = Session::open("127.0.0.1", self.port, Some(self.dir.join("link-keys")))
-                .map_err(|e| anyhow!("虚拟蓝牙: {e}"))?;
+            // Session::open synchronously waits for HCI commands. Keep the
+            // link guard and ownership of the socket in this operation, but
+            // let the worker scheduler service unrelated status requests.
+            let open = || Session::open("127.0.0.1", self.port, Some(self.dir.join("link-keys")));
+            let session = match tokio::runtime::Handle::current().runtime_flavor() {
+                tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(open),
+                _ => open(),
+            }
+            .map_err(|e| anyhow!("虚拟蓝牙: {e}"))?;
+            // A reset may have arrived during initialization. Re-poll the
+            // biased cancellation branch before publishing or using the link.
+            tokio::task::yield_now().await;
             // The requested language is an onboarding default. A returning
             // device still needs a clock sync, but owns its current locale.
             if let Operation::BootSync {
@@ -452,18 +462,27 @@ fn setup_requires_a_matching_concrete_controller_address() {
 }
 
 #[cfg(test)]
-#[tokio::test]
-async fn astrobox_keeps_control_across_reset_and_busy_reconnect() {
-    let radio = Radio {
+mod slow_start;
+
+#[cfg(test)]
+fn test_radio(port: u16, initial: State) -> Radio {
+    Radio {
         messages: watch::channel(interconnect::History::default()).0,
         phone: phone::Inbox::default(),
-        addr: String::new(),
-        dir: PathBuf::new(),
-        port: 0,
-        state: watch::channel(State::AstroBox).0,
+        addr: "02:00:00:00:00:01".into(),
+        // A file cannot contain a real pairing store.
+        dir: std::env::current_exe().unwrap(),
+        port,
+        state: watch::channel(initial).0,
         link: Mutex::new(None),
         connecting: Default::default(),
-    };
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn astrobox_keeps_control_across_reset_and_busy_reconnect() {
+    let radio = test_radio(0, State::AstroBox);
     radio.reset().await;
     assert!(radio.setup_address("12:34:56:78:9A:BC").is_none());
     for op in [

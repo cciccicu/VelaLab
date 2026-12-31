@@ -186,6 +186,15 @@ fn device(name: &str) -> Option<Value> {
     let mut fields = vec![("instance", string())];
     match name {
         "emulator_models" => return Some(object(&[("models", array(model()))], &[])),
+        "emulator_firmware" => {
+            return Some(variants(
+                &[],
+                [
+                    object(&[("cache", typed::<emulator::FirmwareCache>())], &[]),
+                    object(&[("removal", typed::<emulator::CacheRemoval>())], &[]),
+                ],
+            ));
+        }
         "emulator_instances" => {
             let issue = typed::<emulator::DeviceIssue>();
             return Some(variants(
@@ -199,6 +208,23 @@ fn device(name: &str) -> Option<Value> {
                         &[],
                     ),
                     object(&instance_fields(), &[]),
+                    object(
+                        &[
+                            ("instance", string()),
+                            ("destination", string()),
+                            ("model", string()),
+                            ("version", string()),
+                        ],
+                        &[],
+                    ),
+                    object(
+                        &[
+                            ("instance", string()),
+                            ("reset", boolean()),
+                            ("cleanup_error", nullable(string())),
+                        ],
+                        &[],
+                    ),
                     object(&[("instance", string()), ("deleted", boolean())], &[]),
                 ],
             ));
@@ -209,6 +235,7 @@ fn device(name: &str) -> Option<Value> {
                 &fields,
                 [
                     status(true),
+                    object(&[("paused", boolean()), ("changed", boolean())], &[]),
                     object(&[("stopped", boolean()), ("reason", string())], &[]),
                 ],
             ));
@@ -437,6 +464,16 @@ fn device(name: &str) -> Option<Value> {
                     object(&[("stat", typed::<emulator::guest::GuestStat>())], &[]),
                     object(
                         &[
+                            (
+                                "offline_entries",
+                                array(typed::<emulator::offline::Entry>()),
+                            ),
+                            ("next_offset", nullable(integer())),
+                        ],
+                        &[],
+                    ),
+                    object(
+                        &[
                             ("entries", array(typed::<emulator::guest::GuestEntry>())),
                             ("next_offset", nullable(integer())),
                         ],
@@ -447,13 +484,30 @@ fn device(name: &str) -> Option<Value> {
                 ],
             ));
         }
-        "device_shell" => fields.push(("output", string())),
+        "device_shell" => {
+            return Some(variants(
+                &fields,
+                [
+                    object(&[("output", string())], &[]),
+                    object(
+                        &[("commands", array(string())), ("apps", array(string()))],
+                        &[],
+                    ),
+                ],
+            ));
+        }
         _ => return None,
     }
     Some(object(&fields, &[]))
 }
 
 pub(super) fn schema(name: &str) -> Map<String, Value> {
+    if name == "official_emulator" {
+        return object(&[("result", json!({}))], &[])
+            .as_object()
+            .unwrap()
+            .clone();
+    }
     let Some(Value::Object(schema)) = device(name).or_else(|| packages::schema(name)) else {
         panic!("工具 {name} 缺少输出结构")
     };

@@ -1,10 +1,10 @@
 # 模拟器 MCP 接口设计
 
-模拟器 MCP 现有 **21 个工具**。参数和调用示例见[使用手册](EMULATOR-MCP.md)。Rust、CLI 与 MCP 的分工见[接口整理记录](INTERFACE-PLAN.md)。后续研究见[调试能力补强](DEBUGGING-PLAN.md)。
+模拟器 MCP 现有 **23 个工具**。参数和调用示例见[使用手册](EMULATOR-MCP.md)。Rust、CLI 与 MCP 的分工见[接口整理记录](INTERFACE-PLAN.md)。后续研究见[调试能力补强](DEBUGGING-PLAN.md)。
 
 ## 调用规则
 
-- `emulator_` 管理机型、实例和保存的配置。`device_` 对一台设备执行动作或读取状态。查机型、列实例无需指定设备，其他调用只传一个实例名 `instance`，直接返回该实例的结果。
+- `official_emulator` 处理小米 SDK 开发镜像，用 `name` 选择设备。`emulator_` 管理真机固件机型、实例和保存的配置。`device_` 对一台设备执行动作或读取状态。查机型、列实例无需指定设备，其他调用只传一个实例名 `instance`，直接返回该实例的结果。
 - 同一资源有多种操作时用 `action` 选择。动作各有明确的参数和返回值。单一动作直接用动词命名，单一查询只需传查询条件。`device_interact` 用有序的 `actions` 数组表达连续操作。
 - 配置给出希望保存的值。运行时设置写清生效范围。`wait`、`force`、超时等执行选项不会写入实例配置。
 - 遵循[按资源组织接口的原则](DESIGN.md#面向调用者的接口)。AI 可以直接询问设备状态，无需指定内部服务、芯片平台或数据读取路径。
@@ -15,15 +15,17 @@
 
 | 工具 | 操作或主要参数 | 用途 |
 |---|---|---|
+| `official_emulator` | `presets`、`list`、`create`、`start`、`status`、`install`、`inspect` 等 | [官方开发镜像](EMULATOR-MCP.md#官方模拟器)的创建、操作与快应用调试 |
 | `emulator_models` | 可选 `query`、`include_hardware` | 查机型、固件版本、屏幕和表盘目标。硬件输入规格按需展开 |
-| `emulator_instances` | `list`、`create`、`delete` | 列表可按 `query` 筛选。创建传 `instance` 和机型代号 `model`，可选 `version`、`ota` 和初始 `config`。创建后保持关机。删除前须停机，删除包含存档 |
+| `emulator_firmware` | `list`、`remove` | 按包统计缓存，删除指定 `model` 和 `version` 的托管包。 |
+| `emulator_instances` | `list`、`create`、`clone`、`reset`、`delete` | 关机克隆传 `destination`，重置传 `confirm:true`。 列表可按 `query` 筛选。创建传 `instance` 和机型代号 `model`，可选 `version`、`ota` 和初始 `config`。创建后保持关机。删除前须停机，删除包含存档 |
 | `emulator_config` | `display_name`、`debug_service`、`development_setup` | 在停机时保存调试服务和初始化设置，返回保存后的配置。未传字段保持原值 |
 
 ### 设备运行与观测
 
 | 工具 | 操作或主要参数 | 用途 |
 |---|---|---|
-| `device_lifecycle` | `start`、`stop`、`restart` | 开机、停机、重启。开机或重启可选 `wait`、`timeout_seconds`、`debug`，停机或重启可选 `force` |
+| `device_lifecycle` | `start`、`stop`、`restart`、`pause`、`resume` | 开机、停机、重启。开机或重启可选 `wait`、`timeout_seconds`、`debug`，停机或重启可选 `force` |
 | `device_status` | 只传 `instance` 即可 | 一次查看机型、固件、启动进度、屏幕、蓝牙、校时、语言、资源占用、调试状态和最近故障摘要 |
 | `device_logs` | `source`、`lines`、`errors_only`、`cursor` | 读日志、筛选错误、从上次位置续读。可选快应用、导航或系统日志，省略分类时看设备、模拟器和蓝牙日志 |
 | `device_enable_app_events` | `instance` | 显式请求本次开机的应用生命周期日志。可能改变系统日志级别，读取日志不会触发此操作 |
@@ -44,8 +46,8 @@
 
 | 工具 | 操作或主要参数 | 用途 |
 |---|---|---|
-| `device_files` | `list`、`stat`、`upload`、`download`、`mkdir`、`move`、`remove` | `path` 为设备路径。目录可分页，传输指定 `local`，仅上传可选 `replace`，移动指定 `to`。删除仅限单个文件或空目录 |
-| `device_shell` | `command` | 执行一条设备端命令，返回输出。需启用调试服务并在本次启动时选择 `debug: true`。不从输出文字推断退出码 |
+| `device_files` | `list`、`stat`、`upload`、`download`、`mkdir`、`move`、`remove` | 关机操作传 `offline_partition`，此时 `path` 为分区内路径。在线时 `path` 为设备路径。目录可分页，传输指定 `local`，仅上传可选 `replace`，移动指定 `to`。删除仅限单个文件或空目录 |
+| `device_shell` | `command` | 省略 `command` 时返回本机命令 `commands` 和内置应用 `apps`。提供命令时执行一条设备端命令，返回输出。需启用调试服务并在本次启动时选择 `debug: true`。不从输出文字推断退出码 |
 | `device_companion` | `builtin`、`disconnect`、`astrobox`、`request`、`events`、`notify`、`withdraw`、`configure`、`reorder_apps`、[天气操作](EMULATOR-MCP.md#手机侧操作) | 管理手机连接和系统消息，分别观察入队和设备上报 |
 | `device_interconnect` | `send`、`messages`、`set_peer` | 发送消息、读取双向记录、模拟指定包在手机端的安装和连接状态。改变单个包的状态不切换伴侣 |
 
@@ -55,7 +57,7 @@
 |---|---|---|
 | `device_quickapp` | `list`、`install`、`launch`、`stop`、`restart`、`uninstall`、`data_info`、`export_data`、`import_data`、`clear_data` | 查看应用与页面，安装、启动、退出、重启、卸载，查看数据目录、备份、恢复或清理应用数据 |
 | `device_watchface` | `list`、`install`、`select`、`uninstall` | 查看已装表盘和当前选择，安装表盘，按完整 `id` 切换或卸载 |
-| `device_canopus` | `status`、`install`、`enable`、`disable`、`activate`、`rollback`、`cancel_pending`、`uninstall` | 一次查看安装环境、运行版本、固件目标、安全模式和模块。安装模块，按 `id` 启用、禁用、激活、回滚、取消待生效切换或卸载 |
+| `device_canopus` | `development`、`status`、`install`、`enable`、`disable`、`activate`、`rollback`、`cancel_pending`、`uninstall` | 一次查看安装环境、运行版本、固件目标、安全模式和模块。安装模块，按 `id` 启用、禁用、激活、回滚、取消待生效切换或卸载 |
 
 ## 配置和生效范围
 

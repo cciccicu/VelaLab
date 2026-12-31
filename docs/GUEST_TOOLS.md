@@ -45,7 +45,7 @@ Windows PowerShell 使用 `.\scripts\build.ps1 -Guest`，另按[构建说明](BU
 开发初始化包含两段独立操作。
 
 1. 原生任务只在缺值时设置新手引导状态和初始时区。固件有独立的应用列表教学标志时，也只补齐缺失值。
-2. 宿主只对本实例虚拟伴侣发起的首次配对请求提交一次确认。原厂服务或蓝牙框架负责处理，`n62w@2.6.0` 仍使用屏幕流程。各版本的语言、配对及提醒差异见[开发初始化](DEVELOPMENT_SETUP.md)。
+2. 宿主只对本实例虚拟伴侣发起的首次配对请求提交一次确认。优先由原厂服务或蓝牙框架处理。`n62w`、`o62gl` 和 `o65m` 的已登记版本只核对原厂配对提示并单次按压。各版本的语言、配对及提醒差异见[开发初始化](DEVELOPMENT_SETUP.md)。
 
 调试启动时，[系统设置](SYSTEM_SETTINGS.md)可通过设备端服务读取、修改和提交。当前提供内部实现和[机型设置目录](SETTINGS_CATALOG.md)。
 
@@ -95,7 +95,7 @@ velalab device lab9 quickapp remove com.example.demo
 - 安装、卸载和 `quickapp launch` 复用模拟伴侣，需配对并有对应固件服务。`--if-changed` 是可选的在线核对。先看列表，再核对 RPK 文件集合和各文件内容，或核对已安装表盘资源。完全相同才跳过。其余情况仍交给原有安装器，安装后读回验证。保留原厂版本限制，改变文件内容可能需要提高版本。该选项不用于 Canopus 模块。
 - `quickapp list [包名]` 按包名合并安装登记、程序文件、任务和最近页面。调试服务读取设备上 `/data/app` 或 `/data/quickapp/app` 下的 `manifest.json`，忽略空目录。程序文件可见与安装服务登记是两种不同的证据。是否在运行以包名完全匹配的任务为准。最近状态、路径和显示事件来自日志，可能延迟、轮转或缺失。页面事件未知时显示 `-`。某项来源不可用时会说明缺失原因。`data` 和 `stop` 无需内置伴侣。`restart` 先通过内置伴侣核对安装，再退出、启动并等到任务出现。判断首帧是否显示还需查看画面。
 - `p67@3.101.043` 和 `o65m@3.110.078`、`3.110.075`、`3.110.029` 的原厂默认日志缺少应用事件。需要记录这些事件时，在授权开发初始化的实例上，启动应用前执行 `velalab device lab9 enable-app-events`。本次开机首次请求会给系统日志增加 INFO，后续请求保留手动设置。`o65@3.100.105` 只有内置命令入口，会将系统日志级别设为 INFO，可能覆盖已有的 DEBUG。`quickapp launch` 和 `quickapp restart` 都不会修改日志级别。
-- 快应用是共享系统进程内的任务。`stop` 先核对任务、前台状态与当前任务的页面，再发送正常返回手势。遇到采用缓冲日志的固件时，服务可请求原厂 `offline_log sync`。只把实际读到的页面事件作为证据。返回手势的时长参考虚拟时钟推进速度。仅有当前任务的页面显示事件、没有页面创建记录时，保留未知的路径，只能返回一次。多层页面须观察到页面销毁和父页面显示才会继续。应用拦截返回、日志不可用或前台无法确认时可能失败。不会终止整个系统进程。`restart` 会在请求启动前唤醒屏幕，避免 Home 键退出刚打开的应用。
+- 快应用是共享系统进程内的任务。已核实[原厂按包名退出](APP_LIFECYCLE.md)的固件上，`stop` 核对同名任务后请求页面管理器正常结束该应用，等原任务消失。无需唤醒、日志或返回手势。查不到页面或请求超时均不会改用手势。只有预先标为前台返回的固件会核对日志、前台及当前任务页面后发送返回，遇到缓冲日志可请求原厂 `offline_log sync`。这条路径可能受日志、页面栈和应用拦截返回的影响。两种路径均不终止共享进程。`restart` 仍在启动请求前唤醒屏幕，避免 Home 键退出刚打开的应用。
 - `watchface list`、`watchface set ID` 和 `watchface remove ID` 仍走原有协议。表盘通过切换管理，先切回其他可用表盘再移除。`canopus status` 可用在线文件检查 [Manager 资源与运行节点](CANOPUS.md#在模拟器上验证)。
 
 导出、还原、清理期间，其他 VelaLab 客户端对同一运行中同一包的安装、卸载、启动、停止、重启或另一项数据操作会收到 `busy`。固件自主启动、外部伴侣和直接文件操作不参与应用级互斥。
@@ -114,7 +114,7 @@ velalab device lab9 quickapp remove com.example.demo
 | `logs --source navigation --follow` | 按固件日志顺序查看系统页面管理器、快应用状态、页面路由与可见性事件。保留事件原文、任务号和时间 |
 | `widget-tree --at 96 198 --details` | 列出裁剪后矩形包含像素 (96, 198) 的节点及交互状态，不发送触摸 |
 
-`status --details` 通过服务任务本身的 `/proc/self` 读取负载和栈，用 `StackBase` 与 `StackSize` 核对整个可用范围是否位于扩展 RAM。`status --tasks` 会继续枚举其他任务，遍历也消耗设备 CPU，两个负载样本的时刻不同。栈水位是固件报告的历史使用量。
+`status --details` 通过服务任务本身的 `/proc/self` 读取负载和栈，用 `StackBase` 与 `StackSize` 核对整个可用范围是否位于扩展 RAM。部分固件的任务创建接口不接收栈地址，栈由 NuttX 分配，读数为 `false` 属正常结果。`status --tasks` 会继续枚举其他任务，遍历也消耗设备 CPU，两个负载样本的时刻不同。栈水位是固件报告的历史使用量。
 
 单次读取遇到尚未稳定的页面可能返回 `widget_pending`。`--watch` 会等到排版完成并取得有变化的稳定样本。熄屏、会话更换、无效地址和读取错误直接报告。
 
@@ -142,3 +142,15 @@ gdb-multiarch -x .local/lab9.gdb
 ## 通过 MCP 操作
 
 使用 `emulator_instances` 创建实例，`emulator_config` 修改设置，`device_lifecycle` 启停。用 `device_status` 查询状态、任务和存储空间，`device_logs` 续读日志，`device_files` 管理文件，`device_shell` 执行单条命令。请求应用事件使用 `device_enable_app_events`。安装分别归入 `device_quickapp`、`device_watchface` 和 `device_canopus` 的 `install` 动作。具体请求见[模拟器 MCP](EMULATOR-MCP.md)。
+
+## 调试会话的 NSH 命令清单
+
+内部 `Session::nsh_commands()` 在已启用调试的会话中执行一次原厂 `help`，按解释器命令和 `Builtin Apps` 两组返回排序去重的名称。同名项可同时出现在两组。它不逐项试运行，也不读取 AP 中疑似命令的字符串。未知表头、明显诊断、未结束的行和通信失败返回错误。原厂帮助没有总数或校验码，完整换行处截断无法只靠文本排除。名称存在不保证当前权限可以执行。
+
+沿用本文已启动的 lab9 和同一 `VELALAB_HOME`。
+
+```sh
+VELALAB_TEST_DEVICE=lab9 cargo test --locked -p velalab-emulator --lib stock_nsh_commands -- --ignored --nocapture
+```
+
+Linux x86_64 实测手环 9 的 3.1.32 返回 62 条解释器命令、35 个内置应用。另在 REDMI Watch 5 的 3.100.102 冷启后直接读取原厂帮助，得到 75 条命令、36 个内置应用。两台的帮助内容均以实际固件为准。[官方镜像](OFFICIAL.md)通过 ADB 独立读取，不共用 Guest Tools。

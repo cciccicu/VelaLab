@@ -2,13 +2,15 @@
 
 VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus 模块和表盘。CLI 负责工程管理、工具链和构建，也能操作原厂固件模拟器。VelaLab 模拟器 MCP 与 CLI 共用实例，支持实例管理、设备操作和调试。
 
-模拟器提供 [27 个设备预设、33 种机型与固件组合](docs/DEVICES.md)。每款设备以小米代号 `board` 标识。自研表盘编译器提供 [18 个 AstroBox 资源目标](compilers/watchface/PROFILES.md)，其中 16 个有对应的模拟器预设。`emulator presets` 会标出实验性预设，Windows 和 Linux 的[实际运行记录](docs/RESULTS.md)按机型和功能分别列出。
+默认构建提供 [27 个设备预设、88 种机型与固件组合](docs/DEVICES.md)。[实验构建](docs/BUILD.md#未公开的实验板型)另含 28 个预设、67 种组合。[逐版验证记录](docs/FIRMWARE_COVERAGE.md)列出系统启动与快应用支持情况。每款设备以小米代号 `board` 标识。自研表盘编译器提供 [18 个 AstroBox 资源目标](compilers/watchface/PROFILES.md)，其中 16 个有对应的模拟器预设。
 
 | 小米手环 9 | 小米手环 10 Pro | 小米 Watch S5 41mm |
 |---|---|---|
 | ![手环 9 原厂表盘](docs/screens/n66-face.png) | ![手环 10 Pro 原厂表盘](docs/screens/p67-face.png) | ![Watch S5 原厂表盘](docs/screens/q63-face.png) |
 
 [构建与创建实例](docs/BUILD.md) · [机型与固件](docs/DEVICES.md) · [VelaLab Emulator UI](docs/DESKTOP.md) · [CLI](docs/CLI.md) · [模拟器 MCP](docs/EMULATOR-MCP.md) · [Python SDK](sdk/python/README.md) · [Rust 接口](docs/RUST.md) · [实测记录](docs/RESULTS.md) · [项目规划](docs/PLAN.md)
+
+原厂设备支持[关机克隆、重置和离线文件](docs/OFFLINE.md)、[固件缓存](docs/FIRMWARE_CACHE.md)、[暂停与继续](docs/PAUSE.md)及[跨版本 Canopus 开发](docs/CANOPUS-DEVELOPMENT.md)。快应用另可通过 `velalab official` 显式使用[官方 SDK 镜像](docs/OFFICIAL.md)和 [Inspector](docs/OFFICIAL-INSPECTOR.md)。两套模拟器各自管理设备和会话。
 
 ## 项目目标
 

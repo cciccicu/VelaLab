@@ -88,11 +88,27 @@ pub async fn terminal_open(
     stream: Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     let _nsh = matches!(kind, Tool::Nsh).then(|| NSH.subscribe());
-    let session = crate::session(&token)?;
+    let official = crate::live::sdk_session(&token);
+    let session = if official.is_none() {
+        Some(crate::session(&token)?)
+    } else {
+        None
+    };
     let id = stream.id();
     let (tx, rx) = mpsc::unbounded_channel();
     INPUTS.lock().unwrap().insert(id, tx);
-    let result = run(session, kind, rx, Output(stream)).await;
+    let result = match (official, session) {
+        (Some(s), _) if matches!(kind, Tool::Nsh) => {
+            let out = Output(stream);
+            async {
+                out.ready()?;
+                s.terminal(rx, |data| out.write(data)).await
+            }
+            .await
+        }
+        (_, Some(s)) => run(s, kind, rx, Output(stream)).await,
+        _ => Err(anyhow::anyhow!("官方镜像只提供 NSH 终端")),
+    };
     INPUTS.lock().unwrap().remove(&id);
     result.map_err(|e| format!("{e:#}"))
 }

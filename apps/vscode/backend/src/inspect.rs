@@ -16,7 +16,11 @@ pub async fn handle(session: &Session, method: &str, params: Value) -> Result<Va
         "device/inspect/widgets" => {
             let after = params["after"].as_str();
             // The extension cancels this long poll on pause, view hide or session change.
-            to_value(session.wait_for_widgets(None, after).await?)?
+            to_value(
+                session
+                    .wait_for_widgets(params["text"].as_str(), after)
+                    .await?,
+            )?
         }
         "device/inspect/apps" => to_value(session.quickapps(None).await?)?,
         "device/inspect/faces" => to_value(session.watchfaces().await?)?,

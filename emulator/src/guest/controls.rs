@@ -1,6 +1,6 @@
 //! Firmware-specific bindings and internal transport for native system settings.
 use super::{
-    Client,
+    Client, UI_WAIT,
     preferences::{
         Accessor, DAY, Domain, GetProperty, HOME_DELAYS, Key, Method, Publish, SetProperty,
     },
@@ -12,7 +12,6 @@ use std::time::Duration;
 
 pub(super) mod catalog;
 pub mod settings;
-const PREFERENCE_TIMEOUT: Duration = Duration::from_secs(16);
 use settings::{Commit, Setting, SettingReading};
 #[cfg(test)]
 mod cold_boot;
@@ -50,6 +49,10 @@ pub(super) struct Bindings {
 }
 
 impl Bindings {
+    pub(super) fn boot_state(&self) -> crate::lifecycle::SystemSignals {
+        crate::lifecycle::SystemSignals::new(self.ui_loop, self.screen_loop, self.boot_session)
+    }
+
     const fn new(
         ui_loop: u32,
         screen_loop: u32,
@@ -188,20 +191,17 @@ pub(super) fn bindings(profile: &Profile, flags: u32) -> Bindings {
     if flags & DEBUG != 0 {
         return *controls;
     }
-    // Setup uses only the stock loop and readiness state. Do not install
-    // preference accessors or the database connection without debugging.
-    if flags & super::wire::SETUP != 0 && profile.confirmation.native() {
-        return Bindings::new(
-            controls.ui_loop,
-            controls.screen_loop,
-            controls.mq_open,
-            controls.mq_send,
-            0,
-        )
-        .boot_session(controls.boot_session - controls.screen_loop)
-        .flags(controls.flags & super::preferences::WIDE_TOPIC);
-    }
-    Bindings::new(0, 0, 0, 0, 0)
+    // The service barrier is read-only. Do not install any setters or
+    // a database connection without debugging, even on an authorized boot.
+    Bindings::new(
+        controls.ui_loop,
+        controls.screen_loop,
+        controls.mq_open,
+        controls.mq_send,
+        0,
+    )
+    .boot_session(controls.boot_session - controls.screen_loop)
+    .flags(controls.flags & super::preferences::WIDE_TOPIC)
 }
 
 #[derive(Debug, PartialEq)]
@@ -277,13 +277,23 @@ impl SettingReading {
 }
 
 impl crate::Session {
+    fn preference_wait(&self) -> Duration {
+        // Firmware dispatch can wait four device seconds. A single stock
+        // screen setting has taken over 25 wall seconds under BES -icount.
+        if self.model().uses_bes_instruction_clock() {
+            Duration::from_secs(35)
+        } else {
+            UI_WAIT
+        }
+    }
+
     fn preference_bindings(&self) -> Result<Bindings> {
         let run = self.active()?;
         ensure!(
             run.endpoints.debug.is_some(),
             crate::OperationError::debug_required()
         );
-        Ok(bindings(&self.device.guest_profile()?, DEBUG))
+        Ok(bindings(self.device.guest_profile()?, DEBUG))
     }
 }
 
@@ -310,8 +320,7 @@ impl Client {
                 Op::Preference,
                 key as u32,
                 payload.as_ref().map_or(&[], |p| &p[..]),
-                // Four device seconds plus room for a slow TCG guest.
-                PREFERENCE_TIMEOUT,
+                self.session.preference_wait(),
             )
             .await
             .with_context(|| format!("访问 {key:?} ({:?})", key.property(accessor.domain)))?;

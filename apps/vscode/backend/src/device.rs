@@ -55,7 +55,7 @@ pub async fn create(host: &Host, params: Value, out: crate::Sender) -> Result<Va
     Ok(json!({"id":args.id}))
 }
 
-fn list(host: &Host) -> Result<Value> {
+async fn list(host: &Host) -> Result<Value> {
     let devices = host.devices()?.into_iter().map(|item| match item {
         Ok(d) => json!({
             "id":d.instance, "name":d.display_name, "board":d.model,
@@ -63,7 +63,16 @@ fn list(host: &Host) -> Result<Value> {
         }),
         Err(issue) => json!({"id":issue.instance, "error":issue.error.message}),
     });
-    Ok(Value::Array(devices.collect()))
+    let mut devices: Vec<_> = devices.collect();
+    for device in official::list()? {
+        devices.push(match device {
+            Ok(d) => json!({"id":d.instance(),"name":d.label(),"board":"official",
+                "model":format!("官方模拟器 · {}",d.image.id),"version":d.image.version,
+                "running":d.status().await?.pid.is_some()}),
+            Err(e) => json!({"id":"official","error":format!("{e:#}")}),
+        });
+    }
+    Ok(Value::Array(devices))
 }
 
 fn presets() -> Value {
@@ -88,8 +97,9 @@ pub fn state(device: &Device, status: &Status) -> Result<Value> {
         "ready":matches!(status.boot, Some(BootState::Ready)),
         "fault":fault.map(ToString::to_string), "bluetooth":status.bluetooth,
         "tools":device.config()?.debug_service == DebugService::Enabled,
+        "paused":status.probe.as_ref().is_some_and(|p| p.paused()),
         "screen":status.probe.as_ref().map(|p| p.screen_state()),
-        "generation":status.boot_generation
+        "hasLogs":status.session.is_some(), "generation":status.boot_generation
     }))
 }
 
@@ -193,6 +203,10 @@ async fn logs(session: &Session, args: Logs) -> Result<Value> {
     let batch = session
         .read_log(args.source, 500, false, args.cursor.as_ref())
         .await?;
+    log_result(batch)
+}
+
+fn log_result(batch: emulator::LogBatch) -> Result<Value> {
     let mut reply = to_value(&batch)?;
     for (n, entry) in batch.entries.iter().enumerate() {
         reply["entries"][n]["error"] = json!(entry.is_error());
@@ -200,14 +214,82 @@ async fn logs(session: &Session, args: Logs) -> Result<Value> {
     Ok(reply)
 }
 
+pub async fn actions(
+    host: &Host,
+    mut params: Value,
+    cancel: tokio::sync::oneshot::Receiver<()>,
+) -> Result<Value> {
+    let session = session(host, &params)?;
+    let steps: Vec<emulator::InputAction> = from_value(params["steps"].take())?;
+    let mut stopped = false;
+    let result = session
+        .interact_until(&steps, async {
+            let _ = cancel.await;
+            stopped = true;
+        })
+        .await;
+    let completed = match result {
+        Ok(done) => done,
+        Err(e) if stopped => e.completed,
+        Err(e) => return Err(e.into()),
+    };
+    Ok(json!({"completed": completed, "stopped": stopped}))
+}
+
 pub async fn handle(host: &Host, method: &str, params: Value) -> Result<Value> {
     match method {
-        "device/list" => return list(host),
+        "device/list" => return list(host).await,
         "device/presets" => return Ok(presets()),
         _ => {}
     }
     let selected = || host.device(params["id"].as_str().context("请先选择设备")?);
     match method {
+        "device/cache" => return Ok(to_value(host.firmware_cache()?)?),
+        "device/removeFirmware" => {
+            let board = params["board"].as_str().context("缺少型号")?.to_owned();
+            let version = params["version"].as_str().context("缺少版本")?.to_owned();
+            let host = host.clone();
+            return Ok(to_value(
+                tokio::task::spawn_blocking(move || host.remove_cached_firmware(&board, &version))
+                    .await??,
+            )?);
+        }
+        "device/clone" => {
+            let source = selected()?;
+            let name = params["name"].as_str().context("缺少名称")?.to_owned();
+            let destination = params["destination"]
+                .as_str()
+                .context("缺少实例标识")?
+                .to_owned();
+            tokio::task::spawn_blocking(move || {
+                source.offline()?.clone_to(&destination, Some(name))
+            })
+            .await??;
+            return Ok(Value::Null);
+        }
+        "device/reset" => {
+            let source = selected()?;
+            let ota = params["ota"].as_str().map(PathBuf::from);
+            let reset = tokio::task::spawn_blocking(move || {
+                source.offline()?.factory_reset(ota.as_deref())
+            })
+            .await??;
+            return Ok(json!(reset.cleanup_error.map(|e| format!("{e:#}"))));
+        }
+        "device/offlineFiles" => {
+            let source = selected()?;
+            let request: velalab_device_io::offline::DataRequest =
+                from_value(params["request"].clone())?;
+            let path = params["path"].as_str().context("缺少路径")?.to_owned();
+            return tokio::task::spawn_blocking(move || request.run(&source, &path)).await?;
+        }
+        "device/canopusDevelopment" => {
+            return velalab_canopus_development::execute(
+                &selected()?,
+                from_value(params["request"].clone())?,
+            )
+            .await;
+        }
         "device/start" => {
             let device = selected()?;
             let started = device
@@ -230,11 +312,19 @@ pub async fn handle(host: &Host, method: &str, params: Value) -> Result<Value> {
             selected()?.delete()?;
             return Ok(Value::Null);
         }
+        "device/hostLogs" => return Ok(to_value(selected()?.logs(500)?)?),
+        "device/archive" => {
+            let source = from_value(params["source"].clone())?;
+            let batch = selected()?.read_log(source, 500, false, None).await?;
+            return log_result(batch);
+        }
+        "device/catalog" => return Ok(to_value(selected()?.settings_catalog()?)?),
+        "device/overview" => return crate::debug::overview(&selected()?, &params).await,
         "device/display" => {
             let device = selected()?;
             let model = device.model();
             return Ok(json!({"size":model.screen,"radius":model.corner_radius,
-                "buttons":model.buttons, "crown":model.crown}));
+                "buttons":model.buttons, "crown":model.crown, "xring":model.platform==emulator::Platform::Xring}));
         }
         "device/skin" => {
             return Ok(to_value(velalab_device_io::skin::load(
@@ -245,12 +335,29 @@ pub async fn handle(host: &Host, method: &str, params: Value) -> Result<Value> {
     }
     let session = session(host, &params)?;
     match method {
+        "device/files" => {
+            let request: crate::files::FileRequest = from_value(params["request"].clone())?;
+            request
+                .run(
+                    &session,
+                    params["path"].as_str().context("缺少设备目录或文件路径")?,
+                )
+                .await
+        }
+        "device/phone" => {
+            let request: crate::phone::PhoneRequest = from_value(params["request"].clone())?;
+            request.run(&session).await
+        }
+        "device/diagnostics" => crate::debug::live(&session, &params).await,
+        "device/settings" => crate::debug::settings(&session, &params).await,
         _ if method.starts_with("device/inspect/") => {
             crate::inspect::handle(&session, method, params).await
         }
         _ if method.starts_with("device/hardware/") => {
             crate::hardware::handle(&session, method, params).await
         }
+        "device/pause" => Ok(json!(session.pause().await?)),
+        "device/resume" => Ok(json!(session.resume().await?)),
         "device/wake" => {
             session.wake().await?;
             Ok(Value::Null)

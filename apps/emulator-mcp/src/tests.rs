@@ -13,11 +13,13 @@ fn tools_expose_typed_inputs_defaults_and_outputs() {
         "device_widget_tree",
     ];
     let actions = [
-        ("emulator_instances", 3),
-        ("device_lifecycle", 3),
+        ("official_emulator", 23),
+        ("emulator_instances", 5),
+        ("emulator_firmware", 2),
+        ("device_lifecycle", 5),
         ("device_quickapp", 10),
         ("device_watchface", 4),
-        ("device_canopus", 8),
+        ("device_canopus", 9),
         ("device_files", 7),
         ("device_interconnect", 3),
         ("device_hardware", 9),
@@ -25,7 +27,7 @@ fn tools_expose_typed_inputs_defaults_and_outputs() {
         ("device_audio", 5),
         ("device_companion", 15),
     ];
-    assert_eq!(tools.len(), 21);
+    assert_eq!(tools.len(), 23);
     for tool in &tools {
         let output = tool.output_schema.as_ref().unwrap();
         assert_eq!(output["type"], "object", "{}", tool.name);
@@ -76,10 +78,13 @@ fn tools_expose_typed_inputs_defaults_and_outputs() {
         schema("device_interconnect")["oneOf"][1]["not"]["required"],
         json!(["text", "base64"])
     );
-    assert_eq!(
-        schema("device_lifecycle")["oneOf"][0]["properties"]["wait"]["default"],
-        true
-    );
+    let start = schema("device_lifecycle")["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| action["properties"]["action"]["const"] == "start")
+        .unwrap();
+    assert_eq!(start["properties"]["wait"]["default"], true);
     assert_eq!(
         schema("device_files")["oneOf"][0]["properties"]["limit"]["default"],
         100

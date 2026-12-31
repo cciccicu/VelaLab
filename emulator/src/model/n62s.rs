@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "n62s",
-    sensors: SensorSet::ENVIRONMENT.with_gnss(GnssReceiver::Spi("gps/gnss_CM4.bin")),
+    sensors: SensorSet::ENVIRONMENT.with_gnss(GnssReceiver::Spi),
     name: "小米 Watch S4 Sport",
     model_number: "M2312W1",
     astrobox_id: "xmws4",
@@ -33,6 +33,6 @@ pub(super) const PRESET: Model = Model {
     boot_seconds: boot_limit(120),
     // 100 Hz compass traffic fills both 8-entry sensor RPMsg rings
     // during a fresh boot with a 62.5 MIPS aggregate CPU budget.
-    tcg: Tcg::Single { shift: 3 },
+    tcg: Tcg::single(3),
     experimental: false,
 };

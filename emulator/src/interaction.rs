@@ -75,7 +75,7 @@ impl InputAction {
                 Ok(InputStep::Wake { sent: wake.sent() })
             }
             Self::Delay { duration_ms } => {
-                session.check_input_sequence().await?;
+                session.check_sequence().await?;
                 Ok(InputStep::Delay { duration_ms })
             }
             Self::Tap { x, y, duration_ms } => {
@@ -169,7 +169,7 @@ impl Session {
                 !actions.is_empty(),
                 crate::ErrorCode::InvalidArgument.with_message("至少指定一个动作")
             );
-            let session = self.clone().bind_input_sequence().await?;
+            let session = self.clone().bind_sequence().await?;
             for action in actions {
                 tokio::select! {
                     biased;

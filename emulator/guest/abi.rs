@@ -24,7 +24,127 @@ pub struct Firmware {
         Option<unsafe extern "C" fn(*mut u8, *mut u8, u8, bool) -> i32>,
     pub bluetooth_delete_instance: Option<unsafe extern "C" fn(*mut u8)>,
     pub preferences: super::preferences::Bindings,
+    pub app_exit: page::Exit,
     pub zone: [u8; super::wire::ZONE_SIZE],
+}
+
+/// QAPP_EVENT_REQ_EXIT. Some releases inline the package resolver into
+/// the event handler. Only the firmware looks up a page, on its UI task.
+#[repr(C, u32)]
+#[derive(Clone, Copy)]
+#[cfg_attr(target_os = "none", allow(dead_code))]
+pub enum AppExit<Resolve = u32, Service = u32, Finish = u32> {
+    Foreground = 0,
+    Named {
+        resolve: Resolve,
+        finish: Finish,
+    } = 1,
+    Service {
+        slot: Service,
+        lookup: PageLookup,
+        finish: Finish,
+    } = 2,
+}
+
+/// Index of the stock package lookup function in the service table.
+#[repr(u32)]
+#[derive(Clone, Copy)]
+#[cfg_attr(target_os = "none", allow(dead_code))]
+pub enum PageLookup {
+    Standard = 21,
+    Extended = 22,
+}
+
+#[cfg(any(target_os = "none", test))]
+pub mod page {
+    use super::AppExit;
+
+    type Resolve = unsafe extern "C" fn(*const u8, *mut [u32; 11]);
+    type Lookup = Option<unsafe extern "C" fn(*const u8) -> *const u32>;
+    type Finish = unsafe extern "C" fn(u32);
+    pub type Exit = AppExit<Resolve, *const *const Lookup, Finish>;
+
+    impl Exit {
+        /// The service, page pointer and package stay on the same UI turn.
+        /// The caller provides a stable, terminated package and a verified
+        /// ROM binding. Zero would mean "current page", never request it.
+        pub unsafe fn request(self, package: *const u8, exit: bool) -> bool {
+            let (id, finish) = match self {
+                Self::Foreground => return false,
+                Self::Named { resolve, finish } => {
+                    let mut request = [0u32; 11];
+                    unsafe { resolve(package, &mut request) };
+                    (request[1], finish)
+                }
+                Self::Service {
+                    slot,
+                    lookup,
+                    finish,
+                } => {
+                    let service = unsafe { slot.read_volatile() };
+                    if service.is_null() {
+                        return false;
+                    }
+                    let Some(find) = (unsafe { service.add(lookup as usize).read_volatile() })
+                    else {
+                        return false;
+                    };
+                    let page = unsafe { find(package) };
+                    if page.is_null() {
+                        return false;
+                    }
+                    // Stock code reads the page ID at byte offset 0x14.
+                    (unsafe { page.add(5).read_volatile() }, finish)
+                }
+            };
+            if exit && id != 0 {
+                unsafe { finish(id) };
+            }
+            id != 0
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn service_lookup_never_substitutes_the_current_page() {
+        use super::PageLookup;
+        use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+        static LAST: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "C" fn find(name: *const u8) -> *const u32 {
+            static PAGE: [u32; 6] = [11, 12, 13, 14, 15, 42];
+            static CURRENT: [u32; 6] = [11, 12, 13, 14, 15, 0];
+            match unsafe { *name } {
+                b'a' => PAGE.as_ptr(),
+                b'b' => CURRENT.as_ptr(),
+                _ => core::ptr::null(),
+            }
+        }
+        unsafe extern "C" fn finish(id: u32) {
+            LAST.store(id, SeqCst);
+        }
+        for lookup in [PageLookup::Standard, PageLookup::Extended] {
+            LAST.store(1, SeqCst);
+            let mut table: [Lookup; 23] = [None; 23];
+            let request = |service: *const Lookup, name: &[u8], exit| {
+                let route = Exit::Service {
+                    slot: &raw const service,
+                    lookup,
+                    finish,
+                };
+                unsafe { route.request(name.as_ptr(), exit) }
+            };
+            assert!(!request(core::ptr::null(), b"a\0", true));
+            assert!(!request(table.as_ptr(), b"a\0", true));
+            table[lookup as usize] = Some(find);
+            let request = |name: &[u8], exit| request(table.as_ptr(), name, exit);
+            assert!(!request(b"x\0", true));
+            assert!(!request(b"b\0", true));
+            assert!(request(b"a\0", false));
+            assert_eq!(LAST.load(SeqCst), 1);
+            assert!(request(b"a\0", true));
+            assert_eq!(LAST.load(SeqCst), 42);
+        }
+    }
 }
 
 /// A few link-time optimized images retain only the kernel-thread
@@ -33,9 +153,12 @@ pub struct Firmware {
 #[repr(C, u32)]
 #[derive(Clone, Copy)]
 #[cfg_attr(target_os = "none", allow(dead_code))] // Instantiated by the host in ROM.
-pub enum TaskApi<Create, Spawn> {
+pub enum TaskApi<Create, Spawn, Allocated> {
     Create(Create) = 0,
     Spawn(Spawn) = 1,
+    /// nxthread_create specialized for a null stack address. NuttX
+    /// allocates the stack. The fourth argument is the size in bytes.
+    Allocated(Allocated) = 2,
 }
 
 #[cfg(target_os = "none")]
@@ -45,7 +168,8 @@ mod task {
     type Args = *const *const u8;
     type Create = unsafe extern "C" fn(*const u8, i32, i32, *mut u8, i32, Entry, Args, Args) -> i32;
     type Spawn = unsafe extern "C" fn(*const u8, Entry, *const u8, *const u32, Args, Args) -> i32;
-    pub type Launch = TaskApi<Create, Spawn>;
+    type Allocated = unsafe extern "C" fn(*const u8, i32, i32, i32, Entry, Args, Args) -> i32;
+    pub type Launch = TaskApi<Create, Spawn, Allocated>;
 
     impl Launch {
         pub unsafe fn start(
@@ -63,6 +187,9 @@ mod task {
                 Self::Create(f) => unsafe {
                     f(name, 0, priority.into(), stack, size, entry, args, none)
                 },
+                Self::Allocated(f) => unsafe {
+                    f(name, 0, priority.into(), size, entry, args, none)
+                },
                 Self::Spawn(f) => {
                     // Vela's 32-bit posix_spawnattr_t, no optional actions.
                     // Priority at +1, stack size at +12, address at +16.
@@ -76,6 +203,17 @@ mod task {
         }
     }
     const _: () = assert!(core::mem::size_of::<Launch>() == 8);
+}
+
+#[cfg(not(target_os = "none"))]
+impl TaskApi<u32, u32, u32> {
+    fn binding(self) -> (u32, (&'static str, u32)) {
+        match self {
+            Self::Create(addr) => (0, ("nxthread_create", addr)),
+            Self::Spawn(addr) => (1, ("task_spawn", addr)),
+            Self::Allocated(addr) => (2, ("nxthread_create_allocated", addr)),
+        }
+    }
 }
 
 macro_rules! bindings {
@@ -92,7 +230,7 @@ macro_rules! bindings {
 
         #[cfg(not(target_os = "none"))]
         pub struct Imports {
-            pub task: TaskApi<u32,u32>,
+            pub task: TaskApi<u32,u32,u32>,
             $(pub $name: u32,)+
             pub fcntl: Option<u32>,
         }
@@ -100,16 +238,13 @@ macro_rules! bindings {
         #[cfg(not(target_os = "none"))]
         impl Imports {
             pub fn named(&self) -> impl Iterator<Item=(&'static str,u32)> {
-                let task = match self.task {
-                    TaskApi::Create(addr) => ("nxthread_create",addr),
-                    TaskApi::Spawn(addr) => ("task_spawn",addr),
-                };
+                let (_, task) = self.task.binding();
                 [task, $((stringify!($name), self.$name),)+].into_iter()
                     .chain(self.fcntl.map(|addr| ("fcntl", addr)))
             }
 
             pub fn words(&self) -> impl Iterator<Item=u32> {
-                let tag = u32::from(matches!(self.task, TaskApi::Spawn(_)));
+                let (tag, _) = self.task.binding();
                 std::iter::once(tag)
                     .chain(self.named().map(|(_,addr)| addr | 1))
                     .chain(self.fcntl.is_none().then_some(0))

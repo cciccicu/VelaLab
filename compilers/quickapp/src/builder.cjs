@@ -43,7 +43,8 @@ async function build() {
   })
   try {
     const mode = profile === 'release' ? CompileMode.PRODUCTION : CompileMode.DEVELOPMENT
-    await builder.build(process.cwd(), { mode })
+    // Pass a default before the Toolkit merges quickapp.config.js so projects can opt out.
+    await builder.build(process.cwd(), { mode, enableJsc: true })
     if (!rpk) throw new Error('VelaUxBuilder 没有返回本次构建的 RPK 路径')
     fs.writeFileSync(path.join(__dirname, 'rpk'), rpk)
   } finally {

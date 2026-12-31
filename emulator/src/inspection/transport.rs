@@ -5,12 +5,10 @@
 use super::memory::{Map, Snapshot, Span};
 use crate::qmp;
 use anyhow::{Context, Result, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::json;
 use std::{path::Path, sync::Arc};
 
-pub(super) const CHUNK: usize = 1 << 20;
-pub(super) const MAX_SPANS: usize = 256;
+pub(super) use qmp::{RAM_BYTES as CHUNK, RAM_RANGES as MAX_SPANS};
 
 fn split_ranges(ranges: &[Span], bytes: &[u8]) -> Result<Vec<(u32, Vec<u8>)>> {
     let mut rest = bytes;
@@ -109,16 +107,11 @@ impl Buffer {
         // change, especially during continuous input. Never keep old bytes.
         let blocks =
             if ranges.len() <= MAX_SPANS && ranges.iter().map(Span::len).sum::<usize>() <= CHUNK {
-                let list: Vec<_> = ranges
-                    .iter()
-                    .map(|r| json!({"addr": r.start, "size": r.len()}))
-                    .collect();
-                let result = monitor
-                    .execute("x-query-ram", json!({"ranges":list}))
+                let bytes = monitor
+                    .read_ram(ranges)
                     .await
                     .context("QMP 读取活动页面内存失败")?;
-                let encoded = result["data"].as_str().context("QMP 缺少页面内存")?;
-                split_ranges(ranges, &STANDARD.decode(encoded)?)?
+                split_ranges(ranges, &bytes)?
             } else {
                 self.bulk(monitor, ranges).await?
             };

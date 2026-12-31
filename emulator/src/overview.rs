@@ -98,39 +98,47 @@ impl Device {
         } else {
             None
         };
-        if status.device.pid.is_some() {
+        let running = status.device.pid.is_some();
+        let paused = status.probe.as_ref().is_some_and(crate::Probe::paused);
+        if running {
             let session = self.bind_session(status.session.clone().context("运行实例缺少会话")?);
             resources = observe(&mut issues, "resources", session.host_resources());
             if options.gdb_script {
                 gdb_script = observe(&mut issues, "gdb_script", session.gdb_script());
             }
-            if session.active()?.endpoints.guest.is_some() {
-                diagnostics = observe(&mut issues, "diagnostics", session.diagnostics().await);
-            }
-            if options.hour_cycle {
-                hour_cycle =
-                    observe(&mut issues, "hour_cycle", session.hour_cycle().await).flatten();
-            }
-            if options.tasks {
-                tasks = observe(&mut issues, "tasks", session.tasks().await);
-            }
-            if let Some(path) = options.storage {
-                storage = observe(&mut issues, "storage", session.storage(&path).await);
+            // Host observations work while paused. The guest cannot service requests.
+            if !paused {
+                if session.active()?.endpoints.guest.is_some() {
+                    diagnostics = observe(&mut issues, "diagnostics", session.diagnostics().await);
+                }
+                if options.hour_cycle {
+                    hour_cycle =
+                        observe(&mut issues, "hour_cycle", session.hour_cycle().await).flatten();
+                }
+                if options.tasks {
+                    tasks = observe(&mut issues, "tasks", session.tasks().await);
+                }
+                if let Some(path) = &options.storage {
+                    storage = observe(&mut issues, "storage", session.storage(path).await);
+                }
             }
             session.active()?;
-        } else {
+        }
+        if !running || paused {
+            let unavailable = if running {
+                crate::ErrorCode::Busy.with_message("设备已暂停，继续运行后可查询")
+            } else {
+                crate::OperationError::classify(&crate::InstanceError::NotRunning.into())
+            };
             for (requested, key) in [
                 (options.tasks, "tasks"),
                 (options.storage.is_some(), "storage"),
-                (options.registers, "registers"),
-                (options.gdb_script, "gdb_script"),
+                (options.registers && !running, "registers"),
+                (options.gdb_script && !running, "gdb_script"),
                 (options.hour_cycle, "hour_cycle"),
             ] {
                 if requested {
-                    issues.insert(
-                        key.into(),
-                        crate::OperationError::classify(&crate::InstanceError::NotRunning.into()),
-                    );
+                    issues.insert(key.into(), unavailable.clone());
                 }
             }
         }

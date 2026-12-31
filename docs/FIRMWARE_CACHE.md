@@ -1,0 +1,46 @@
+# 原厂 OTA 缓存
+
+`Host::firmware_cache()` 和 `velalab emulator cache` 查询受管固件目录，按所选 `VELALAB_HOME/cache/firmware` 中的下载文件名分组。返回该文件对应的全部设备和版本、目录标注的下载长度、已缓存的逻辑字节数，以及整份目录中已知固件的逻辑字节数。普通版和 NFC 使用同一个文件名时只计一次。两条路径即使内容相同仍占两个目录项。不计入实例、临时下载、目录元数据和未登记的文件。
+
+| 状态 | 依据 |
+|---|---|
+| `Missing` | 缓存文件或所在目录不存在 |
+| `Present` | 普通文件且长度匹配，尚未校验内容 |
+| `WrongSize` | 长度不符，保留实际字节数 |
+| `NotRegular` | 目录、链接、重解析点等，既不跟随也不累计 |
+
+查询不启动下载，也不会为了查看而创建目录。权限及其他 I/O 故障向上返回。可用下方测试复核自己的缓存，不会改动文件。
+
+```bash
+cargo test --locked -p velalab-emulator --lib inspect_firmware_cache -- --ignored --nocapture
+```
+
+[固件归档检查](../scripts/firmware/README.md)可独立比较上游记录和本地内容。这个开发工具与用户创建实例时的下载器分开。
+
+## 由 VelaLab 管理的下载
+
+本轮新增的 `Entry.managed` 要求存在本机的下载回执，且文件身份、大小、最后修改时间与登记相符，硬链接数为 1。只有从内置目录下载、通过 OTA 导入、长度和完整 SHA-256 校验且未覆盖已有文件的结果才会建立回执。手工拷入、以前版本留下的包、未知文件和没有可靠文件标识的缓存仍可按原方式使用，不主动接管。创建时通过本地 OTA 路径显式选中本机受管包会撤销该文件的受管标记。
+
+`firmware::cache::managed::remove(directory, firmware)` 只接收目录和已选固件，调用方应先显示同一文件关联的全部预设。结果可为 `Missing`、`Protected`、`Removed` 或错误。清理前重新获取排他锁并复核文件身份、回执、长度和 SHA-256。使用中的包返回错误，不排队、不重试。若已移除 OTA 而回执删除失败，返回实际字节数和单独的 `marker_error`。上述锁协调使用该实现的进程。请勿同时用外部程序修改缓存目录、回执或链接。
+
+清理不更改实例目录、实例登记的源文件名或用户单独保存的副本。已制备的存储可以独立启动。依赖原包重新制备时，若文件已移除，需要另行提供对应原厂全量包。
+
+## 实测
+
+使用全新的空目录运行以下隔离测试。测试会按内置地址下载手环 9 的 3.1.32 并创建两个测试实例，保留实例及显式副本供检查。
+
+```bash
+export VELALAB_HOME="$(mktemp -d)"
+cargo test --locked -p velalab-emulator --lib cold_cache_and_local_source -- --ignored --nocapture
+./bin/velalab device cache-auto start
+./bin/velalab device cache-auto widget-tree
+./bin/velalab device cache-auto stop
+```
+
+Linux x86_64 实测仅移除 44,018,868 B 的自动下载。两个实例身份均能读回，手动指定的副本仍在。清理后启动原实例至配对确认，控件树 10 节点，正常退出。另测同名文件抢先落盘、改写后恢复时间戳、同内容替换、损坏回执、硬链接、软链接与并发占用。Windows GNU x64 仅针对缓存模块做交叉类型检查，未实机验证文件锁和卷标识。
+
+恢复出厂导入也使用同一文件锁。按实例的登记来源重建时不改变下载归属。若显式选中缓存内的同一文件，清理操作将其视作用户来源，返回 `Protected`。以下测试在独立目录下载 3.1.32，分别按登记来源和显式路径重建，确认 MAC 未变、包仍完整保留。
+
+```bash
+VELALAB_HOME="$(mktemp -d)" cargo test --locked -p velalab-emulator --lib explicit_reset_source_is_protected_from_cleanup -- --ignored --nocapture
+```

@@ -155,25 +155,19 @@ async fn submit(
 }
 
 impl Session {
-    async fn input_generation(&self) -> Result<u64> {
-        timeout(REQUEST_TIMEOUT, protocol::input_generation(&self.active()?))
-            .await
-            .context("读取设备复位代次超时")?
-    }
-
     /// Pin a multi-step interaction to one firmware boot. Ordinary window
     /// input remains usable after a reset within the same worker session.
-    pub(crate) async fn bind_input_sequence(mut self) -> Result<Self> {
-        if self.input_generation.is_none() {
-            self.input_generation = Some(self.input_generation().await?);
+    pub(crate) async fn bind_sequence(mut self) -> Result<Self> {
+        if self.sequence_generation.is_none() {
+            self.sequence_generation = Some(self.boot_generation().await?);
         }
         Ok(self)
     }
 
-    pub(crate) async fn check_input_sequence(&self) -> Result<()> {
-        if let Some(expected) = self.input_generation {
+    pub(crate) async fn check_sequence(&self) -> Result<()> {
+        if let Some(expected) = self.sequence_generation {
             ensure!(
-                self.input_generation().await? == expected,
+                self.boot_generation().await? == expected,
                 OperationError::changed()
             );
         }
@@ -187,7 +181,7 @@ impl Session {
     async fn press(&self, run: &Run, pos: [u16; 2]) -> Result<Touch> {
         let io = submit(
             run,
-            Request::Down(pos, self.input_generation),
+            Request::Down(pos, self.sequence_generation),
             PRESS_TIMEOUT,
             "等待按下响应超时",
         )
@@ -243,7 +237,7 @@ impl Session {
     async fn send_button(&self, run: &Run, button: Button, duration_ms: u32) -> Result<()> {
         submit(
             run,
-            Request::Button(button, duration_ms, self.input_generation),
+            Request::Button(button, duration_ms, self.sequence_generation),
             PRESS_TIMEOUT + Duration::from_millis(duration_ms.into()),
             "等待按键响应超时",
         )
@@ -261,7 +255,7 @@ impl Session {
         let run = self.active()?;
         submit(
             &run,
-            Request::Crown(steps, self.input_generation),
+            Request::Crown(steps, self.sequence_generation),
             REQUEST_TIMEOUT + duration,
             "等待表冠输入响应超时",
         )
@@ -271,7 +265,7 @@ impl Session {
 
     /// Success confirms the active panel. An already awake device receives no input.
     pub async fn wake(&self) -> Result<Wake> {
-        let session = self.clone().bind_input_sequence().await?;
+        let session = self.clone().bind_sequence().await?;
         let run = session.active()?;
         let state = session.device.probe(&run).await?;
         let mut result = Wake {
@@ -279,14 +273,23 @@ impl Session {
             button: None,
         };
         if state.screen_state() == crate::ScreenState::Awake {
-            session.check_input_sequence().await?;
+            session.check_sequence().await?;
             return Ok(result);
         }
-        match self.model().wake {
+        let model = self.model();
+        // Under -icount the firmware can miss a short wall-clock press,
+        // and scanout may lag several seconds behind the input. Keep the
+        // XRING frame check and explicit button durations independent.
+        let (home_ms, panel_secs) = if model.uses_bes_instruction_clock() {
+            (550, 12)
+        } else {
+            (100, 3)
+        };
+        match model.wake {
             WakeMethod::Tap => result.taps = 1,
             WakeMethod::DoubleTap => result.taps = 2,
             WakeMethod::Home => {
-                session.send_button(&run, Button::Home, 100).await?;
+                session.send_button(&run, Button::Home, home_ms).await?;
                 result.button = Some(Button::Home);
             }
         }
@@ -294,9 +297,7 @@ impl Session {
             if i != 0 {
                 sleep(Duration::from_millis(100)).await;
             }
-            let press = session
-                .press(&run, self.model().screen.map(|v| v / 2))
-                .await;
+            let press = session.press(&run, model.screen.map(|v| v / 2)).await;
             let mut touch = match press {
                 Err(e) if i > 0 && !e.is::<Unconfirmed>() => return Err(e.context(Unconfirmed)),
                 result => result?,
@@ -311,11 +312,8 @@ impl Session {
                 .await
                 .context(Unconfirmed)?;
         } else {
-            // A wake gesture is sent exactly once. Observe the LCDC's
-            // display-on state; a sleeping TCG guest may need considerably
-            // more time than an idle device. A static GRAM image can be
-            // displayed without a new transfer.
-            timeout(Duration::from_secs(3), async {
+            // A static GRAM image can be displayed without a new transfer.
+            timeout(Duration::from_secs(panel_secs), async {
                 loop {
                     let probe = self.device.probe(&run).await?;
                     ensure!(probe.qmp == "running", "QEMU 当前状态为 {}", probe.qmp);
@@ -326,11 +324,11 @@ impl Session {
                 }
             })
             .await
-            .with_context(|| format!("{} 唤醒后 3 秒内屏幕未点亮", self.device.name))
+            .with_context(|| format!("{} 唤醒后 {panel_secs} 秒内屏幕未点亮", self.device.name))
             .and_then(|r| r)
             .context(Unconfirmed)?;
         }
-        session.check_input_sequence().await.context(Unconfirmed)?;
+        session.check_sequence().await.context(Unconfirmed)?;
         Ok(result)
     }
 }

@@ -1,9 +1,11 @@
 //! Guest manifests describe local programs. The scheduler owns liveness.
 //! Last observed lifecycle and routes are optional log data.
-use super::{Client, GuestLog, GuestLogCursor, Op, Session};
+mod foreground;
+mod named;
+use super::{Client, Op, Session, profile::AppExit};
 use crate::console::navigation::{PageEvent, page_event, transition};
 use crate::{App, ErrorCode, LogEntry, LogSource};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::time::Duration;
 use tokio::time::{Instant, sleep};
@@ -11,7 +13,7 @@ use tokio::time::{Instant, sleep};
 use crate::overview::observe;
 use std::collections::BTreeMap;
 
-const PRESENTATION: Duration = Duration::from_secs(12);
+const STOP_WINDOW: Duration = Duration::from_secs(12);
 
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
@@ -198,50 +200,6 @@ impl QuickApp {
     }
 }
 
-// The firmware can publish onShow while the start animation is still
-// consuming touches. Sample the device clock over a continuous foreground
-// interval. Session::swipe takes wall milliseconds, including under -icount.
-#[derive(Default)]
-struct Presentation {
-    shown: Option<(u32, Instant)>,
-    sync_after: Option<u32>,
-}
-
-impl Presentation {
-    fn swipe_ms(&mut self, ready: bool, now: u32) -> Option<u32> {
-        // A saved log can still show the parent while a child is already
-        // accepting input. Do not arm Back on the pre-flush route.
-        if self.sync_after.is_some() || !ready {
-            self.shown = None;
-            return None;
-        }
-        let (start, wall) = *self.shown.get_or_insert_with(|| (now, Instant::now()));
-        let dt = now.wrapping_sub(start);
-        (dt >= 350)
-            .then(|| (wall.elapsed().as_millis() * 300 / u128::from(dt)).clamp(250, 1800) as u32)
-    }
-
-    // Request once per transition when the firmware buffers its events.
-    // A completed request is not evidence of the actual foreground state.
-    async fn publish(&mut self, client: &mut Client) -> Result<()> {
-        if self
-            .sync_after
-            .is_some_and(|v| client.virtual_ms.wrapping_sub(v) >= 600)
-        {
-            client.exchange(Op::SyncLog, 0, &[]).await?;
-            self.sync_after = None;
-        }
-        Ok(())
-    }
-
-    fn new(now: u32, buffered: bool) -> Self {
-        Self {
-            shown: None,
-            sync_after: buffered.then_some(now),
-        }
-    }
-}
-
 impl Session {
     // Coordinate writers across CLI, MCP and Desktop, scoped to this run
     // and package. The firmware can still start tasks independently.
@@ -361,14 +319,13 @@ impl Session {
     }
 
     /// A quick app is a thread inside miwear. Never signal the process.
-    /// May wake the screen before foreground evidence is available.
-    /// Dispatch normal Back only while the named task is observed in front.
-    /// A second Back needs positive proof that the first popped a route.
+    /// Use the firmware's named exit where available. Foreground-only
+    /// profiles may wake the screen and send Back after checking the route.
     pub async fn stop_app(&self, package: &str) -> Result<StopOutcome, AppActionError> {
         let mut progress = AppProgress::default();
         let result = async {
             let _guard = self.lock_app(package)?;
-            let mut client = self.guest_until(Instant::now() + PRESENTATION).await?;
+            let mut client = self.guest_until(Instant::now() + STOP_WINDOW).await?;
             let (_, app) = client.installed_app(package).await?;
             self.stop_app_in(client, app, &mut progress).await
         }
@@ -385,105 +342,16 @@ impl Session {
         let Some(pid) = client.app_pid(&app.package).await? else {
             return Ok(StopOutcome::AlreadyStopped);
         };
-        let boot = client.boot.clone();
-        let buffered = self
-            .device
-            .guest_profile()?
-            .log
-            .reader
-            .sync_entry()
-            .is_some();
-        let mut page = Presentation::new(client.virtual_ms, buffered);
-        drop(client);
-        let mut tracked = QuickApp::new(app, Some(pid));
-        let mut wake_available = !progress.wake(self).await?;
-        let [w, h] = self.model().screen;
-        let mut cursor: Option<GuestLogCursor> = None;
-        let mut sent: Option<Vec<String>> = None;
-        // A loaded TCG instance can advance only a fraction of a second
-        // while preparing the page. Bound waits in wall time regardless.
-        let mut deadline = Instant::now() + PRESENTATION;
-        let mut steps = 0u8;
-        loop {
-            let mut client = self.guest_until(deadline).await?;
-            ensure!(client.boot == boot, crate::OperationError::changed());
-            // Poll just this PID during animations. Recheck package uniqueness
-            // before a possible Back, or if the original task disappeared.
-            if page.shown.is_some()
-                || pid_for(&client.task_names(&[pid]).await?, &tracked.package)?.is_none()
-            {
-                match client.app_pid(&tracked.package).await? {
-                    None => return Ok(StopOutcome::Stopped),
-                    Some(v) => ensure!(v == pid, "快应用任务已更换，退出操作中止"),
-                }
+        let profile = self.device.guest_profile()?;
+        match profile.app_exit {
+            AppExit::Named { .. } | AppExit::Service { .. } => {
+                named::stop(self, client, &app.package, pid).await
             }
-            page.publish(&mut client).await?;
-            let now = client.virtual_ms;
-            let GuestLog {
-                entries,
-                gap,
-                cursor: next,
-                ..
-            } = client.log(LogSource::Quickapp, cursor.as_ref()).await?;
-            drop(client);
-            ensure!(!gap, "退出期间日志不连续，无法确认前台");
-            for e in &entries {
-                tracked.observe(e);
-                // Hide/destroy and the parent's show can share a batch.
-                // Start a new presentation interval even in that case.
-                if !tracked.ready_for_back() {
-                    page.shown = None;
-                }
+            AppExit::Foreground => {
+                let buffered = profile.log.reader.sync_entry().is_some();
+                self.stop_foreground(client, app, pid, progress, buffered)
+                    .await
             }
-            cursor = Some(next);
-            // The first Back must have popped exactly the original top
-            // route. A new dialog appearing and closing does not count.
-            if let Some(stack) = &sent
-                && stack.len() > 1
-                && tracked.pages == stack[..stack.len() - 1]
-            {
-                sent = None;
-                wake_available = true;
-                deadline = Instant::now() + PRESENTATION;
-            }
-            let swipe = page.swipe_ms(sent.is_none() && tracked.ready_for_back(), now);
-            // A buffered foreground transition can reach the saved log
-            // together with the display going to sleep. Allow one wake
-            // per page, then require fresh foreground evidence. Never
-            // repeat a gesture just because a deadline expired.
-            if sent.is_none() && (wake_available || swipe.is_some()) {
-                let awake = self.device.probe(&self.active()?).await?.screen_state()
-                    == crate::ScreenState::Awake;
-                if !awake && wake_available {
-                    progress.wake(self).await?;
-                    wake_available = false;
-                    tracked.last_state = None;
-                    tracked.page_shown = None;
-                    page = Presentation::new(now, buffered);
-                    deadline = Instant::now() + PRESENTATION;
-                } else if awake && let Some(duration) = swipe {
-                    ensure!(steps < 16, "页面层次过深，退出操作中止");
-                    self.swipe([w / 32, h / 2], [w - w / 32 - 1, h / 2], duration)
-                        .await?;
-                    steps += 1;
-                    progress.completed.push(AppStep::Back);
-                    sent = Some(tracked.pages.clone());
-                    page = Presentation::new(now, buffered);
-                    deadline = Instant::now() + Duration::from_secs(15);
-                }
-            }
-            if Instant::now() >= deadline {
-                let message = if steps == 0 {
-                    format!(
-                        "未确认 {} 位于前台且页面已显示，未发送返回操作",
-                        tracked.package
-                    )
-                } else {
-                    "应用仍在运行，可能拦截了返回操作或没有报告页面变化".to_owned()
-                };
-                bail!(ErrorCode::Timeout.with_message(message));
-            }
-            sleep(Duration::from_millis(160)).await;
         }
     }
 
@@ -518,34 +386,37 @@ impl Session {
             // Restart needs the phone. Check that it can launch the app before
             // closing a running task, especially when AstroBox owns the link.
             self.check_launch_support()?;
-            let app = self
+            let sequence = self.clone().bind_sequence().await?;
+            let app = sequence
                 .registered_apps()
                 .await?
                 .into_iter()
                 .find(|a| a.package == package)
                 .with_context(|| format!("伴侣未列出快应用 {package}"))?;
-            let stopped = self
-                .stop_app_in(
-                    self.guest_until(Instant::now() + PRESENTATION).await?,
-                    app,
-                    &mut progress,
-                )
-                .await?;
+            let client = sequence.guest_until(Instant::now() + STOP_WINDOW).await?;
+            // A reset between the registry read and greeting can yield a
+            // valid mailbox belonging to the next boot. Do not close its app.
+            sequence.check_sequence().await?;
+            let boot = client.boot.clone();
+            let stopped = sequence.stop_app_in(client, app, &mut progress).await?;
             progress.completed.push(match stopped {
                 StopOutcome::Stopped => AppStep::Stopped,
                 StopOutcome::AlreadyStopped => AppStep::AlreadyStopped,
             });
             // Waking with Home *after* an app task appears races the display
             // transition. An already awake watch interprets that as Exit.
-            progress.wake(self).await?;
-            self.launch_in(package, page).await?;
+            progress.wake(&sequence).await?;
+            sequence.launch_in(package, page).await?;
             progress.completed.push(AppStep::LaunchQueued);
             let deadline = Instant::now() + Duration::from_secs(8);
             loop {
-                self.active()?;
-                if let Some(pid) = self.guest_until(deadline).await?.app_pid(package).await? {
+                sequence.active()?;
+                let mut client = sequence.guest_until(deadline).await?;
+                ensure!(client.boot == boot, crate::OperationError::changed());
+                if let Some(pid) = client.app_pid(package).await? {
                     return Ok(pid);
                 }
+                drop(client);
                 ensure!(
                     Instant::now() < deadline,
                     ErrorCode::Timeout.with_message(format!("8 秒内未观察到 {package} 的新任务"))
@@ -561,26 +432,6 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn presentation_needs_continuous_foreground_and_handles_wrap() {
-        let mut page = Presentation::default();
-        assert_eq!(page.swipe_ms(true, 0), None);
-        assert_eq!(page.swipe_ms(false, 600), None);
-        assert_eq!(page.swipe_ms(true, u32::MAX - 200), None);
-        assert_eq!(page.swipe_ms(true, 100), None);
-        assert!(page.swipe_ms(true, 150).is_some());
-    }
-
-    #[test]
-    fn saved_parent_cannot_arm_back_before_publication() {
-        let mut p = Presentation::new(0, true);
-        assert_eq!(p.swipe_ms(true, 30), None);
-        assert_eq!(p.swipe_ms(true, 407), None);
-        p.sync_after = None;
-        assert_eq!(p.swipe_ms(true, 660), None);
-        assert!(p.swipe_ms(true, 1010).is_some());
-    }
-
     #[test]
     fn match_full_names_only() -> Result<()> {
         let tasks = vec![

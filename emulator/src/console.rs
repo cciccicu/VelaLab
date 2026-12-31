@@ -127,13 +127,13 @@ impl Device {
             Ok::<_, anyhow::Error>((path, data))
         };
         let (path, data) = match self.model.storage {
-            Storage::Yaffs { pages, .. }
-            | Storage::IndexedYaffs { pages, .. }
-            | Storage::Resource { pages } => {
+            Storage::Yaffs { .. } | Storage::IndexedYaffs { .. } | Storage::Resource { .. } => {
+                let layout = crate::provision::nand::installed(&self.path, self.model.storage)?;
                 let mut file = File::open(self.path.join("nand.img"))?;
                 (
                     "/data/log/tmp.log".into(),
-                    nand::read(&mut file, pages).context("读取固件日志 /data/log/tmp.log 失败")?,
+                    nand::read(&mut file, layout.data)
+                        .context("读取固件日志 /data/log/tmp.log 失败")?,
                 )
             }
             Storage::XringEmmc { .. } => {

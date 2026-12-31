@@ -1,31 +1,25 @@
 use super::*;
 
+// Only full packages checked on each board using this list. Keep any
+// future single-board release on the corresponding preset.
+pub(super) const SHARED_4_100: &[Firmware] = &[
+    catalog::Q66_4_100_211,
+    catalog::Q66_4_100_179,
+    catalog::Q66_4_100_230,
+    catalog::Q66_4_100_215,
+    catalog::Q66_4_100_188,
+    catalog::Q66_4_100_177,
+    catalog::Q66_4_100_155,
+    catalog::Q66_4_100_139,
+];
+
 pub(super) const PRESET: Model = Model {
     board: "q66nfc",
-    sensors: SensorSet::IMU,
     name: "小米手环 11 NFC",
     model_number: "M2617B1",
     astrobox_id: "xmb11nfc",
     product: "miwear.watch.q66nfc",
-    versions: &[catalog::Q66_4_100_211, catalog::Q66_4_100_179],
-    platform: Platform::Bes,
-    xring: None,
-    chip: "best1503",
-    screen: [212, 520],
-    shape: ScreenShape::Pill,
-    corner_radius: 104,
-    uart: 1,
-    buttons: &[],
-    crown: false,
-    wake: WakeMethod::Tap,
+    versions: SHARED_4_100,
     board_id: Some(1),
-    storage: Storage::Resource { pages: 65536 },
-    factory: Factory::LittleFs {
-        offset: 32256 * 512,
-        persist_board_id: true,
-    },
-    firmware_files: &["vela_ap.bin"],
-    boot_seconds: boot_limit(60),
-    tcg: Tcg::Parallel,
-    experimental: false,
+    ..q66::PRESET
 };

@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 
 export type Device = {
+  official?: boolean
   instance: string
   display_name: string
   model: string
@@ -10,6 +11,7 @@ export type Device = {
   pid: number | null
 }
 export type Model = {
+  official?: boolean
   id: string
   name: string
   screen: [number, number]
@@ -27,12 +29,15 @@ export function modelLabel(name: string, board: string) {
 }
 export type Skin = { body: string; width: number; height: number; x: number; y: number }
 export type Status = {
+  inspecting?: boolean
+  canStopApp?: boolean
   pid: number | null
   running: boolean
   session: string | null
   started: string | null
   boot: { state: 'starting' | 'ready' | 'failed'; error?: { message: string } } | null
   fault: string | null
+  paused: boolean
   panel: 'awake' | 'off' | 'always_on' | null
   bluetooth: 'connected' | 'disconnected' | 'connecting' | 'astrobox' | 'lost' | null
   debug: boolean
@@ -42,7 +47,6 @@ export type Status = {
 }
 export type Preferences = {
   theme: 'light' | 'dark' | 'auto'
-  skin: boolean
   raw: boolean
   screenshotDir?: string
   shortcuts: boolean
@@ -53,7 +57,7 @@ export const pickFile = (save = false, name?: string) => invoke<string | null>('
 export const sendInput = (token: string, event: object) => invoke<void>('input', { token, event })
 export function readPrefs(): Preferences {
   const saved = localStorage.getItem('preferences')
-  return { theme: 'light', skin: true, raw: false, shortcuts: true, ...JSON.parse(saved ?? '{}') }
+  return { theme: 'light', raw: false, shortcuts: true, ...JSON.parse(saved ?? '{}') }
 }
 
 export function bytes(n: number | null) {

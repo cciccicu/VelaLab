@@ -1,7 +1,7 @@
 //! Install peripheral flash from the selected vendor or resource ROMFS.
 use crate::{
     model::{Nfc, XringBoard},
-    provision::nand::{PAGE, STRIDE},
+    provision::nand::NandData,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -148,53 +148,6 @@ impl<R: Read + Seek> RomFs<R> {
     }
 }
 
-// Read the resource ROMFS in logical offsets without loading a full OTA
-// or passing NAND spare bytes to the receiver.
-struct NandData<R> {
-    flash: R,
-    pos: u64,
-    size: u64,
-}
-
-impl<R: Seek> NandData<R> {
-    fn new(mut flash: R, pages: u32) -> std::io::Result<Self> {
-        let available = flash.seek(SeekFrom::End(0))? / STRIDE as u64;
-        Ok(Self {
-            flash,
-            pos: 0,
-            size: u64::from(pages).min(available) * PAGE as u64,
-        })
-    }
-}
-
-impl<R> Seek for NandData<R> {
-    fn seek(&mut self, from: SeekFrom) -> std::io::Result<u64> {
-        self.pos = match from {
-            SeekFrom::Start(pos) => Some(pos),
-            SeekFrom::Current(off) => self.pos.checked_add_signed(off),
-            SeekFrom::End(off) => self.size.checked_add_signed(off),
-        }
-        .ok_or(std::io::ErrorKind::InvalidInput)?;
-        Ok(self.pos)
-    }
-}
-
-impl<R: Read + Seek> Read for NandData<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if self.pos >= self.size || buf.is_empty() {
-            return Ok(0);
-        }
-        let page = self.pos / PAGE as u64;
-        let column = self.pos % PAGE as u64;
-        self.flash
-            .seek(SeekFrom::Start(page * STRIDE as u64 + column))?;
-        let n = buf.len().min(PAGE - column as usize);
-        let n = self.flash.read(&mut buf[..n])?;
-        self.pos += n as u64;
-        Ok(n)
-    }
-}
-
 pub(crate) const GNSS_IMAGE: &str = "bes-gnss.bin";
 
 // Provision alongside the partition, while its actual location and size are known.
@@ -209,7 +162,7 @@ fn install_gnss<R: Read + Seek>(dir: &Path, mut volume: RomFs<R>, path: &str) ->
 
 pub(super) fn resource_gnss(dir: &Path, pages: u32, program: &str) -> Result<()> {
     let disk = NandData::new(File::open(dir.join("nand.img"))?, pages)?;
-    let size = disk.size;
+    let size = disk.size();
     install_gnss(dir, RomFs::open(disk, 0, size, "resource")?, program)
 }
 
@@ -256,9 +209,8 @@ fn thn31(name: &[u8]) -> bool {
         && name[2..6].iter().all(u8::is_ascii_hexdigit)
 }
 
-pub(super) fn xring(dir: &Path, board: &XringBoard, base: u64, bytes: u64) -> Result<Programs> {
-    let mut vendor = RomFs::open(File::open(dir.join("emmc.img"))?, base, bytes, "vendor")?;
-    let programs = Programs {
+fn xring_programs<R: Read + Seek>(vendor: &mut RomFs<R>, board: &XringBoard) -> Result<Programs> {
+    Ok(Programs {
         gnss: vendor
             .program("gps", |n| n == board.gnss.as_bytes())
             .context("查找 AG3335M")?,
@@ -271,7 +223,35 @@ pub(super) fn xring(dir: &Path, board: &XringBoard, base: u64, bytes: u64) -> Re
                 Nfc::Sn220 => n == b"sn220tu.cesfwu",
             })
             .context("查找 NFC 控制器")?,
+    })
+}
+
+// XRING records absolute offsets at import and attaches separate read-only
+// images to QEMU. A stopped vendor replacement cannot relocate or replace
+// the programs independently of those files.
+pub(crate) fn check_xring_vendor(board: &XringBoard, before: &[u8], after: &[u8]) -> Result<()> {
+    let locate = |data: &[u8]| -> Result<[Image; 3]> {
+        let mut vendor = RomFs::open(std::io::Cursor::new(data), 0, data.len() as u64, "vendor")?;
+        let Programs { gnss, touch, nfc } = xring_programs(&mut vendor, board)?;
+        Ok([gnss, touch, nfc])
     };
+    for (old, new) in locate(before)?.into_iter().zip(locate(after)?) {
+        let bytes = old.offset as usize..(old.offset + old.bytes) as usize;
+        ensure!(
+            old.source == new.source
+                && old.offset == new.offset
+                && old.bytes == new.bytes
+                && before[bytes.clone()] == after[bytes],
+            "ROMFS 替换会移动或更改 XRING 外设程序 {}",
+            old.source
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn xring(dir: &Path, board: &XringBoard, base: u64, bytes: u64) -> Result<Programs> {
+    let mut vendor = RomFs::open(File::open(dir.join("emmc.img"))?, base, bytes, "vendor")?;
+    let programs = xring_programs(&mut vendor, board)?;
     for (name, image) in [
         ("xring-gnss.bin", &programs.gnss),
         ("xring-touch.bin", &programs.touch),
@@ -287,7 +267,10 @@ pub(super) fn xring(dir: &Path, board: &XringBoard, base: u64, bytes: u64) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Model;
+    use crate::{
+        Model,
+        provision::nand::{PAGE, STRIDE},
+    };
     use std::io::Cursor;
 
     fn image(name: &str) -> Vec<u8> {
@@ -352,9 +335,10 @@ mod tests {
         }
         let dir = tempfile::tempdir()?;
         let model = Model::find("p65")?;
-        let Some(crate::model::GnssReceiver::Spi(path)) = model.sensors.gnss else {
+        let Some(crate::model::GnssReceiver::Spi) = model.sensors.gnss else {
             panic!("Watch 6 must use SPI");
         };
+        let path = model.versions[0].layout.gnss_program.unwrap();
         let storage = dir.path().join("nand.img");
         let receiver = dir.path().join("bes-gnss.bin");
         std::fs::write(&storage, &flash[..2 * STRIDE])?;
@@ -363,11 +347,11 @@ mod tests {
         std::fs::write(&storage, flash)?;
         assert!(resource_gnss(dir.path(), 3, "vendor/gps/gps.conf").is_err());
         let band = Model::find("p67")?;
-        let Some(crate::model::GnssReceiver::UartWithChip { chip, program }) = band.sensors.gnss
-        else {
+        let Some(crate::model::GnssReceiver::UartWithChip { chip }) = band.sensors.gnss else {
             panic!("Band 10 Pro must select the fitted UART receiver");
         };
         assert_eq!(chip, "AG3335M");
+        let program = band.versions[0].layout.gnss_program.unwrap();
         // The other resource layout has a same-named binary. Never fall back
         // to a filename search across chipset directories.
         assert!(resource_gnss(dir.path(), 3, program).is_err());
@@ -394,7 +378,7 @@ mod tests {
     fn receiver_flash_uses_the_bes_vendor_partition() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
-        let program = Model::find("n62")?.gnss_program().unwrap();
+        let program = Model::find("n62")?.versions[0].layout.gnss_program.unwrap();
         let mut data = image("gnss_CM4.bin");
         data[160..672].fill(0x35);
         let offset = 1024;
@@ -404,6 +388,16 @@ mod tests {
         assert!(!root.join(GNSS_IMAGE).exists());
         vendor_gnss(root, offset as u64, data.len() as u64, program)?;
         assert_eq!(std::fs::read(root.join(GNSS_IMAGE))?, &data[160..672]);
+        Ok(())
+    }
+
+    #[test]
+    fn xring_gnss_is_the_filename_inside_the_gps_directory() -> Result<()> {
+        for (model, name) in [("o62m", "gnss_CM4.bin"), ("o65m", "gnss_demo.bin")] {
+            let board = Model::find(model)?.xring.as_ref().unwrap();
+            let file = find(&image(name), board.gnss)?;
+            assert_eq!(file.source, name);
+        }
         Ok(())
     }
 

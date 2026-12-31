@@ -1,5 +1,4 @@
 import * as vscode from 'vscode'
-import { message } from '../client'
 import { choose } from '../ui'
 
 type Range = { min: number; max: number; unit: string; count: number }
@@ -50,7 +49,7 @@ const units: Record<string, [string, number]> = {
   raw: ['原始值', 1],
 }
 
-function fields({ type, value, input }: Reading) {
+export function fields({ type, value, input }: Reading) {
   const specs: Field[] =
     input.kind === 'object' ? input.fields : input.kind === 'integer' ? [{ ...input, name: type }] : []
   return specs.map((spec) => {
@@ -76,71 +75,6 @@ function numbers(text: string) {
     .trim()
     .split(/[\s,，]+/)
     .map((value) => (value ? Number(value) : NaN))
-}
-
-export async function editReading(row: Reading): Promise<Value> {
-  if (row.input.kind === 'boolean') {
-    const choice = await choose(
-      vscode.window.showQuickPick(
-        [
-          { label: '接入电源', value: true },
-          { label: '断开电源', value: false },
-        ],
-        { title: '外接电源' },
-      ),
-    )
-    return choice.value
-  }
-
-  const specs = fields(row)
-  const count = specs.reduce((n, spec) => n + spec.count, 0)
-  const location = row.type === 'gnss'
-  const parse = (text: string) => {
-    const values = numbers(text)
-    if (location && values.length === 2) values.push(0, 0, 0)
-    if (values.length !== count)
-      throw new Error(`按顺序输入 ${location ? '2 或 5' : count} 个数，用空格或逗号分隔`)
-    const result: Record<string, number | number[]> = {}
-    let index = 0
-    for (const f of specs) {
-      const raw = values.slice(index, index + f.count).map((value) => {
-        const scaled = value * f.scale
-        const rounded = Math.round(scaled)
-        if (
-          !Number.isFinite(scaled) ||
-          rounded < f.min ||
-          rounded > f.max ||
-          Math.abs(rounded - scaled) > 1e-6
-        )
-          throw new Error(
-            `${f.label} 范围为 ${f.min / f.scale} 至 ${f.max / f.scale} ${f.unit}，步长 ${1 / f.scale}`,
-          )
-        return rounded
-      })
-      index += f.count
-      result[f.name] = f.count === 1 ? raw[0] : raw
-    }
-    return row.input.kind === 'object' ? result : result[row.type]
-  }
-
-  const input = await choose(
-    vscode.window.showInputBox({
-      title: names[row.type],
-      value: specs.flatMap((f) => f.values).join(', '),
-      placeHolder: location ? '例如 31.2304, 121.4737' : undefined,
-      prompt: location
-        ? '纬度、经度（度），可追加海拔（米）、速度（米/秒）、航向（度），后三项默认 0'
-        : specs.map((f) => `${f.label}（${f.unit}）`).join('，') + (count > 1 ? '，用空格或逗号分隔' : ''),
-      validateInput(text) {
-        try {
-          parse(text)
-        } catch (e) {
-          return message(e)
-        }
-      },
-    }),
-  )
-  return parse(input)
 }
 
 export async function editSignal(): Promise<Signal> {

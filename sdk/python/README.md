@@ -4,6 +4,12 @@
 
 [API 参考](API.md) · [可运行示例](examples/) · [宿主构建](../../docs/BUILD.md) · [机型](../../docs/DEVICES.md) · [传感器实测](../../docs/SENSORS.md)
 
+## 运行和离线维护
+
+`host.firmware_cache()` 查询下载缓存。`host.remove_cached_firmware(board, version)` 仅移除受管文件。运行中的 `session` 提供 `pause()`、`resume()`、`nsh_commands()`。`device.canopus_development("resolve")` 查询实例对应的目标。部署报告中的 `error` 表示部分步骤失败。
+
+关机后用 `device.clone_to("copy10", display_name="调试副本")` 创建副本。`device.partition("data").list("/")` 浏览用户数据卷，玄戒设备使用 `user_data`。各分区操作独立加锁。异步调用可写 `await device.partition("data").aio.read_bytes("/app/test")`。`device.factory_reset()` 会清除该实例数据，返回新身份和可选的清理错误。
+
 ## 安装
 
 使用带 GIL 的 64 位 CPython 3.10 及以上版本。从当前工作区[构建并安装](#从源码构建与验证)，或在虚拟环境中安装同一版本的 wheel。文件名中的 `cp310-abi3` 表示从 CPython 3.10 开始的稳定 ABI。下面以 0.3.1 为例。
@@ -23,6 +29,26 @@ python3 -m venv .venv
 以下示例中的 `python` 指已安装 SDK 的解释器。安装 wheel 无需 Rust 或额外 Python 依赖。可先用 `python -c "import velalab as v; print(v.__version__, len(v.models()))"` 检查本地机型表。Windows 终端输出中文遇到编码问题时可使用 `python -X utf8`。
 
 操作设备需要单独安装配套的 VelaLab 宿主、QEMU 和对应固件。使用设备调试服务还需要宿主的 Guest Tools 程序。wheel 内只包含 Python 包和绑定库，模拟器本身不依赖 Python。开发时使用同一次检出的宿主、Guest Tools 和[仓库固定的 QEMU](../../docs/BUILD.md)。
+
+## 官方模拟器
+
+`Host().official` 管理[小米 SDK 开发镜像](../../docs/OFFICIAL.md)，与运行原厂固件的 `Host().devices()` 分开。创建前先准备工具链。已有设备可用 `sdk.device("sdk-1").session()` 连接当前会话。
+
+```python
+from pathlib import Path
+from velalab import Host
+
+sdk = Host().official
+print(sdk.presets())
+device = sdk.create("lab50", "vela-watch-5.0@20261106",
+                    screen={"shape": "rect", "width": 336, "height": 480, "density": 340})
+session = device.start()
+app = session.install("demo.rpk")
+session.launch(app["target"])
+Path("screen.png").write_bytes(session.screenshot())
+```
+
+`device.status()` 查启动状态，`device.stop()` 关机。会话可调用 `tap`、`swipe`、`press`、`pause`、`resume`、`logs`、`shell`、`stop_app`。调试包用 `inspect(包名)` 启动后再读 `tree()` 和 `heap()`，用 `detach()` 断开。异步调用使用 `await session.aio.logs()` 等。设备重启后应重新取得会话。
 
 ## 接手运行中的实例
 

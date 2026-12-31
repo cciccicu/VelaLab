@@ -72,19 +72,10 @@
   white-space: nowrap;
   font-size: 12px;
 }
-.vl-diag textarea {
-  margin: 8px 14px 0;
-  max-height: 50%;
-  min-height: 40px;
-  resize: vertical;
-}
-.vl-diag textarea,
 .vl-diag pre {
   font:
     12px/1.55 Consolas,
     monospace;
-}
-.vl-diag pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 5px 0;

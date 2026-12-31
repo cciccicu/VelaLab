@@ -2,7 +2,7 @@
 use super::{MAX_BYTES, read_at, word};
 use crate::provision::nand::{CHUNK, STRIDE};
 use anyhow::{Context, Result, ensure};
-use std::{collections::HashMap, fs::File, io::Read};
+use std::{collections::HashMap, fs::File, io::Read, ops::Range};
 
 #[derive(Clone, Copy, PartialOrd, Ord, PartialEq, Eq)]
 struct Stamp(u32, u64);
@@ -15,13 +15,17 @@ struct Header {
     size: usize,
 }
 
-pub(super) fn read(file: &mut File, start: u32) -> Result<Vec<u8>> {
+pub(super) fn read(file: &mut File, range: Range<u32>) -> Result<Vec<u8>> {
     const BLOCK: usize = 64;
     let mut buf = vec![0; BLOCK * STRIDE];
     let mut headers = HashMap::<u32, Header>::new();
     let mut chunks = Vec::new();
-    let end = file.metadata()?.len() / STRIDE as u64;
-    for block in (u64::from(start)..end).step_by(BLOCK) {
+    let end = u64::from(range.end);
+    ensure!(
+        file.metadata()?.len() >= end * STRIDE as u64,
+        "NAND 数据分区不完整"
+    );
+    for block in (u64::from(range.start)..end).step_by(BLOCK) {
         // YAFFS writes pages in order within each erase block.
         read_at(file, block * STRIDE as u64, &mut buf[..STRIDE])?;
         if matches!(word(&buf, CHUNK), 0 | u32::MAX) {
@@ -93,4 +97,35 @@ pub(super) fn read(file: &mut File, start: u32) -> Result<Vec<u8>> {
         dest.copy_from_slice(&page[..dest.len()]);
     }
     Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provision::{put, words};
+    use std::io::Write;
+
+    #[test]
+    fn unrelated_trailing_pages_cannot_override_saved_logs() -> Result<()> {
+        let mut file = tempfile::tempfile()?;
+        file.write_all(&vec![0xff; STRIDE * 64])?;
+        for (seq, data) in [(0x1001, b"actual"), (0x8001, b"unused")] {
+            let mut block = vec![0xff; STRIDE * 64];
+            for (i, parent, name, kind) in [(0, 1, "log", 3), (1, 257, "tmp.log", 1)] {
+                let page = &mut block[i * STRIDE..];
+                words(page, 0, &[kind, parent]);
+                put(page, 10, name.as_bytes());
+                page[10 + name.len()] = 0;
+                words(page, 292, &[6]);
+                words(page, CHUNK, &[seq, 257 + i as u32, 0x8000_0000 | parent, 6]);
+            }
+            let payload = &mut block[2 * STRIDE..];
+            put(payload, 0, data);
+            words(payload, CHUNK, &[seq, 258, 1, 6]);
+            file.write_all(&block)?;
+        }
+        assert_eq!(read(&mut file, 64..128)?, b"actual");
+        assert!(read(&mut file, 64..256).is_err());
+        Ok(())
+    }
 }

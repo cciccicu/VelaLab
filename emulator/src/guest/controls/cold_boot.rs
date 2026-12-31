@@ -3,7 +3,7 @@ use super::{Commit, Key, Setting};
 use crate::settings::ScreenTimeout;
 use crate::{
     BluetoothState, Button, ConfigUpdate, DebugService, DevelopmentSetup, Device, Host,
-    RawHardware, Session, SetupChange, StartOptions,
+    RawHardware, ScreenState, Session, SetupChange, StartOptions,
 };
 use anyhow::{Context, Result, ensure};
 use std::{env, path::PathBuf, time::Duration};
@@ -94,11 +94,16 @@ async fn verify(device: &Device, factory_timeout: u32) -> Result<()> {
     Ok(())
 }
 
-async fn exercise(board: &str, version: &str, ota_var: &str, factory_timeout: u32) -> Result<()> {
+async fn exercise(
+    board: &str,
+    version: &str,
+    ota_var: &str,
+    verify: impl AsyncFnOnce(&Device) -> Result<()>,
+) -> Result<()> {
     let root = PathBuf::from(env::var_os("VELALAB_TEST_ROOT").context("set VELALAB_TEST_ROOT")?);
     let ota = PathBuf::from(env::var_os(ota_var).with_context(|| format!("set {ota_var}"))?);
     let binaries = Host::at_root(&root)?;
-    let temp = tempfile::tempdir()?;
+    let mut temp = tempfile::tempdir()?;
     let host = Host::new(binaries.executable, binaries.qemu, temp.path());
     let config = ConfigUpdate {
         debug_service: Some(DebugService::Enabled),
@@ -110,21 +115,121 @@ async fn exercise(board: &str, version: &str, ota_var: &str, factory_timeout: u3
     host.create(board, Some(version), "dimmer", Some(&ota), config)
         .await?;
     let device = host.device("dimmer")?;
-    let check = verify(&device, factory_timeout).await;
-    if device.status().await?.device.pid.is_some() {
-        device.stop(false).await?;
+    // From this point a failed launch may leave a live worker behind.
+    // Keep the image and host-side logs until shutdown is confirmed.
+    temp.disable_cleanup(true);
+    eprintln!("test instance: {}", temp.path().display());
+    let check = verify(&device).await;
+    if check.is_err() {
+        eprintln!("status: {:?}", device.status().await);
+        eprintln!("faults: {:?}", device.faults().await);
     }
-    check
+    if let Some(run) = device.active_run()? {
+        device.stop(false).await?;
+        // QMP quit confirms the QEMU exit. The supervisor can still be
+        // publishing this session's final record in the temporary folder.
+        let exit = device.logs_dir(&run.session).join("exit.json");
+        timeout(Duration::from_secs(4), async {
+            while !exit.try_exists()? {
+                sleep(Duration::from_millis(25)).await;
+            }
+            std::io::Result::Ok(())
+        })
+        .await
+        .context("等待测试实例退出记录超时")??;
+    }
+    check?;
+    temp.close()?;
+    Ok(())
 }
 
 #[tokio::test]
 #[ignore = "needs the stock p65 OTA, built worker, guest and patched QEMU"]
 async fn dimmer_survives_cold_boot() -> Result<()> {
-    exercise("p65", "3.100.043", "VELALAB_TEST_OTA", 4800).await
+    exercise("p65", "3.100.043", "VELALAB_TEST_OTA", async |d| {
+        verify(d, 4800).await
+    })
+    .await
 }
 
 #[tokio::test]
 #[ignore = "needs the stock q63 OTA, built worker, guest and patched QEMU"]
 async fn adaptive_to_fixed_survives_cold_boot() -> Result<()> {
-    exercise("q63", "4.101.020", "VELALAB_TEST_Q63_OTA", 0).await
+    exercise("q63", "4.101.020", "VELALAB_TEST_Q63_OTA", async |d| {
+        verify(d, 0).await
+    })
+    .await
 }
+
+async fn observe_mode(session: &Session, wanted: ScreenState) -> Result<()> {
+    timeout(Duration::from_secs(100), async {
+        loop {
+            let status = session.status().await?;
+            ensure!(status.boot_generation == Some(0), "unexpected reset");
+            let probe = status.probe.context("missing hardware observation")?;
+            if probe.screen_state() == wanted {
+                println!("{wanted:?} at {:?}", probe.last_frame);
+                return Ok(());
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .with_context(|| format!("no transition to {wanted:?}"))?
+}
+
+async fn verify_aod(device: &Device) -> Result<()> {
+    let s = start(device, true).await?;
+    let settings = s.settings();
+    let change = async |mode| -> Result<()> {
+        let wanted = Setting::AlwaysOn(mode);
+        let result = settings.write(wanted).await?;
+        let observed = settings
+            .wait_published(&result, Duration::from_secs(35))
+            .await?;
+        ensure!(observed.matches(wanted), "not published: {observed:?}");
+        Ok(())
+    };
+    change(2).await?;
+    s.wake().await?;
+    observe_mode(&s, ScreenState::Awake).await?;
+    observe_mode(&s, ScreenState::AlwaysOn).await?;
+    let first = s.frame().await?;
+    ensure!(first.rgb.iter().any(|&x| x > 0), "black always-on face");
+    let error = s
+        .inspect()
+        .await
+        .err()
+        .context("unexpected interactive tree")?;
+    ensure!(format!("{error:#}").contains("息屏表盘"), "{error:#}");
+    // Keep sampling for longer than a full minute. Neither a screenshot
+    // nor a status or tree query may promote the face to an active page.
+    let start = tokio::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(65) {
+        let probe = s.status().await?.probe.context("missing display")?;
+        ensure!(probe.screen_state() == ScreenState::AlwaysOn, "lost AOD");
+        sleep(Duration::from_secs(2)).await;
+    }
+    let next = s.frame().await?;
+    ensure!(
+        next.rgb.iter().any(|&x| x > 0) && first.rgb != next.rgb,
+        "no minute refresh"
+    );
+    s.wake().await?;
+    observe_mode(&s, ScreenState::Awake).await?;
+    change(0).await?;
+    observe_mode(&s, ScreenState::Off).await?;
+    ensure!(s.frame().await?.rgb.iter().all(|&x| x == 0), "stale panel");
+    s.wake().await?;
+    observe_mode(&s, ScreenState::Awake).await
+}
+
+#[tokio::test]
+#[ignore = "full OTA, matched host/guest, and a stock dial with automatic AOD"]
+async fn stock_aod_minute_and_black_panel() -> Result<()> {
+    let target = env::var("VELALAB_TEST_AOD_TARGET")?;
+    let (board, version) = target.split_once('@').context("expected board@version")?;
+    exercise(board, version, "VELALAB_TEST_OTA", verify_aod).await
+}
+
+mod notifications;

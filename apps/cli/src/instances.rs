@@ -39,6 +39,28 @@ pub enum Emulator {
         #[arg(long, conflicts_with = "setup")]
         clear_setup: bool,
     },
+    /// 复制已关机实例的存储，生成独立实例
+    Clone {
+        instance: String,
+        destination: String,
+        #[arg(long)]
+        display_name: Option<String>,
+    },
+    /// 用原厂固件重建已关机实例，清除设备数据
+    Reset {
+        instance: String,
+        #[arg(long)]
+        ota: Option<PathBuf>,
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
+    /// 查看固件缓存。--remove 只移除工具管理的指定全量包
+    Cache {
+        #[arg(long, value_name = "PRESET@VERSION")]
+        remove: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// 删除已停止的实例和它的全部存档
     Delete { instance: String },
 }
@@ -315,6 +337,85 @@ impl Emulator {
                 } else {
                     print_config(d.update_config(config.update(clear_setup))?);
                     println!("配置已保存");
+                }
+            }
+            Self::Clone {
+                instance,
+                destination,
+                display_name,
+            } => {
+                local_host()?
+                    .device(&instance)?
+                    .offline()?
+                    .clone_to(&destination, display_name)?;
+                println!("已从 {instance} 克隆到 {destination}");
+            }
+            Self::Reset {
+                instance,
+                ota,
+                confirm,
+            } => {
+                ensure!(confirm, "恢复出厂设置需要 --confirm");
+                let reset = local_host()?
+                    .device(&instance)?
+                    .offline()?
+                    .factory_reset(ota.as_deref())?;
+                println!("已恢复出厂设置  {instance}  {}", reset.identity.version);
+                if let Some(error) = reset.cleanup_error {
+                    eprintln!("旧存储清理失败  {error:#}")
+                }
+            }
+            Self::Cache { remove, json } => {
+                let host = local_host()?;
+                if let Some(preset) = remove {
+                    let (board, version) = parse_preset(&preset)?;
+                    let outcome = host.remove_cached_firmware(
+                        board,
+                        version.context("指定缓存需要机型和版本，例如 n67@3.1.190")?,
+                    )?;
+                    if json {
+                        return crate::json(&outcome);
+                    }
+                    match outcome {
+                        emulator::CacheRemoval::Missing => println!("未缓存 {preset}"),
+                        emulator::CacheRemoval::Protected => {
+                            anyhow::bail!("文件不属于可清理的受管缓存，已保留")
+                        }
+                        emulator::CacheRemoval::Removed {
+                            bytes,
+                            marker_error,
+                        } => {
+                            println!("已清理 {bytes} 字节");
+                            if let Some(e) = marker_error {
+                                eprintln!("缓存标记清理失败  {e}")
+                            }
+                        }
+                    }
+                } else {
+                    let cache = host.firmware_cache()?;
+                    if json {
+                        return crate::json(&cache);
+                    }
+                    for entry in cache
+                        .files
+                        .values()
+                        .filter(|e| e.state != emulator::CacheState::Missing)
+                    {
+                        let versions = entry
+                            .versions
+                            .iter()
+                            .map(|v| format!("{}@{}", v.board, v.version))
+                            .collect::<Vec<_>>()
+                            .join("、");
+                        let kind = match entry.state {
+                            emulator::CacheState::WrongSize => "大小不符",
+                            emulator::CacheState::NotRegular => "非常规文件",
+                            _ if entry.managed => "受管",
+                            _ => "受保护",
+                        };
+                        println!("{versions}  {} 字节  {kind}", entry.cached_bytes);
+                    }
+                    println!("本地固件共 {} 字节", cache.cached_bytes);
                 }
             }
             Self::Delete { instance } => {

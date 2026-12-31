@@ -2,12 +2,20 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "p65",
-    sensors: SensorSet::NINE_AXIS_LIGHT.with_gnss(GnssReceiver::Spi("vendor/gps/gnss_demo.bin")),
+    sensors: SensorSet::NINE_AXIS_LIGHT.with_gnss(GnssReceiver::Spi),
     name: "REDMI Watch 6",
     model_number: "M2523W1",
     astrobox_id: "xmrw6",
     product: "miwear.watch.p65",
-    versions: &[catalog::P65_3_100_043],
+    versions: &[
+        catalog::P65_3_100_043,
+        catalog::P65_3_100_039,
+        catalog::P65_3_100_031,
+        catalog::P65_3_100_023,
+        catalog::P65_3_1_225,
+        catalog::P65_3_1_221,
+        catalog::P65_3_1_209,
+    ],
     platform: Platform::Bes,
     xring: None,
     chip: "best1502p",

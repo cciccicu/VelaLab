@@ -7,7 +7,12 @@ pub(super) const PRESET: Model = Model {
     model_number: "M2401B1",
     astrobox_id: "xmb9p",
     product: "miwear.watch.n67cn",
-    versions: &[catalog::N67_3_1_190],
+    versions: &[
+        catalog::N67_3_1_190,
+        catalog::N67_3_1_187,
+        catalog::N67_3_1_175,
+        catalog::N67_3_1_171,
+    ],
     platform: Platform::Bes,
     xring: None,
     chip: "best1503",

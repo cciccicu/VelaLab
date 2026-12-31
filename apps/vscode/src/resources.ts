@@ -1,6 +1,8 @@
 import * as vscode from 'vscode'
 import { kinds, type Kind, type Session } from './api'
 import { message } from './client'
+import type { registerFiles } from './files'
+import type { OpenPanel } from './panels'
 import { progress } from './ui'
 import type { Workbench } from './workbench'
 
@@ -153,7 +155,7 @@ async function list(w: Workbench, group: Group, token: vscode.CancellationToken)
   )
 }
 
-export function registerResources(w: Workbench) {
+export function registerResources(w: Workbench, data: ReturnType<typeof registerFiles>, open: OpenPanel) {
   const changed = new vscode.EventEmitter<void>()
   let source: vscode.CancellationTokenSource | undefined
   let key: string | undefined
@@ -190,6 +192,7 @@ export function registerResources(w: Workbench) {
     let hint = w.error || state?.fault || undefined
     if (!hint) {
       if (!state) hint = w.device ? '正在连接设备…' : '请先选择设备'
+      else if (state.official) hint = '请使用设备旁的「官方模拟器 · 快应用与调试」安装或启动应用。'
       else if (!state.running) hint = '设备已关机'
       else if (!current?.ref || !state.ready) hint = '正在等待设备启动…'
     }
@@ -240,6 +243,25 @@ export function registerResources(w: Workbench) {
     } finally {
       if (w.current?.ref?.session === ref.session) refresh(true)
     }
+  }
+
+  for (const op of ['directories', 'export', 'import', 'clear', 'logs'] as const) {
+    w.register('app.' + op, async (row?: Resource) => {
+      if (!(row instanceof Resource) || row.group.kind !== 'quickapp') return
+      const ref = row.group.ref
+      if (op === 'logs') {
+        const result = await w.client.call('device/inspect/apps', ref)
+        if (ref.session !== w.current?.ref?.session) return
+        const app = result.apps.find((a) => a.package === row.key)
+        if (app?.running == null && Object.keys(result.issues).length)
+          throw new Error(
+            Object.values(result.issues)
+              .map((issue) => issue.message)
+              .join(' · '),
+          )
+        await open('logView', { source: 'quickapp', task: app?.pid, app: row.title })
+      } else await data(ref, row.key, op)
+    })
   }
 
   w.register('refreshResources', () => refresh(true))

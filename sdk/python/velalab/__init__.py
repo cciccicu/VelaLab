@@ -2,6 +2,7 @@
 
 from ._native import __version__ as __version__
 from .audio import PcmFormat
+from .official import OfficialDevice, OfficialHost, OfficialScreen, OfficialSession
 from .client import Device, Host, Session
 from .companion import Notice
 from .deploy import Failure
@@ -28,6 +29,10 @@ __all__ = [
     "Failure",
     "GnssFix",
     "Host",
+    "OfficialHost",
+    "OfficialDevice",
+    "OfficialSession",
+    "OfficialScreen",
     "InputStep",
     "Installation",
     "JsFrame",

@@ -1,0 +1,265 @@
+* {
+  box-sizing: border-box;
+}
+[hidden],
+footer:empty,
+header:empty {
+  display: none !important;
+}
+body {
+  margin: 0;
+  padding: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  color: var(--vscode-foreground);
+  font: var(--vscode-font-size)/1.45 var(--vscode-font-family);
+  overflow: hidden;
+}
+header,
+.row,
+form {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+header {
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  max-height: 53vh;
+  overflow: auto;
+}
+main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 11px;
+}
+footer {
+  border-top: 1px solid var(--vscode-panel-border);
+  font-size: 12px;
+  padding: 4px 10px;
+  color: var(--vscode-descriptionForeground);
+  max-height: 28vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.error {
+  color: var(--vscode-errorForeground);
+}
+button,
+input,
+select,
+textarea {
+  color: inherit;
+  font: inherit;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 3px 7px;
+}
+button {
+  background: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+button[aria-pressed='true'] {
+  background: var(--vscode-toolbar-activeBackground);
+  color: var(--vscode-textLink-foreground);
+}
+button.primary {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+}
+button.primary:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+input,
+textarea {
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border-color: var(--vscode-input-border, transparent);
+}
+input[type='checkbox'],
+input[type='range'] {
+  accent-color: var(--vscode-focusBorder);
+}
+input[type='number'] {
+  width: 108px;
+}
+select,
+option {
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  border-color: var(--vscode-dropdown-border);
+}
+:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+textarea,
+pre,
+code,
+.log-list {
+  font: var(--vscode-editor-font-size)/1.5 var(--vscode-editor-font-family);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+textarea {
+  width: 100%;
+  min-height: 62px;
+  resize: vertical;
+}
+pre,
+p {
+  margin: 4px 0;
+}
+small,
+.muted,
+dt {
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+}
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+.grow {
+  flex: 1 1 110px;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.stack > .row {
+  align-items: end;
+}
+section {
+  border-bottom: 1px solid var(--vscode-panel-border);
+  padding: 7px 1px;
+  overflow-wrap: anywhere;
+}
+.empty {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  height: 100%;
+  color: var(--vscode-descriptionForeground);
+}
+dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(78px, max-content) minmax(0, 1fr);
+  gap: 5px 12px;
+}
+dt,
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+summary {
+  cursor: pointer;
+}
+details {
+  padding-block: 4px;
+}
+.log-list {
+  padding: 0;
+  outline: none;
+}
+.log-list > div[data-index] {
+  padding: 1px 10px;
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.log-list > div[data-index]:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.log-list > div.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.log-list small {
+  flex: none;
+  white-space: pre;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.log-list .selected small {
+  color: inherit;
+}
+.log-list .warn {
+  color: var(--vscode-editorWarning-foreground);
+}
+.log-list .selected {
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+}
+.actions input[type='number'] {
+  width: 82px;
+}
+.actions > label {
+  font-size: 12px;
+}
+.actions .row {
+  margin-left: auto;
+}
+textarea.editor {
+  height: 100%;
+  min-height: 96px;
+}
+@media (max-width: 520px) {
+  .log-list > div[data-index] {
+    display: block;
+    border-bottom: 1px solid var(--vscode-panel-border);
+  }
+  .log-list small {
+    display: block;
+    max-width: none;
+  }
+}
+.chat {
+  height: 100%;
+  min-height: 200px;
+}
+.conversation {
+  min-height: 60px;
+  flex: 1;
+  overflow: auto;
+  user-select: text;
+}
+.conversation section {
+  padding: 2px 0;
+}
+.conversation button {
+  font-size: 11px;
+  margin-left: auto;
+}
+.chat textarea {
+  min-height: 36px;
+}
+main > .stack + details {
+  margin-top: 12px;
+}

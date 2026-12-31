@@ -88,8 +88,8 @@ async fn requests_use_current_session_and_preserve_acknowledgement() -> Result<(
             channel.read_line(&mut line).await?;
             let (session, req): (String, protocol::Request) = serde_json::from_str(&line)?;
             assert_eq!(session, "123-4");
-            let protocol::Request::Radio(op) = req else {
-                panic!("expected Radio")
+            let protocol::Request::Radio(op, None) = req else {
+                panic!("expected unbound Radio")
             };
             let reply = match (index, op) {
                 (0, Operation::Watchfaces) => Ok(Outcome::Watchfaces {

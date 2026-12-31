@@ -110,6 +110,9 @@ pub struct Probe {
     pub bt_page_scan: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub xring: Option<crate::XringDiagnostics>,
+    /// Live AOD sample. Absence means that only hardware diagnostics are available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware_aod: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -122,11 +125,20 @@ pub enum ScreenState {
 }
 
 impl Probe {
-    /// XRING can display an always-on face without an interactive page.
+    /// VM execution state, independent of the panel's power mode.
+    pub fn paused(&self) -> bool {
+        self.qmp == "paused"
+    }
+
+    /// Live probes distinguish a visible always-on face from an interactive
+    /// page using the stock screen service.
     pub fn screen_state(&self) -> ScreenState {
         if !self.panel_visible {
             ScreenState::Off
-        } else if self.xring.as_ref().is_some_and(|d| d.panel_idle) {
+        } else if self
+            .firmware_aod
+            .unwrap_or_else(|| self.xring.as_ref().is_some_and(|d| d.panel_idle))
+        {
             ScreenState::AlwaysOn
         } else {
             ScreenState::Awake
@@ -135,7 +147,8 @@ impl Probe {
 }
 
 mod boot;
-pub(crate) use boot::boot_image;
+mod display;
+pub(crate) use boot::SystemSignals;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Exit {
@@ -247,8 +260,12 @@ fn modified(path: &Path) -> Result<Option<String>> {
 impl Device {
     pub(super) fn check_identity(&self) -> Result<Device> {
         let current = self.host.device(&self.name)?;
+        // A firmware switch preserves the instance UUID. This handle still
+        // carries the previous partition layout and Guest Tools profile.
         ensure!(
-            self.config.instance_id == current.config.instance_id,
+            self.config.instance_id == current.config.instance_id
+                && self.model.board == current.model.board
+                && self.firmware.version == current.firmware.version,
             crate::InstanceError::Replaced
         );
         Ok(current)
@@ -494,6 +511,16 @@ mod status;
 pub(crate) use status::StatusStreams;
 
 impl Session {
+    /// Identity of the firmware boot, shared by execution, app control and input.
+    pub(crate) async fn boot_generation(&self) -> Result<u64> {
+        timeout(
+            protocol::REQUEST_TIMEOUT,
+            protocol::boot_generation(&self.active()?),
+        )
+        .await
+        .context("读取设备复位代次超时")?
+    }
+
     /// Read only this run. Use Device::status for the last exit or a later run.
     pub async fn status(&self) -> Result<Status> {
         self.device.status_for(Some(self.id())).await
@@ -844,6 +871,37 @@ mod tests {
         assert!(d.delete().is_err());
         replacement.check_identity()?;
         replacement.delete()
+    }
+
+    #[test]
+    fn stale_handles_cannot_use_another_selection_with_the_same_uuid() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let host = crate::Host::new("worker", "qemu", root.path());
+        let old = test_device(&host, "band")?;
+        let record = old.path.join("device.json");
+        let mut current = old.config.clone();
+        current.identity.display_name = Some("renamed".into());
+        current.identity.firmware = "local-copy".into();
+        crate::write_json(&record, &current)?;
+        assert_eq!(old.check_identity()?.display_name(), "renamed");
+
+        for (board, version) in [("o66", "3.1.28"), ("o66nfc", old.firmware.version)] {
+            current.identity = crate::Model::select(board, Some(version))?
+                .config("other".into(), old.identity().mac.clone());
+            crate::write_json(&record, &current)?;
+            for err in [
+                old.check_identity().unwrap_err(),
+                old.lifecycle_lock().unwrap_err(),
+                old.config().unwrap_err(),
+            ] {
+                assert_eq!(
+                    crate::OperationError::classify(&err).code,
+                    crate::ErrorCode::InstanceReplaced
+                );
+            }
+            host.device("band")?.check_identity()?;
+        }
+        Ok(())
     }
 
     #[test]

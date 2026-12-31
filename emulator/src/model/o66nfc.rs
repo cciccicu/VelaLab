@@ -1,31 +1,22 @@
 use super::*;
 
+// Only releases verified for all boards using this list. A new NFC-only
+// release belongs on the NFC preset, not in this shared group.
+pub(super) const SHARED_3_1: &[Firmware] = &[
+    catalog::O66NFC_3_1_33,
+    catalog::O66_3_1_28,
+    catalog::O66_3_1_26,
+    catalog::O66_3_1_23,
+    catalog::O66_3_1_16,
+];
+
 pub(super) const PRESET: Model = Model {
     board: "o66nfc",
-    sensors: SensorSet::IMU,
     name: "小米手环 10 NFC",
     model_number: "M2456B1",
     astrobox_id: "xmb10nfc",
     product: "miwear.watch.o66nfc",
-    versions: &[catalog::O66NFC_3_1_33],
-    platform: Platform::Bes,
-    xring: None,
-    chip: "best1503",
-    screen: [212, 520],
-    shape: ScreenShape::Pill,
-    corner_radius: 104,
-    uart: 1,
-    buttons: &[],
-    crown: false,
-    wake: WakeMethod::Tap,
+    versions: SHARED_3_1,
     board_id: Some(1),
-    storage: Storage::Yaffs {
-        pages: 65536,
-        magic: "o66",
-    },
-    factory: Factory::RawInfo,
-    firmware_files: &["vela_ap.bin"],
-    boot_seconds: boot_limit(60),
-    tcg: Tcg::Parallel,
-    experimental: false,
+    ..o66::PRESET
 };

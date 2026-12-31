@@ -15,6 +15,27 @@
 
 查询多级帮助时，`velalab help device logs` 无需指定实例。已写好命令时，也可以在末尾加 `-h` 或 `--help`，例如 `velalab device lab9 logs --help`。查看帮助不会启动设备。
 
+## 运行控制与离线维护
+
+```sh
+velalab device band10 pause
+velalab device band10 resume
+velalab device band10 commands
+velalab device band10 canopus dev resolve
+velalab emulator cache
+```
+
+`commands` 向当前 NSH 查询命令和内置应用。关机后可以独占打开存档。以下示例先克隆，再查看副本的用户数据。
+
+```sh
+velalab emulator clone band10 copy10 --display-name "调试副本"
+velalab device copy10 offline list data /
+```
+
+`velalab emulator reset copy10 --confirm` 会清除副本存档。原厂全量包不在原位置时用 `--ota 路径` 指定同版本文件。`velalab emulator cache --remove 型号@版本` 只清理已核验的受管下载包。分区命名与整卷操作见[关机存储](OFFLINE.md)。
+
+快应用可用 `velalab official catalog` 查看开发镜像，通过 `velalab official create lab50 vela-watch-5.0@20261106` 自动匹配运行时。屏幕参数与 `velalab official console` 的用法见[官方模拟器](OFFICIAL.md)。原厂固件的设备列表和启动命令始终只操作原厂实例。
+
 ## 快速开始
 
 在已有工程目录执行 `velalab inspect`，或在准备好的空目录中初始化。以下示例以小米手环 9 Pro 为目标。
@@ -103,7 +124,7 @@ velalab build --release --output ../packages
 
 新工程只生成 `src/`、`.gitignore` 和内容为 `{"type":"quickapp"}` 的 `velalab.json`。应用包名、版本、设备类型、页面入口仍写在 `src/manifest.json`。需要 npm 依赖时可自行添加 `package.json` 并安装。添加依赖、脚本或本地 Toolkit 都不会改变默认构建方式。
 
-- 默认用 Node.js 调用官方 `VelaUxBuilder`。所选清单决定源码目录，`--release` 决定编译模式。两种模式都沿用官方 JSC 默认值。要启用字节码，可在 `quickapp.config.js` 中写 `module.exports = { enableJsc: true }`。
+- 默认用 Node.js 调用官方 `VelaUxBuilder`。所选清单决定源码目录，`--release` 决定编译模式。调试和发布均默认生成 JSC 字节码，减少设备加载页面时解析 JS 源码的内存开销。需要保留 JS 源码时，在工程根目录的 `quickapp.config.js` 中设置 `module.exports = { enableJsc: false }`。
 - VelaLab 将 Toolkit 的中间文件和打包目录放在临时目录中，忽略 `quickapp.config.js` 的 `outputPath` 和 `releasePath`。构建成功后只将本次 RPK 写入 `dist/` 或 `--output` 指定的目录，仅替换同名包。
 - 同一工程有多个入口时可用 `velalab build extra/manifest.json` 选定入口。工程根目录的 `velalab.json` 或 `quickapp.config.js` 可让非标准入口共用工程设置。单独的上级 `package.json` 不会接管产物目录。构建会核对 RPK 根清单的包名和 `versionCode`。要完整检查包内容，请使用 `velalab inspect 文件.rpk`。
 

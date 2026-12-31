@@ -1,4 +1,4 @@
-//! Private CPython extension. Only use the public velalab-emulator crate.
+//! Private CPython extension. Use the public emulator and official SDK backends.
 mod companion;
 mod display;
 mod guest;
@@ -32,7 +32,21 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<display::Frame>()?;
     m.add_class::<display::WidgetTree>()?;
     m.add_class::<streams::Stream>()?;
+    m.add_function(wrap_pyfunction!(official_request, m)?)?;
     m.add_function(wrap_pyfunction!(host::models, m)?)?;
     m.add_function(wrap_pyfunction!(host::visible_span, m)?)?;
     Ok(())
+}
+
+#[pyfunction]
+fn official_request(
+    root: std::path::PathBuf,
+    request: &Bound<'_, PyAny>,
+    session: Option<String>,
+) -> PyResult<task::Task> {
+    let action = task::parse(request)?;
+    let backend = official::Backend::at_root(root);
+    Ok(task::Task::data(async move {
+        backend.execute(action, session.as_deref()).await
+    }))
 }

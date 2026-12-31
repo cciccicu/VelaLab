@@ -99,8 +99,9 @@ export function useDevice(hardwareVisible: boolean) {
     }
   }, [selection])
 
+  const waitForSdk = !!current?.official && status?.boot?.state !== 'ready'
   useEffect(() => {
-    if (!token) return
+    if (!token || waitForSdk) return
     let live = true
     let first = true
     const sink = frame.current
@@ -123,7 +124,7 @@ export function useDevice(hardwareVisible: boolean) {
     return () => {
       live = false
     }
-  }, [token, frameAttempt])
+  }, [token, frameAttempt, waitForSdk])
 
   const refreshHardware = useCallback(async () => {
     const id = ++sample.current
@@ -141,7 +142,7 @@ export function useDevice(hardwareVisible: boolean) {
   }, [token])
 
   useEffect(() => {
-    if (!token) return
+    if (!token || current?.official || status?.paused) return
     let live = true
     let timer: number
     async function poll() {
@@ -155,7 +156,7 @@ export function useDevice(hardwareVisible: boolean) {
       clearTimeout(timer)
       sample.current++
     }
-  }, [token, hardwareVisible, refreshHardware])
+  }, [token, current?.official, status?.paused, hardwareVisible, refreshHardware])
 
   useEffect(() => {
     if (!notice || notice.bad) return
@@ -176,6 +177,8 @@ export function useDevice(hardwareVisible: boolean) {
         }
       }
       await refresh(instance, true)
+      if (current?.official && action === 'start')
+        tell('官方模拟器已启动。如果屏幕为空，请在「应用与资源」中启动快应用。')
       if (batteryLevel != null) tell('已在启动时写入模拟电量 ' + batteryLevel + '%')
     } catch (e) {
       fail(e)
@@ -203,7 +206,7 @@ export function useDevice(hardwareVisible: boolean) {
     model,
     loaded,
     busy,
-    battery: token && (hardwareError ? '读取失败' : batteryLabel(readings)),
+    battery: !current?.official && token && (hardwareError ? '读取失败' : batteryLabel(readings)),
     readings,
     hardwareError,
     refreshHardware,

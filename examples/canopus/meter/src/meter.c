@@ -1,5 +1,13 @@
-/* A minimal portable module. The counter is private to this module. */
+/* The counter is private to this module. Both manifests use the same source. */
 #include "canopus_module_entry.h"
+
+/* The SDK entry header selects the loader and supplies the exact target ID
+ * for target builds. Portable builds have no firmware-specific header. */
+#ifdef CANOPUS_TARGET_ID
+#define METER_TARGET CANOPUS_TARGET_ID
+#else
+#define METER_TARGET "portable-thumbv8m"
+#endif
 
 static int32_t ready(const struct canopus_context_v1 *ctx)
 {
@@ -32,7 +40,7 @@ static int32_t query(struct canopus_status_writer_v1 *w) { (void)w; return 0; }
 
 static const struct canopus_module_descriptor_v1 meter = {
     sizeof(meter), CANOPUS_ABI_MAJOR, CANOPUS_ABI_MINOR, 0,
-    "lab_meter", "1.0.0", "meter", "portable-thumbv8m",
+    "lab_meter", "1.0.0", "meter", METER_TARGET,
     ready, count_start, finish, finish, query, 0, 0,
 };
 CANOPUS_MODULE_ENTRY(meter)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared by the Windows and Linux builds. Pin a commit, never a moving branch.
 qemu_repo=https://github.com/cciccicu/qemu-miwear.git
-qemu_rev=e4a57c776e3ef609550ff341fc7d6186a07af611
+qemu_rev=ca4debe70dd412390f30f546b7fee9d4d98ea786
 # git archive --format=tar.gz --prefix=qemu-miwear/ "$qemu_rev" | sha256sum
-qemu_archive_sha256=fbf727a55250cadae7e77130b76ae52c4dcfce4401b0820bdb7e2b65f6cade7b
+qemu_archive_sha256=d4ffef07281dd2f82cf9d84fdcc6f66a86b36e60c5227afdf4da9d37fe165011

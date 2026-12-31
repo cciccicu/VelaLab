@@ -8,6 +8,9 @@ use anyhow::{Context, Result, ensure};
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 
+mod commands;
+pub use commands::NshCommands;
+
 pub struct GuestTerminal {
     pub pid: u32,
     session: Session,

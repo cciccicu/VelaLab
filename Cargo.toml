@@ -11,7 +11,9 @@ members = [
     "compilers/quickapp",
     "compilers/watchface",
     "crates/paths",
+    "crates/official",
     "crates/project",
+    "crates/canopus-development",
     "crates/toolchain",
     "crates/artifacts",
     "crates/watchface-format",
@@ -45,7 +47,9 @@ emulator = { package = "velalab-emulator", path = "emulator" }
 velalab-device-io = { path = "crates/device-io" }
 velalab-images = { path = "crates/images" }
 velalab-paths = { path = "crates/paths" }
+official = { package = "velalab-official", path = "crates/official" }
 velalab-project = { path = "crates/project" }
+velalab-canopus-development = { path = "crates/canopus-development" }
 velalab-toolchain = { path = "crates/toolchain" }
 velalab-canopus = { path = "compilers/canopus" }
 velalab-quickapp = { path = "compilers/quickapp" }

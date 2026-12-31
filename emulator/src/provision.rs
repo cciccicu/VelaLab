@@ -1,8 +1,11 @@
 //! Publish a fully provisioned instance by renaming its private staging directory.
 pub(super) mod emmc;
+#[cfg(test)]
+pub(crate) mod fixtures;
+mod index;
 pub(super) mod manifest;
 pub(crate) mod nand;
-mod nor;
+pub(crate) mod nor;
 
 use crate::{
     CreateProgress, InstanceIdentity, Storage, StoredInstance, development::Binding,
@@ -13,7 +16,7 @@ use memchr::memmem::{find, find_iter};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{Cursor, Read, Seek},
+    io::{Read, Seek},
     path::Path,
 };
 use zip::ZipArchive;
@@ -86,6 +89,25 @@ fn initial_data(selected: Selection, binding: &Binding) -> Result<BTreeMap<&'sta
     Ok(files)
 }
 
+// Both import and offline checks must reject the same malformed containers.
+enum Source {
+    Indexed(Vec<u8>),
+    Archive(ZipArchive<File>),
+}
+
+impl Source {
+    fn read(mut file: File) -> Result<Self> {
+        let mut magic = [0u8; 4];
+        file.read_exact(&mut magic).context("OTA 文件不完整")?;
+        file.rewind()?;
+        match &magic {
+            b"\x60ZZ~" => Ok(Self::Indexed(index::read(file)?)),
+            b"PK\x03\x04" => Ok(Self::Archive(ZipArchive::new(file)?)),
+            _ => bail!("不支持的 OTA 格式，请使用与预设匹配的原厂全量固件"),
+        }
+    }
+}
+
 pub(super) fn from_ota(
     dir: &Path,
     source: &Path,
@@ -93,26 +115,34 @@ pub(super) fn from_ota(
     report: &mut dyn FnMut(CreateProgress),
 ) -> Result<StoredInstance> {
     let binding = Binding::generate()?;
-    let mut file = File::open(source).with_context(|| source.display().to_string())?;
-    let mut magic = [0u8; 4];
-    file.read_exact(&mut magic).context("OTA 文件不完整")?;
-    file.rewind()?;
+    let file = File::open(source).with_context(|| source.display().to_string())?;
     let firmware = source.to_string_lossy().into_owned();
-    let config = match &magic {
-        b"\x60ZZ~" => indexed(dir, file, firmware, &binding, selected, report)?,
-        b"PK\x03\x04" => archive(
-            dir,
-            ZipArchive::new(file)?,
-            firmware,
-            &binding,
-            selected,
-            report,
-        )?,
-        _ => bail!("不支持的 OTA 格式，请使用与预设匹配的原厂全量固件"),
+    let config = match Source::read(file)? {
+        Source::Indexed(raw) => indexed(dir, &raw, firmware, &binding, selected, report)?,
+        Source::Archive(zip) => archive(dir, zip, firmware, &binding, selected, report)?,
     };
     report(CreateProgress::Configuring);
     binding.write_companion(dir).context("创建虚拟伴侣")?;
     Ok(StoredInstance::new(config))
+}
+
+// Some indexed BES releases leave ro.build.version empty in the startup
+// volume. Their AP image has a fixed header before the product strings.
+fn indexed_ap_version(ap: &[u8]) -> Result<&str> {
+    let header = ap.get(0x800..0x850).context("AP 版本头不完整")?;
+    ensure!(
+        word(header, 0) == 0xdead_dead && word(header, 8) == ap.len(),
+        "AP 版本头标记或镜像长度不符"
+    );
+    let field = &header[16..];
+    let version = text(field)?;
+    ensure!(
+        !version.is_empty()
+            && version.len() < field.len()
+            && field[version.len()..].iter().all(|&b| b == 0),
+        "AP 版本字段为空或填充无效"
+    );
+    Ok(version)
 }
 
 // The caller selects one board before import. A shared AP can contain several
@@ -125,7 +155,11 @@ fn validate_ap(ap: &[u8], index_version: Option<&str>, selected: Selection) -> R
             .split(|b| matches!(b, 0 | b'\n' | b'\r'))
             .next()
             .unwrap();
-        std::str::from_utf8(value)?
+        if value.is_empty() && index_version.is_some() {
+            indexed_ap_version(ap)?
+        } else {
+            std::str::from_utf8(value)?
+        }
     } else {
         index_version.context("AP 缺少版本信息")?
     };
@@ -197,6 +231,9 @@ fn install_auxiliary(
 ) -> Result<()> {
     for &name in selected.firmware.layout.required_images {
         match (selected.model.factory, name) {
+            // Verified while streaming the actual image after the NAND has
+            // been created. This volume is independent of the media NOR.
+            (_, nand::AUDIO) if matches!(selected.model.storage, Storage::Resource { .. }) => {}
             (crate::model::Factory::WatchRecord, "vela_audio.bin") => {
                 let audio = images.open(zip, name, nor::WATCH_AUDIO_SIZE)?;
                 nor::watch_audio(dir, audio)?;
@@ -209,6 +246,33 @@ fn install_auxiliary(
     Ok(())
 }
 
+/// Read only the AP. Check every selection sharing the input using the same
+/// validation as import, without creating a staging directory or identity.
+#[cfg(test)]
+pub(crate) fn validated_ap(file: File, targets: &[Selection]) -> Result<Vec<u8>> {
+    let source = Source::read(file)?;
+    let (ap, version) = match source {
+        Source::Indexed(ref raw) => {
+            let ota = index::Index::parse(raw)?;
+            (ota.ap()?, Some(ota.version))
+        }
+        Source::Archive(mut zip) => (archive_ap(&mut zip)?, None),
+    };
+    for &selected in targets {
+        validate_ap(&ap, version, selected).with_context(|| selected.model.board)?;
+    }
+    Ok(ap)
+}
+
+fn archive_ap(zip: &mut ZipArchive<File>) -> Result<Vec<u8>> {
+    // zip 0.6 looks entries up in a name map, which collapses duplicates.
+    ensure!(
+        zip.file_names().count() == zip.len(),
+        "OTA 压缩包包含同名文件"
+    );
+    read_entry(zip, AP, MAX_IMAGE)
+}
+
 fn archive(
     dir: &Path,
     mut zip: ZipArchive<File>,
@@ -217,12 +281,7 @@ fn archive(
     selected: Selection,
     report: &mut dyn FnMut(CreateProgress),
 ) -> Result<InstanceIdentity> {
-    // zip 0.6 looks entries up in a name map, which collapses duplicates.
-    ensure!(
-        zip.file_names().count() == zip.len(),
-        "OTA 压缩包包含同名文件"
-    );
-    let ap = read_entry(&mut zip, AP, MAX_IMAGE)?;
+    let ap = archive_ap(&mut zip)?;
     validate_ap(&ap, None, selected)?;
     let model = selected.model;
     report(CreateProgress::Image);
@@ -231,12 +290,19 @@ fn archive(
         return crate::xring::import(dir, &mut zip, &ap, firmware, selected, &data, report);
     }
     fs::write(dir.join(AP), &ap)?;
-    if let Storage::Yaffs { pages, magic } = model.storage {
+    if let Storage::Yaffs { magic, .. } = model.storage {
+        let layout = nand::layout(&ap, model.storage)?;
         let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
-        let (count, used) =
-            manifest::yaffs(&mut zip, magic, selected.firmware.version, &ap, dir, pages)?;
+        let (count, used) = manifest::yaffs(
+            &mut zip,
+            magic,
+            selected.firmware.version,
+            &ap,
+            dir,
+            layout.system.end,
+        )?;
         report(CreateProgress::WritingData);
-        nand::data(dir, &data, pages)?;
+        nand::data(dir, &data, layout.data)?;
         config.system_files = Some(count);
         config.system_pages = Some(used);
         return Ok(config);
@@ -244,7 +310,7 @@ fn archive(
     let images = manifest::Images::load(&mut zip, &ap)?;
     // Factory records may describe a peripheral preloaded from vendor.
     if let Storage::DualNorEmmc { gib, .. } | Storage::Emmc { gib, .. } = model.storage {
-        emmc::build(dir, &mut zip, &images, gib, model, &data, report)?;
+        emmc::build(dir, &mut zip, &images, gib, selected, &data, report)?;
     }
     let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
     install_auxiliary(dir, &mut zip, &images, selected)?;
@@ -256,15 +322,30 @@ fn archive(
         }
     }
     match model.storage {
-        Storage::Resource { pages } => {
+        Storage::Resource { .. } => {
+            let layout = nand::layout(&ap, model.storage)?;
+            ensure!(
+                layout.audio.is_some()
+                    == selected
+                        .firmware
+                        .layout
+                        .required_images
+                        .contains(&nand::AUDIO),
+                "AP 的 NAND 音频分区与全量包清单不符"
+            );
+            let pages = layout.system.end;
             let entry = images.open(&mut zip, "vela_resource.bin", u64::from(pages) * 2048)?;
             let used = nand::resource(dir, entry, pages)?;
-            if let Some(program) = model.gnss_program() {
+            if let Some(audio) = layout.audio {
+                let size = u64::from(audio.end - audio.start) * nand::PAGE as u64;
+                nand::audio(dir, images.open(&mut zip, nand::AUDIO, size)?, audio)?;
+            }
+            if let Some(program) = selected.firmware.layout.gnss_program {
                 crate::peripheral::resource_gnss(dir, used, program)?;
             }
             config.system_pages = Some(used);
             report(CreateProgress::WritingData);
-            nand::data(dir, &data, pages)?;
+            nand::data(dir, &data, layout.data)?;
         }
         Storage::DualNorEmmc {
             sensor, recovery, ..
@@ -298,85 +379,31 @@ fn word(data: &[u8], i: usize) -> usize {
 
 fn indexed(
     dir: &Path,
-    file: File,
+    raw: &[u8],
     firmware: String,
     binding: &Binding,
     selected: Selection,
     report: &mut dyn FnMut(CreateProgress),
 ) -> Result<InstanceIdentity> {
-    const AP_PATH: &str = "/data/ota/app/vela_ap.bin";
     const SENSOR_PATH: &str = "/data/ota/sensorhub/vela_sensor.bin";
     const SENSOR: &str = "vela_sensor.bin";
-    let mut raw = Vec::new();
-    ensure!(
-        file.metadata()?.len() <= MAX_NAND,
-        "索引式 OTA 超出 NAND 容量"
-    );
-    file.take(MAX_NAND + 1).read_to_end(&mut raw)?;
-    ensure!(raw.len() as u64 <= MAX_NAND, "索引式 OTA 超出 NAND 容量");
-    ensure!(raw.len() >= 92, "OTA 文件头不完整");
-    let start = word(&raw, 84);
-    let size = word(&raw, 88);
-    ensure!(start >= 92, "索引与 OTA 文件头重叠");
-    let data = raw.get(start..start + size).context("OTA 文件不完整")?;
-    ensure!(size >= 212 && data.starts_with(b"ZZZ~"), "OTA 索引损坏");
-    let version = text(&data[4..68])?;
-    ensure!(text(&raw[4..68])? == version, "OTA 内外层版本不一致");
-    let first = word(data, 84);
-    ensure!(
-        (212..=size).contains(&first) && (first - 84).is_multiple_of(128),
-        "OTA 文件表长度无效"
-    );
-    let mut end = first;
-    let entries = data[84..first].chunks_exact(128);
-    let count = entries.len();
-    let declared = u16::from_le_bytes([data[70], data[71]]);
-    ensure!(count == usize::from(declared), "OTA 文件数不一致");
-    let mut inventory = BTreeMap::new();
-    for entry in entries {
-        let path = text(&entry[8..124])?;
-        ensure!(
-            path.starts_with("/system/") || path.starts_with("/data/ota/"),
-            "不支持的索引式 OTA 路径 {path}"
-        );
-        let (offset, length) = (word(entry, 0), word(entry, 4));
-        ensure!(
-            offset >= end && length > 0 && offset + length <= size,
-            "OTA 文件越界或重叠 {path}"
-        );
-        end = offset + length;
-        ensure!(
-            inventory.insert(path, &data[offset..end]).is_none(),
-            "OTA 路径重复 {path}"
-        );
-    }
-    let extract = |path: &str, limit| -> Result<Vec<u8>> {
-        let entry = inventory
-            .get(path)
-            .with_context(|| format!("全量 OTA 缺少 {path}"))?;
-        let mut zip =
-            ZipArchive::new(Cursor::new(*entry)).with_context(|| format!("解析 {path}"))?;
-        ensure!(zip.len() == 1, "索引项需包含一个文件 {path}");
-        let bytes = read_entry(&mut zip, path.rsplit('/').next().unwrap(), limit)?;
-        ensure!(!bytes.is_empty(), "OTA 资源为空 {path}");
-        Ok(bytes)
-    };
-
-    let ap = extract(AP_PATH, MAX_IMAGE)?;
-    validate_ap(&ap, Some(version), selected)?;
+    let ota = index::Index::parse(raw)?;
+    let ap = ota.ap()?;
+    validate_ap(&ap, Some(ota.version), selected)?;
     let model = selected.model;
-    let Storage::IndexedYaffs { pages, required } = model.storage else {
+    let Storage::IndexedYaffs { required, .. } = model.storage else {
         bail!("{} 不支持索引式 OTA", model.name)
     };
     report(CreateProgress::Image);
     let data = initial_data(selected, binding)?;
+    let layout = nand::layout(&ap, model.storage)?;
     fs::write(dir.join(AP), ap)?;
     let mut system = BTreeMap::new();
     let mut remaining = MAX_NAND;
     // Indexed OTA files for peripheral controllers are staged separately
     // from /system in the package. The runtime drivers load them from
     // /system/tp and /system/nfc, including N67's WXN panel firmware.
-    for &path in inventory.keys() {
+    for path in ota.paths() {
         let name = path.strip_prefix("/system/").or_else(|| {
             path.strip_prefix("/data/ota/").filter(|name| {
                 name.starts_with("tp/")
@@ -385,13 +412,13 @@ fn indexed(
             })
         });
         if let Some(name) = name {
-            let bytes = extract(path, remaining)?;
+            let bytes = ota.extract(path, remaining)?;
             remaining -= bytes.len() as u64;
             ensure!(system.insert(name, bytes).is_none(), "OTA 资源重复 {name}");
         }
     }
     if model.firmware_files.contains(&SENSOR) {
-        fs::write(dir.join(SENSOR), extract(SENSOR_PATH, MAX_IMAGE)?)?;
+        fs::write(dir.join(SENSOR), ota.extract(SENSOR_PATH, MAX_IMAGE)?)?;
     }
     for &name in required {
         ensure!(
@@ -414,14 +441,15 @@ fn indexed(
             Ok(value.trim())
         };
         ensure!(
-            field("version")? == version && field("file_num")?.parse::<usize>()? == count,
+            field("version")? == ota.version
+                && field("file_num")?.parse::<usize>()? == ota.paths().len(),
             "索引式 OTA 与 version.ini 的版本或文件数不符"
         );
     }
     report(CreateProgress::WritingData);
     let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
-    config.system_pages = Some(nand::yaffs(dir, &system, pages)?);
-    nand::data(dir, &data, pages)?;
+    config.system_pages = Some(nand::yaffs(dir, &system, layout.system.end)?);
+    nand::data(dir, &data, layout.data)?;
     config.system_files = Some(system.len());
     Ok(config)
 }
@@ -430,6 +458,39 @@ fn indexed(
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn empty_indexed_build_property_requires_a_matching_ap_header() -> Result<()> {
+        let selected = crate::Model::select("o65", Some("3.100.105"))?;
+        let version = selected.firmware.version;
+        let mut ap = vec![0; 0x850];
+        ap.extend(
+            format!(
+                "\0{}\0\nCHIP={}\nro.build.version=\n",
+                selected.model.product, selected.model.chip
+            )
+            .as_bytes(),
+        );
+        let len = ap.len() as u32;
+        words(&mut ap, 0x800, &[0xdead_dead, 0, len, 0]);
+        put(&mut ap, 0x810, version.as_bytes());
+        validate_ap(&ap, Some(version), selected)?;
+        assert!(validate_ap(&ap, None, selected).is_err());
+        assert!(validate_ap(&ap, Some("3.100.038"), selected).is_err());
+        assert!(indexed_ap_version(&ap[..0x840]).is_err());
+        for pos in [0x800, 0x808, 0x810, 0x84f] {
+            let mut bad = ap.clone();
+            bad[pos] ^= 1;
+            assert!(validate_ap(&bad, Some(version), selected).is_err());
+        }
+        // A differing, nonempty property must never fall through to the header.
+        ap.pop();
+        ap.extend_from_slice(b"3.100.038\n");
+        let len = ap.len() as u32;
+        words(&mut ap, 0x808, &[len]);
+        assert!(validate_ap(&ap, Some(version), selected).is_err());
+        Ok(())
+    }
 
     #[test]
     fn product_must_match_selected_board_platform_and_container() -> Result<()> {

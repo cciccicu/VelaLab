@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 
-// WebView2 reports a window-wide event in physical pixels. Only the visible
-// resource or file panel accepts a drop, never a dialog or the device screen.
+// WebView2 reports window-wide physical pixels. Let only the region under
+// the pointer accept a file, so device installation and file uploads stay separate.
 export function useFileDrop(active: boolean, accept: (path: string) => void, fail: (error: string) => void) {
   const panel = useRef<HTMLElement>(null)
   const [over, setOver] = useState(false)

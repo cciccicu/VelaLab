@@ -16,11 +16,12 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { useFileDrop } from './useFileDrop'
+import { groups, useResourceDrop, type Installer, type Kind } from './Installer'
 import { pickFile } from './api'
 import './assets.css'
 
 type Props = {
+  installer: Installer
   token: string
   active: boolean
   openFiles: (path: string) => void
@@ -28,8 +29,6 @@ type Props = {
 }
 type AppData = { program: string; directories: string[] }
 
-const groups = { app: '快应用', face: '表盘', module: '模块' }
-type Kind = keyof typeof groups
 type App = {
   package: string
   name: string | null
@@ -64,17 +63,9 @@ type Row = {
   module?: Module
 }
 type Deployment = { confirmed: boolean; reboot_required: boolean | null }
-type Installation = { status: 'skipped' | 'accepted' | 'confirmed'; details: { Canopus?: Deployment } }
 type Transfer = { files: number; directories: number; bytes: number }
 type Receipt = { label: string; details?: unknown }
-type Pending = { installing?: boolean; label: string; detail: string; execute: () => void }
-const installState = { skipped: '内容一致，已跳过', accepted: '已受理，尚未确认', confirmed: '已确认安装' }
-
-function installationReceipt(type: Kind, result: Installation) {
-  const reboot = result.details.Canopus?.reboot_required ? '，需要重启' : ''
-  return { label: groups[type] + ' · ' + installState[result.status] + reboot, details: result }
-}
-
+type Pending = { label: string; detail: string; execute: () => void }
 function quickApp(a: App): Row {
   return {
     running: a.running,
@@ -131,18 +122,8 @@ function Fields({ value }: { value: unknown }) {
 
 export function Resources(props: Props) {
   const { token } = props
-  const [{ kind, installation }, switchTo] = useState<{ kind: Kind; installation?: Installation }>({
-    kind: 'app',
-  })
-  return (
-    <Inventory
-      key={token + kind}
-      {...props}
-      kind={kind}
-      initial={installation}
-      choose={(kind, installation) => switchTo({ kind, installation })}
-    />
-  )
+  const [kind, choose] = useState<Kind>(props.installer.receipt?.kind ?? 'app')
+  return <Inventory key={token + kind} {...props} kind={kind} choose={choose} />
 }
 
 function Inventory({
@@ -152,23 +133,21 @@ function Inventory({
   choose,
   openFiles,
   openLogs,
-  initial,
+  installer,
 }: Props & {
   kind: Kind
-  initial?: Installation
-  choose: (kind: Kind, installation?: Installation) => void
+  choose: (kind: Kind) => void
 }) {
   const [list, setList] = useState<Row[]>([])
   const [source, setSource] = useState<{ packageId?: string; registered?: boolean }>({})
   const [filter, setFilter] = useState('')
   const [selected, setSelected] = useState('')
   const [page, setPage] = useState('')
-  const [compare, setCompare] = useState(false)
   const [busy, setBusy] = useState(false)
   const [warning, setWarning] = useState('')
   const [error, setError] = useState('')
   const [receipt, setReceipt] = useState<Receipt | undefined>(
-    () => initial && installationReceipt(kind, initial),
+    () => installer.receipt?.kind === kind ? installer.receipt : undefined,
   )
   const [pending, setPending] = useState<Pending>()
   const [view, setView] = useState<Receipt>()
@@ -185,23 +164,8 @@ function Inventory({
   const selectedItem = visible.find((row) => row.id === selected)
   const id = selectedItem?.id ?? ''
   const mod = selectedItem?.module
-  const locked = busy || !!pending
-  const drop = useFileDrop(
-    active && !locked,
-    (path) => {
-      const ext = path.split('.').at(-1)?.toLowerCase()
-      const type =
-        ext === 'rpk' ? 'app' : ext === 'canopus' ? 'module' : ext === 'face' || ext === 'bin' ? 'face' : kind
-      setError('')
-      setPending({
-        label: '安装' + groups[type],
-        detail: path,
-        installing: true,
-        execute: () => install(path, type),
-      })
-    },
-    setError,
-  )
+  const locked = busy || !!pending || installer.busy
+  const drop = useResourceDrop(installer, active && !locked)
 
   function request<T>(op: string, args = {}) {
     return invoke<T>('resource_action', { token, request: { op, ...args } })
@@ -296,29 +260,6 @@ function Inventory({
     setError('')
     setReceipt(undefined)
     setPending({ label, detail, execute })
-  }
-
-  function install(file?: string, type = kind) {
-    void run(async () => {
-      const path = file ?? (await pickFile())
-      if (!path) return
-      const result = await request<Installation>('install', {
-        kind: type,
-        path,
-        compare: type === kind && compare,
-      })
-      if (type !== kind) return choose(type, result)
-      setReceipt(installationReceipt(type, result))
-      if (result.status !== 'skipped') {
-        setPreview('')
-        setDirectories(undefined)
-        try {
-          await load(source)
-        } catch (e) {
-          setError('刷新失败，' + String(e))
-        }
-      }
-    })
   }
 
   function transfer(importing: boolean) {
@@ -464,8 +405,8 @@ function Inventory({
         </button>
         <button
           className="primary"
-          onClick={() => install()}
-          disabled={locked}
+          onClick={installer.pick}
+          disabled={locked || !installer.enabled}
           data-hint="也可以拖入 RPK、表盘或 Canopus 模块"
         >
           <Plus />
@@ -485,8 +426,8 @@ function Inventory({
         <fieldset className="assets-options" disabled={locked}>
           {!module && (
             <label>
-              <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
-              仅安装内容有变化的{groups[kind]}
+              <input type="checkbox" checked={installer.compare} onChange={(e) => installer.setCompare(e.target.checked)} />
+              仅在内容变化时安装快应用和表盘
             </label>
           )}
           {app && (
@@ -514,17 +455,6 @@ function Inventory({
                   }}
                 >
                   查看伴侣登记
-                </button>
-                <button
-                  onClick={() =>
-                    perform(async () => ({
-                      label: (await request<boolean>('events'))
-                        ? '已启用页面事件'
-                        : '当前固件不支持页面事件开关',
-                    }))
-                  }
-                >
-                  启用页面事件
                 </button>
               </div>
             </>
@@ -741,13 +671,13 @@ function Inventory({
             确认{pending.label} · {pending.detail}？
           </strong>
           <button onClick={() => setPending(undefined)}>取消</button>
-          <button className={pending.installing ? 'primary' : 'assets-danger'} onClick={pending.execute}>
+          <button className="assets-danger" onClick={pending.execute}>
             确认{pending.label}
           </button>
         </div>
       )}
       <div className="assets-status" role="status">
-        {busy ? (
+        {installer.busy ? '正在安装…' : busy ? (
           '正在处理…'
         ) : receipt?.details ? (
           <details>

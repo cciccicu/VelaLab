@@ -10,6 +10,7 @@ name = "velalab"
 path = "src/main.rs"
 
 [dependencies]
+velalab-canopus-development.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 serde.workspace = true

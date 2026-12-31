@@ -6,6 +6,7 @@ mod files;
 mod instances;
 mod interaction;
 mod interconnect;
+mod official_tools;
 mod outputs;
 mod packages;
 mod settings;
@@ -78,6 +79,7 @@ impl Server {
 
     fn tools() -> ToolRouter<Self> {
         let mut router = Self::instance_tools()
+            + Self::official_tools()
             + Self::device_tools()
             + Self::settings_tools()
             + Self::audio_tools()
@@ -155,7 +157,7 @@ impl ServerHandler for Server {
                 Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
                     .with_title("VelaLab 模拟器 MCP"),
             )
-            .with_instructions("用 emulator_instances 的 list 查找实例，按 instance 操作单台设备。用 emulator_models 查询机型代号，emulator_config 保存关机配置，device_lifecycle 开关机，device_status 查状态。device_settings 读写固件设置，device_hardware 管理传感器和外设，device_audio 控制音频，device_companion 模拟手机，device_interconnect 与快应用通信。用 CLI 构建后，把服务端可读路径传给 device_quickapp、device_watchface 或 device_canopus 的 install。启动应用和激活模块需单独执行。固件通常会自动选中新表盘，请看安装回执的 watchface.current，已选中时无需再调用 select。用 device_screenshot、device_widget_tree 观察，device_interact 操作。")
+            .with_instructions("小米 SDK 官方模拟器独立使用 official_emulator，先用 presets 或 list。真机固件模拟器用 emulator_instances 的 list 查找实例，按 instance 操作单台设备。用 emulator_models 查询机型代号，emulator_config 保存关机配置，device_lifecycle 开关机，device_status 查状态。device_settings 读写固件设置，device_hardware 管理传感器和外设，device_audio 控制音频，device_companion 模拟手机，device_interconnect 与快应用通信。用 CLI 构建后，把服务端可读路径传给 device_quickapp、device_watchface 或 device_canopus 的 install。启动应用和激活模块需单独执行。固件通常会自动选中新表盘，请看安装回执的 watchface.current，已选中时无需再调用 select。用 device_screenshot、device_widget_tree 观察，device_interact 操作。")
     }
 }
 

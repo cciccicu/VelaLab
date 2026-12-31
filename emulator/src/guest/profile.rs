@@ -11,7 +11,29 @@ pub(super) struct Profile {
     pub imports: Imports,
     pub confirmation: Confirmation,
     pub log: Logging,
+    pub app_exit: AppExit,
     pub controls: &'static super::controls::Bindings,
+}
+
+pub(super) use super::abi::AppExit;
+
+impl AppExit {
+    /// repr(C, u32) tag plus the largest payload. Only code addresses
+    /// receive a Thumb bit. The service slot is an aligned data address.
+    pub fn imports(self, flags: u32) -> [u32; 4] {
+        if flags & super::wire::DEBUG == 0 {
+            return [0; 4];
+        }
+        match self {
+            Self::Named { resolve, finish } => [1, resolve | 1, finish | 1, 0],
+            Self::Service {
+                slot,
+                lookup,
+                finish,
+            } => [2, slot, lookup as u32, finish | 1],
+            Self::Foreground => [0; 4],
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -92,10 +114,6 @@ pub(super) enum Confirmation {
 }
 
 impl Confirmation {
-    pub fn native(self) -> bool {
-        !matches!(self, Self::Screen(_))
-    }
-
     pub fn imports(self, flags: u32) -> [u32; 7] {
         if flags & super::wire::SETUP == 0 {
             return [0; 7];
@@ -125,18 +143,30 @@ pub(super) struct Pairing {
 }
 
 mod catalog;
-pub(super) fn profile(board: &str, version: &str) -> Result<Profile> {
-    catalog::lookup(board, version)
-        .ok_or_else(|| anyhow::anyhow!("Guest Tools 尚未验证 {board}@{version}"))
+#[cfg(test)]
+mod products;
+
+pub(super) fn lookup(board: &str, version: &str) -> Option<&'static Profile> {
+    let selected = crate::Model::select(board, Some(version)).ok()?;
+    catalog::lookup(selected.firmware)
+}
+pub(super) fn profile(board: &str, version: &str) -> Result<&'static Profile> {
+    lookup(board, version).ok_or_else(|| anyhow::anyhow!("Guest Tools 尚未验证 {board}@{version}"))
 }
 
 impl Profile {
     pub fn verify(&self, ap: &[u8]) -> Result<()> {
         ensure!(
-            hex::encode(Sha256::digest(ap)) == self.sha256,
+            self.matches(ap)?,
             "实例 AP 与已验证的 Guest Tools 固件不一致"
         );
         Ok(())
+    }
+
+    pub fn matches(&self, mut ap: impl std::io::Read) -> Result<bool> {
+        let mut hash = Sha256::new();
+        std::io::copy(&mut ap, &mut hash)?;
+        Ok(hex::encode(hash.finalize()) == self.sha256)
     }
 
     pub fn id(&self) -> u32 {
@@ -167,10 +197,54 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    // Maintenance only. Compile the same cfg as the worker being tested.
+    // Emit one complete document, so a failed lookup never yields a partial
+    // inventory. Public preset serialization deliberately omits these hashes.
+    #[test]
+    #[ignore = "exports the selected OTA and AP identities for scripts/firmware"]
+    fn export_ota_selections() -> Result<()> {
+        let mut entries = Vec::new();
+        for model in crate::model::registered() {
+            let public = crate::MODELS.iter().any(|m| m.board == model.board);
+            for fw in model.versions {
+                let profile = profile(model.board, fw.version)?;
+                entries.push(serde_json::json!({
+                    "target": format!("{}@{}", model.board, fw.version),
+                    "product": model.product,
+                    "public": public,
+                    "url": fw.url,
+                    "bytes": fw.bytes,
+                    "sha256": fw.sha256,
+                    "ap_sha256": profile.sha256,
+                    "quick_app_note": fw.quick_app_note,
+                }));
+            }
+        }
+        println!("VELALAB_OTA {}", serde_json::to_string(&entries)?);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_profiles_do_not_extend_a_boards_ota_list() {
+        let versions: std::collections::BTreeSet<_> = crate::model::registered()
+            .flat_map(|board| board.versions.iter().map(|fw| fw.version))
+            .collect();
+        for board in crate::model::registered() {
+            for &version in &versions {
+                assert_eq!(
+                    lookup(board.board, version).is_some(),
+                    board.versions.iter().any(|fw| fw.version == version),
+                    "{}@{version}",
+                    board.board
+                );
+            }
+        }
+    }
+
     #[test]
     fn all_presets_have_unambiguous_abi_and_screen_geometry() -> Result<()> {
         let mut ids = HashMap::new();
-        for board in crate::MODELS {
+        for board in crate::model::registered() {
             for firmware in board.versions {
                 let profile = profile(board.board, firmware.version)?;
                 let digest = hex::decode(profile.sha256)?;
@@ -178,8 +252,44 @@ mod tests {
                 if let Some(previous) = ids.insert(profile.id(), profile.sha256) {
                     assert_eq!(previous, profile.sha256, "conflicting wire image IDs");
                 }
+                assert_eq!(profile.app_exit.imports(super::super::wire::SETUP), [0; 4]);
+                let entries = profile.app_exit.imports(super::super::wire::DEBUG);
+                match profile.app_exit {
+                    AppExit::Named { resolve, finish } => {
+                        assert_ne!(resolve, finish);
+                        for addr in [resolve, finish] {
+                            assert_ne!(addr, 0);
+                            assert_eq!(addr & 1, 0);
+                        }
+                        assert_eq!(entries, [1, resolve + 1, finish + 1, 0]);
+                    }
+                    AppExit::Service {
+                        slot,
+                        lookup,
+                        finish,
+                    } => {
+                        assert!(slot > 0 && slot.is_multiple_of(4));
+                        assert!(finish > 0 && finish.is_multiple_of(2));
+                        assert_eq!(entries, [2, slot, lookup as u32, finish + 1]);
+                    }
+                    AppExit::Foreground => {
+                        assert_eq!(entries, [0; 4]);
+                        assert!(
+                            firmware.quick_app_note.is_some(),
+                            "{}@{} has launch support but no named exit",
+                            board.board,
+                            firmware.version
+                        );
+                    }
+                }
                 let mut words = profile.imports.words();
-                assert!(matches!(words.next(), Some(0 | 1)));
+                use super::super::abi::TaskApi;
+                let tag = match profile.imports.task {
+                    TaskApi::Create(_) => 0,
+                    TaskApi::Spawn(_) => 1,
+                    TaskApi::Allocated(_) => 2,
+                };
+                assert_eq!(words.next(), Some(tag));
                 for (name, addr) in profile.imports.named() {
                     assert!(addr != 0 && addr & 1 == 0, "unaligned import {name}");
                     assert_eq!(words.next(), Some(addr + 1), "missing Thumb bit on {name}");

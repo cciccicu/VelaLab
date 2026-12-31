@@ -29,8 +29,9 @@ mod program;
 pub(crate) use program::Program;
 mod romfs;
 pub(crate) mod setup;
+mod startup;
 mod terminal;
-pub use terminal::{GuestTerminal, TerminalFrame};
+pub use terminal::{GuestTerminal, NshCommands, TerminalFrame};
 #[path = "../guest/wire.rs"]
 mod wire;
 use crate::{Device, Session};
@@ -47,6 +48,10 @@ use tokio::{
 use wire::*;
 
 const WAIT: Duration = Duration::from_secs(3);
+// The first exchange with the system loop can queue behind stock app
+// imports. Bound the whole greeting and dispatch together. Interactive
+// diagnostics and other individual frames retain their shorter budget.
+const UI_WAIT: Duration = Duration::from_secs(16);
 const SLOT_WAIT: Duration = Duration::from_millis(750);
 #[derive(Debug)]
 pub(crate) enum LinkError {
@@ -128,6 +133,15 @@ fn word(buf: &[u8], index: usize) -> u32 {
 }
 
 impl Client {
+    async fn system_ready(&mut self) -> Result<bool> {
+        let response = self.exchange(Op::SystemReady, 0, &[]).await?;
+        ensure!(
+            response.data.is_empty() && response.arg <= 1,
+            "原厂系统服务状态无效"
+        );
+        Ok(response.arg == 1)
+    }
+
     // Only between complete chunks. A waiting peer holds 'next' until it
     // has the slot, so it cannot be overtaken by the transfer resuming.
     // No disconnect on an uncontended transfer, and no frame is replayed.
@@ -237,6 +251,13 @@ impl Client {
 }
 
 impl Session {
+    /// Confirm that the actual system task can process a message. No
+    /// assumptions about dial layout, splash images or the screen state.
+    pub(crate) async fn system_ready(&self) -> Result<bool> {
+        let mut client = self.guest_until(Instant::now() + UI_WAIT).await?;
+        client.system_ready().await
+    }
+
     fn run_lock_file(&self, name: &str) -> Result<File> {
         Ok(File::options()
             .read(true)

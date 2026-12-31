@@ -1,5 +1,6 @@
 use super::*;
 use crate::guest::profile::profile;
+use std::time::Duration;
 
 #[test]
 fn back_to_dial_is_separate_from_dimming() -> Result<()> {
@@ -9,9 +10,9 @@ fn back_to_dial_is_separate_from_dimming() -> Result<()> {
     for delay in [0, 5_000, 20_000, 60_000, 600_001] {
         assert!(!Domain::HomeDelay.accepts(delay));
     }
-    let round = bindings(&profile("q63", "4.101.020")?, DEBUG);
-    let watch = bindings(&profile("p62", "4.103.055")?, DEBUG);
-    let band = bindings(&profile("q66", "4.100.179")?, DEBUG);
+    let round = bindings(profile("q63", "4.101.020")?, DEBUG);
+    let watch = bindings(profile("p62", "4.103.055")?, DEBUG);
+    let band = bindings(profile("q66", "4.100.179")?, DEBUG);
     let get = |b: &Bindings, key: Key| b.accessors[key as usize].method;
     assert!(matches!(
         get(&round, Key::ControlLabels),
@@ -56,10 +57,10 @@ fn back_to_dial_is_separate_from_dimming() -> Result<()> {
 #[test]
 #[ignore = "print the compiled catalog without starting an emulator"]
 fn firmware_settings_catalog() -> Result<()> {
-    for board in crate::MODELS {
+    for board in crate::model::registered() {
         for fw in board.versions {
             let p = profile(board.board, fw.version)?;
-            for setting in bindings(&p, DEBUG).descriptors() {
+            for setting in bindings(p, DEBUG).descriptors() {
                 let Descriptor {
                     key,
                     domain,
@@ -94,11 +95,7 @@ async fn native_settings_list() -> Result<()> {
     Ok(())
 }
 
-/// Opt in on a disposable instance. Change one setting only, and
-/// leave it in place for an independent restart check.
-#[tokio::test]
-#[ignore = "writes a running VELALAB_TEST_DEVICE and commits its pending property changes"]
-async fn native_display_roundtrip() -> Result<()> {
+async fn display_change() -> Result<(crate::Session, Setting)> {
     let host = crate::Host::new("", "", velalab_paths::instances()?);
     let session = host
         .device(&std::env::var("VELALAB_TEST_DEVICE")?)?
@@ -111,7 +108,41 @@ async fn native_display_roundtrip() -> Result<()> {
     } else {
         ten
     };
+    Ok((session, wanted))
+}
+
+/// Opt in on a disposable instance. Change one setting only, and
+/// leave it in place for an independent restart check.
+#[tokio::test]
+#[ignore = "writes a running VELALAB_TEST_DEVICE and commits its pending property changes"]
+async fn native_display_roundtrip() -> Result<()> {
+    let (session, wanted) = display_change().await?;
     write_and_commit(&session, wanted).await
+}
+
+#[tokio::test]
+#[ignore = "changes the screen timeout on a running VELALAB_TEST_DEVICE"]
+async fn publication_wait_owns_its_mailbox_deadline() -> Result<()> {
+    let (session, wanted) = display_change().await?;
+    let settings = session.settings();
+    let receipt = settings.write(wanted).await?;
+    let held = session.guest().await?;
+    let short = settings
+        .wait_published(&receipt, Duration::from_millis(30))
+        .await
+        .unwrap_err();
+    assert_eq!(short.last.live, receipt.observed.live);
+    assert_eq!(short.last.published, receipt.observed.published);
+
+    // The same pending observation survives a full interactive slot wait.
+    // Drop the competing connection, then finish without another write.
+    let wait = settings.wait_published(&receipt, Duration::from_secs(35));
+    tokio::pin!(wait);
+    let hold = super::super::SLOT_WAIT + Duration::from_millis(250);
+    assert!(tokio::time::timeout(hold, &mut wait).await.is_err());
+    drop(held);
+    assert!(wait.await?.matches(wanted));
+    Ok(())
 }
 
 async fn write_and_commit(session: &crate::Session, wanted: Setting) -> Result<()> {
@@ -164,7 +195,7 @@ async fn native_preference() -> Result<()> {
 #[test]
 fn notification_selectors_and_publication_formats() -> Result<()> {
     let controls =
-        |board, version| -> Result<Bindings> { Ok(bindings(&profile(board, version)?, DEBUG)) };
+        |board, version| -> Result<Bindings> { Ok(bindings(profile(board, version)?, DEBUG)) };
     let old = controls("n62", "4.8.0")?;
     let band = controls("o66", "3.1.33")?;
     let cached = controls("n67", "3.1.190")?;
@@ -195,9 +226,9 @@ fn notification_selectors_and_publication_formats() -> Result<()> {
 
 #[test]
 fn distinguish_manual_rule_and_quiet_schedule() -> Result<()> {
-    let new = bindings(&profile("n66", "3.1.32")?, DEBUG);
-    let old = bindings(&profile("n62", "4.8.0")?, DEBUG);
-    let gl = bindings(&profile("n67gl", "2.1.59")?, DEBUG);
+    let new = bindings(profile("n66", "3.1.32")?, DEBUG);
+    let old = bindings(profile("n62", "4.8.0")?, DEBUG);
+    let gl = bindings(profile("n67gl", "2.1.59")?, DEBUG);
     assert!(new.accessors[Key::ManualDnd as usize].method.writable());
     assert!(!new.accessors[Key::QuietEnabled as usize].method.writable());
     assert!(!old.accessors[Key::ManualDnd as usize].method.writable());
@@ -223,7 +254,7 @@ fn distinguish_manual_rule_and_quiet_schedule() -> Result<()> {
 #[test]
 fn boolean_defaults_and_display_updates_belong_to_the_firmware() -> Result<()> {
     let get = |board, version, key: Key| -> Result<Accessor> {
-        Ok(bindings(&profile(board, version)?, DEBUG).accessors[key as usize])
+        Ok(bindings(profile(board, version)?, DEBUG).accessors[key as usize])
     };
     let watch = get("p65", "3.100.043", Key::Sunlight)?;
     assert!(matches!(watch.method, Method::Toggle(0, Some(_))));
@@ -255,7 +286,7 @@ fn boolean_defaults_and_display_updates_belong_to_the_firmware() -> Result<()> {
 
 #[test]
 fn gestures_and_receiver_policy_depend_on_the_service() -> Result<()> {
-    let band = bindings(&profile("n66", "3.1.32")?, DEBUG);
+    let band = bindings(profile("n66", "3.1.32")?, DEBUG);
     assert!(band.publish.is_some());
     assert!(matches!(
         band.accessors[Key::SlideUp as usize].method,
@@ -265,13 +296,21 @@ fn gestures_and_receiver_policy_depend_on_the_service() -> Result<()> {
         band.accessors[Key::QuickGesture as usize].method,
         Method::Scalar(..)
     ));
-    let global = bindings(&profile("n67gl", "2.1.59")?, DEBUG);
+    let next = bindings(profile("o66", "3.1.33")?, DEBUG);
+    assert!(matches!(
+        next.accessors[Key::QuickGesture as usize].method,
+        Method::Property(get, None) if Some(get) == next.get_bool
+    ));
+    let vibration = Key::VibrationMode as usize;
+    assert!(!band.accessors[vibration].domain.accepts(2));
+    assert!(next.accessors[vibration].domain.accepts(2));
+    let global = bindings(profile("n67gl", "2.1.59")?, DEBUG);
     assert!(matches!(
         global.accessors[Key::WatchfaceEdit as usize].method,
         Method::Property(_, None)
     ));
     for version in ["4.100.179", "4.100.211"] {
-        let recent = bindings(&profile("q66", version)?, DEBUG);
+        let recent = bindings(profile("q66", version)?, DEBUG);
         assert!(recent.publish.is_none());
         assert!(
             recent.accessors[Key::WatchfaceEdit as usize]
@@ -284,7 +323,7 @@ fn gestures_and_receiver_policy_depend_on_the_service() -> Result<()> {
                 .writable()
         );
     }
-    let watch = bindings(&profile("q63", "4.101.020")?, DEBUG);
+    let watch = bindings(profile("q63", "4.101.020")?, DEBUG);
     assert!(!watch.accessors[Key::SlideUp as usize].method.writable());
     let mode = watch.accessors[Key::GnssMode as usize];
     assert!(matches!(mode.method, Method::Property(_, Some(_))));
@@ -298,14 +337,30 @@ fn gestures_and_receiver_policy_depend_on_the_service() -> Result<()> {
 }
 
 #[test]
+fn adaptive_timeout_uses_the_firmware_default_only_if_known() -> Result<()> {
+    use crate::guest::preferences::MANUAL_IF_UNSET;
+    for (board, version, manual) in [
+        ("p62", "4.103.055", true),
+        ("p62lte", "4.113.071", true),
+        ("q63", "4.101.020", false),
+        ("q66", "4.100.179", false),
+    ] {
+        let p = profile(board, version)?;
+        let flags = bindings(p, DEBUG).words().nth(5).unwrap();
+        assert_eq!(flags & MANUAL_IF_UNSET != 0, manual, "{board}@{version}");
+    }
+    Ok(())
+}
+
+#[test]
 fn adaptive_timer_and_commit_are_independent() -> Result<()> {
-    let watch = bindings(&profile("p62", "4.103.055")?, DEBUG);
+    let watch = bindings(profile("p62", "4.103.055")?, DEBUG);
     assert_eq!(watch.property_connect, 0);
     assert!(matches!(
         watch.accessors[Key::ScreenTimeout as usize].method,
         Method::Timeout(..)
     ));
-    let band = bindings(&profile("q66", "4.100.179")?, DEBUG);
+    let band = bindings(profile("q66", "4.100.179")?, DEBUG);
     assert_ne!(band.property_connect, 0);
     assert!(matches!(
         band.timeout,
@@ -370,21 +425,19 @@ fn domains_and_names() {
 
 #[test]
 fn only_debug_installs_complete_per_image_abis() -> Result<()> {
-    use crate::guest::preferences::{COMMIT_NO_REPLY, WIDE_TOPIC};
+    use crate::guest::preferences::{COMMIT_NO_REPLY, MANUAL_IF_UNSET, WIDE_TOPIC};
     let code = |v| v != 0 && v & 1 == 0;
-    for board in crate::MODELS {
+    for board in crate::model::registered() {
         for fw in board.versions {
             let p = profile(board.board, fw.version)?;
-            assert!(bindings(&p, 0).words().all(|v| v == 0));
-            let setup = bindings(&p, super::super::wire::SETUP);
+            let setup = bindings(p, super::super::wire::SETUP);
+            assert!(bindings(p, 0).words().eq(setup.words()));
             assert!(setup.words().skip(7).all(|v| v == 0));
             assert_eq!(setup.property_connect, 0);
-            if p.confirmation.native() {
-                assert!(setup.boot_session > setup.screen_loop);
-                assert!(setup.boot_session.is_multiple_of(4));
-                assert!(setup.mq_open != 0 && setup.mq_send != 0);
-            }
-            let b = bindings(&p, DEBUG);
+            assert!(setup.boot_session > setup.screen_loop);
+            assert!(setup.boot_session.is_multiple_of(4));
+            assert!(setup.mq_open != 0 && setup.mq_send != 0);
+            let b = bindings(p, DEBUG);
             assert!(b.ui_loop != 0 && b.ui_loop.is_multiple_of(4));
             assert!(b.screen_loop != 0 && b.screen_loop.is_multiple_of(4));
             assert!(code(b.mq_open) && code(b.mq_send));
@@ -392,9 +445,16 @@ fn only_debug_installs_complete_per_image_abis() -> Result<()> {
                 code(b.property_connect)
                     || b.property_connect == 0 && b.flags & COMMIT_NO_REPLY == 0
             );
-            assert_eq!(b.flags & !(COMMIT_NO_REPLY | WIDE_TOPIC), 0);
+            assert_eq!(
+                b.flags & !(COMMIT_NO_REPLY | WIDE_TOPIC | MANUAL_IF_UNSET),
+                0
+            );
             let adaptive =
                 b.accessors[Key::ScreenTimeout as usize].domain == Domain::AdaptiveDimmer;
+            if b.flags & MANUAL_IF_UNSET != 0 {
+                assert!(adaptive);
+                assert_eq!(setup.flags & MANUAL_IF_UNSET, 0);
+            }
             let combined = matches!(
                 b.accessors[Key::ScreenTimeout as usize].method,
                 Method::Timeout(..)
@@ -468,8 +528,8 @@ fn only_debug_installs_complete_per_image_abis() -> Result<()> {
 #[test]
 fn topic_and_commit_are_independent_of_screen_offsets() -> Result<()> {
     use crate::guest::preferences::{COMMIT_NO_REPLY, WIDE_TOPIC};
-    let capsule = bindings(&profile("n66", "3.1.32")?, DEBUG);
-    let round = bindings(&profile("q63", "4.101.020")?, DEBUG);
+    let capsule = bindings(profile("n66", "3.1.32")?, DEBUG);
+    let round = bindings(profile("q63", "4.101.020")?, DEBUG);
     assert_eq!(capsule.flags, COMMIT_NO_REPLY);
     assert_eq!(round.flags, WIDE_TOPIC);
     assert!(
@@ -493,8 +553,8 @@ fn topic_and_commit_are_independent_of_screen_offsets() -> Result<()> {
 #[test]
 fn import_layout() {
     let p = profile("p65", "3.100.043").unwrap();
-    assert!(bindings(&p, 0).words().all(|v| v == 0));
-    let words = bindings(&p, DEBUG).words().collect::<Vec<_>>();
+    assert!(bindings(p, 0).words().skip(7).all(|v| v == 0));
+    let words = bindings(p, DEBUG).words().collect::<Vec<_>>();
     assert_eq!(words.len(), 14 + 4 * Key::ALL.len());
     assert_eq!(
         &words[9..13],

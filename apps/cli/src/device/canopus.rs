@@ -6,6 +6,9 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// 跨版本开发、准备管理器、构建和部署新模块
+    #[command(subcommand)]
+    Dev(velalab_canopus_development::Action),
     /// 安装 Canopus 模块
     Install { file: PathBuf },
     /// 查看安装资源、环境、Supervisor 应答和模块状态
@@ -27,6 +30,16 @@ pub enum Command {
 impl Command {
     pub(super) async fn run(self, target: Target<'_>) -> Result<()> {
         let result = match self {
+            Self::Dev(action) => {
+                let report =
+                    velalab_canopus_development::execute(&target.device()?, action).await?;
+                crate::json(&report)?;
+                anyhow::ensure!(
+                    report.get("error").is_none(),
+                    "Canopus 操作未完成，详见上方回执"
+                );
+                return Ok(());
+            }
             Self::Install { file } => {
                 return target.install(ResourceKind::Canopus, file, false).await;
             }

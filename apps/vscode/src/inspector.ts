@@ -16,7 +16,7 @@ type Widget = {
 type Page = { revision: string; layer: 'active' | 'top' | 'system'; nodes: Widget[] }
 
 export type InspectorMethods = {
-  'device/inspect/widgets': [Session & { after?: string }, Page]
+  'device/inspect/widgets': [Session & { after?: string; text?: string }, Page]
 }
 
 const layers = { active: '当前页面', top: '顶层', system: '系统层' }
@@ -123,6 +123,32 @@ function index(page: Page) {
   return { roots, byPath, revision: page.revision, layer: layers[page.layer] }
 }
 
+function components(nodes: import('./official').Component[]): ReturnType<typeof index> {
+  const roots: Row[] = []
+  const byId = new Map<number, Row>()
+  const byPath = new Map<string, Row>()
+  for (const node of nodes) {
+    const parent = node.parent == null ? undefined : byId.get(node.parent)
+    const row = new Row(node.name, parent)
+    row.id = 'component-' + node.id
+    row.description = node.value || '#' + node.id
+    row.tooltip = node.attributes.map(([k, v]) => k + ' = ' + v).join('\n')
+    for (const [k, v] of node.attributes) {
+      const attr = new Row(k, row)
+      attr.description = v
+      row.children.push(attr)
+    }
+    if (parent) parent.children.push(row)
+    else roots.push(row)
+    byPath.set(row.id, row)
+    byId.set(node.id, row)
+  }
+  for (const row of byId.values()) {
+    if (row.children.length) row.collapsibleState = row.parent ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.Expanded
+  }
+  return { roots, byPath, revision: '', layer: '快应用组件' }
+}
+
 export function registerInspector(w: Workbench) {
   let tree: ReturnType<typeof index> | undefined
   const changed = new vscode.EventEmitter<void>()
@@ -143,6 +169,7 @@ export function registerInspector(w: Workbench) {
   let generation: number | null | undefined
   let selected: string | undefined
   let paused = false
+  let waiting: vscode.CancellationTokenSource | undefined
   let pendingPick: [number, number] | undefined
 
   function highlight() {
@@ -159,6 +186,7 @@ export function registerInspector(w: Workbench) {
   async function reveal([x, y]: [number, number]) {
     let best: Row | undefined
     for (const row of tree?.byPath.values() ?? []) {
+      if (!row.widget) continue
       const {
         bounds: [l, t, r, b],
         visible,
@@ -174,6 +202,19 @@ export function registerInspector(w: Workbench) {
   }
 
   async function observe(ref: Session, token: vscode.CancellationToken) {
+    if (w.current?.state.official) {
+      while (!token.isCancellationRequested) {
+        const result = await w.client.call('device/officialAction', { ...ref, action: 'tree' }, token)
+        if (token.isCancellationRequested) return
+        tree = components(result as import('./official').Component[])
+        view.description = tree.layer
+        view.message = tree.roots.length ? undefined : '当前页面没有可见组件'
+        changed.fire()
+        if (paused) return
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+      return
+    }
     do {
       const page = await w.client.call('device/inspect/widgets', { ...ref, after: tree?.revision }, token)
       if (token.isCancellationRequested) return
@@ -199,12 +240,17 @@ export function registerInspector(w: Workbench) {
       if (!state) hint = w.device ? '正在连接设备…' : '请先选择设备'
       else if (!state.running) hint = '设备已关机'
       else if (!current?.ref || !state.ready) hint = '正在等待设备启动…'
+      else if (state.official && !state.inspecting) hint = '在设备列表的「官方模拟器 · 快应用与调试」中启动调试后，可查看组件树。'
+      else if (state.official && state.paused) hint = '设备已暂停'
       else if (!state.screen) hint = '正在等待屏幕状态…'
       else if (state.screen !== 'awake') hint = '屏幕未点亮，唤醒后可查看控件'
     }
     const ref = hint ? undefined : current?.ref
     const switched = session !== ref?.session || generation !== state?.generation
-    if (switched || force || !view.visible) stop()
+    if (switched || force || !view.visible) {
+      stop()
+      waiting?.cancel()
+    }
     if (switched) {
       session = ref?.session
       generation = state?.generation
@@ -219,7 +265,7 @@ export function registerInspector(w: Workbench) {
       if (view.message !== hint) view.message = hint
       return
     }
-    if (active) return
+    if (active || waiting) return
     if (paused && !force) {
       if (!tree) view.message = '已暂停，刷新可读取当前页面'
       return
@@ -251,6 +297,76 @@ export function registerInspector(w: Workbench) {
     sync()
   }
 
+  w.register('findWidget', async () => {
+    const rows = tree?.byPath
+    if (!rows?.size) return
+    const selected = await vscode.window.showQuickPick(
+      [...rows.values()].map((row) => {
+        if (!row.widget) return { label: String(row.label), description: String(row.description), detail: String(row.tooltip), row }
+        const node = row.widget!
+        return {
+          label: node.text || kinds[node.kind] || node.kind,
+          description: '#' + node.id + ' · ' + node.kind,
+          detail: node.bounds.join(', ') + '  ' + node.properties.map((k) => flags[k] ?? k).join(' '),
+          row,
+        }
+      }),
+      {
+        title: '查找控件',
+        placeHolder: '文字、编号、类型、坐标或特性',
+        matchOnDescription: true,
+        matchOnDetail: true,
+      },
+    )
+    if (!selected) return
+    const next = tree?.byPath.get(selected.row.id!)
+    if (next) await view.reveal(next, { select: true, focus: true })
+    else vscode.window.setStatusBarMessage('该控件已不在当前页面', 2500)
+  })
+  w.register('waitWidget', async () => {
+    if (w.current?.state.official) return vscode.window.showInformationMessage('等待原生控件仅适用于真机固件模拟器。')
+    const ref = w.current?.ref
+    if (!ref || !tree || waiting) return
+    const text = await vscode.window.showInputBox({
+      title: '等待控件或页面变化',
+      prompt: '输入要等待的文字，留空等待当前页面发生变化',
+    })
+    if (text === undefined || waiting || !tree || ref.session !== w.current?.ref?.session) return
+    const after = text ? undefined : tree.revision
+    const source = (waiting = new vscode.CancellationTokenSource())
+    stop()
+    try {
+      const page = await vscode.window.withProgress(
+        {
+          title: text ? '等待控件 · ' + text : '等待页面变化',
+          location: vscode.ProgressLocation.Notification,
+          cancellable: true,
+        },
+        async (_, token) => {
+          const listener = token.onCancellationRequested(() => source.cancel())
+          try {
+            return await w.client.call(
+              'device/inspect/widgets',
+              { ...ref, text: text || undefined, after },
+              source.token,
+            )
+          } finally {
+            listener.dispose()
+          }
+        },
+      )
+      if (source.token.isCancellationRequested) return
+      tree = index(page)
+      changed.fire()
+      const match = text && [...tree.byPath.values()].find((row) => row.widget?.text?.includes(text))
+      if (match) await view.reveal(match, { select: true, focus: true })
+      vscode.window.setStatusBarMessage(text ? '已找到文字 · ' + text : '页面已更新', 3000)
+    } finally {
+      waiting = undefined
+      source.dispose()
+      sync()
+    }
+  })
   w.register('pauseInspector', () => pause(true))
   w.register('resumeInspector', () => pause(false))
   w.register('refreshInspector', () => sync(true))
@@ -271,7 +387,12 @@ export function registerInspector(w: Workbench) {
   w.context.subscriptions.push(
     view,
     changed,
-    { dispose: stop },
+    {
+      dispose() {
+        stop()
+        waiting?.cancel()
+      },
+    },
     w.onChange(() => sync()),
     view.onDidChangeVisibility(({ visible }) => {
       sync(visible && !paused)

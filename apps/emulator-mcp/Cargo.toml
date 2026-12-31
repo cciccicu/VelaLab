@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+official = { workspace = true, features = ["schema"] }
+velalab-canopus-development = { workspace = true, features = ["api"] }
 anyhow.workspace = true
 velalab-device-io = { workspace = true, features = ["api"] }
 clap.workspace = true

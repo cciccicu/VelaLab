@@ -252,7 +252,13 @@ fn status(s: Status, details: bool) {
         crate::instances::device_name(&d),
         d.model,
         d.version,
-        if running { "运行中" } else { "已停止" }
+        if !running {
+            "已停止"
+        } else if s.probe.as_ref().is_some_and(|p| p.paused()) {
+            "已暂停"
+        } else {
+            "运行中"
+        }
     );
 
     if let Some(session) = &s.session {
@@ -311,7 +317,7 @@ fn status(s: Status, details: bool) {
         println!("UART  127.0.0.1:{}", ports.uart);
     }
     if let Some(ref p) = s.probe {
-        if p.qmp != "running" {
+        if p.qmp != "running" && !p.paused() {
             println!("虚拟机状态  {}", p.qmp);
         }
         println!(

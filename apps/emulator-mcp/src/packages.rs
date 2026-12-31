@@ -106,6 +106,10 @@ enum Watchface {
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Canopus {
+    /// 开发环境准备、目标解析和模块构建、部署。
+    Development {
+        request: velalab_canopus_development::Action,
+    },
     Status {},
     Install {
         path: PathBuf,
@@ -246,29 +250,41 @@ impl Server {
         .await
     }
 
-    /// 查询 Canopus 安装环境、运行目标、安全模式和模块，安装模块，按 id 启用、禁用、激活、回滚、取消切换或卸载。检查 status 与 reboot_required，不自动重启。
+    /// development 提供原厂机型开发流程，request 中明确指定 action。查询 Canopus 安装环境、运行目标、安全模式和模块，安装模块，按 id 启用、禁用、激活、回滚、取消切换或卸载。检查 status 与 reboot_required，不自动重启。
     #[tool(annotations(destructive_hint = true))]
     async fn device_canopus(
         &self,
         Parameters(p): Parameters<DeviceAction<Canopus>>,
     ) -> CallToolResult {
-        self.on_session(&p.instance, |d| async move {
+        self.on_device(&p.instance, |device| async move {
             let result = match p.action {
-                Canopus::Status {} => return Ok(serde_json::to_value(d.canopus_status().await?)?),
+                Canopus::Development { request } => {
+                    let report = velalab_canopus_development::execute(&device, request).await?;
+                    return Ok(
+                        json!({"development":report,"completed":report.get("error").is_none()}),
+                    );
+                }
+                Canopus::Status {} => {
+                    return Ok(serde_json::to_value(
+                        device.session()?.canopus_status().await?,
+                    )?);
+                }
                 Canopus::Install { path } => {
                     return Install {
                         path,
                         if_changed: false,
                     }
-                    .run(&d, ResourceKind::Canopus)
+                    .run(&device.session()?, ResourceKind::Canopus)
                     .await;
                 }
-                Canopus::Enable { id } => d.set_module_enabled(&id, true).await?,
-                Canopus::Disable { id } => d.set_module_enabled(&id, false).await?,
-                Canopus::Activate { id } => d.activate_module(&id).await?,
-                Canopus::Rollback { id } => d.rollback_module(&id).await?,
-                Canopus::CancelPending { id } => d.cancel_pending_module(&id).await?,
-                Canopus::Uninstall { id } => d.remove_module(&id).await?,
+                Canopus::Enable { id } => device.session()?.set_module_enabled(&id, true).await?,
+                Canopus::Disable { id } => device.session()?.set_module_enabled(&id, false).await?,
+                Canopus::Activate { id } => device.session()?.activate_module(&id).await?,
+                Canopus::Rollback { id } => device.session()?.rollback_module(&id).await?,
+                Canopus::CancelPending { id } => {
+                    device.session()?.cancel_pending_module(&id).await?
+                }
+                Canopus::Uninstall { id } => device.session()?.remove_module(&id).await?,
             };
             let status = InstallStatus::from_ack(result.confirmed);
             Ok(module_receipt(result, status))

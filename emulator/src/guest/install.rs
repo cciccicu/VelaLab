@@ -9,7 +9,10 @@ use super::{
 use crate::{Device, read_json, replace, write_json};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{
+    fs::{self, File},
+    path::Path,
+};
 
 const SETTINGS: &str = "guest.json";
 pub(crate) const ROM: &str = "guest.rom";
@@ -79,6 +82,7 @@ fn service(d: &Device, profile: &Profile, flags: u32) -> Result<Vec<u8>> {
     )
     .chain(profile.confirmation.imports(flags))
     .chain(super::controls::bindings(profile, flags).words())
+    .chain(profile.app_exit.imports(flags))
     {
         rom.extend(value.to_le_bytes());
     }
@@ -99,18 +103,10 @@ fn service(d: &Device, profile: &Profile, flags: u32) -> Result<Vec<u8>> {
 
 /// Refuse to replace a foreign startup script. Preserve all runtime writes
 /// outside the init volume, including other changes within the AP slot.
-fn prepare_nor(
-    nor: &mut [u8],
-    slot: usize,
-    ap: &[u8],
-    at: usize,
-    volume: &[u8],
-    enable: bool,
-) -> Result<bool> {
+fn prepare_nor(nor: &mut [u8], slot: usize, ap: &[u8], rom: u32, enable: bool) -> Result<bool> {
     let image = nor
         .get_mut(slot..slot + ap.len())
         .context("实例 NOR 容量不足")?;
-    let original = &ap[at..at + volume.len()];
     if image.iter().all(|&byte| byte == 0xff) {
         if !enable {
             return Ok(false);
@@ -122,17 +118,7 @@ fn prepare_nor(
         image[..64] == ap[..64] && image[end..] == ap[end..],
         "NOR 内的 AP 与实例固件不匹配"
     );
-    let init = &mut image[at..at + volume.len()];
-    ensure!(
-        init == original || init == volume,
-        "实例启动卷已被修改，保留原状"
-    );
-    let wanted = if enable { volume } else { original };
-    if init == wanted {
-        return Ok(false);
-    }
-    init.copy_from_slice(wanted);
-    Ok(true)
+    romfs::update(image, ap, rom, enable)
 }
 
 impl Device {
@@ -150,7 +136,7 @@ impl Device {
         }
     }
 
-    pub(super) fn guest_profile(&self) -> Result<Profile> {
+    pub(super) fn guest_profile(&self) -> Result<&'static Profile> {
         profile(&self.identity().board, &self.identity().version)
     }
 
@@ -161,9 +147,29 @@ impl Device {
             && settings.enabled
         {
             let flags = if settings.setup.is_some() { SETUP } else { 0 };
-            service(self, &self.guest_profile()?, flags)?;
+            service(self, self.guest_profile()?, flags)?;
         }
         Ok(())
+    }
+
+    /// The host can observe the same three words without installing a
+    /// guest service. Never interpret RAM using another AP's layout.
+    pub(crate) fn system_signals(
+        &self,
+        guest: bool,
+    ) -> Result<Option<crate::lifecycle::SystemSignals>> {
+        if guest {
+            // guest_boot has already checked the unmodified AP.
+            return Ok(Some(self.guest_profile()?.controls.boot_state()));
+        }
+        if let Some(profile) =
+            super::profile::lookup(&self.identity().board, &self.identity().version)
+            && profile.matches(File::open(self.path.join(STOCK_KERNEL))?)?
+        {
+            return Ok(Some(profile.controls.boot_state()));
+        }
+        eprintln!("当前 AP 缺少已验证的系统启动信号，仅核对蓝牙扫描与首帧");
+        Ok(None)
     }
 
     pub(crate) fn stage_guest(&self, settings: Option<GuestSettings>) -> Result<()> {
@@ -213,8 +219,10 @@ impl Device {
         profile.verify(&ap)?;
         if settings.setup.is_some() {
             flags |= setup_flags(&ap);
+            if romfs::declares_property(&ap, DEVICE_TYPE)? {
+                flags |= WAIT_FOR_PROPERTIES;
+            }
         }
-        let (at, volume) = romfs::extended(&ap, profile.layout.rom)?;
         let rom = self.path.join(ROM);
         let kernel = self.path.join(KERNEL);
         // Validate the *actual* boot volume before touching any instance
@@ -225,10 +233,11 @@ impl Device {
         if let Some(offset) = profile.nor {
             let file = self.path.join("nor.img");
             let mut nor = fs::read(&file)?;
-            if prepare_nor(&mut nor, offset, &ap, at, &volume, enable)? {
+            if prepare_nor(&mut nor, offset, &ap, profile.layout.rom, enable)? {
                 update = Some((file, nor));
             }
         } else if enable {
+            let (at, volume) = romfs::extended(&ap, profile.layout.rom)?;
             ap[at..at + volume.len()].copy_from_slice(&volume);
             if !kernel.try_exists()? || fs::read(&kernel)? != ap {
                 update = Some((kernel.clone(), ap));
@@ -236,7 +245,7 @@ impl Device {
             boot = KERNEL;
         }
         if enable {
-            let code = service(self, &profile, flags)?;
+            let code = service(self, profile, flags)?;
             let path = self.path.join(SETTINGS);
             // A disabled setting plus guest.rom tells the next worker
             // to undo an interrupted first installation under its lock.
@@ -273,10 +282,10 @@ mod tests {
 
     #[test]
     fn seed_then_restore_only_the_known_volume() -> Result<()> {
-        let ap = vec![0x5a; 4096];
+        let mut ap = vec![0x5a; 4096];
+        ap[128..1152].copy_from_slice(&romfs::tests::sector(b"set +e\n"));
         let mut nor = vec![0xff; 8192];
-        let volume = vec![0x66; 512];
-        let apply = |nor: &mut [u8], enabled| prepare_nor(nor, 512, &ap, 128, &volume, enabled);
+        let apply = |nor: &mut [u8], enabled| prepare_nor(nor, 512, &ap, 0x0a000000, enabled);
         assert!(apply(&mut nor, true)?);
         assert!(!apply(&mut nor, true)?);
         nor[3000] = 7;

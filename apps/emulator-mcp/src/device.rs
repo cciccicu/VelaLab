@@ -21,6 +21,10 @@ fn wait_for_boot() -> bool {
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Lifecycle {
+    /// 暂停本次运行。宿主上的等待期限继续计时。
+    Pause {},
+    /// 继续本次已暂停的运行。
+    Resume {},
     Start {
         #[serde(default = "wait_for_boot")]
         wait: bool,
@@ -132,7 +136,7 @@ fn status(s: &Status) -> Result<Value> {
 
 #[tool_router(router = device_tools, vis = "pub(super)")]
 impl Server {
-    /// 开机、停机或重启。默认等待固件就绪，自动连接并校时一次，超时仍在后台启动。使用 Shell 或读写系统设置需启用调试服务并在本次启动传 debug:true。
+    /// 开机、停机、重启、暂停或继续。默认等待固件就绪，自动连接并校时一次，超时仍在后台启动。使用 Shell 或读写系统设置需启用调试服务并在本次启动传 debug:true。
     #[tool(annotations(destructive_hint = true))]
     async fn device_lifecycle(
         &self,
@@ -140,6 +144,12 @@ impl Server {
     ) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
             match p.action {
+                Lifecycle::Pause {} => {
+                    Ok(json!({"paused":true,"changed":d.session()?.pause().await?}))
+                }
+                Lifecycle::Resume {} => {
+                    Ok(json!({"paused":false,"changed":d.session()?.resume().await?}))
+                }
                 Lifecycle::Start {
                     wait,
                     timeout_seconds,

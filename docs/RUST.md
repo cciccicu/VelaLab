@@ -2,6 +2,14 @@
 
 按用途选择 [Cargo 工作区](../Cargo.toml) 中的包。开发工具可直接调用工程、编译器或模拟器接口。[CLI](../apps/cli/src/) 和 [模拟器 MCP](../apps/emulator-mcp/src/) 各自处理参数和响应，窗口程序可直接使用 Rust 类型。
 
+## 实例、运行和存档
+
+- `Host::firmware_cache` 返回按下载文件去重的清单，`remove_cached_firmware(board, version)` 返回清理结果。
+- `Device::offline` 返回关机独占句柄。用 `data_partition()` 选择用户数据卷，`files` 读取，`edit_files` 批量写入。克隆和重置分别使用 `clone_to`、`factory_reset`。重置成功后仍需查看 `cleanup_error`。详见[关机存储](OFFLINE.md)。
+- `Session` 负责 `pause`、`resume` 和 `nsh_commands`。需要绑定指定启动代次时使用 [`set_execution`](PAUSE.md)。`Probe::paused()` 和 `screen_state()` 分别表示虚拟 CPU 和屏幕状态。
+- [`velalab_canopus_development::execute(&device, action)`](../crates/canopus-development/src/lib.rs) 负责跨版本准备与部署。失败时查看 `Result` 和分步报告的 `error`。基础设备库不依赖工程构建器。
+- [官方模拟器](OFFICIAL.md) 使用独立 Node.js 模块。它的 SDK 镜像、设备、调试器和会话不会参与原厂实例选择。
+
 ## 从工程到产物
 
 | Rust 包 | 接口 |
@@ -64,7 +72,7 @@ async fn page_text(name: &str) -> anyhow::Result<Vec<String>> {
 
 ## 查询和长期配置
 
-[库入口](../emulator/src/lib.rs) 导出 `Host`、`Device` 和 `Session`。`device.identity()` 给出实例 ID、机型和固件等创建时确定的资料。`device.config()?` 读取已保存、可修改的设置。`device.status().await?` 读取轻量运行状态，供窗口刷新和订阅。打开详情页时再做综合查询。`status.probe` 有值时用 `probe.screen_state()` 区分 `ScreenState::Off`、`AlwaysOn`（息屏表盘）和 `Awake`。`panel_visible` 仅表示面板有显示。
+[库入口](../emulator/src/lib.rs) 导出 `Host`、`Device` 和 `Session`。`device.identity()` 给出实例 ID、机型和固件等创建时确定的资料。`device.config()?` 读取已保存、可修改的设置。`device.status().await?` 读取轻量运行状态，供窗口刷新和订阅。打开详情页时再做综合查询。`status.probe` 有值时用 `probe.screen_state()` 区分 `ScreenState::Off`、`AlwaysOn`（息屏表盘）和 `Awake`。`panel_visible` 仅表示面板有显示。实况查询携带原厂屏幕服务的只读采样，见[息屏实测](SYSTEM_SETTINGS.md#从实况区分息屏显示和完全关屏)。新增的内部采样使外部 Rust 调用者不能再用结构体字面量构造 `Probe`。从状态回执获取它。序列化仍保留原硬件字段，从 JSON 反序列化的 `Probe` 不包含这次采样，不能据此还原 BES 的息屏表盘状态。
 
 ```rust,no_run
 use velalab_emulator::{Device, OverviewOptions};
@@ -265,7 +273,7 @@ async fn inspect_lab(d: &Device) -> anyhow::Result<()> {
 
 `QuickApp.program_version` 来自设备上的程序清单，`registered_version` 来自伴侣登记，两项分别允许缺失。指定包名查询时，即使伴侣登记和程序清单都无法提供记录，仍会返回同名任务的 PID。查询全部应用时只列出有登记或程序清单的包。`last_state` 和 `page_shown` 是最近事件。
 
-`stop_app` 和 `restart_app` 可能先唤醒屏幕，确认应用在前台且页面已显示才发送返回手势。`stop_app` 返回 `StopOutcome::Stopped` 或 `AlreadyStopped`，`restart_app` 返回新任务 PID。二者失败时直接返回 `AppActionError`，从 `error.completed` 读取已完成步骤，从 `error.cause.code` 读取原因。`AppStep::AlreadyStopped` 表示原本没有任务，`Stopped` 表示已观察到原任务退出，`LaunchQueued` 只表示启动请求已入队。
+在具备[按包名退出](APP_LIFECYCLE.md)能力的固件上，`stop_app` 不唤醒屏幕，不发送手势。仅使用前台返回的固件可能先唤醒屏幕、确认页面再发送返回。`restart_app` 在启动请求前仍会检查唤醒。`stop_app` 返回 `StopOutcome::Stopped` 或 `AlreadyStopped`，`restart_app` 返回新任务 PID。二者失败时直接返回 `AppActionError`，从 `error.completed` 读取已完成步骤，从 `error.cause.code` 读取原因。`AppStep::AlreadyStopped` 表示原本没有任务，`Back` 只记录实际发送的手势，`Stopped` 表示已观察到原任务退出，`LaunchQueued` 只表示启动请求已入队。
 
 同一实例本次运行中，同包的安装、卸载、启动、退出、重启、数据导出、导入和清理互斥。冲突会返回 `busy`。该限制覆盖使用本库的进程，固件自身和外部伴侣不受此锁约束。
 

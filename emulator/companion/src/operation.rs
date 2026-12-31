@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Commands and replies on the supervisor link, dispatched after connection.
 use crate::{
-    CanopusInfo, Deployment, Module, ModuleFailure, ReadbackFailure, Watchface, apps, clock,
-    device, interconnect, modules, phone, receipt::Progress, watchfaces,
+    CanopusInfo, Deployment, Module, ModuleAck, ModuleError, ModuleFailure, ReadbackFailure,
+    Watchface, apps, clock, device, interconnect, modules, phone, receipt::Progress, watchfaces,
 };
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset, Local};
@@ -62,6 +62,7 @@ pub enum Operation {
     },
     CanopusInfo,
     CanopusModules,
+    ScanCanopus,
     InstallModule {
         package: PathBuf,
     },
@@ -138,6 +139,9 @@ pub enum Outcome {
     CanopusModules {
         modules: Vec<Module>,
     },
+    CanopusScan {
+        result: Result<ModuleAck, ModuleError>,
+    },
     ModuleDeployment {
         deployment: Deployment,
     },
@@ -172,6 +176,7 @@ impl Operation {
             | Self::InstallWatchface { .. }
             | Self::SetWatchface { .. }
             | Self::UninstallWatchface { .. }
+            | Self::ScanCanopus
             | Self::InstallModule { .. }
             | Self::SetModuleEnabled { .. }
             | Self::ActivateModule { .. }
@@ -186,7 +191,13 @@ impl Operation {
             Self::Uninstall { .. } => Duration::from_secs(45),
             Self::DeployApp { .. } => Duration::from_secs(220),
             Self::InstallWatchface { .. } => Duration::from_secs(240),
-            Self::SetWatchface { .. } | Self::UninstallWatchface { .. } => Duration::from_secs(60),
+            // Resource replies can stall for tens of seconds after boot.
+            // Standalone reads share the resource operation deadline.
+            // Mutations still bound their own shorter readbacks.
+            Self::Apps
+            | Self::Watchfaces
+            | Self::SetWatchface { .. }
+            | Self::UninstallWatchface { .. } => Duration::from_secs(60),
             // Up to 16 separate five-second slot RPCs follow a mutation.
             Self::CanopusModules
             | Self::SetModuleEnabled { .. }
@@ -234,7 +245,7 @@ pub(super) async fn execute(
         Operation::Apps => Ok(Outcome::Apps {
             apps: apps::list(addr).await?,
         }),
-        Operation::Uninstall { package } => apps::uninstall(addr, package).await,
+        Operation::Uninstall { package } => apps::uninstall(addr, package, progress).await,
         Operation::Watchfaces => Ok(Outcome::Watchfaces {
             watchfaces: watchfaces::list(&addr).await?,
         }),
@@ -258,6 +269,9 @@ pub(super) async fn execute(
         }),
         Operation::CanopusModules => Ok(Outcome::CanopusModules {
             modules: modules::list(&addr).await?,
+        }),
+        Operation::ScanCanopus => Ok(Outcome::CanopusScan {
+            result: modules::scan(&addr).await?,
         }),
         Operation::InstallModule { package } => Ok(Outcome::ModuleDeployment {
             deployment: modules::install(&addr, package, progress).await?,

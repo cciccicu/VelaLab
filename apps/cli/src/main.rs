@@ -84,6 +84,12 @@ enum Action {
         after_help = help::TOOLCHAIN
     )]
     Toolchain(toolchain::Toolchain),
+    /// 在独立的官方 SDK 镜像中开发和调试快应用
+    #[command(disable_help_flag = true)]
+    Official {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     /// 查看可用机型和固件，创建、配置或删除模拟器实例
     #[command(
         subcommand,
@@ -128,6 +134,20 @@ impl Action {
             Self::Watchface(args) => args.run(),
             Self::Lvgl(args) => args.run(),
             Self::Toolchain(action) => action.run().await,
+            Self::Official { args } => {
+                let executable = std::env::current_exe()?;
+                let root = executable
+                    .parent()
+                    .and_then(std::path::Path::parent)
+                    .ok_or_else(|| anyhow::anyhow!("无法确定 VelaLab 根目录"))?;
+                let status = std::process::Command::new("node")
+                    .arg(root.join("libexec/official/cli.mjs"))
+                    .args(args)
+                    .status()
+                    .map_err(|e| anyhow::anyhow!("启动官方模拟器工具失败，请检查 Node.js · {e}"))?;
+                anyhow::ensure!(status.success(), "官方模拟器工具已退出 · {status}");
+                Ok(())
+            }
             Self::Emulator(action) => action.run().await,
             Self::Device { instance, action } => action.run(&instance).await,
         }

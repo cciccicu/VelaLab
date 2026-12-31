@@ -15,7 +15,11 @@ const picker = find('#pick')
 const names = { home: '主键', down: '下键', sport: '运动键' }
 const prefs = vscode.getState() ?? { skin: true }
 let id, state, display, skin, token, disconnected, pointer
-let zoom = null
+const views = (prefs.views ??= {})
+let pan
+const camera = () => (views[id] ??= { zoom: null, x: 0, y: 0 })
+let scale = 1
+const clamp = (n, limit) => Math.max(-limit, Math.min(n, limit))
 let picking = false
 const send = (type, extra = {}) => vscode.postMessage({ type, id, session: state?.session, ...extra })
 const input = (kind, value = {}) => send('input', { token, event: { kind, ...value } })
@@ -27,8 +31,13 @@ function layout() {
   const [w, h] = display.size
   const body = (prefs.skin && skin) || { width: w, height: h, x: 0, y: 0 }
   const fit = Math.min(stage.clientWidth / body.width, stage.clientHeight / body.height)
-  const max = Math.min(stage.clientWidth / w, stage.clientHeight / h)
-  const scale = Math.min(max, zoom ?? fit)
+  const view = camera()
+  scale = view.zoom ?? fit
+  const x = clamp(view.x * scale, Math.max(0, (body.width * scale - stage.clientWidth) / 2))
+  const y = clamp(view.y * scale, Math.max(0, (body.height * scale - stage.clientHeight) / 2))
+  const frame = find('#body')
+  frame.style.left = stage.clientWidth / 2 + x + 'px'
+  frame.style.top = stage.clientHeight / 2 + y + 'px'
   const size = (width, height) => ({ width: width * scale + 'px', height: height * scale + 'px' })
   Object.assign(find('#body').style, size(body.width, body.height))
   Object.assign(glass.style, size(w, h), {
@@ -40,33 +49,72 @@ function layout() {
   find('#case').hidden = !skin
   find('#case').ariaPressed = String(prefs.skin)
   find('#zoom').textContent = Math.round(scale * 100) + '%'
-  const min = Math.min(fit, 0.2)
-  find('#smaller').disabled = scale <= min
-  find('#larger').disabled = scale >= max
-  find('#smaller').onclick = () => {
-    zoom = Math.max(min, scale / 1.2)
-    layout()
+  find('#smaller').disabled = scale <= 0.1
+  find('#larger').disabled = scale >= 8
+  find('#fitScreen').ariaPressed = String(view.zoom === null)
+}
+function setView(zoom, x = 0, y = 0) {
+  if (!display) return
+  views[id] = { zoom, x, y }
+  layout()
+  if (!pan) vscode.setState(prefs)
+}
+function position() {
+  const frame = find('#body').getBoundingClientRect()
+  const area = stage.getBoundingClientRect()
+  return {
+    x: (frame.left + frame.width / 2 - area.left - area.width / 2) / scale,
+    y: (frame.top + frame.height / 2 - area.top - area.height / 2) / scale,
   }
-  find('#larger').onclick = () => {
-    zoom = Math.min(max, scale * 1.2)
-    layout()
-  }
+}
+function adjust(factor, dx = 0, dy = 0) {
+  if (!display || pointer != null) return
+  const next = Math.min(8, Math.max(0.1, scale * factor))
+  const offset = position()
+  setView(next, offset.x + dx * (1 / next - 1 / scale), offset.y + dy * (1 / next - 1 / scale))
 }
 new ResizeObserver(layout).observe(stage)
-find('#zoom').onclick = () => {
-  zoom = 1
-  layout()
-}
-find('#fitScreen').onclick = () => {
-  zoom = null
-  layout()
-}
+find('#smaller').onclick = () => adjust(1 / 1.2)
+find('#larger').onclick = () => adjust(1.2)
+find('#zoom').onclick = () => setView(1)
+find('#fitScreen').onclick = () => setView(null)
 find('#case').onclick = () => {
   prefs.skin = !prefs.skin
   vscode.setState(prefs)
-  zoom = null
   layout()
 }
+stage.addEventListener(
+  'wheel',
+  (e) => {
+    if (!e.ctrlKey) return
+    e.preventDefault()
+    const r = stage.getBoundingClientRect()
+    adjust(
+      Math.pow(1.2, -Math.sign(e.deltaY)),
+      e.clientX - r.left - r.width / 2,
+      e.clientY - r.top - r.height / 2,
+    )
+  },
+  { passive: false },
+)
+stage.onpointerdown = (e) => {
+  if (e.button !== 1 || pointer != null) return
+  e.preventDefault()
+  stage.setPointerCapture(e.pointerId)
+  pan = { ...position(), startX: e.clientX, startY: e.clientY, pointer: e.pointerId }
+  stage.classList.add('panning')
+}
+stage.onpointermove = (e) => {
+  if (pan?.pointer === e.pointerId)
+    setView(scale, pan.x + (e.clientX - pan.startX) / scale, pan.y + (e.clientY - pan.startY) / scale)
+}
+function endPan() {
+  if (!pan) return
+  pan = undefined
+  stage.classList.remove('panning')
+  vscode.setState(prefs)
+}
+stage.onlostpointercapture = endPan
 function showError(detail) {
   find('#notice span').textContent = detail
   notice.hidden = false
@@ -76,6 +124,7 @@ find('#notice button').onclick = () => {
 }
 find('#select').onclick = () => send('select')
 find('#switch').onclick = () => send(state?.running ? 'stop' : 'start')
+find('#execution').onclick = () => send(state?.paused ? 'resume' : 'pause')
 find('#wake').onclick = () => send('wake')
 find('#capture').onclick = () => send('screenshot')
 function pick(active) {
@@ -104,10 +153,15 @@ function render() {
   const power = find('#switch')
   power.ariaLabel = power.title = running ? '关机' : '开机'
   power.disabled = !state
-  find('#wake').disabled = !running
-  find('#capture').disabled = !running
-  picker.disabled = !visible || idle || !state.ready || !!disconnected || screenImage.hidden
-  for (const key of find('#keys').children) key.disabled = !running
+  const execution = find('#execution')
+  execution.disabled = !running || (state.official && !state.ready)
+  execution.title = execution.ariaLabel = state?.paused ? '继续运行' : '暂停运行'
+  execution.querySelector('path').setAttribute('d', state?.paused ? 'M6 4l13 8-13 8Z' : 'M8 5v14M16 5v14')
+  find('#wake').hidden = picker.hidden = !!state?.official
+  find('#wake').disabled = !running || state.paused
+  find('#capture').disabled = !running || (state.official && !state.ready)
+  picker.disabled = !!state?.official || !visible || state.paused || idle || !state.ready || !!disconnected || screenImage.hidden
+  for (const key of find('#keys').children) key.disabled = !running || state.paused || (state.official && !state.ready)
   if (picker.disabled) pick(false)
   if (!visible) {
     release()
@@ -120,6 +174,7 @@ function render() {
     ? ''
     : !running
       ? '已关机'
+      : state.paused ? '已暂停'
       : state.fault
         ? '异常'
         : !state.ready
@@ -132,6 +187,7 @@ function render() {
   if (!id) message('选择已有设备，或新建一台模拟器。', '选择设备', 'select')
   else if (!state) message('正在连接…')
   else if (!running) message('', '开机', 'start')
+  else if (state.paused) message('设备已暂停', '继续运行', 'resume')
   else if (state.fault) message(state.fault, '刷新状态', 'refresh')
   else if (off && state.ready) message('', '唤醒', 'wake')
   else if (disconnected) message(disconnected, '重连画面', 'reconnect')
@@ -180,6 +236,12 @@ function release(e) {
   input('up')
 }
 glass.onpointerdown = (e) => {
+  if (state?.paused) return
+  if (e.button === 2 && !picker.disabled) {
+    send('pick', { xy: coords(e) })
+    pick(false)
+    return
+  }
   if (e.button !== 0 || pointer != null || !token || screenImage.hidden || !display) return
   const xy = coords(e)
   if (picking) {
@@ -197,7 +259,8 @@ glass.onpointermove = (e) => {
 glass.onpointerup = glass.onpointercancel = glass.onlostpointercapture = release
 glass.oncontextmenu = (e) => e.preventDefault()
 glass.onwheel = (e) => {
-  if (!token || !display?.crown || !e.deltaY) return
+  if (state?.paused) return
+  if (e.ctrlKey || !token || !display?.crown || !e.deltaY) return
   e.preventDefault()
   input('wheel', { steps: Math.sign(e.deltaY) })
 }
@@ -219,9 +282,9 @@ function highlight(bounds) {
 window.addEventListener('message', ({ data }) => {
   switch (data.type) {
     case 'reset':
+      endPan()
       id = data.id
       display = skin = state = token = pointer = disconnected = undefined
-      zoom = null
       stage.hidden =
         toolbar.hidden =
         find('footer').hidden =

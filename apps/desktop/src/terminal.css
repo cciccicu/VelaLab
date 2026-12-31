@@ -64,12 +64,6 @@
   background-color: var(--bg);
   scrollbar-width: thin;
 }
-.vl-terminal .term-actions .picker {
-  width: 86px;
-}
-.vl-terminal .term-actions .picker-popup {
-  min-width: 190px;
-}
 @container tools (max-width: 465px) {
   .term-direct {
     display: none;
@@ -81,4 +75,19 @@
   .vl-terminal .term-actions > button {
     padding-inline: 6px;
   }
+}
+.term-command {
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px;
+}
+.term-command pre {
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.5 Consolas, monospace;
+}
+.term-actions .icon[aria-pressed='true'] {
+  color: var(--fg);
+  background: var(--selected);
 }

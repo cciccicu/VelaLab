@@ -4570,6 +4570,7 @@ checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http",
@@ -6394,6 +6395,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "velalab-canopus-development"
+version = "0.3.2"
+dependencies = [
+ "anyhow",
+ "clap",
+ "hex",
+ "memchr",
+ "reqwest 0.13.5",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "velalab-artifacts",
+ "velalab-emulator",
+ "velalab-paths",
+ "velalab-project",
+]
+
+[[package]]
 name = "velalab-cli"
 version = "0.3.2"
 dependencies = [
@@ -6405,6 +6427,7 @@ dependencies = [
  "tokio",
  "unicode-width 0.1.14",
  "velalab-artifacts",
+ "velalab-canopus-development",
  "velalab-device-io",
  "velalab-emulator",
  "velalab-images",
@@ -6445,6 +6468,8 @@ dependencies = [
  "png",
  "schemars 1.2.3",
  "serde",
+ "serde_json",
+ "tempfile",
  "velalab-emulator",
 ]
 
@@ -6500,6 +6525,7 @@ dependencies = [
  "tokio",
  "velalab-device-io",
  "velalab-emulator",
+ "velalab-official",
 ]
 
 [[package]]
@@ -6528,8 +6554,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "velalab-canopus-development",
  "velalab-device-io",
  "velalab-emulator",
+ "velalab-official",
+]
+
+[[package]]
+name = "velalab-official"
+version = "0.3.2"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tokio",
+ "velalab-paths",
 ]
 
 [[package]]
@@ -6571,7 +6612,9 @@ dependencies = [
  "serde",
  "tempfile",
  "tokio",
+ "velalab-canopus-development",
  "velalab-emulator",
+ "velalab-official",
 ]
 
 [[package]]
@@ -6610,9 +6653,12 @@ dependencies = [
  "base64 0.22.1",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
+ "velalab-canopus-development",
  "velalab-device-io",
  "velalab-emulator",
+ "velalab-official",
  "velalab-project",
  "velalab-toolchain",
 ]

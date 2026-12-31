@@ -379,8 +379,8 @@ impl std::fmt::Display for ModuleFailure {
 
 impl std::error::Error for ModuleFailure {}
 
-fn acknowledgement(id: String, result: CanopusResult) -> Result<Deployment> {
-    let result = match result {
+fn command_result(result: CanopusResult) -> Result<ModuleAck, ModuleError> {
+    match result {
         CanopusResult::Completed => Ok(ModuleAck::Completed),
         CanopusResult::RebootRequired => Ok(ModuleAck::RebootRequired),
         CanopusResult::Accepted => Ok(ModuleAck::Accepted),
@@ -390,7 +390,21 @@ fn acknowledgement(id: String, result: CanopusResult) -> Result<Deployment> {
         CanopusResult::Disallowed => Err(ModuleError::Disallowed),
         CanopusResult::Failed => Err(ModuleError::Failed),
     }
-    .map_err(|result| ModuleFailure {
+}
+
+// SCAN is a mutating inbox command on older Supervisors. Newer builds
+// reserve its opcode and may return a negative ACK. There is no module ID,
+// and neither the module list nor CQD1's locale word proves a scan occurred.
+pub(super) async fn scan(addr: &str) -> Result<Result<ModuleAck, ModuleError>> {
+    let reply = canopus::trigger_scan(addr)
+        .await
+        .map_err(anyhow::Error::msg)
+        .context("未取得 Canopus 收件箱扫描回执")?;
+    Ok(command_result(reply.result))
+}
+
+fn acknowledgement(id: String, result: CanopusResult) -> Result<Deployment> {
+    let result = command_result(result).map_err(|result| ModuleFailure {
         id: id.clone(),
         result,
         supervisor: None,
