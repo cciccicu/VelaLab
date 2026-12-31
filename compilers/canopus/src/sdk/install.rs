@@ -73,6 +73,7 @@ fn stage(dest: &Path) -> Result<tempfile::TempDir> {
 pub(super) async fn sdk(version: Option<&str>, snap: &'static Snapshot) -> Result<()> {
     let dest = managed(version)?;
     let temp = stage(&dest)?;
+    let _version = velalab_toolchain::paths::version_writer(&dest)?;
     let name = format!("Canopus-{}", snap.commit);
     let archive = fetch(
         temp.path(),

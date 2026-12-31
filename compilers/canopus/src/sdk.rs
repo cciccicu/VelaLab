@@ -105,9 +105,7 @@ fn pin_build(dir: &Path) -> Result<Option<fs::File>> {
     if !managed.try_exists()? || dir != paths::absolute(&managed)? {
         return Ok(None);
     }
-    let lock = paths::version_lock(dir)?;
-    lock.try_lock_shared()
-        .with_context(|| format!("SDK {id} 正在移除"))?;
+    let lock = paths::version_reader(dir)?;
     Ok(Some(lock))
 }
 
@@ -119,9 +117,7 @@ pub fn remove_managed(version: &str) -> Result<()> {
         "未安装受管 Canopus SDK {id}"
     );
     let dir = managed(Some(id))?;
-    let lock = paths::version_lock(&dir)?;
-    lock.try_lock()
-        .with_context(|| format!("SDK {id} 正在构建中，无法移除"))?;
+    let _version = paths::version_writer(&dir)?;
     ensure!(dir.symlink_metadata()?.is_dir(), "SDK 目录无效");
     fs::remove_dir_all(&dir).with_context(|| format!("移除 {}", dir.display()))
 }

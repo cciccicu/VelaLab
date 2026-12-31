@@ -98,7 +98,7 @@ export type Methods = FileMethods &
     'device/delete': [Instance, void]
     'device/config': [Instance, Config]
     'device/configure': [Instance & { name?: string; service?: Service; language?: string }, Config]
-    'project/discover': [{ roots: string[] }, Project[]]
+    'project/entries': [{ root: string }, Project[]]
     'project/init': [{ root: string; kind: Kind; target?: string; template?: Template; id?: string }, Project]
     'project/targets': [{ entry: string } | { kind: Kind }, Target[]]
     'project/check': [ToolSelection, Report]

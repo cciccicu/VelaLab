@@ -106,7 +106,7 @@ async fn install_packages(root: &Path, version: &str) -> Result<()> {
 
 pub async fn install(version: Option<&str>, update: bool) -> Result<()> {
     let base = home()?;
-    fs::create_dir_all(&base)?;
+    fs::create_dir_all(&base).map_err(|e| paths::write_error(&base, e))?;
     let _lock = paths::writer(&paths::absolute(&base)?)?;
     let installed = versions()?;
     ensure!(
@@ -130,10 +130,7 @@ pub async fn install(version: Option<&str>, update: bool) -> Result<()> {
     };
     exact(id)?;
     let dest = base.join(id);
-    let version_lock = paths::version_lock(&dest)?;
-    version_lock
-        .try_lock()
-        .with_context(|| format!("Toolkit {id} 正在构建中"))?;
+    let _version = paths::version_writer(&dest)?;
     if installed.iter().any(|v| v == id) {
         return install_packages(&dest, id).await;
     }
@@ -142,7 +139,7 @@ pub async fn install(version: Option<&str>, update: bool) -> Result<()> {
         "目录 {} 已存在，未覆盖",
         dest.display()
     );
-    let stage = tempfile::tempdir_in(&base)?;
+    let stage = tempfile::tempdir_in(&base).map_err(|e| paths::write_error(&base, e))?;
     fs::write(stage.path().join("package.json"), r#"{"private":true}"#)?;
     install_packages(stage.path(), id).await?;
     fs::write(stage.path().join(STAMP), id)?;
@@ -159,9 +156,6 @@ pub fn remove(version: &str) -> Result<()> {
         "未安装受管 AIoT Toolkit {version}"
     );
     let dir = base.join(version);
-    let version_lock = paths::version_lock(&dir)?;
-    version_lock
-        .try_lock()
-        .with_context(|| format!("Toolkit {version} 正在构建中"))?;
+    let _version = paths::version_writer(&dir)?;
     fs::remove_dir_all(&dir).with_context(|| format!("移除 {}", dir.display()))
 }

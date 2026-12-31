@@ -73,6 +73,10 @@ function scopeFiles(FileUtil, root, src, config) {
   // A directory on the way to the selected source must remain traversable.
   const read = method(FileUtil, "readAlldirSync")
   FileUtil.readAlldirSync = function (dir, include, exclude) {
+    // Skip staging only while copying the project. The Toolkit then reads
+    // work/src again to collect images and other resources for the RPK.
+    if (path.resolve(dir) === __dirname) return []
+    if (inside(__dirname, dir)) return read.call(this, dir, include, exclude)
     // Prior exports may live anywhere inside a flat or nested source tree.
     if (dir === root || dir === src) exclude = [exclude, /\.rpk$/i]
     if (inside(root, dir) && !inside(dir, src)) {
@@ -97,7 +101,7 @@ function scopeFiles(FileUtil, root, src, config) {
 
 function configure(load, root, src, config, managedJsc) {
   // AIoT first builds relative to workspace, then replaces BOTH directories
-  // relative to root. The sibling temp dir keeps both steps outside the project.
+  // relative to root. Exclude the staging directory from the source walk above.
   const staging = path.relative(root, __dirname)
   config.projectPath = workspace
   config.outputPath = path.join(staging, 'build')
@@ -124,4 +128,4 @@ function probe(toolkit, managed) {
   configure(load, root, root, { sourceRoot: '.', enableJsc: managed }, managed)
 }
 
-module.exports = { configure, useWorkspace, probe }
+module.exports = { configure, useWorkspace, probe, workspace }

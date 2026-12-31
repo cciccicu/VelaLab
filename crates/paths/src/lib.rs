@@ -11,6 +11,12 @@ pub fn home() -> Result<PathBuf> {
     #[cfg(windows)]
     let base = env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
+        // Windows app containers virtualize LocalAppData per process. Keep
+        // the same user data root as the installed host. OS permissions apply.
+        .filter(|p| {
+            !p.file_name()
+                .is_some_and(|s| s.to_string_lossy().starts_with("#!sandbox."))
+        })
         .or_else(|| env::home_dir().map(|path| path.join("AppData/Local")));
     #[cfg(not(windows))]
     let base = env::var_os("XDG_DATA_HOME")

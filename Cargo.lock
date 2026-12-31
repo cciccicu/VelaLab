@@ -2900,15 +2900,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jsonc-parser"
-version = "0.34.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37d02357f104f0cb7ef2b2d8c18b814af0350311618e8741ffb201d834fcc3f7"
-dependencies = [
- "serde",
-]
-
-[[package]]
 name = "jsonptr"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6432,6 +6423,7 @@ dependencies = [
  "velalab-emulator",
  "velalab-images",
  "velalab-project",
+ "velalab-toolchain",
  "velalab-watchface",
 ]
 
@@ -6486,6 +6478,7 @@ dependencies = [
  "dunce",
  "getrandom 0.4.4",
  "hex",
+ "log",
  "md-5",
  "memchr",
  "object",
@@ -6587,7 +6580,6 @@ dependencies = [
  "anyhow",
  "canopus-package",
  "dunce",
- "jsonc-parser",
  "serde",
  "serde_json",
  "tempfile",

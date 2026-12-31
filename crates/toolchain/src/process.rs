@@ -14,18 +14,48 @@ use tokio::{
     time::timeout,
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Diagnostic {
+    pub file: Option<PathBuf>,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub message: String,
+    pub error: bool,
+}
+
 tokio::task_local! {
+    static DIAGNOSTIC: Box<dyn Fn(Diagnostic) + Send>;
+    static VERBOSE: bool;
     static REPORT: Box<dyn Fn(&str, &str, &str) + Send>;
+}
+
+/// Compiler-provided diagnostics are independent of the raw output streams.
+pub async fn with_diagnostics<T>(
+    report: impl Fn(Diagnostic) + Send + 'static,
+    operation: impl Future<Output = T>,
+) -> T {
+    DIAGNOSTIC.scope(Box::new(report), operation).await
+}
+
+pub fn diagnostic(item: Diagnostic) {
+    let _ = DIAGNOSTIC.try_with(|report| report(item));
+}
+
+pub fn verbose() -> bool {
+    VERBOSE.try_with(|v| *v).unwrap_or(false)
 }
 
 /// Report tool output for this future only. The callback receives the stage,
 /// "stdout" or "stderr", and text chunks with their original line endings.
 /// It must enqueue promptly so both child pipes can continue to drain.
 pub async fn with_output<T>(
+    verbose: bool,
     report: impl Fn(&str, &str, &str) + Send + 'static,
     operation: impl Future<Output = T>,
 ) -> T {
-    REPORT.scope(Box::new(report), operation).await
+    VERBOSE
+        .scope(verbose, REPORT.scope(Box::new(report), operation))
+        .await
 }
 
 pub fn output_enabled() -> bool {
@@ -142,10 +172,18 @@ pub struct Output {
 
 impl Output {
     pub fn diagnostic(&self) -> String {
-        fn tail(s: &str) -> &str {
-            s[s.ceil_char_boundary(s.len().saturating_sub(4096))..].trim()
+        fn excerpt(s: &str) -> String {
+            let s = s.trim();
+            if s.len() <= 8192 {
+                return s.to_owned();
+            }
+            format!(
+                "{}\n… 中间输出已省略 …\n{}",
+                &s[..s.floor_char_boundary(4096)],
+                &s[s.ceil_char_boundary(s.len() - 4096)..]
+            )
         }
-        format!("{}\n{}", tail(&self.stdout), tail(&self.stderr))
+        format!("{}\n{}", excerpt(&self.stdout), excerpt(&self.stderr))
             .trim()
             .to_string()
     }
@@ -231,7 +269,11 @@ async fn wait(
         ensure!(
             status.success(),
             "{stage} 失败（{path}，{status}）\n{}",
-            output.diagnostic()
+            if live {
+                String::new()
+            } else {
+                output.diagnostic()
+            }
         );
         Ok(output)
     };

@@ -9,14 +9,12 @@ pub mod toolchain;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
 use velalab_quickapp::json;
 use velalab_toolchain::paths::{absolute, excluded_dir, writer};
 use velalab_watchface::{EntryFormat, project_device_type as device_type};
-use walkdir::WalkDir;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -73,32 +71,7 @@ fn quick_root(entry: &Path) -> Result<PathBuf> {
     } else {
         src
     };
-    // Only a Vela project marker can own nested sources. An npm workspace
-    // stops the search without taking ownership of the sources.
-    for dir in root.ancestors() {
-        if dir.join("quickapp.config.js").is_file() {
-            return Ok(dir.to_owned());
-        }
-        if dir.join("velalab.json").is_file() {
-            if dir == root || config::read(dir)?.is_some_and(|c| c.kind == ProjectKind::QuickApp) {
-                return Ok(dir.to_owned());
-            }
-            break;
-        }
-        if dir.join("package.json").is_file() {
-            break;
-        }
-    }
     Ok(root.to_owned())
-}
-
-fn aod_owner(entry: &Path) -> Option<&Path> {
-    let dir = entry.parent()?;
-    if dir.file_name()?.eq_ignore_ascii_case("AOD") {
-        dir.parent()
-    } else {
-        None
-    }
 }
 
 pub fn entry_kind(entry: &Path) -> Option<ProjectKind> {
@@ -174,109 +147,54 @@ fn in_dependency(path: &Path) -> bool {
     })
 }
 
-#[derive(Deserialize)]
-struct Workspace {
-    folders: Vec<Folder>,
-}
-#[derive(Deserialize)]
-struct Folder {
-    path: PathBuf,
-}
-
-/// Multiple roots may overlap. Canonical concrete entries are unique and sorted.
-pub fn detect_projects_in(roots: &[PathBuf]) -> Result<Vec<Project>> {
-    discover(roots, None)
-}
-
-fn discover(roots: &[PathBuf], face_dir: Option<&Path>) -> Result<Vec<Project>> {
-    ensure!(
-        !roots.is_empty(),
-        "至少指定一个工程、目录或 .code-workspace"
-    );
-    let mut queue = roots.to_vec();
-    let mut seen = HashSet::new();
-    let mut found = BTreeMap::new();
-    while let Some(path) = queue.pop() {
-        let path = absolute(&path)?;
-        if !seen.insert(path.clone()) {
-            continue;
-        }
-        if path.is_file() && path.extension().is_some_and(|s| s == "code-workspace") {
-            let text = fs::read_to_string(&path)?;
-            let workspace: Workspace = jsonc_parser::parse_to_serde_value(
-                text.trim_start_matches('\u{feff}'),
-                &Default::default(),
-            )
-            .with_context(|| format!("无法解析本地多根工作区 {}", path.display()))?;
-            for folder in workspace.folders {
-                queue.push(path.parent().context("无效的工作区路径")?.join(folder.path));
-            }
-        } else if path.is_file() {
-            let item = select_entry(&path)?;
-            found.insert(item.entry.clone(), item);
-        } else {
-            ensure!(path.is_dir(), "请输入普通文件或目录 {}", path.display());
-            if in_dependency(&path) {
-                continue;
-            }
-            for item in WalkDir::new(&path).into_iter().filter_entry(|item| {
-                item.depth() == 0 || !item.file_type().is_dir() || !excluded_dir(item.path())
-            }) {
-                let item = item.with_context(|| format!("遍历 {}", path.display()))?;
-                let entry = item.path();
-                if !item.file_type().is_file() || entry_kind(entry).is_none() {
-                    continue;
-                }
-                match from_entry(entry) {
-                    Ok(project) => {
-                        found.insert(entry.to_owned(), project);
-                    }
-                    // A broken VWF in the selected directory must not silently
-                    // redirect the build to a different, valid sibling.
-                    Err(e)
-                        if entry.parent() == face_dir
-                            && EntryFormat::detect(entry) == Some(EntryFormat::Native) =>
-                    {
-                        return Err(e.context(format!("无效的工程入口 {}", entry.display())));
-                    }
-                    Err(e) if e.is::<io::Error>() => {
-                        return Err(e.context(format!("读取 {}", entry.display())));
-                    }
-                    // A scan can encounter unrelated JSON and incomplete projects. A direct
-                    // entry selection above returns the original diagnostic instead.
-                    Err(_) => {}
-                }
-            }
-        }
+/// Inspect one directory or an explicit entry. Only the two conventional
+/// manifest paths below may live outside the top level.
+pub fn detect_projects(path: &Path) -> Result<Vec<Project>> {
+    let root = absolute(path)?;
+    if root.is_file() {
+        return Ok(vec![select_entry(&root)?]);
     }
-    // Resolve after discovery so the order of entries and workspace roots is irrelevant.
-    let mut faces = HashMap::<&Path, Vec<&Path>>::new();
-    for face in found
-        .values()
-        .filter(|p| EntryFormat::detect(&p.entry) == Some(EntryFormat::Fprj))
+    directory_entries(&root, false)
+}
+
+fn directory_entries(root: &Path, selecting: bool) -> Result<Vec<Project>> {
+    if in_dependency(root) {
+        return Ok(Vec::new());
+    }
+    let mut paths = Vec::new();
+    for item in fs::read_dir(root).with_context(|| format!("读取工程目录 {}", root.display()))?
     {
-        faces.entry(&face.root).or_default().push(&face.entry);
-    }
-    let mut pages = Vec::new();
-    for candidate in faces.values().flatten() {
-        let Some(parents) = aod_owner(candidate).and_then(|p| faces.get(p)) else {
-            continue;
-        };
-        for main in parents {
-            if velalab_watchface::is_aod_page(main, candidate)? {
-                pages.push(candidate.to_path_buf());
-                break;
-            }
+        let item = item?;
+        let path = item.path();
+        if entry_kind(&path).is_some() && item.file_type()?.is_file() {
+            paths.push(path);
         }
     }
-    for page in pages {
-        found.remove(&page);
+    for name in ["src/manifest.json", "resources/manifest.xml"] {
+        let path = root.join(name);
+        if path.is_file() {
+            paths.push(path);
+        }
     }
-    Ok(found.into_values().collect())
-}
-
-pub fn detect_projects(root: &Path) -> Result<Vec<Project>> {
-    detect_projects_in(&[root.to_owned()])
+    paths.sort();
+    let mut projects = Vec::new();
+    for entry in paths {
+        match from_entry(&entry) {
+            Ok(project) if project.root == root => projects.push(project),
+            Ok(_) => {}
+            // An invalid VWF must not redirect a build to a different sibling.
+            Err(e)
+                if e.is::<io::Error>()
+                    || selecting && EntryFormat::detect(&entry) == Some(EntryFormat::Native) =>
+            {
+                return Err(e.context(format!("无效的工程入口 {}", entry.display())));
+            }
+            // Other software uses the same manifest names. An explicit file
+            // selection always reports the original diagnostic.
+            Err(_) => {}
+        }
+    }
+    Ok(projects)
 }
 
 /// Selection failures retain the available choices for non-interactive clients.
@@ -334,63 +252,52 @@ fn select_entry(entry: &Path) -> Result<Project> {
 
 pub fn select_project(path: &Path) -> Result<Project> {
     let root = absolute(path)?;
-    if root.is_file() && !root.extension().is_some_and(|ext| ext == "code-workspace") {
+    if root.is_file() {
         return select_entry(&root);
     }
-    let config = if root.is_dir() {
-        config::read(&root)?
-    } else {
-        None
-    };
+    let config = config::read(&root)?;
     if let Some(config) = &config
         && let Some(entry) = primary_entry(&root, config.kind)?
     {
         return select_entry(&entry);
     }
-    let face_dir = config
-        .as_ref()
-        .is_none_or(|c| c.kind == ProjectKind::Watchface)
-        .then_some(root.as_path());
-    let mut projects = discover(std::slice::from_ref(&root), face_dir)?;
-    if root.is_dir() {
-        if let Some(config) = config {
-            projects.retain(|p| p.root == root);
-            ensure!(
-                !projects.is_empty(),
-                "{} 未找到声明的 {} 工程入口",
-                root.join("velalab.json").display(),
-                config.kind.as_str()
-            );
-        } else if let [only] = projects.as_slice()
-            && let Some(primary) = primary_entry(&root, only.kind)?
-            && primary != only.entry
-        {
-            // Discovery can skip broken inputs. Building an imported project
-            // must surface the original error instead of selecting its sibling.
-            return select_entry(&primary);
-        }
-        if projects.len() > 1
-            && projects
-                .iter()
-                .all(|p| p.root == root && EntryFormat::detect(&p.entry) == Some(EntryFormat::Fprj))
-        {
-            let paths: Vec<_> = projects.iter().map(|p| p.entry.as_path()).collect();
-            if let Some(main) = velalab_watchface::fprj_directory_entry(&paths)?
-                && let Some(i) = paths.iter().position(|&entry| entry == main)
-            {
-                return Ok(projects.remove(i));
-            }
-        }
-        // Named Canopus manifests are explicit variants of the same project.
-        if projects
+    let mut projects = directory_entries(&root, true)?;
+    if let Some(config) = config {
+        ensure!(
+            !projects.is_empty(),
+            "{} 未找到声明的 {} 工程入口",
+            root.join("velalab.json").display(),
+            config.kind.as_str()
+        );
+    } else if projects.is_empty()
+        && let Some(entry) = primary_entry(&root, ProjectKind::QuickApp)?
+    {
+        return select_entry(&entry);
+    } else if let [only] = projects.as_slice()
+        && let Some(primary) = primary_entry(&root, only.kind)?
+        && primary != only.entry
+    {
+        return select_entry(&primary);
+    }
+    if projects.len() > 1
+        && projects
             .iter()
-            .all(|p| p.kind == ProjectKind::Canopus && p.root == root)
-            && let Some(i) = projects
-                .iter()
-                .position(|p| p.entry.ends_with("Canopus.toml"))
+            .all(|p| EntryFormat::detect(&p.entry) == Some(EntryFormat::Fprj))
+    {
+        let paths: Vec<_> = projects.iter().map(|p| p.entry.as_path()).collect();
+        if let Some(main) = velalab_watchface::fprj_directory_entry(&paths)?
+            && let Some(i) = paths.iter().position(|&entry| entry == main)
         {
             return Ok(projects.remove(i));
         }
+    }
+    // Named Canopus manifests are explicit variants of the same project.
+    if projects.iter().all(|p| p.kind == ProjectKind::Canopus)
+        && let Some(i) = projects
+            .iter()
+            .position(|p| p.entry.ends_with("Canopus.toml"))
+    {
+        return Ok(projects.remove(i));
     }
     match projects.len() {
         1 => Ok(projects.remove(0)),

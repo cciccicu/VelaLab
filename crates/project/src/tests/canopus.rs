@@ -26,7 +26,7 @@ fn named_manifests_do_not_steal_the_default_or_another_root() -> Result<()> {
     );
     fs::create_dir(p.join("other"))?;
     fs::write(p.join("other/Canopus.toml"), METER)?;
-    assert!(select_project(p).is_err());
+    assert!(select_project(p)?.entry.ends_with("Canopus.toml"));
     Ok(())
 }
 

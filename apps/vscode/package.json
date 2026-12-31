@@ -2,7 +2,7 @@
   "name": "velalab",
   "displayName": "VelaLab for VS Code",
   "description": "在原厂固件模拟器上开发、构建和调试 Vela 快应用、表盘与 Canopus 模块。",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "publisher": "cciccicu",
   "repository": {
     "type": "git",
@@ -25,7 +25,13 @@
     "workspace"
   ],
   "activationEvents": [
-    "workspaceContains:**/{velalab.json,app.ux,*.vwf,*.fprj,Canopus.toml,Canopus.*.toml,wfDef.json,manifest.xml}"
+    "workspaceContains:velalab.json",
+    "workspaceContains:src/app.ux",
+    "workspaceContains:app.ux",
+    "workspaceContains:Canopus.toml",
+    "workspaceContains:wfDef.json",
+    "workspaceContains:manifest.xml",
+    "workspaceContains:resources/manifest.xml"
   ],
   "contributes": {
     "configuration": {
@@ -171,6 +177,11 @@
         "category": "VelaLab",
         "title": "唤醒设备",
         "icon": "$(lightbulb)"
+      },
+      {
+        "command": "velalab.display",
+        "category": "VelaLab",
+        "title": "屏幕控制…"
       },
       {
         "command": "velalab.nsh",
@@ -580,7 +591,7 @@
       {
         "view": "velalab.projects",
         "when": "velalab.ready",
-        "contents": "打开快应用、表盘或 Canopus 工程所在的文件夹。\n[打开文件夹](command:vscode.openFolder)\n[新建工程](command:velalab.newProject)"
+        "contents": "打开工程根目录。多个工程请分别添加到 VS Code 工作区。\n[打开文件夹](command:vscode.openFolder)\n[新建工程](command:velalab.newProject)"
       },
       {
         "view": "velalab.devices",
@@ -841,6 +852,11 @@
           "command": "velalab.deleteDevice",
           "when": "view == velalab.devices && (viewItem == stopped || viewItem == official-stopped)",
           "group": "3_delete@1"
+        },
+        {
+          "command": "velalab.display",
+          "when": "view == velalab.devices && viewItem == running",
+          "group": "1_device@2.5"
         },
         {
           "command": "velalab.wake",
@@ -1210,7 +1226,7 @@
     ],
     "jsonValidation": [
       {
-        "fileMatch": "**/velalab.json",
+        "fileMatch": "/velalab.json",
         "url": "./languages/velalab.schema.json"
       }
     ]

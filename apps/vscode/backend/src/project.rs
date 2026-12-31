@@ -8,14 +8,14 @@ use tokio::task::spawn_blocking;
 use velalab_project::{
     Project, ProjectKind,
     build::{self, BuildOptions, Targets},
-    detect_projects_in,
+    detect_projects,
     init::{InitOptions, init},
     toolchain::manage::{self, Operation},
 };
 
 #[derive(Deserialize)]
-struct Discover {
-    roots: Vec<PathBuf>,
+struct Entries {
+    root: PathBuf,
 }
 
 fn project_info(project: Project) -> Result<Value> {
@@ -111,9 +111,9 @@ struct Build {
 
 pub async fn handle(method: &str, params: Value) -> Result<Value> {
     match method {
-        "project/discover" => {
-            let Discover { roots } = from_value(params)?;
-            let projects = spawn_blocking(move || detect_projects_in(&roots)).await??;
+        "project/entries" => {
+            let Entries { root } = from_value(params)?;
+            let projects = spawn_blocking(move || detect_projects(&root)).await??;
             Ok(Value::Array(
                 projects
                     .into_iter()

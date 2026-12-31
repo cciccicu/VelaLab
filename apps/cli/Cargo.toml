@@ -23,4 +23,5 @@ tokio = { workspace = true, features = ["signal"] }
 emulator.workspace = true
 artifacts.workspace = true
 velalab-project.workspace = true
+velalab-toolchain.workspace = true
 velalab-watchface.workspace = true

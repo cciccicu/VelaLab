@@ -14,6 +14,12 @@ export function message(e: unknown) {
 export class Client {
   private connection?: MessageConnection
   private close?: () => void
+  private readonly diagnostics = new Map<string, vscode.DiagnosticCollection>()
+
+  clearBuildDiagnostics(entry: string) {
+    this.diagnostics.get(entry)?.clear()
+  }
+
   readonly output = vscode.window.createOutputChannel('VelaLab')
 
   private installation?: string
@@ -79,6 +85,22 @@ export class Client {
       }
     })
     conn.onNotification('project/output', ({ text }: { text: string }) => this.output.append(text))
+    conn.onNotification('project/diagnostic', ({ entry, item }) => {
+      const { file, line, column, message, error } = item
+      if (!error) this.output.appendLine(['警告', file, line, column, message].filter(v => v != null).join(' '))
+      if (!file || line == null) return
+      let group = this.diagnostics.get(entry)
+      if (!group) {
+        group = vscode.languages.createDiagnosticCollection('VelaLab')
+        this.diagnostics.set(entry, group)
+      }
+      const uri = vscode.Uri.file(file)
+      const start = new vscode.Position(Math.max(0, line - 1), Math.max(0, (column ?? 1) - 1))
+      const severity = error ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning
+      const issue = new vscode.Diagnostic(new vscode.Range(start, start.translate(0, 1)), message, severity)
+      issue.source = 'VelaLab'
+      group.set(uri, [...(group.get(uri) ?? []), issue])
+    })
     this.close = () => {
       conn.dispose()
       process.stdin.end()
@@ -137,6 +159,7 @@ export class Client {
 
   dispose() {
     this.disconnect()
+    for (const group of this.diagnostics.values()) group.dispose()
     this.output.dispose()
   }
 }

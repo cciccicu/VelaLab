@@ -142,8 +142,11 @@ export class Devices {
   }
 
   async create() {
-    const type = await choose(vscode.window.showQuickPick(['真机固件模拟器', '官方模拟器'], { title: '新建设备 · 选择模拟器类型' }))
-    if (type === '官方模拟器') {
+    const type = await choose(vscode.window.showQuickPick([
+      { label: '真机固件模拟器', detail: '运行目标机型的原厂固件，建议用于日常调试。', official: false },
+      { label: '官方模拟器（不建议使用）', detail: '仅支持快应用。通用 SDK 镜像的系统接口和外设行为可能与目标机型不同。', official: true },
+    ], { title: '新建设备 · 选择模拟器类型' }))
+    if (type.official) {
       const args = await configureOfficial(this.client)
       await this.refresh()
       let n = 1

@@ -19,7 +19,6 @@ velalab-quickapp.workspace = true
 velalab-toolchain.workspace = true
 velalab-watchface.workspace = true
 walkdir.workspace = true
-jsonc-parser = { version = "0.34", features = ["serde"] }
 
 [dev-dependencies]
 dunce.workspace = true

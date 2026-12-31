@@ -129,10 +129,11 @@ pub async fn build(
     let toolkit = resolve(version, path)?;
     ensure!(toolkit.ready, "{}", toolkit.missing.join("；"));
     let node = process::find("node").context("未在 PATH 找到 Node.js")?;
-    // FileLane joins its workspace to the project path. Keep both on the
-    // same volume, with the workspace outside the source tree it traverses.
-    let parent = root.parent().context("快应用工程需要独立的项目目录")?;
-    let temp = tempfile::tempdir_in(parent)?;
+    // FileLane requires the project and its staging area on the same volume.
+    let temp = tempfile::Builder::new()
+        .prefix(".velalab-build-")
+        .tempdir_in(root)
+        .map_err(|e| paths::write_error(root, e))?;
     let script = temp.path().join("builder.cjs");
     std::fs::write(&script, include_str!("builder.cjs"))?;
     std::fs::write(temp.path().join("adapter.cjs"), include_str!("adapter.cjs"))?;
@@ -142,8 +143,7 @@ pub async fn build(
             .parent()
             .and_then(Path::parent)
             .context("无效的受管 Toolkit 路径")?;
-        let file = paths::version_lock(dir)?;
-        file.try_lock_shared().context("Toolkit 正在安装或移除")?;
+        let file = paths::version_reader(dir)?;
         ensure!(toolkit.is_dir(), "所选 Toolkit 已移除");
         Some(file)
     } else {
@@ -154,11 +154,18 @@ pub async fn build(
         .arg(&toolkit)
         .arg(entry)
         .arg(profile)
-        .arg(process::output_enabled().to_string());
+        .arg(process::verbose().to_string());
     if path.is_none() {
         cmd.arg(jsc_binary(&toolkit.with_file_name(JSC)));
     }
-    let output = process::run_build(cmd, "VelaUxBuilder 构建", 900).await?;
+    let output = process::run_build(cmd, "VelaUxBuilder 构建", 900).await;
+    let diagnostics = temp.path().join("diagnostics.jsonl");
+    if diagnostics.try_exists()? {
+        for line in std::fs::read_to_string(&diagnostics)?.lines() {
+            process::diagnostic(serde_json::from_str(line).context("解析编译诊断")?);
+        }
+    }
+    let output = output?;
     let result = std::fs::read_to_string(temp.path().join("rpk"))
         .with_context(|| format!("未收到构建成功事件\n{}", output.diagnostic()))?;
     let file = PathBuf::from(result);

@@ -3,7 +3,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { createRequire } = require('node:module')
-const [toolkit, entry, profile, live, managedJsc] = process.argv.slice(2)
+const [toolkit, entry, profile, verbose, managedJsc] = process.argv.slice(2)
 const { VelaUxBuilder, CompileMode } = require(toolkit)
 const load = createRequire(path.join(toolkit, 'package.json'))
 const { Loglevel } = load('@aiot-toolkit/shared-utils')
@@ -30,14 +30,22 @@ async function build() {
       // In 2.0.5 an invalid quickapp.config.js only emits an error log.
       for (const { level, message, filePath, position } of logs) {
         const failed = level === Loglevel.ERROR || level === Loglevel.THROW
-        // INFO contains the entire compiler configuration, not a progress message.
-        if (!failed && !(live === 'true' && level === Loglevel.WARN)) continue
-        const location = live === 'true' && filePath
-          ? [filePath, position?.startLine, position?.startColumn].filter(v => v != null).join(':') + ' '
-          : ''
-        const text = location + [].concat(message).map(part => part?.word ?? part).join(' ')
-        if (failed) throw new Error(text)
-        console.warn(text)
+        const text = [].concat(message).map(part => part?.word ?? String(part)).join(' ')
+        if (!failed && level !== Loglevel.WARN) {
+          if (verbose === 'true') console.info(text)
+          continue
+        }
+        const source = filePath && path.resolve(filePath)
+        const file = source?.startsWith(adapter.workspace + path.sep)
+          ? path.resolve(path.relative(adapter.workspace, source)) : source
+        const line = position?.startLine
+        const column = position?.startColumn
+        fs.appendFileSync(path.join(__dirname, 'diagnostics.jsonl'),
+          JSON.stringify({file, line, column, message: text, error: failed}) + '\n')
+        if (failed) {
+          const location = file ? [file, line, column].filter(v => v != null).join(':') + ' ' : ''
+          throw new Error(location + text)
+        }
       }
     }
   })

@@ -31,31 +31,23 @@ const MODULE: &str =
     "schema = 1\n[module]\nid='example'\nversion='1.0.0'\n[build]\nsources=['demo.c']";
 
 #[test]
-fn workspace_keeps_siblings_and_nested_entries_and_deduplicates() {
+fn only_explicit_roots_contribute_entries() {
     let t = tempfile::tempdir().unwrap();
     let root = absolute(t.path()).unwrap();
     quick(&root.join("a"));
     file(&root, "a/module/Canopus.toml", MODULE);
     file(&root, "a/test.fprj", XML);
     let selected = file(&root, "a/第二.FPRJ", XML);
-    file(&root, "b/Canopus.toml", MODULE);
-    let ws = file(
-        &root,
-        "test.code-workspace",
-        r#"{
-        // Also include an overlapping folder and the workspace itself
-        "folders":[{"path":"a"},{"path":"b"},{"path":"a/module"},{"path":"test.code-workspace"},],
-    }"#,
-    );
-    let projects = detect_projects_in(&[ws, root.join("a")]).unwrap();
-    assert_eq!(projects.len(), 5);
+    assert!(detect_projects(&root).unwrap().is_empty());
+    assert!(select_project(&root).is_err());
+    let projects = detect_projects(&root.join("a")).unwrap();
+    assert_eq!(projects.len(), 3);
     assert!(projects.windows(2).all(|p| p[0].entry < p[1].entry));
-    let app = projects
-        .iter()
-        .find(|p| p.kind == ProjectKind::QuickApp)
-        .unwrap();
-    assert_eq!(app.root, root.join("a"));
-    assert_eq!(app.entry, root.join("a/src/manifest.json"));
+    assert!(projects.iter().all(|p| p.root == root.join("a")));
+    assert_eq!(
+        select_project(&root.join("a/module")).unwrap().kind,
+        ProjectKind::Canopus
+    );
     assert_eq!(select_project(&selected).unwrap().entry, selected);
     let err = select_project(&root.join("a")).unwrap_err().to_string();
     assert!(err.contains("test.fprj") && err.contains("第二.FPRJ"));
@@ -69,10 +61,10 @@ fn watchface_manifests_are_distinct_from_other_xml_manifests() {
     file(&root, "bad/manifest.xml", "<Watchface/>");
     let face = file(
         &root,
-        "face/resources/MANIFEST.xml",
+        "face/resources/manifest.xml",
         r#"<Watchface id="123" name="Transit"><Resources/><Theme type="normal"/></Watchface>"#,
     );
-    let project = select_project(&root).unwrap();
+    let project = select_project(&root.join("face")).unwrap();
     assert_eq!(project.kind, ProjectKind::Watchface);
     assert_eq!(project.entry, face);
     assert!(select_project(&other).is_err());
@@ -84,7 +76,8 @@ fn watchface_manifests_are_distinct_from_other_xml_manifests() {
     );
     file(&root, "bad/wfDef.json", r#"{"name":"unrelated"}"#);
     assert_eq!(select_project(&root.join("json")).unwrap().entry, json);
-    assert_eq!(detect_projects(&root).unwrap().len(), 2);
+    assert!(detect_projects(&root).unwrap().is_empty());
+    assert!(detect_projects(&root.join("bad")).unwrap().is_empty());
 }
 
 #[test]
@@ -237,10 +230,10 @@ fn an_aiot_dependency_does_not_own_arbitrary_manifest_files() {
 }
 
 #[test]
-fn flat_app_does_not_own_its_npm_workspace() {
+fn flat_app_does_not_inherit_parent_configuration() {
     let tmp = tempfile::tempdir().unwrap();
     let root = absolute(tmp.path()).unwrap();
-    file(&root, "package.json", r#"{"private":true}"#);
+    file(&root, "velalab.json", r#"{"type":"quickapp"}"#);
     file(&root, "demo/app.ux", "<script></script>");
     let entry = file(
         &root,
@@ -258,7 +251,7 @@ fn missing_main_app_does_not_select_another_entry() {
     quick(&root.join("sibling"));
     fs::remove_file(root.join("src/app.ux")).unwrap();
     let check = || {
-        assert_eq!(detect_projects(root).unwrap().len(), 1);
+        assert!(detect_projects(root).unwrap().is_empty());
         assert!(format!("{:#}", select_project(root).unwrap_err()).contains("app.ux"));
     };
     check();
@@ -355,7 +348,8 @@ async fn native_clock_template_builds_and_keeps_decimal_identity() {
 #[tokio::test]
 async fn vela_xml_owns_settings_above_resources_only_in_packaged_projects() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
+    let root = absolute(tmp.path()).unwrap();
+    let root = root.as_path();
     let xml = "<Watchface><Resources/><Theme/></Watchface>";
     let nested = file(root, "resources/manifest.xml", xml);
     file(

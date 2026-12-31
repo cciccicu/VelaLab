@@ -5,16 +5,9 @@ import { Artifact, BuildSettings, Kind, kinds, Project, Target, Template, ToolSe
 import { Client } from './client'
 import { choose, folder, progress } from './ui'
 
-export const entries =
-  '{velalab.json,manifest.json,app.ux,*.vwf,*.fprj,manifest.xml,wfDef.json,Canopus.toml,Canopus.*.toml}'
 const relative = (file: string) => vscode.workspace.asRelativePath(file)
 const isEntry = (file: string) =>
   /^(.*\.(vwf|fprj)|Canopus(\..+)?\.toml|manifest\.(xml|json)|wfDef\.json)$/i.test(path.basename(file))
-const inRoot = (root: string, file: string) => {
-  const rel = path.relative(root, file)
-  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)
-}
-
 export function projectName(p: Project) {
   return p.kind === 'watchface' && !/\.(json|xml)$/i.test(p.entry)
     ? path.parse(p.entry).name
@@ -49,74 +42,69 @@ async function selectTarget(items: Target[], extra?: string) {
 }
 
 export class Projects {
-  items: Project[] = []
-  private scanId = 0
-  private explicit?: string
+  private readonly folders = new Map<string, Project[]>()
 
   constructor(
     private client: Client,
     private state: vscode.Memento,
     private changed: () => void,
-  ) {
-    this.explicit = state.get<string>('project')
+  ) {}
+
+  get items() {
+    return (vscode.workspace.workspaceFolders ?? []).flatMap((folder) => this.folders.get(folder.uri.fsPath) ?? [])
   }
 
-  async refresh() {
-    const id = ++this.scanId
-    const roots = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath)
-    const next = roots.length ? await this.client.call('project/discover', { roots }) : []
-    if (id === this.scanId) {
-      this.items = next
-      this.changed()
-    }
+  clear() {
+    this.folders.clear()
   }
 
-  // The input file wins. If multiple entries share a directory, don't guess
-  // which sibling owns an asset or a script.
+  async refresh(only?: vscode.WorkspaceFolder) {
+    const folders = only ? [only] : (vscode.workspace.workspaceFolders ?? [])
+    if (!only) this.clear()
+    await Promise.all(
+      folders.map(async ({ uri }) => {
+        const root = uri.fsPath
+        // A newer refresh replaces this array, so late replies cannot overwrite it.
+        const entries: Project[] = []
+        this.folders.set(root, entries)
+        try {
+          entries.push(...(await this.client.call('project/entries', { root })))
+        } finally {
+          this.changed()
+        }
+      }),
+    )
+    if (!folders.length) this.changed()
+  }
+
+  // VS Code owns folder selection, including explicitly nested workspace roots.
   private candidates(uri = vscode.window.activeTextEditor?.document.uri) {
-    if (!uri || uri.scheme !== 'file') return this.items
+    if (!uri) return this.items
+    const folder = vscode.workspace.getWorkspaceFolder(uri)
+    if (!folder) return []
+    const entries = this.folders.get(folder.uri.fsPath) ?? []
     const file = uri.fsPath
-    const exact = this.items.find((p) => path.relative(p.entry, file) === '')
+    const exact = entries.find((p) => path.relative(p.entry, file) === '')
     if (exact) return [exact]
-    const matches = this.items.filter((p) => inRoot(p.root, file))
-    if (!matches.length) return []
-    // Discovery skips malformed manifests. Never treat an invalid entry as
-    // a resource of another project. AOD FPRJ pages belong to their parent.
-    if (isEntry(file)) {
-      if (/\.fprj$/i.test(file) && path.basename(path.dirname(file)).toLowerCase() === 'aod') {
-        return matches.filter(
-          (p) => /\.fprj$/i.test(p.entry) && path.relative(p.root, path.dirname(path.dirname(file))) === '',
-        )
-      }
-      return []
-    }
-    const depth = Math.max(...matches.map((p) => p.root.length))
-    const nearest = matches.filter((p) => p.root.length === depth)
-    const source = nearest.filter((p) => inRoot(path.dirname(p.entry), file))
-    return source.length ? source : nearest
+    const rel = path.relative(folder.uri.fsPath, file).split(path.sep).join('/')
+    if (/^AOD\/[^/]+\.fprj$/i.test(rel)) return entries.filter((p) => /\.fprj$/i.test(p.entry))
+    if (isEntry(file) || (path.basename(file) === 'velalab.json' && rel !== 'velalab.json')) return []
+    return entries
   }
 
-  current(uri?: vscode.Uri) {
+  current(uri = vscode.window.activeTextEditor?.document.uri) {
     const choices = this.candidates(uri)
-    return choices.length === 1 ? choices[0] : choices.find((p) => p.entry === this.explicit)
+    if (choices.length === 1) return choices[0]
+    if (!uri || !choices.length) return undefined
+    const entry = this.state.get<string>('entry:' + choices[0].root)
+    return choices.find((p) => p.entry === entry)
   }
 
-  async pick(all = false, uri = vscode.window.activeTextEditor?.document.uri): Promise<Project> {
+  async pick(all = false, uri?: vscode.Uri): Promise<Project> {
     if (!this.items.length) await this.refresh()
     const matching = this.candidates(uri)
-    if (
-      !all &&
-      !matching.length &&
-      uri?.scheme === 'file' &&
-      isEntry(uri.fsPath) &&
-      vscode.workspace.getWorkspaceFolder(uri)
-    ) {
-      const [entry] = await this.client.call('project/discover', { roots: [uri.fsPath] })
-      if (!entry) throw new Error('无法识别工程入口 ' + uri.fsPath)
-      return entry
-    }
-    const items = all || !matching.length ? this.items : matching
-    if (!items.length) throw new Error('工作区没有可用的 Vela 工程，请打开工程目录或新建工程。')
+    const items = all || (!uri && !matching.length) ? this.items : matching
+    if (!items.length) throw new Error('请打开工程根目录，或使用 VS Code 的「将文件夹添加到工作区」添加工程。')
     const current = this.current(uri)
     if (!all && current) return current
     const item = await choose(
@@ -135,8 +123,7 @@ export class Projects {
   }
 
   async select(p: Project, open = true) {
-    this.explicit = p.entry
-    await this.state.update('project', p.entry)
+    await this.state.update('entry:' + p.root, p.entry)
     if (open) await vscode.window.showTextDocument(vscode.Uri.file(p.entry), { preview: false })
     this.changed()
   }
@@ -262,12 +249,18 @@ export class Projects {
       target = await selectTarget(targets, kind === 'canopus' ? '跨目标模块（构建时选择）' : undefined)
     }
     const project = await this.client.call('project/init', { root: uri.fsPath, kind, id, template, target })
-    if (!vscode.workspace.getWorkspaceFolder(uri)) {
-      const answer = await vscode.window.showInformationMessage('工程已创建于 ' + uri.fsPath, '在新窗口打开')
-      if (answer) await vscode.commands.executeCommand('vscode.openFolder', uri, true)
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri)
+    if (!workspaceFolder || path.relative(workspaceFolder.uri.fsPath, uri.fsPath) !== '') {
+      const add = '添加到工作区'
+      const open = '在新窗口打开'
+      const answer = await vscode.window.showInformationMessage('工程已创建于 ' + uri.fsPath, add, open)
+      if (answer === add) {
+        if (!vscode.workspace.updateWorkspaceFolders(vscode.workspace.workspaceFolders?.length ?? 0, 0, { uri }))
+          throw new Error('无法将工程添加到当前工作区')
+      } else if (answer === open) await vscode.commands.executeCommand('vscode.openFolder', uri, true)
       return
     }
-    await this.refresh()
+    await this.refresh(workspaceFolder)
     await this.select(project)
   }
 
@@ -281,7 +274,7 @@ export class Projects {
     )
     for (const doc of documents) if (!(await doc.save())) throw new Error('无法保存 ' + doc.fileName)
     const out = this.client.output
-    out.show(true)
+    this.client.clearBuildDiagnostics(p.entry)
     out.appendLine('\n› ' + (release ? '发布构建' : '构建') + ' · ' + relative(p.entry))
     // A missing choice is resolved before the compiler runs. No rebuild on compiler failure.
     const options = { ...this.settings(p) }

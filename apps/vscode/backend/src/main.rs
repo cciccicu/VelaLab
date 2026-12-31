@@ -97,12 +97,22 @@ async fn dispatch(
     let method = msg.method.as_str();
     match method {
         "project/build" | "project/installTools" => {
+            let diagnostics = out.clone();
+            let entry = msg.params["entry"].clone();
             velalab_toolchain::process::with_output(
+                false,
                 move |stage, stream, text| {
                     let _ = out.send(json!({"jsonrpc":"2.0","method":"project/output",
                     "params":{"id":id, "stage":stage, "stream":stream, "text":text}}));
                 },
-                project::handle(method, msg.params),
+                velalab_toolchain::process::with_diagnostics(
+                    move |item| {
+                        let _ = diagnostics
+                            .send(json!({"jsonrpc":"2.0","method":"project/diagnostic",
+                      "params":{"entry":entry,"item":item}}));
+                    },
+                    project::handle(method, msg.params),
+                ),
             )
             .await
         }

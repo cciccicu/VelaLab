@@ -91,31 +91,58 @@ pub fn publish(source: &Path, output: &Path) -> Result<PathBuf> {
         "无效的产物 {}",
         source.display()
     );
-    fs::create_dir_all(output).with_context(|| format!("创建输出目录 {}", output.display()))?;
+    fs::create_dir_all(output).map_err(|e| write_error(output, e))?;
     let destination = absolute(output)?.join(name);
     if absolute(source)? == destination {
         return Ok(destination);
     }
-    let mut temp = tempfile::NamedTempFile::new_in(output)?;
+    let mut temp = tempfile::NamedTempFile::new_in(output).map_err(|e| write_error(output, e))?;
     let mut src = fs::File::open(source)?;
-    let count = io::copy(&mut src, &mut temp)?;
+    let count = io::copy(&mut src, &mut temp)
+        .with_context(|| format!("复制产物到 {}", destination.display()))?;
     ensure!(
         count > 0 && count == src.metadata()?.len(),
         "产物复制不完整"
     );
     temp.persist(&destination)
-        .with_context(|| format!("保存产物 {}", destination.display()))?;
+        .map_err(|e| write_error(&destination, e.error))?;
     Ok(destination)
 }
 
 // Keep the lock alongside the tool so it survives removal on both Windows and Unix.
-pub fn version_lock(dir: &Path) -> Result<fs::File> {
+pub fn version_writer(dir: &Path) -> Result<fs::File> {
     let path = dir.with_added_extension("lock");
-    fs::OpenOptions::new()
+    let file = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(&path)
-        .with_context(|| format!("打开工具版本锁 {}", path.display()))
+        .map_err(|e| write_error(&path, e))?;
+    file.try_lock()
+        .with_context(|| format!("工具正在使用中 {}", dir.display()))?;
+    Ok(file)
+}
+
+pub fn version_reader(dir: &Path) -> Result<fs::File> {
+    let path = dir.with_added_extension("lock");
+    let file = fs::File::open(&path).with_context(|| {
+        format!(
+            "无法读取工具版本锁 {}，若缺失请重新安装此版本",
+            path.display()
+        )
+    })?;
+    file.try_lock_shared()
+        .with_context(|| format!("工具正在安装或移除 {}", dir.display()))?;
+    Ok(file)
+}
+
+pub fn write_error(path: &Path, error: std::io::Error) -> anyhow::Error {
+    let reason = match error.kind() {
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => {
+            "写入权限不足，无法写入"
+        }
+        _ => "无法写入",
+    };
+    anyhow::Error::new(error).context(format!("{reason} {}", path.display()))
 }

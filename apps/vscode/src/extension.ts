@@ -4,7 +4,7 @@ import { Device, Project, kinds } from './api'
 import { Client, message } from './client'
 import { debugOfficial } from './official'
 import { Devices } from './devices'
-import { Projects, entries, projectName } from './projects'
+import { Projects, projectName } from './projects'
 import { List } from './ui'
 import { Workbench } from './workbench'
 import { Terminals } from './terminals'
@@ -106,13 +106,12 @@ export function activate(context: vscode.ExtensionContext) {
     } else target.hide()
   }
 
-  async function refreshProjects() {
+  async function refreshProjects(folder?: vscode.WorkspaceFolder) {
     if (!available) return
     try {
-      await projects.refresh()
+      await projects.refresh(folder)
       projectView.message = undefined
     } catch (e) {
-      projects.items = []
       projectView.message = message(e)
       client.output.appendLine(message(e))
       render()
@@ -132,7 +131,7 @@ export function activate(context: vscode.ExtensionContext) {
     workspace.select()
     available = await client.discover()
     if (!available) {
-      projects.items = []
+      projects.clear()
       devices.items = []
     }
     render()
@@ -175,7 +174,7 @@ export function activate(context: vscode.ExtensionContext) {
   function deviceAction(id: string, fn: (d: Device) => unknown) {
     register<Device>(id, async (arg) => {
       const d = arg?.board ? arg : await devices.pick()
-      if (d.board === 'official' && ['deviceSettings','cloneDevice','resetDevice','canopusDevelopment','wake','gdb','uart'].includes(id))
+      if (d.board === 'official' && ['deviceSettings','cloneDevice','resetDevice','canopusDevelopment','wake','display','gdb','uart'].includes(id))
         throw new Error('此操作仅适用于真机固件模拟器')
       return fn(d)
     })
@@ -246,6 +245,14 @@ export function activate(context: vscode.ExtensionContext) {
     await devices.start(d)
   })
   deviceAction('wake', async (d) => client.call('device/wake', (await devices.session(d)).ref))
+  deviceAction('display', async (d) => {
+    const item = await vscode.window.showQuickPick([
+      { label: '关闭屏幕', step: { type: 'screen_off' } },
+      { label: '开启调试常亮', step: { type: 'keep_awake', enabled: true } },
+      { label: '恢复自动熄屏', step: { type: 'keep_awake', enabled: false } },
+    ], { title: '屏幕控制' })
+    if (item) await client.call('device/actions', { ...(await devices.session(d)).ref, steps: [item.step] })
+  })
   for (const tool of ['nsh', 'gdb', 'uart'] as const) {
     deviceAction(tool, async (d) => {
       const { ref, state } = await devices.session(d)
@@ -281,21 +288,38 @@ export function activate(context: vscode.ExtensionContext) {
   register<vscode.Uri>('install', (uri) => devices.installFile(uri instanceof vscode.Uri ? uri : undefined))
   register('output', () => client.output.show())
 
-  let timer: NodeJS.Timeout | undefined
-  const schedule = () => {
-    clearTimeout(timer)
-    timer = setTimeout(refreshProjects, 300)
+  function watchFolder(folder: vscode.WorkspaceFolder) {
+    // A slash in a RelativePattern would turn this into a recursive watcher.
+    const patterns = [
+      new vscode.RelativePattern(folder, '{velalab.json,manifest.json,app.ux,*.vwf,*.fprj,manifest.xml,wfDef.json,Canopus.toml,Canopus.*.toml,src,resources}'),
+      new vscode.RelativePattern(vscode.Uri.joinPath(folder.uri, 'src'), '{manifest.json,app.ux}'),
+      new vscode.RelativePattern(vscode.Uri.joinPath(folder.uri, 'resources'), 'manifest.xml'),
+    ]
+    let timer: NodeJS.Timeout | undefined
+    const schedule = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => void refreshProjects(folder), 300)
+    }
+    const watchers = patterns.map((pattern) => {
+      const watcher = vscode.workspace.createFileSystemWatcher(pattern)
+      watcher.onDidCreate(schedule)
+      watcher.onDidDelete(schedule)
+      watcher.onDidChange((uri) => {
+        if (path.basename(uri.fsPath) !== 'app.ux') schedule()
+      })
+      return watcher
+    })
+    return vscode.Disposable.from(...watchers, { dispose: () => clearTimeout(timer) })
   }
-  const watcher = vscode.workspace.createFileSystemWatcher('**/' + entries)
+
+  let watchers = (vscode.workspace.workspaceFolders ?? []).map(watchFolder)
   subscriptions.push(
-    watcher,
-    watcher.onDidCreate(schedule),
-    watcher.onDidDelete(schedule),
-    watcher.onDidChange((uri) => {
-      if (path.basename(uri.fsPath) !== 'app.ux') schedule()
+    { dispose: () => watchers.forEach((watcher) => watcher.dispose()) },
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      watchers.forEach((watcher) => watcher.dispose())
+      watchers = (vscode.workspace.workspaceFolders ?? []).map(watchFolder)
+      void refreshProjects()
     }),
-    { dispose: () => clearTimeout(timer) },
-    vscode.workspace.onDidChangeWorkspaceFolders(schedule),
     vscode.window.onDidChangeActiveTextEditor(render),
     vscode.window.onDidChangeWindowState((s) => {
       if (s.focused && (devices.current || deviceView.visible)) void refreshDevices()
@@ -307,7 +331,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (!e.affectsConfiguration('velalab.installRoot')) return
       workspace.select()
       client.disconnect()
-      projects.items = []
+      projects.clear()
       devices.items = []
       void perform(refresh)
     }),
