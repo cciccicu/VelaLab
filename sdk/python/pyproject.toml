@@ -19,6 +19,8 @@ classifiers = [
 
 [project.urls]
 Repository = "https://github.com/cciccicu/VelaLab"
+Documentation = "https://github.com/cciccicu/VelaLab/blob/main/sdk/python/API.md"
+Examples = "https://github.com/cciccicu/VelaLab/tree/main/sdk/python/examples"
 
 [tool.maturin]
 module-name = "velalab._native"

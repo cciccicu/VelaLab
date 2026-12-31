@@ -16,6 +16,7 @@ class ErrorCode(str, Enum):
     BUSY = "busy"
     TIMEOUT = "timeout"
     WIDGET_PENDING = "widget_pending"
+    SCREEN_OFF = "screen_off"
     SESSION_CHANGED = "session_changed"
     BOOT_FAILED = "boot_failed"
     DEBUG_REQUIRED = "debug_required"

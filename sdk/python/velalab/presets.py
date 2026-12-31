@@ -114,7 +114,6 @@ class Model:
     corner_radius: int
     buttons: tuple[Button, ...]
     crown: bool
-    wake: Literal["tap", "double_tap", "home"]
     hardware: tuple[HardwareCapability, ...]
     storage: Storage
     uart: int

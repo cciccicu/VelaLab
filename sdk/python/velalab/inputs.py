@@ -22,6 +22,17 @@ class Wake:
 
 
 @dataclass(frozen=True, slots=True)
+class ScreenOff:
+    kind: ClassVar[ActionKind] = "screen_off"
+
+
+@dataclass(frozen=True, slots=True)
+class KeepAwake:
+    enabled: bool
+    kind: ClassVar[ActionKind] = "keep_awake"
+
+
+@dataclass(frozen=True, slots=True)
 class Delay:
     """A host-monotonic delay which also checks the original boot is still active."""
 
@@ -62,7 +73,7 @@ class Crown:
     kind: ClassVar[ActionKind] = "crown"
 
 
-InputAction: TypeAlias = Wake | Delay | Tap | Swipe | ButtonPress | Crown
+InputAction: TypeAlias = Wake | ScreenOff | KeepAwake | Delay | Tap | Swipe | ButtonPress | Crown
 
 
 def _action(action: InputAction) -> dict[str, Any]:
@@ -71,10 +82,7 @@ def _action(action: InputAction) -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class WakeResult:
-    taps: int
     sent: bool
-    slide_up: bool
-    button: Button | None = None
 
 
 class Touch:

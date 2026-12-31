@@ -4,6 +4,29 @@
 
 [API 参考](API.md) · [可运行示例](examples/) · [宿主构建](../../docs/BUILD.md) · [机型](../../docs/DEVICES.md) · [传感器实测](../../docs/SENSORS.md)
 
+## 快速开始
+
+SDK 作为独立的 pip 包分发。先用 `velalab --version` 确定核心版本，使用运行脚本的同一个 Python 安装对应 wheel。Windows 发布文件在 [GitHub Releases](https://github.com/cciccicu/VelaLab/releases) 中按版本查找，本地构建放在 `sdk/python/dist/`。安装核心或编辑器插件不会向任何 Python 环境写入包。
+
+```powershell
+python -m pip install .\velalab-0.3.2-cp310-abi3-win_amd64.whl
+python -c "import sys, velalab as v; print(sys.executable, v.__version__); print(v.Host().devices())"
+```
+
+```python
+from velalab import Host
+
+# 用 emulator list --json 返回的 instance 替换 lab10
+device = Host().device("lab10")
+session = device.session()  # 连接已有运行
+batch = session.interconnect.history("org.example.demo")
+print(batch.cursor, batch.missed)
+for message in batch.messages:
+    print(message.direction, message.data)
+```
+
+持续接收和回复见 [Interconnect 示例](examples/relay.py)。运行环境对用户目录做了重定向时，先对照 `velalab emulator list --json` 的 `directory`。按需设置 `VELALAB_HOME` 为绝对路径，指向 `instances` 的父目录。只读访问可列出实例，实时消息还需要本机回环连接权限。
+
 ## 运行和离线维护
 
 `host.firmware_cache()` 查询下载缓存。`host.remove_cached_firmware(board, version)` 仅移除受管文件。运行中的 `session` 提供 `pause()`、`resume()`、`nsh_commands()`。`device.canopus_development("resolve")` 查询实例对应的目标。开发流程失败时捕获 `VelaError`，从 `error.report` 读取已经完成的步骤和设备回执。
@@ -12,18 +35,18 @@
 
 ## 安装
 
-使用带 GIL 的 64 位 CPython 3.10 及以上版本。从当前工作区[构建并安装](#从源码构建与验证)，或在虚拟环境中安装同一版本的 wheel。文件名中的 `cp310-abi3` 表示从 CPython 3.10 开始的稳定 ABI。下面以 0.3.1 为例。
+使用带 GIL 的 64 位 CPython 3.10 及以上版本。从当前工作区[构建并安装](#从源码构建与验证)，或在虚拟环境中安装同一版本的 wheel。文件名中的 `cp310-abi3` 表示从 CPython 3.10 开始的稳定 ABI。下面以 0.3.2 为例。
 
 ```powershell
 # Windows x64
 py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\velalab-0.3.1-cp310-abi3-win_amd64.whl
+.\.venv\Scripts\python.exe -m pip install .\velalab-0.3.2-cp310-abi3-win_amd64.whl
 ```
 
 ```bash
 # Linux x86_64，glibc 2.28 或更高
 python3 -m venv .venv
-.venv/bin/python -m pip install ./velalab-0.3.1-cp310-abi3-manylinux_2_28_x86_64.whl
+.venv/bin/python -m pip install ./velalab-0.3.2-cp310-abi3-manylinux_2_28_x86_64.whl
 ```
 
 以下示例中的 `python` 指已安装 SDK 的解释器。安装 wheel 无需 Rust 或额外 Python 依赖。可先用 `python -c "import velalab as v; print(v.__version__, len(v.models()))"` 检查本地机型表。Windows 终端输出中文遇到编码问题时可使用 `python -X utf8`。
@@ -31,6 +54,8 @@ python3 -m venv .venv
 操作设备需要单独安装配套的 VelaLab 宿主、QEMU 和对应固件。使用设备调试服务还需要宿主的 Guest Tools 程序。wheel 内只包含 Python 包和绑定库，模拟器本身不依赖 Python。开发时使用同一次检出的宿主、Guest Tools 和[仓库固定的 QEMU](../../docs/BUILD.md)。
 
 ## 官方模拟器
+
+不建议使用官方模拟器进行日常调试。通用 SDK 镜像只支持快应用，系统接口和外设行为可能与目标机型不同。优先用 `Host().devices()` 选择真机固件实例。
 
 `Host().official` 管理[小米 SDK 开发镜像](../../docs/OFFICIAL.md)，与运行原厂固件的 `Host().devices()` 分开。创建前先准备工具链。已有设备可用 `sdk.device("sdk-1").session()` 连接当前会话。
 
@@ -175,7 +200,9 @@ cargo clippy -p velalab-python --locked --no-deps -- -D warnings
 
 如已安装 Pyright，也可以在同一虚拟环境运行 `pyright --pythonversion 3.10 velalab tests examples` 和 `pyright --verifytypes velalab`。前者检查调用和示例，后者检查已安装包的类型完整度。
 
-如需分发，在 `sdk/python` 运行 `maturin build --release --locked --out dist`。要在较新的 Linux 上生成上述 glibc 基线的包，可安装 `ziglang==0.14.1` 并运行 `maturin build --release --zig --compatibility manylinux_2_28 --target x86_64-unknown-linux-gnu --out dist`。Windows x64 可在 Windows 上用 MSVC Rust 和 64 位 CPython 原生构建。
+Windows x64 在仓库根目录使用 PowerShell 7.3+ 和装好 maturin 的 Python 环境，执行 `.\scripts\build-python.ps1`。脚本准备固定版本的伴侣依赖，仅构建 SDK。发布时可加 `-GitHubRelease v0.3.2` 将本次 wheel 附到已创建的同版本 Release，或加 `-PyPI` 上传 PyPI。两个目标独立选择，需要各自已配置发布凭据。版本发布到 PyPI 后可执行 `python -m pip install velalab==0.3.2`。
+
+直接使用 maturin 时，在 `sdk/python` 运行 `maturin build --release --locked --out dist`。要在较新的 Linux 上生成上述 glibc 基线的包，可安装 `ziglang==0.14.1` 并运行 `maturin build --release --zig --compatibility manylinux_2_28 --target x86_64-unknown-linux-gnu --out dist`。Windows x64 可在 Windows 上用 MSVC Rust 和 64 位 CPython 原生构建。
 
 默认测试仅运行离线部分。指定实际路径可加跑原厂固件集成测试，测试使用临时存档目录，结束时清理自己创建的实例。
 

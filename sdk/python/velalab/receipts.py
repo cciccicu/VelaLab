@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeAlias
 
-ActionKind = Literal["wake", "delay", "tap", "swipe", "button", "crown"]
+ActionKind = Literal["wake", "screen_off", "keep_awake", "delay", "tap", "swipe", "button", "crown"]
 ResourceKind = Literal["quick_app", "watchface", "canopus"]
 InstallStatus = Literal["skipped", "accepted", "confirmed"]
 ModuleAck = Literal["accepted", "queued", "running", "completed", "reboot_required"]
@@ -18,10 +18,11 @@ class InputStep:
     kind: ActionKind
     sent: bool
     duration_ms: int | None = None
+    enabled: bool | None = None
 
     @classmethod
     def _read(cls, data: dict[str, Any]) -> InputStep:
-        return cls(data["type"], data["sent"], data.get("duration_ms"))
+        return cls(data["type"], data["sent"], data.get("duration_ms"), data.get("enabled"))
 
 
 @dataclass(frozen=True, slots=True)

@@ -69,18 +69,20 @@ with s.subscribe_status() as changes:
 | 调用 | 结果与边界 |
 |---|---|
 | `s.frame()` | 内存里的 `Frame`，按行紧密排列的 RGB888 `rgb`、宽高、宿主 UTC 采集时间 `captured`。用 `frame.png()` 或 `await frame.aio.png()` 编码 |
-| `s.screenshot(path=None)` | 保存 PNG，返回路径、时间和同一份 PNG 字节。默认写入实例的 `screenshot.png` |
+| `s.screenshot(path=None)` | 保存 PNG，返回路径、时间和同一份 PNG 字节。默认写入当前工作目录的 `screenshot.png` |
 | `s.with_raw_screen(raw=True)` | 返回同会话的新视图，PNG 保留完整矩形。常规 PNG 按屏幕形状裁切透明区。原句柄不受影响 |
 | `s.inspect()`、`s.wait_for_widgets(text=None, after=None, timeout=None)` | 读取当前树或等待稳定页面、文本子串及不同于 `after` 的修订号。可只传其中一个条件。暗屏时请自行决定是否唤醒 |
 | `tree.at(x, y)`、`tree.find_all(text, exact=True)`、`tree.find_one(...)` | 按几何位置或文本查找。唯一匹配要求失败时抛 `LookupError`。节点含 `parent`、`properties`、`bounds`、`unclipped_bounds`、`center`、`visible`。边界含端点，未知可见性为 `None`，命中矩形不能证明可点击 |
 | `tree.children(node=None)`、`tree.ancestors(node)` | 返回直接子节点或从最近的父节点到根的路径。省略 `node` 时，`children()` 列出根。只接受同一次观察中的节点，传入旧页面的节点会报 `ValueError` |
 | `s.model.screen_point(x, y, rotation=...)` | 从控件逻辑坐标映射到屏幕，显式指定顺时针 0、90、180 或 270 度。越过矩形边界会报 `ValueError`，圆形或圆角裁切还需用 `visible_span` 判断 |
-| `s.wake()` | `WakeResult.sent` 为假表示无需发送。可读取唤醒设置时按当前策略操作，`slide_up` 标记本次上滑，其余动作看 `taps` 和 `button` |
+| `s.keep_awake(True)`、`s.keep_awake(False)` | 启用调试服务时本次启动默认常亮，关闭后恢复系统超时。序列用 `KeepAwake(enabled)` |
+| `s.screen_off()` | 请求固件灭屏，遵循息屏显示设置。序列用 `ScreenOff()` |
+| `s.wake()` | 通过设备调试服务调用固件亮屏接口，确认屏幕已进入可交互状态。已亮屏时 `WakeResult.sent` 为假。唤醒不会模拟触摸或按键 |
 | `s.tap(x, y, duration_ms=100)`、`s.swipe(x, y, to_x, to_y, duration_ms=300)` | 像素坐标。先用 `x in s.model.visible_span(y)` 判断屏幕轮廓。长按可设置更长的持续时间 |
 | `s.touch_down(x, y)` | 同一触点用 `move_to(x, y)` 顺序移动，`up()` 释放。推荐上下文管理器，包括 `async with await s.aio.touch_down(x,y) as finger` |
 | `s.button(name, duration_ms=100)` | 在 `s.model.buttons` 列出的实体键中选择 |
 | `s.crown(steps)`、`s.raw_xring_crown(counts)` | 表冠正数向下、负数向上，绝对值 1 到 64 格。后者为玄戒光学传感器的原始计数 |
-| `s.interact(actions)` | 顺序执行 `Wake()`、`Delay(ms)`、`Tap`、`Swipe`、`ButtonPress`、`Crown` 的组合。返回每步的 `InputStep`。宿主延时期间仍检查原运行。失败时查看 `completed` 和 `delivery` |
+| `s.interact(actions)` | 顺序执行 `Wake()`、`ScreenOff()`、`KeepAwake(enabled)`、`Delay(ms)`、`Tap`、`Swipe`、`ButtonPress`、`Crown` 的组合。返回每步的 `InputStep`。宿主延时期间仍检查原运行。失败时查看 `completed` 和 `delivery` |
 
 ```python
 w, h = s.model.screen

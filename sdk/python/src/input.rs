@@ -59,11 +59,17 @@ pub(crate) fn steps(py: Python<'_>, completed: &[InputStep]) -> PyResult<Py<PyAn
 impl Session {
     fn wake(&self) -> Task {
         let s = self.0.clone();
-        Task::map(async move { s.wake().await }, |py, value| {
-            let result = pythonize(py, &value)?;
-            result.set_item("sent", value.sent())?;
-            Ok(result.unbind())
-        })
+        Task::data(async move { s.wake().await })
+    }
+
+    fn screen_off(&self) -> Task {
+        let s = self.0.clone();
+        Task::data(async move { s.screen_off().await })
+    }
+
+    fn keep_awake(&self, enabled: bool) -> Task {
+        let s = self.0.clone();
+        Task::data(async move { s.keep_awake(enabled).await })
     }
 
     fn touch_down(&self, point: &Bound<'_, PyAny>) -> PyResult<Task> {

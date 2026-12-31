@@ -94,7 +94,7 @@ Windows 和 Linux 的构建脚本默认与 Cargo 共用工作区根目录下的 
 cargo check --locked -p velalab-emulator --lib
 ```
 
-[Python SDK](../sdk/python/README.md#从源码构建与验证) 是可选的 Cargo 工作区成员，不随宿主默认构建。在 `sdk/python/` 使用 maturin 进行开发安装或独立构建 wheel。SDK 使用相同的模拟器库，连接设备需要相配套的宿主和 QEMU。
+[Python SDK](../sdk/python/README.md#从源码构建与验证) 是可选的 Cargo 工作区成员，不随宿主默认构建。Windows 使用 PowerShell 7.3+ 在已安装 maturin 的环境中运行 `.\scripts\build-python.ps1`，独立生成 `sdk/python/dist/` 下的 wheel。默认不上传。分发选项见 [SDK 构建与发布](../sdk/python/README.md#从源码构建与验证)。SDK 使用相同的模拟器库，连接设备需要相配套的宿主和 QEMU。
 
 ## Windows QEMU
 

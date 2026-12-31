@@ -9,7 +9,7 @@ from .deploy import Failure
 from .errors import ErrorCode, OperationError, VelaError
 from .guest import offline
 from .hardware import GnssFix
-from .inputs import ButtonPress, Crown, Delay, Swipe, Tap, Wake
+from .inputs import ButtonPress, Crown, Delay, KeepAwake, ScreenOff, Swipe, Tap, Wake
 from .interconnect import Message, MessageBatch, MessageCursor
 from .logs import JsFrame, LogBatch, LogCursor, LogEntry
 from .presets import Model, model, models
@@ -57,6 +57,8 @@ __all__ = [
     "TimeWindow",
     "VelaError",
     "Wake",
+    "ScreenOff",
+    "KeepAwake",
     "Weather",
     "model",
     "models",

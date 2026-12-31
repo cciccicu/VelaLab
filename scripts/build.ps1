@@ -1,5 +1,5 @@
 # Build the VelaLab Rust binaries.
-param([switch]$Guest, [switch]$EmulatorUI, [switch]$Release)
+param([switch]$Guest, [switch]$EmulatorUI, [switch]$Release, [switch]$PrepareOnly)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path -Parent $PSScriptRoot
@@ -45,6 +45,7 @@ foreach ($line in Get-Content -LiteralPath "$astrobox/revisions.txt" -Encoding U
         Apply-CompanionPatch $path (Join-Path $astrobox $file)
     }
 }
+if ($PrepareOnly) { return }
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 $profile = if ($Release) { 'release' } else { 'debug' }
 $packages = @('velalab-cli', 'velalab-mcp', 'velalab-emulator', 'velalab-vscode')

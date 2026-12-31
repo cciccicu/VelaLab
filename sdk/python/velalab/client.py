@@ -55,7 +55,6 @@ from .watchfaces import AsyncWatchfaces, Watchfaces
 
 
 def _installation() -> Path:
-    development = None
     if sys.platform == "win32":
         import winreg
 
@@ -63,19 +62,21 @@ def _installation() -> Path:
             try:
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\VelaLab") as key:
                     root = Path(winreg.QueryValueEx(key, name)[0])
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 return None
             return root if (root / "libexec" / "velalab-emulator.exe").is_file() else None
 
         installed = registered("InstallRoot")
         if installed:
             return installed
-        development = registered("DevelopmentRoot")
+
     program = shutil.which("velalab")
     if program:
         return Path(program).resolve().parent.parent
-    if development:
-        return development
+    if sys.platform == "win32":
+        development = registered("DevelopmentRoot")
+        if development:
+            return development
     raise FileNotFoundError("Install VelaLab Core or pass Host(root) with its installation directory")
 
 
@@ -395,7 +396,7 @@ class Session:
 
     @operation
     def screenshot(self, path: LocalPath | None = None) -> Request[Screenshot]:
-        """Save PNG and return the same bytes. Omitting path writes the instance screenshot.png."""
+        """Save PNG and return the same bytes. Omitting path writes screenshot.png in the current directory."""
         return Request(self._native.screenshot(path), Screenshot._read)
 
     @operation
@@ -419,8 +420,18 @@ class Session:
 
     @operation
     def wake(self) -> Request[WakeResult]:
-        """Confirm the panel is active. sent=False means no wake input was needed."""
+        """Wake through the firmware. sent=False means the panel was already active."""
         return Request(self._native.wake(), lambda data: WakeResult(**data))
+
+    @operation
+    def screen_off(self) -> Request[None]:
+        """Request screen-off through the firmware, respecting its AOD policy."""
+        return Request(self._native.screen_off(), nothing)
+
+    @operation
+    def keep_awake(self, enabled: bool) -> Request[None]:
+        """Control the debug display session for this boot. Manual screen-off remains available."""
+        return Request(self._native.keep_awake(enabled), nothing)
 
     @operation
     def touch_down(self, x: int, y: int) -> Request[Touch]:
@@ -701,6 +712,8 @@ class AsyncSession(AsyncView[Session]):
     inspect: Final = asynchronous(Session.inspect)
     wait_for_widgets: Final = asynchronous(Session.wait_for_widgets)
     wake: Final = asynchronous(Session.wake)
+    screen_off: Final = asynchronous(Session.screen_off)
+    keep_awake: Final = asynchronous(Session.keep_awake)
     touch_down: Final = asynchronous(Session.touch_down)
     tap: Final = asynchronous(Session.tap)
     swipe: Final = asynchronous(Session.swipe)
