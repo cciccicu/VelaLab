@@ -4,7 +4,7 @@
 use super::{Offline, check_companion, provisioned_files, regular};
 use crate::{
     InstanceIdentity,
-    model::{Factory, Selection},
+    model::Factory,
     provision::{self, nor},
     write_json,
 };
@@ -27,7 +27,7 @@ impl Offline {
     /// sources are explicit errors and never trigger a new download.
     pub fn factory_reset(self, ota: Option<&Path>) -> Result<Reset> {
         let d = &self.device;
-        let selected = Selection::from_identity(d.identity())?;
+        let selected = d.selection();
         let source = std::path::absolute(ota.unwrap_or_else(|| Path::new(&d.identity().firmware)))?;
         ensure!(source.is_file(), "需要原厂全量 OTA {}", source.display());
         ensure!(
@@ -36,7 +36,7 @@ impl Offline {
         );
         let guest = d.read_guest_settings()?;
         if let Some(settings) = &guest {
-            settings.validate(d.model.board, d.firmware.version)?;
+            settings.validate(selected)?;
         }
         let stage = tempfile::Builder::new()
             .prefix(".reset-")

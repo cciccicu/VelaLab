@@ -33,42 +33,28 @@ impl From<HourCycle> for u8 {
 }
 
 impl Session {
-    pub(crate) fn check_launch_support(&self) -> Result<()> {
-        if let Some(note @ QuickAppNote::LaunchCrash) = self.device.firmware().quick_app_note {
-            return Err(InstanceError::QuickAppUnavailable(
-                self.model().board,
-                self.device.firmware().version,
-                note,
-            )
-            .into());
+    pub(crate) fn check_app_support(&self, launching: bool) -> Result<()> {
+        let firmware = self.device.firmware();
+        match firmware.quick_app_note {
+            None => Ok(()),
+            Some(QuickAppNote::LaunchCrash) if !launching => Ok(()),
+            Some(note) => {
+                Err(
+                    InstanceError::QuickAppUnavailable(self.model().board, firmware.version, note)
+                        .into(),
+                )
+            }
         }
-        Ok(())
     }
 
     pub(crate) async fn radio(&self, op: Operation) -> Result<Outcome> {
         let run = self.active()?;
+        if op.requires_app_service() {
+            self.check_app_support(matches!(op, Operation::Launch { .. }))?;
+        }
         let mut limit = op.timeout() + protocol::REQUEST_TIMEOUT;
         if op.needs_boot() {
             limit += self.device.boot_wait_limit(true);
-        }
-        match (self.device.firmware().quick_app_note, &op) {
-            (
-                Some(note @ QuickAppNote::NoService),
-                Operation::Apps
-                | Operation::SetPeer { .. }
-                | Operation::SendMessage { .. }
-                | Operation::Uninstall { .. }
-                | Operation::DeployApp { .. }
-                | Operation::Launch { .. },
-            ) => {
-                return Err(InstanceError::QuickAppUnavailable(
-                    self.model().board,
-                    self.device.firmware().version,
-                    note,
-                )
-                .into());
-            }
-            _ => {}
         }
         timeout(limit, protocol::radio(&run, op, self.sequence_generation))
             .await
@@ -84,7 +70,6 @@ impl Session {
     /// Queue a launch request. None selects the default page. Use quickapps to check for a task.
     pub async fn launch_app(&self, package: &str, page: Option<&str>) -> Result<()> {
         let _guard = self.lock_app(package)?;
-        self.check_launch_support()?;
         self.launch_in(package, page).await
     }
     pub(crate) async fn launch_in(&self, package: &str, page: Option<&str>) -> Result<()> {

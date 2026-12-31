@@ -90,7 +90,7 @@ fn switch(gate: Offline, board: &str, from: &str, to: &str) -> Result<()> {
     // Require an already-paired guest. Do not authorize a fresh confirmation.
     let mut guest = old.read_guest_settings()?.context("需要 Guest Tools")?;
     guest.setup = None;
-    guest.validate(board, to)?;
+    guest.validate(target)?;
     staged.stage_guest(Some(guest))?;
     write_json(&new.join("device.json"), &staged.config)?;
     // Run layout checks on the staged device before publication. The

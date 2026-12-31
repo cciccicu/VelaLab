@@ -54,7 +54,7 @@ pub(super) static IMAGES: &[Binding] = &[
         release(
             "9c02dab4020b2cc9666ee7d34cf27d311b76aadcec519a38361bbcbd94c53264",
             &preferences::n66::N66_32, 0xc46b688, 0xc324490, 0xc227070,
-            STAT24_NAME95,
+            Layout { app_layout: Some(NESTED), ..STAT24_NAME95 },
             Named { resolve: 0xc458ff8, finish: 0xc45e63c },
             Imports {
                 task: Create(0xc13ef48), usleep: 0xc1688d0, clock_gettime: 0xc13b1d8, errno: 0xc15f0c8,
@@ -72,7 +72,7 @@ pub(super) static IMAGES: &[Binding] = &[
         release(
             "03e838857f68a98688173053c19990571c44a561cbb90d92a7fa798c85a32522",
             &preferences::n66::N66_35, 0xc46b800, 0xc324470, 0xc2260f8,
-            STAT24_NAME95,
+            Layout { app_layout: Some(NESTED), ..STAT24_NAME95 },
             Named { resolve: 0xc459170, finish: 0xc45e7b4 },
             Imports {
                 task: Create(0xc13ef3c), usleep: 0xc1688c0, clock_gettime: 0xc13b1cc, errno: 0xc15f0b8,

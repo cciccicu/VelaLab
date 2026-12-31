@@ -86,6 +86,18 @@ impl Endpoint {
         Self { port, idle: None }
     }
 
+    /// Reuse a channel only after a complete exchange. Cancellation or
+    /// an error must discard the socket together with any pending replies.
+    pub async fn exchange<T>(
+        &mut self,
+        run: impl AsyncFnOnce(&mut Socket) -> Result<T>,
+    ) -> Result<T> {
+        let mut socket = self.take().await?;
+        let result = run(&mut socket).await?;
+        self.release(socket);
+        Ok(result)
+    }
+
     pub async fn take(&mut self) -> Result<Socket> {
         match self.idle.take() {
             Some(q) => Ok(q),

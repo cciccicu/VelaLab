@@ -154,6 +154,19 @@ pub enum Outcome {
 }
 
 impl Operation {
+    /// The quick-app service also owns the phone peer and message channel.
+    pub fn requires_app_service(&self) -> bool {
+        matches!(
+            self,
+            Self::Apps
+                | Self::SetPeer { .. }
+                | Self::SendMessage { .. }
+                | Self::Uninstall { .. }
+                | Self::DeployApp { .. }
+                | Self::Launch { .. }
+        )
+    }
+
     /// Queries use the current link or its history. Mutations wait for boot.
     pub fn needs_boot(&self) -> bool {
         match self {

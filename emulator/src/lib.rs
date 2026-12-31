@@ -267,6 +267,12 @@ impl Device {
     pub fn model(&self) -> &'static Model {
         self.model
     }
+    fn selection(&self) -> model::Selection {
+        model::Selection {
+            model: self.model,
+            firmware: self.firmware,
+        }
+    }
     pub fn firmware(&self) -> &'static Firmware {
         self.firmware
     }

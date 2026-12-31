@@ -190,6 +190,27 @@ pub(super) enum Change {
     Remove,
 }
 
+impl Operation {
+    fn module_change(&self) -> Option<(&str, Change)> {
+        match self {
+            Self::SetModuleEnabled { id, enabled } => Some((id, Change::Enable(*enabled))),
+            Self::ActivateModule { id } => Some((id, Change::Activate)),
+            Self::RollbackModule { id, cancel_pending } => Some((
+                id,
+                Change::Rollback {
+                    cancel_pending: *cancel_pending,
+                },
+            )),
+            Self::RemoveModule { id } => Some((id, Change::Remove)),
+            _ => None,
+        }
+    }
+
+    pub fn changes_module(&self) -> bool {
+        matches!(self, Self::InstallModule { .. }) || self.module_change().is_some()
+    }
+}
+
 impl Change {
     fn label(self) -> &'static str {
         match self {
@@ -266,26 +287,18 @@ impl Deployment {
     /// response, a stale slot, or an acknowledgement for a different command
     /// must never be turned into a positive result by another client.
     pub fn validate(&self, op: &Operation) -> Result<()> {
-        let (expected, action) = match op {
-            Operation::InstallModule { .. } => (None, None),
-            Operation::SetModuleEnabled { id, enabled } => {
-                (Some(id), Some(Change::Enable(*enabled)))
-            }
-            Operation::ActivateModule { id } => (Some(id), Some(Change::Activate)),
-            Operation::RollbackModule { id, cancel_pending } => (
-                Some(id),
-                Some(Change::Rollback {
-                    cancel_pending: *cancel_pending,
-                }),
-            ),
-            Operation::RemoveModule { id } => (Some(id), Some(Change::Remove)),
-            _ => bail!("Canopus 操作响应类型无效"),
-        };
         let id = &self.id;
         ensure!(
-            artifacts::valid_module_id(id) && expected.is_none_or(|s| s == id),
+            artifacts::valid_module_id(id),
             "Canopus 操作回执中的模块 ID 不符"
         );
+        let action = if matches!(op, Operation::InstallModule { .. }) {
+            None
+        } else {
+            let (expected, change) = op.module_change().context("Canopus 操作响应类型无效")?;
+            ensure!(expected == id, "Canopus 操作回执中的模块 ID 不符");
+            Some(change)
+        };
         let row = self.observed.as_ref();
         ensure!(
             self.reboot_required == self.result.reboot_required()

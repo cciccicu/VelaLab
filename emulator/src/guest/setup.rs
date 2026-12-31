@@ -52,18 +52,20 @@ fn confirmation_ms(wall: Duration, delta: u32) -> Result<u32> {
 const PAIR_WINDOW: Duration = Duration::from_secs(25);
 
 async fn pending_peer(probe: &Mutex<qmp::Endpoint>) -> Result<String> {
-    let mut endpoint = probe.lock().await;
-    let mut q = endpoint.take().await?;
-    let value = q
-        .execute(
-            "qom-get",
-            json!({
-                "path": "/machine/btss",
-                "property": "pending-just-works-peer"
-            }),
-        )
+    let value = probe
+        .lock()
+        .await
+        .exchange(async |q| {
+            q.execute(
+                "qom-get",
+                json!({
+                    "path": "/machine/btss",
+                    "property": "pending-just-works-peer"
+                }),
+            )
+            .await
+        })
         .await?;
-    endpoint.release(q);
     serde_json::from_value(value).context("控制器配对状态无效")
 }
 

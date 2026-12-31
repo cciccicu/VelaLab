@@ -11,7 +11,10 @@ use super::{
 
 use super::super::controls::catalog as preferences;
 use crate::firmware::catalog as ota;
-use crate::guest::abi::PageLookup;
+use crate::guest::{
+    abi::PageLookup,
+    data::{FLAT, NESTED},
+};
 
 mod n66;
 mod n67;
@@ -40,6 +43,7 @@ const fn saved(sync: Option<u32>) -> Logging {
 
 const STAT24: Layout = Layout {
     dirent_bytes: None,
+    app_layout: None,
     priority: 101,
     stat_size: 24,
     realtime: 0,
@@ -113,7 +117,7 @@ fn bindings() -> impl Iterator<Item = &'static Binding> {
     .flatten()
 }
 
-pub(super) fn lookup(firmware: &crate::Firmware) -> Option<&'static Profile> {
+pub(in crate::guest) fn lookup(firmware: &crate::Firmware) -> Option<&'static Profile> {
     bindings()
         .find(|b| b.packages.iter().any(|fw| fw.sha256 == firmware.sha256))
         .map(|b| &b.profile)
@@ -170,7 +174,7 @@ static OTHER: &[Binding] = &[
             app_exit: AppExit::Service { slot: 0x61a7d788, lookup: PageLookup::Standard, finish: 0x60ea5738 },
             confirmation: Confirmation::Screen(RECT_432),
             controls: &preferences::O65M_078,
-            nor: None, layout: Layout { dirent_bytes: Some(96), ..STAT24 }, log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
+            nor: None, layout: Layout { dirent_bytes: Some(96), app_layout: Some(NESTED), ..STAT24 }, log: Logging { enable_info: Some(Mask(0x6060658c)), ..RING },
             imports: Imports {
                 task: Create(0x605c87a4), usleep: 0x6060bb18, clock_gettime: 0x605c0474, errno: 0x605f5e94,
                 open: 0x60b75ffc, read: 0x60b766cc, write: 0x60b77a04, close: 0x60b728b4,

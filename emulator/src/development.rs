@@ -40,7 +40,7 @@ impl Host {
         let (display_name, guest) = config.apply(None)?;
         let dest = self.path(name)?;
         if let Some(s) = &guest {
-            s.validate(board, selected.firmware.version)?;
+            s.validate(selected)?;
         }
         let host = self.clone();
         let instance = name.to_owned();

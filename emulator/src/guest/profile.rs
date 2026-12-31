@@ -89,6 +89,8 @@ impl LogReader {
 pub(super) struct Layout {
     /// Maximum round-trippable UTF-8 component observed through readdir.
     pub dirent_bytes: Option<usize>,
+    /// Installer root observed on this AP, when no package is installed yet.
+    pub app_layout: Option<super::data::AppLayout>,
     pub priority: u8,
     pub stat_size: u32, // offsetof(struct stat, st_size)
     pub realtime: u32,  // CLOCK_MONOTONIC follows CLOCK_REALTIME
@@ -146,12 +148,22 @@ mod catalog;
 #[cfg(test)]
 mod products;
 
-pub(super) fn lookup(board: &str, version: &str) -> Option<&'static Profile> {
-    let selected = crate::Model::select(board, Some(version)).ok()?;
-    catalog::lookup(selected.firmware)
+pub(super) use catalog::lookup;
+
+impl crate::model::Selection {
+    pub(super) fn guest_profile(self) -> Result<&'static Profile> {
+        lookup(self.firmware).ok_or_else(|| {
+            anyhow::anyhow!(
+                "Guest Tools 尚未验证 {}@{}",
+                self.model.board,
+                self.firmware.version
+            )
+        })
+    }
 }
+
 pub(super) fn profile(board: &str, version: &str) -> Result<&'static Profile> {
-    lookup(board, version).ok_or_else(|| anyhow::anyhow!("Guest Tools 尚未验证 {board}@{version}"))
+    crate::Model::select(board, Some(version))?.guest_profile()
 }
 
 impl Profile {
@@ -232,7 +244,7 @@ mod tests {
         for board in crate::model::registered() {
             for &version in &versions {
                 assert_eq!(
-                    lookup(board.board, version).is_some(),
+                    profile(board.board, version).is_ok(),
                     board.versions.iter().any(|fw| fw.version == version),
                     "{}@{version}",
                     board.board

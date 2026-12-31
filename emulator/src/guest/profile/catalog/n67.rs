@@ -8,6 +8,7 @@ const fn release(
     pending: u32,
     finish: u32,
     sync: u32,
+    layout: Layout,
     app_exit: AppExit,
     imports: Imports,
 ) -> Profile {
@@ -21,7 +22,7 @@ const fn release(
             finish,
         },
         nor: Some(0x80000),
-        layout: STAT24,
+        layout,
         log: saved(Some(sync)),
         app_exit,
         imports,
@@ -35,6 +36,7 @@ pub(super) static IMAGES: &[Binding] = &[
         release(
             "7b04219dd18da07f4e81be7fb42ceb0feffdb306fca9b70be2a7879d1f1e8315",
             &preferences::n67::N67_171, 0xc45f440, 0xc306fa8, 0xc13f3e8,
+            STAT24,
             Named { resolve: 0xc44a7bc, finish: 0xc450d74 },
             Imports {
                 task: Create(0xc0c0a90), usleep: 0xc0efb9c, clock_gettime: 0xc0bbb14, errno: 0xc0e4b6c,
@@ -52,6 +54,7 @@ pub(super) static IMAGES: &[Binding] = &[
         release(
             "4f43b325addd6d9e6e7c7e2a4d00ffe3f23d5fb1560d8fe503544002ac1f516b",
             &preferences::n67::N67_175, 0xc45ddb0, 0xc305be8, 0xc15f4c4,
+            STAT24,
             Named { resolve: 0xc44967c, finish: 0xc44fd0c },
             Imports {
                 task: Create(0xc0c0a8c), usleep: 0xc0efb9c, clock_gettime: 0xc0bbb10, errno: 0xc0e4b6c,
@@ -69,6 +72,7 @@ pub(super) static IMAGES: &[Binding] = &[
         release(
             "acb9b0e867140f09c90747c0ada98f340e2edb540eb69b999c4b78adbc102595",
             &preferences::n67::N67_187, 0xc45ecb4, 0xc3052cc, 0xc15004c,
+            STAT24,
             Named { resolve: 0xc4497e0, finish: 0xc44fdb4 },
             Imports {
                 task: Create(0xc0c000c), usleep: 0xc0ee82c, clock_gettime: 0xc0bb090, errno: 0xc0e4120,
@@ -86,6 +90,7 @@ pub(super) static IMAGES: &[Binding] = &[
         release(
             "3e264bc267431ec71843cc7c2e4acd928b9280ea39ee1cd888636adcebabf82f",
             &preferences::n67::N67_190, 0xc45b5e8, 0xc303d58, 0xc152114,
+            Layout { app_layout: Some(NESTED), ..STAT24 },
             Named { resolve: 0xc446afc, finish: 0xc44d684 },
             Imports {
                 task: Create(0xc0c0010), usleep: 0xc0ee82c, clock_gettime: 0xc0bb094, errno: 0xc0e4120,

@@ -55,7 +55,7 @@ impl Offline {
         }
         copy(src, dir, "companion/link-keys", true)?;
         if let Some(settings) = guest {
-            settings.validate(device.model.board, device.firmware.version)?;
+            settings.validate(device.selection())?;
             write_json(&dir.join("guest.json"), &settings)?;
             // A disabled service can still have pending NOR cleanup.
             // The worker always rebuilds derived code before enabling it.

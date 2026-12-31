@@ -94,7 +94,7 @@ pub(super) static IMAGES: &[Binding] = &[
         &[ota::P67_3_101_043],
         release(
             "519307675665e4866d722a8119a98589c397b614ac3294cb87bfc86de45756ec",
-            &preferences::p67::P67_043, (0xca998d4, 0xc5e4158), Layout { dirent_bytes: Some(95), ..STAT32 }, Mask(0xc1f0ce0),
+            &preferences::p67::P67_043, (0xca998d4, 0xc5e4158), Layout { dirent_bytes: Some(95), app_layout: Some(FLAT), ..STAT32 }, Mask(0xc1f0ce0),
             AppExit::Service { slot: 0x200eb658, lookup: PageLookup::Standard, finish: 0xca6c714 },
             Imports {
                 task: Create(0xc208ad8), usleep: 0xc1f5d0c, clock_gettime: 0xc201fe0, errno: 0xc1e45bc,

@@ -385,7 +385,7 @@ impl Session {
             let _guard = self.lock_app(package)?;
             // Restart needs the phone. Check that it can launch the app before
             // closing a running task, especially when AstroBox owns the link.
-            self.check_launch_support()?;
+            self.check_app_support(true)?;
             let sequence = self.clone().bind_sequence().await?;
             let app = sequence
                 .registered_apps()

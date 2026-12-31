@@ -115,7 +115,7 @@ impl Device {
         let (name, settings) = update.apply(current.clone())?;
         let changed = settings != current;
         if changed && let Some(s) = &settings {
-            s.validate(&self.identity().board, &self.identity().version)?;
+            s.validate(device.selection())?;
         }
         let target = self.path.join("device.json");
         let staged = if let Some(name) = name

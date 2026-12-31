@@ -2,7 +2,7 @@
 //! persistent NOR. Boards loading -kernel on every boot use a derived AP
 //! beside the original, so other firmware components still resolve normally.
 use super::{
-    profile::{LogReader, Profile, profile},
+    profile::{LogReader, Profile, lookup},
     romfs,
     wire::*,
 };
@@ -28,8 +28,8 @@ pub(crate) struct GuestSettings {
     pub setup: Option<String>,
 }
 impl GuestSettings {
-    pub(crate) fn validate(&self, board: &str, version: &str) -> Result<()> {
-        profile(board, version)?;
+    pub(crate) fn validate(&self, selected: crate::model::Selection) -> Result<()> {
+        selected.guest_profile()?;
         if let Some(locale) = &self.setup {
             ensure!(
                 matches!(
@@ -137,7 +137,7 @@ impl Device {
     }
 
     pub(super) fn guest_profile(&self) -> Result<&'static Profile> {
-        profile(&self.identity().board, &self.identity().version)
+        self.selection().guest_profile()
     }
 
     /// Build the service image in memory before restart can stop a running
@@ -162,8 +162,7 @@ impl Device {
             // guest_boot has already checked the unmodified AP.
             return Ok(Some(self.guest_profile()?.controls.boot_state()));
         }
-        if let Some(profile) =
-            super::profile::lookup(&self.identity().board, &self.identity().version)
+        if let Some(profile) = lookup(self.firmware())
             && profile.matches(File::open(self.path.join(STOCK_KERNEL))?)?
         {
             return Ok(Some(profile.controls.boot_state()));

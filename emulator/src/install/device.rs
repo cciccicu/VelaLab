@@ -29,14 +29,7 @@ impl Session {
         stage: &str,
         target: Option<&str>,
     ) -> Result<Outcome> {
-        let module = matches!(
-            op,
-            Operation::InstallModule { .. }
-                | Operation::SetModuleEnabled { .. }
-                | Operation::ActivateModule { .. }
-                | Operation::RollbackModule { .. }
-                | Operation::RemoveModule { .. }
-        );
+        let module = op.changes_module();
         self.radio(op)
             .await
             .and_then(|reply| match reply {
@@ -188,11 +181,7 @@ impl Session {
         let op = Operation::InstallModule {
             package: package.to_owned(),
         };
-        module_result(
-            self.deployment_request(op.clone(), &format!("安装模块 {id}"), Some(id))
-                .await?,
-            &op,
-        )
+        self.module_command(id, op, "安装").await
     }
 
     async fn module_command(&self, id: &str, op: Operation, action: &str) -> Result<Deployment> {

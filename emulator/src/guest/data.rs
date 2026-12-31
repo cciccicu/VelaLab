@@ -21,7 +21,7 @@ use zip::{ZipArchive, ZipWriter, write::FileOptions};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct AppLayout(&'static str);
 pub(super) const NESTED: AppLayout = AppLayout("/data/quickapp");
-const FLAT: AppLayout = AppLayout("/data");
+pub(super) const FLAT: AppLayout = AppLayout("/data");
 const AREAS: [&str; 6] = ["files", "file", "cache", "tmp", "mass", "system"];
 
 #[derive(Serialize, Debug)]
@@ -275,17 +275,14 @@ impl Session {
         } else {
             None
         };
-        let id = self.device.identity();
-        let layout = match (layout, id.board.as_str(), id.version.as_str()) {
-            (Some(found), _, _) => found,
-            (None, "p67", "3.101.043") => FLAT,
-            (None, "n66" | "n66nfc", "3.1.32" | "3.1.35")
-            | (None, "n67", "3.1.190")
-            | (None, "o65m", "3.110.078") => NESTED,
-            // Even the shorter of the two roots cannot accommodate this entry.
-            _ if FLAT.program(package)?.len() + 1 + name.len() > MAX_PATH_BYTES => FLAT,
-            _ => return Ok(()),
-        };
+        // With no evidence for either root, only reject a path too long for both.
+        let layout = layout
+            .or_else(|| {
+                super::profile::lookup(self.device.firmware())?
+                    .layout
+                    .app_layout
+            })
+            .unwrap_or(FLAT);
         let path = format!("{}/{name}", layout.program(package)?);
         ensure!(
             path.len() <= MAX_PATH_BYTES,
