@@ -1,12 +1,12 @@
 //! The official SDK has its own lifecycle. Only the view protocol is shared.
 use crate::{Sender, preview::notify};
 use anyhow::{Context, Result, bail, ensure};
-use official::{Action, Backend, Device, Session, SessionAction};
+use official::{Backend, CreateOptions, Device, Session, SessionAction, Setup};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 pub async fn presets() -> Result<Value> {
-    Backend::local()?.execute(Action::Presets, None).await
+    Backend::local()?.setup(Setup::Presets, |_| {}).await
 }
 
 pub fn session(p: &Value) -> Result<Session> {
@@ -54,7 +54,7 @@ pub async fn handle(
     let id = p["id"].as_str().context("请先选择设备")?;
     let token = &p["token"];
     if method == "device/create" {
-        let args = Action::Create {
+        let args = CreateOptions {
             name: id.trim_start_matches(official::PREFIX).to_owned(),
             display_name: p["name"].as_str().map(str::to_owned),
             image: p["version"].as_str().context("未选择官方镜像")?.to_owned(),
@@ -62,7 +62,7 @@ pub async fn handle(
             screen: serde_json::from_value(p["screen"].clone())?,
         };
         Backend::local()?
-            .execute_with_progress(args, None, |e| {
+            .setup(Setup::Create(args), |e| {
                 let _ = notify(&out, token, progress(e));
             })
             .await?;
@@ -106,7 +106,7 @@ pub async fn handle(
         "device/button" => {
             ensure!(p["button"] == "home", "此设备只提供主屏幕按键");
             s.press(
-                official::Key::Code(102),
+                official::Key::HOME,
                 serde_json::from_value(p["duration"].clone())?,
             )
             .await
@@ -160,19 +160,19 @@ async fn show(
     out: Sender,
     mut events: UnboundedReceiver<Value>,
 ) -> Result<Value> {
-    let mut frames = s.stream("frames", json!("PNG")).await?;
-    let mut touch = s.stream("touch", Value::Null).await?;
+    let mut frames = s.frames(official::FrameFormat::Png).await?;
+    let mut touch = s.touch().await?;
     let mut painted = true;
     loop {
         tokio::select! {
             image=frames.next(),if painted=>{
-                notify(&out,token,json!({"png":image?["image"]}))?;
+                notify(&out, token, json!({ "png": image? }))?;
                 painted=false;
             }
             event=events.recv()=>{
                 let Some(event)=event else{return Ok(Value::Null)};
                 if event["kind"]=="painted" {painted=true}
-                else { touch.send(event).await?;touch.next().await?; }
+                else { touch.send(event).await?; }
             }
         }
     }

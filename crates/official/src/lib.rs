@@ -290,7 +290,13 @@ pub struct Session {
     pub token: String,
 }
 impl Session {
-    pub async fn stream(&self, action: &str, arg: Value) -> Result<Stream> {
+    async fn stream(&self, command: impl Serialize) -> Result<Stream> {
+        #[derive(Serialize)]
+        struct Request<'a, T> {
+            session: &'a str,
+            #[serde(flatten)]
+            command: T,
+        }
         let mut pipe = self.device.connect().await.map_err(|e| {
             Failure::new(
                 if e.kind() == io::ErrorKind::NotFound {
@@ -301,34 +307,43 @@ impl Session {
                 format!("无法连接当前官方模拟器会话，{e}"),
             )
         })?;
-        pipe.send(json!({"session":self.token,"action":action,"arg":arg}))
-            .await?;
+        pipe.send(Request {
+            session: &self.token,
+            command,
+        })
+        .await?;
         Ok(pipe)
     }
     async fn call(&self, action: &str, arg: Value) -> Result<Value> {
-        self.stream(action, arg).await?.next().await
+        self.stream(json!({ "action": action, "arg": arg }))
+            .await?
+            .next()
+            .await
+    }
+    async fn capture(&self) -> Result<Value> {
+        self.call("screenshot", Value::Null).await
     }
     pub async fn screenshot(&self) -> Result<Vec<u8>> {
-        let frame = self.call("screenshot", Value::Null).await?;
+        let frame = self.capture().await?;
         decode(&frame["png"])
     }
 }
-pub fn decode(value: &Value) -> Result<Vec<u8>> {
+fn decode(value: &Value) -> Result<Vec<u8>> {
     Ok(STANDARD.decode(value.as_str().context("缺少官方模拟器数据")?)?)
 }
 
-pub struct Stream {
+struct Stream {
     lines: Lines<BufReader<ReadHalf<Pipe>>>,
     tx: WriteHalf<Pipe>,
 }
 impl Stream {
-    pub async fn send(&mut self, request: Value) -> Result<()> {
+    async fn send(&mut self, request: impl Serialize) -> Result<()> {
         let mut data = serde_json::to_vec(&request)?;
         data.push(b'\n');
         self.tx.write_all(&data).await?;
         Ok(())
     }
-    pub async fn next(&mut self) -> Result<Value> {
+    async fn next(&mut self) -> Result<Value> {
         let line = self.lines.next_line().await?.context("官方模拟器已断开")?;
         result(serde_json::from_str(&line)?)
     }
@@ -347,24 +362,9 @@ fn result(mut value: Value) -> Result<Value> {
         .take())
 }
 
-impl Session {
-    pub async fn terminal(
-        &self,
-        mut rx: tokio::sync::mpsc::UnboundedReceiver<String>,
-        output: impl Fn(Vec<u8>) -> Result<()>,
-    ) -> Result<()> {
-        let mut term = self.stream("terminal", Value::Null).await?;
-        loop {
-            tokio::select! {
-                data=rx.recv()=>match data{
-                    Some(data)=>term.send(json!({"data":data})).await?,
-                    None=>return Ok(()),
-                },
-                data=term.next()=>output(decode(&data?["data"])?)?,
-            }
-        }
-    }
-}
-
 mod actions;
-pub use actions::{Action, Display, Execution, Flavor, Key, SessionAction, Shape};
+mod streams;
+pub use actions::{
+    Action, CreateOptions, Display, Execution, Flavor, Key, SessionAction, Setup, Shape,
+};
+pub use streams::{FrameFormat, Frames, Touch};

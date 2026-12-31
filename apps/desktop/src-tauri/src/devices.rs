@@ -206,7 +206,7 @@ pub async fn operate(
         match action.as_str() {
             "pause" | "resume" => s.set_paused(action == "pause").await.map(|_| ()),
             "home" => s
-                .press(official::Key::Code(102), duration_ms.unwrap_or(120))
+                .press(official::Key::HOME, duration_ms.unwrap_or(120))
                 .await
                 .map(|_| ()),
             _ => return Err("官方镜像不支持此操作".to_owned()),

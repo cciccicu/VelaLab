@@ -20,12 +20,12 @@ fn backend() -> Result<Backend> {
 
 #[tauri::command]
 pub async fn official_manage(
-    request: official::Action,
+    request: official::Setup,
     progress: Channel<Value>,
 ) -> Result<Value, String> {
     backend()
         .map_err(message)?
-        .execute_with_progress(request, None, move |event| {
+        .setup(request, move |event| {
             let _ = progress.send(event);
         })
         .await
@@ -103,23 +103,21 @@ pub async fn input(
     session: Session,
     mut events: UnboundedReceiver<crate::live::Input>,
 ) -> Result<()> {
-    let mut stream = None;
+    // No touch connection is needed until the first input arrives.
+    let Some(first) = events.recv().await else {
+        return Ok(());
+    };
+    let mut touch = session.touch().await?;
+    touch.send(first).await?;
     while let Some(event) = events.recv().await {
-        if stream.is_none() {
-            stream = Some(session.stream("touch", Value::Null).await?);
-        }
-        if let Some(channel) = &mut stream {
-            channel.send(serde_json::to_value(event)?).await?;
-            channel.next().await?;
-        }
+        touch.send(event).await?;
     }
     Ok(())
 }
 
 pub async fn frames(session: Session, output: Channel<InvokeResponseBody>) -> Result<()> {
-    let mut frames = session.stream("frames", json!("RGB888")).await?;
+    let mut frames = session.frames(official::FrameFormat::Rgb888).await?;
     loop {
-        let frame = frames.next().await?;
-        output.send(InvokeResponseBody::Raw(official::decode(&frame["image"])?))?;
+        output.send(InvokeResponseBody::Raw(frames.next_bytes().await?))?;
     }
 }
