@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import {
   ArrowDownToLine,
@@ -11,155 +20,141 @@ import {
   Play,
   RefreshCw,
   Route,
+  Search,
   X,
 } from 'lucide-react'
 import { Picker } from './Picker'
 import { ActionMenu } from './ActionMenu'
+import { guest, options, useLogFeed, type Entry, type Row, type Source } from './useLogFeed'
 import './logs.css'
 
-const sources = {
-  quickapp: '快应用',
-  navigation: '页面导航',
-  system: '系统',
-  qemu: '模拟器',
-  companion: '蓝牙伴侣',
-  uart: '串口记录',
-}
-type Source = keyof typeof sources
-type Guest = 'quickapp' | 'navigation' | 'system'
-const guest = (s: Source): s is Guest => s === 'quickapp' || s === 'navigation' || s === 'system'
-const options = (Object.keys(sources) as Source[]).map((value) => ({
-  value,
-  label: sources[value],
-  group: guest(value) ? '固件' : '宿主机',
-}))
-type Entry = {
-  time: string
-  task: number
-  core: string
-  level: string | null
-  tag: string | null
-  message: string
-  error: boolean
-}
-type Batch = {
-  path: string
-  entries: Entry[]
-  cursor: object | null
-  live: boolean
-  gap: boolean
-  truncated: boolean
-}
-type Host = { path: string; running: boolean; qemu: string; companion: string; uart: string }
-type Row = { id: number; text: string; entry?: Entry; marker?: boolean }
+export type LogFilter = { source: 'quickapp' | 'system'; task: string }
 type Props = {
   token: string
   instance: string
   active: boolean
   waiting: boolean
   disabled: boolean
-  filter?: { task: string }
+  paused: boolean
+  filter?: LogFilter
 }
 
-function format(e: Entry) {
-  return (
-    [e.time, e.task, e.level, e.core, e.tag]
-      .filter((v) => v != null)
-      .map((v) => '[' + v + '] ')
-      .join('') + e.message
-  )
+const levels = [
+  { value: '', label: '全部级别' },
+  { value: 'error', label: '仅错误' },
+  { value: 'warn', label: '警告和错误' },
+  { value: 'WARN', label: '仅警告' },
+  { value: 'NOTICE', label: '通知' },
+  { value: 'INFO', label: '信息' },
+  { value: 'DEBUG', label: '调试' },
+  { value: 'none', label: '无级别' },
+]
+
+function severity(entry: Entry) {
+  return entry.error ? 'error' : (entry.level ?? 'none')
 }
 
-function append(previous: Row[], batch: Batch, start: number): Row[] {
-  const rows = previous.slice()
-  const last = previous.at(-1)?.entry
-  const first = batch.entries[0]
-  if (batch.gap)
-    rows.push({ id: start++, marker: true, text: '无法确认日志续读位置，部分记录可能重复或缺失' })
-  if (batch.truncated) rows.push({ id: start++, marker: true, text: '较早的记录已截断' })
-  // The cursor can replay the last record with a newly arrived stack trace.
-  if (
-    last &&
-    first &&
-    !batch.gap &&
-    !batch.truncated &&
-    first.time === last.time &&
-    first.task === last.task &&
-    first.core === last.core &&
-    first.tag === last.tag &&
-    first.message.startsWith(last.message + '\n')
-  ) {
-    rows[rows.length - 1] = { id: rows[rows.length - 1].id, text: format(first), entry: first }
+function highlight(value: string, needle: string) {
+  if (!needle) return value
+  const lower = value.toLowerCase()
+  const parts = []
+  let offset = 0
+  for (let i = lower.indexOf(needle); i !== -1; i = lower.indexOf(needle, offset)) {
+    parts.push(value.slice(offset, i))
+    offset = i + needle.length
+    parts.push(<mark key={i}>{value.slice(i, offset)}</mark>)
   }
-  for (const entry of batch.entries) {
-    if (rows.at(-1)?.entry !== entry) rows.push({ id: start++, text: format(entry), entry })
-  }
-  return rows.slice(-1500)
+  if (!parts.length) return value
+  parts.push(value.slice(offset))
+  return parts
 }
 
 const LogRow = memo(function LogRow({
   row,
   copy,
   selected,
+  needle,
+  setTask,
+  setTag,
 }: {
   row: Row
   copy: (s: string) => void
   selected: boolean
+  needle: string
+  setTask: (v: string) => void
+  setTag: (v: string) => void
 }) {
   const e = row.entry
   if (row.marker) return <div className="log-break">{row.text}</div>
   if (!e)
     return (
       <div className="log-line" data-line={row.id} data-selected={selected}>
-        {row.text || '\u00a0'}
+        {highlight(row.text || '\u00a0', needle)}
       </div>
     )
   const [line, ...rest] = e.message.split('\n')
+  const extra = rest.join('\n')
+  const reveal = !!needle && extra.toLowerCase().includes(needle)
+  const level =
+    e.error && !['ERROR', 'FATAL', 'ALERT', 'CRIT', 'EMERG'].includes(e.level ?? '')
+      ? '异常'
+      : (e.level ?? '—')
+  const task = String(e.task)
   return (
-    <div className="log-entry" data-line={row.id} data-selected={selected} data-error={e.error}>
+    <div className="log-entry" data-line={row.id} data-selected={selected} data-level={severity(e)}>
       <div className="log-meta">
-        <time>{e.time}</time>
-        <b>{e.level ?? (e.error ? '异常' : '—')}</b>
-        <span>{e.tag}</span>
-        <span>
-          {e.core} · {e.task}
-        </span>
-        <button className="icon" aria-label="复制这条日志" onClick={() => copy(row.text)}>
-          <Copy />
+        <time title={e.time}>{highlight(e.time, needle)}</time>
+        <b title={level === '异常' && e.level ? '固件级别 ' + e.level : undefined}>
+          {highlight(level, needle)}
+        </b>
+        <button
+          className="log-task"
+          title={'筛选任务 ' + task + ' · ' + e.core}
+          onClick={() => setTask(task)}
+        >
+          {highlight(e.core, needle)} · {highlight(task, needle)}
         </button>
+        {e.tag && (
+          <button className="log-tag" title={'筛选标签 ' + e.tag} onClick={() => setTag(e.tag!)}>
+            {highlight(e.tag, needle)}
+          </button>
+        )}
       </div>
       <div className="log-message">
-        {line}
+        {highlight(line, needle)}
         {rest.length > 0 && (
-          <details>
+          <details key={String(reveal)} open={reveal}>
             <summary>
               {e.error ? '调用栈' : '展开全文'} · {rest.length} 行
             </summary>
-            {rest.join('\n')}
+            {highlight(extra, needle)}
           </details>
         )}
       </div>
+      <button className="icon" aria-label="复制这条日志" onClick={() => copy(row.text)}>
+        <Copy />
+      </button>
     </div>
   )
 })
 
 export function LogViewer({ filter, ...props }: Props) {
-  const initial = props.instance.startsWith('official/') ? 'qemu' : 'quickapp'
+  const initial = props.instance.startsWith('official/') ? 'official' : 'quickapp'
   const [source, setSource] = useState<Source>(initial)
   const [visited, setVisited] = useState<Source[]>([initial])
   function choose(next: Source) {
-    if (!visited.includes(next)) setVisited([...visited, next])
+    setVisited((seen) => (seen.includes(next) ? seen : [...seen, next]))
     setSource(next)
   }
   useEffect(() => {
-    if (filter) choose('quickapp')
+    if (filter) choose(filter.source)
   }, [filter])
   return visited.map((id) => (
     <div key={props.token + '/' + id} hidden={source !== id} className="log-source">
       <LogStream
         {...props}
         active={props.active && source === id}
-        filter={id === 'quickapp' ? filter : undefined}
+        filter={filter?.source === id ? filter : undefined}
         source={id}
         choose={choose}
       />
@@ -174,145 +169,135 @@ function LogStream({
   active,
   waiting,
   disabled,
+  paused,
   filter,
   choose,
-}: Props & {
-  source: Source
-  choose: (s: Source) => void
-}) {
-  const [rows, setRows] = useState<Row[]>([])
+}: Props & { source: Source; choose: (s: Source) => void }) {
+  const firmware = guest(source)
+  const blocked = firmware && (waiting || disabled || paused)
+  const feed = useLogFeed(source, token, instance, active && !blocked)
+  const { rows, origin, error, loading, live, follow } = feed
   const [selected, setSelected] = useState(new Set<number>())
   const anchor = useRef<number | null>(null)
-  const [origin, setOrigin] = useState('')
-  const [error, setError] = useState('')
+  const lead = useRef<number | null>(null)
   const [enabling, setEnabling] = useState(false)
   const [notice, setNotice] = useState('')
-  const [refresh, reload] = useState(0)
-  const [follow, setFollow] = useState(true)
   const [task, setTask] = useState(filter?.task ?? '')
   const [tag, setTag] = useState('')
   const [level, setLevel] = useState('')
   const [more, setMore] = useState(false)
   const [query, setQuery] = useState('')
-  const [bottom, setBottom] = useState(true)
+  // A null bookmark follows the tail. Otherwise count only new matching entries.
+  const [bookmark, setBookmark] = useState<number | null>(null)
   const view = useRef<HTMLDivElement>(null)
-  const cursor = useRef<object | null>(null)
-  const sequence = useRef(0)
-  const hostRefresh = useRef<number | undefined>(undefined)
-  const sdk = instance.startsWith('official/')
-  const sdkCursor = useRef<number | undefined>(undefined)
-  const live = (sdk || guest(source)) && !!token
-  const pending = guest(source) && (waiting || disabled)
-  const canFollow = live && !pending
+  const needle = query.trim().toLowerCase()
+  const label = tag.trim().toLowerCase()
+  const filtered = !!(needle || task.trim() || label || level)
+  const matching = useMemo(
+    () =>
+      rows.filter(
+        ({ entry, text, marker }) =>
+          !marker &&
+          (!needle || text.toLowerCase().includes(needle)) &&
+          (!entry ||
+            ((!task.trim() || String(entry.task) === task.trim()) &&
+              (!label || entry.tag?.toLowerCase().includes(label)))),
+      ),
+    [rows, needle, task, label],
+  )
+  const errors = useMemo(() => matching.filter((row) => row.entry?.error).length, [matching])
+  const matches = useMemo(() => {
+    if (!filtered) return rows
+    if (!level) return matching
+    return matching.filter(
+      ({ entry }) =>
+        entry && (level === 'warn' ? entry.error || entry.level === 'WARN' : severity(entry) === level),
+    )
+  }, [rows, filtered, matching, level])
+  const records = useMemo(() => matches.filter((row) => !row.marker), [matches])
+  const picked = useMemo(
+    () => (selected.size ? records.filter((row) => selected.has(row.id)) : []),
+    [records, selected],
+  )
+  const lastId = rows.at(-1)?.id ?? -1
+  const unread = bookmark === null ? 0 : records.filter((row) => row.id > bookmark).length
+  const textOf = (list: Row[]) => list.map((row) => row.text).join('\n')
 
-  useEffect(() => {
-    if (!filter) return
-    unselect()
-    setBottom(true)
-    setTask(filter.task)
-    setMore(false)
+  function unselect() {
+    setSelected(new Set())
+    anchor.current = lead.current = null
+  }
+  function resetFilters() {
+    setTask('')
     setTag('')
     setLevel('')
     setQuery('')
-  }, [filter])
-
-  useEffect(() => {
-    if (!active || pending) return
-    let stopped = false
-    let timer: number
-    async function read() {
-      try {
-        if (sdk) {
-          if (!token || (!follow && sdkCursor.current != null && hostRefresh.current === refresh)) return
-          const batch = await invoke<{ cursor: number; entries: { source: string; text: string }[] }>(
-            'official_action', { token, request: { action: 'logs', arg: { cursor: sdkCursor.current, limit: 500 } } },
-          )
-          if (stopped) return
-          sdkCursor.current = batch.cursor
-          hostRefresh.current = refresh
-          const lines = batch.entries.map((e) => ({ text: '[' + e.source + '] ' + e.text, id: sequence.current++ }))
-          if (lines.length) setRows((prev) => [...prev, ...lines].slice(-5000))
-          if (follow) timer = window.setTimeout(read, 500)
-        } else if (!guest(source)) {
-          if (hostRefresh.current === refresh) return
-          const logs = await invoke<Host>('host_logs', { instance })
-          if (stopped) return
-          hostRefresh.current = refresh
-          setOrigin((logs.running ? '本次运行' : '上次运行') + ' · ' + logs.path)
-          const text = logs[source].replace(/\r?\n$/, '')
-          setRows(text ? text.split(/\r?\n/).map((text, id) => ({ text, id })) : [])
-          setSelected(new Set())
-          anchor.current = null
-        } else {
-          if (cursor.current && !follow) return
-          const batch = await invoke<Batch>('read_log', { instance, token, source, cursor: cursor.current })
-          if (stopped) return
-          setOrigin((batch.live ? '当前设备' : '固件存档') + ' · ' + batch.path)
-          const start = sequence.current
-          sequence.current += batch.entries.length + 2
-          const first = !cursor.current
-          if (batch.entries.length || first || batch.gap || batch.truncated)
-            setRows((prev) => append(first ? [] : prev, batch, start))
-          cursor.current = batch.cursor
-          if (follow && batch.cursor) timer = window.setTimeout(read, 500)
-        }
-        setError('')
-      } catch (e) {
-        if (!stopped) setError(String(e))
-      }
-    }
-    void read()
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-    }
-  }, [active, instance, token, source, pending, follow, refresh, sdk])
-
-  const matches = useMemo(() => {
-    const keyword = query.trim().toLowerCase()
-    const label = tag.trim().toLowerCase()
-    return rows.filter(({ entry: e, text }) =>
-      !e
-        ? !keyword || text.toLowerCase().includes(keyword)
-        : (!task.trim() || String(e.task) === task.trim()) &&
-          (!label || e.tag?.toLowerCase().includes(label)) &&
-          (!level ||
-            (level === 'error'
-              ? e.error
-              : level === 'warn'
-                ? e.level?.startsWith('WARN')
-                : e.level === level)) &&
-          (!keyword || text.toLowerCase().includes(keyword)),
-    )
-  }, [rows, query, task, tag, level])
-  const output = useMemo(() => matches.map((row) => row.text).join('\n'), [matches])
-  const picked = useMemo(() => matches.filter((row) => selected.has(row.id)), [matches, selected])
-  const selection = () => picked.map((row) => row.text).join('\n')
-  function unselect() {
-    setSelected(new Set())
-    anchor.current = null
   }
-  useEffect(unselect, [query, task, tag, level, refresh])
+  useEffect(() => {
+    if (!filter) return
+    resetFilters()
+    setTask(filter.task)
+    setMore(false)
+    unselect()
+    setBookmark(null)
+  }, [filter])
+  useEffect(() => {
+    unselect()
+    setBookmark(null)
+  }, [needle, task, label, level])
+
   function selectRow(id: number, append: boolean, range: boolean) {
     const next = new Set(append ? picked.map((row) => row.id) : [])
     const start = anchor.current
-    if (range && start !== null && matches.some((row) => row.id === start)) {
-      for (const row of matches) {
-        if (!row.marker && row.id >= Math.min(id, start) && row.id <= Math.max(id, start)) next.add(row.id)
+    if (range && start !== null && records.some((row) => row.id === start)) {
+      for (const row of records) {
+        if (row.id >= Math.min(id, start) && row.id <= Math.max(id, start)) next.add(row.id)
       }
     } else {
       anchor.current = id
       if (next.has(id)) next.delete(id)
       else next.add(id)
     }
+    lead.current = id
     setSelected(next)
-    setBottom(false)
+    setBookmark(lastId)
+  }
+
+  function move(key: string, range = false, wrap = false) {
+    if (!records.length) return
+    const index = records.findIndex((row) => row.id === lead.current)
+    const end = records.length - 1
+    const up = key === 'ArrowUp'
+    const next = key === 'Home' ? 0 : key === 'End' ? end : index < 0 ? (up ? end : 0) : index + (up ? -1 : 1)
+    const row = records[wrap ? (next + records.length) % records.length : Math.max(0, Math.min(end, next))]
+    selectRow(row.id, false, range)
+    view.current?.querySelector('[data-line="' + row.id + '"]')?.scrollIntoView({ block: 'nearest' })
   }
 
   useLayoutEffect(() => {
     const node = view.current
-    if (active && bottom && node) node.scrollTop = node.scrollHeight
-  }, [active, bottom, output])
+    if (active && bookmark === null && node) node.scrollTop = node.scrollHeight
+  }, [active, bookmark, matches, more])
+
+  function keyDown(e: KeyboardEvent) {
+    if (e.target !== view.current) return
+    if (e.key === 'Escape') unselect()
+    if (['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) && !e.ctrlKey) {
+      e.preventDefault()
+      move(e.key, e.shiftKey)
+    }
+    if (!e.ctrlKey && !e.metaKey) return
+    if (e.key.toLowerCase() === 'c' && picked.length && window.getSelection()?.isCollapsed) {
+      e.preventDefault()
+      void copy(textOf(picked))
+    }
+    if (e.key.toLowerCase() === 'a') {
+      e.preventDefault()
+      window.getSelection()?.removeAllRanges()
+      setSelected(new Set(records.map((row) => row.id)))
+      setBookmark(lastId)
+    }
+  }
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(''), 3000)
@@ -338,7 +323,7 @@ function LogStream({
       setEnabling(false)
     }
   }
-  async function save() {
+  async function save(output: string) {
     try {
       const path = await invoke<string | null>('export_log', { text: output })
       if (path) setNotice('已导出到 ' + path)
@@ -346,42 +331,72 @@ function LogStream({
       setNotice(String(e))
     }
   }
-  const filters = [task.trim() && '任务 ' + task, tag.trim() && '标签 ' + tag].filter(Boolean).join(' · ')
-  function clearFilters() {
-    setTask('')
-    setTag('')
-  }
 
-  const count = matches.filter((row) => !row.marker).length
+  const blockedReason = disabled
+    ? '未启用设备端调试工具，可查看宿主机日志'
+    : paused
+      ? '设备已暂停，继续运行后可读取固件日志'
+      : '等待固件启动…'
+  const status = blocked
+    ? paused
+      ? '设备已暂停'
+      : disabled
+        ? '未启用调试工具'
+        : '等待启动'
+    : error
+      ? '读取已停止'
+      : loading
+        ? '读取中…'
+        : live
+          ? follow
+            ? '接收中'
+            : '已暂停接收'
+          : origin
+  const count = records.length
+  const conditions = [task.trim() && '任务 ' + task.trim(), tag.trim() && '标签 ' + tag.trim()]
+    .filter(Boolean)
+    .join(' · ')
+
   return (
     <div className="vl-logs">
       <header>
-        {sdk ? <span>官方模拟器</span> : <Picker label="日志来源" value={source} onChange={choose} options={options} />}
-        {guest(source) && (
-          <Picker
-            label="日志级别"
-            value={level}
-            onChange={setLevel}
-            options={[
-              { value: '', label: '全部级别' },
-              { value: 'error', label: '仅错误' },
-              { value: 'warn', label: '警告' },
-              { value: 'INFO', label: 'INFO' },
-              { value: 'DEBUG', label: 'DEBUG' },
-              { value: 'LOG', label: 'LOG' },
-            ]}
-          />
+        {source === 'official' ? (
+          <span>官方模拟器</span>
+        ) : (
+          <Picker label="日志来源" value={source} onChange={choose} options={options} />
         )}
+        {firmware && <Picker label="日志级别" value={level} onChange={setLevel} options={levels} />}
         <div className="log-search">
-          <input
-            data-search
-            type="search"
-            aria-label="搜索日志"
-            placeholder="搜索日志…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          {guest(source) && (
+          <label>
+            <Search />
+            <input
+              data-search
+              type="search"
+              aria-label="搜索日志"
+              placeholder="搜索日志…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
+                e.preventDefault()
+                move(e.shiftKey ? 'ArrowUp' : 'ArrowDown', false, true)
+              }}
+            />
+          </label>
+          {!more && conditions && (
+            <button
+              className="log-conditions"
+              data-hint={conditions + ' · 点击清除'}
+              onClick={() => {
+                setTask('')
+                setTag('')
+              }}
+            >
+              <span>{conditions}</span>
+              <X />
+            </button>
+          )}
+          {firmware && (
             <button
               className="icon"
               aria-label="筛选任务和标签"
@@ -391,91 +406,112 @@ function LogStream({
               <Filter />
             </button>
           )}
-          {!more && filters && (
-            <button className="log-conditions" data-hint={filters + ' · 点击清除'} onClick={clearFilters}>
-              <span>{filters}</span>
-              <X />
+        </div>
+        <div className="log-actions">
+          {source === 'navigation' && (
+            <button
+              className="icon"
+              aria-label="启用页面事件"
+              disabled={!live || blocked || enabling}
+              onClick={enableEvents}
+            >
+              <Route />
             </button>
           )}
-          {more && (
-            <div className="log-filter">
-              <input
-                type="search"
-                placeholder="任务 ID"
-                aria-label="任务 ID"
-                value={task}
-                onChange={(e) => setTask(e.target.value)}
-              />
-              <input
-                type="search"
-                placeholder="标签"
-                aria-label="标签"
-                value={tag}
-                onChange={(e) => setTag(e.target.value)}
-              />
-              <button onClick={clearFilters}>重置</button>
-            </div>
+          {live && (
+            <button
+              className="icon"
+              disabled={blocked || !!error}
+              aria-label={follow ? '暂停接收' : '继续接收'}
+              onClick={() => feed.setFollow(!follow)}
+            >
+              {follow ? <Pause /> : <Play />}
+            </button>
           )}
-        </div>
-        {source === 'navigation' && (
-          <button className="icon" aria-label="启用页面事件" disabled={!canFollow || enabling} onClick={enableEvents}>
-            <Route />
-          </button>
-        )}
-        {canFollow && !error && (
           <button
             className="icon"
-            aria-label={follow ? '暂停接收' : '继续接收'}
-            onClick={() => setFollow(!follow)}
+            disabled={blocked || loading}
+            aria-label="重新读取最近记录"
+            onClick={() => {
+              unselect()
+              setBookmark(null)
+              feed.refresh()
+            }}
           >
-            {follow ? <Pause /> : <Play />}
+            <RefreshCw />
           </button>
+          <button
+            className="icon"
+            aria-label="清空当前视图"
+            disabled={!rows.length}
+            onClick={() => {
+              feed.clear()
+              unselect()
+              setBookmark(null)
+            }}
+          >
+            <Eraser />
+          </button>
+          <ActionMenu title="日志操作" icon={<Ellipsis />}>
+            {picked.length > 0 && (
+              <button onClick={() => save(textOf(picked))}>
+                <Download />
+                导出选中的 {picked.length} 条…
+              </button>
+            )}
+            <button disabled={!count} onClick={() => copy(textOf(matches))}>
+              <Copy />
+              复制筛选结果
+            </button>
+            <button disabled={!count} onClick={() => save(textOf(matches))}>
+              <Download />
+              导出筛选结果…
+            </button>
+            <button disabled={!filtered} onClick={resetFilters}>
+              <X />
+              清除全部筛选
+            </button>
+          </ActionMenu>
+        </div>
+        {more && (
+          <div className="log-filter">
+            <input
+              type="search"
+              placeholder="任务 ID"
+              aria-label="任务 ID"
+              value={task}
+              onChange={(e) => setTask(e.target.value)}
+            />
+            <input
+              type="search"
+              placeholder="标签"
+              aria-label="标签"
+              value={tag}
+              onChange={(e) => setTag(e.target.value)}
+            />
+            <button onClick={resetFilters} disabled={!filtered}>
+              重置筛选
+            </button>
+          </div>
         )}
-        <button
-          className="icon"
-          disabled={pending}
-          aria-label="重新读取最近记录"
-          onClick={() => {
-            cursor.current = null
-            setBottom(true)
-            reload((n) => n + 1)
-          }}
-        >
-          <RefreshCw />
-        </button>
-        <button
-          className="icon"
-          aria-label="清空当前视图"
-          onClick={() => {
-            setRows([])
-            unselect()
-            setBottom(true)
-          }}
-        >
-          <Eraser />
-        </button>
-        <ActionMenu title="复制与导出" icon={<Ellipsis />} disabled={!output}>
-          <button onClick={() => copy(output)}>
-            <Copy />
-            复制筛选结果
-          </button>
-          <button onClick={save}>
-            <Download />
-            导出筛选结果…
-          </button>
-        </ActionMenu>
       </header>
-      {error && <div className="log-error">{error}</div>}
+      {error && !blocked && (
+        <div className="log-error" role="alert">
+          {error}
+        </div>
+      )}
       <div
         className="log-body"
         ref={view}
         tabIndex={0}
         aria-label="日志列表，Ctrl 点选多条，Shift 连选，Ctrl+C 复制"
         onScroll={({ currentTarget: el }) => {
-          setBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 6)
+          if (!active) return
+          const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 6
+          setBookmark((old) => (atEnd ? null : (old ?? lastId)))
         }}
         onMouseDown={(e) => {
-          if (e.shiftKey || e.ctrlKey) {
+          if (e.shiftKey || e.ctrlKey || e.metaKey) {
             e.preventDefault()
             window.getSelection()?.removeAllRanges()
             view.current?.focus({ preventScroll: true })
@@ -485,56 +521,56 @@ function LogStream({
           const target = e.target as Element
           if (target.closest('button, summary') || !window.getSelection()?.isCollapsed) return
           const row = target.closest<HTMLElement>('[data-line]')
-          if (row) selectRow(Number(row.dataset.line), e.ctrlKey || e.metaKey, e.shiftKey)
-          else unselect()
+          if (row) {
+            view.current?.focus({ preventScroll: true })
+            selectRow(Number(row.dataset.line), e.ctrlKey || e.metaKey, e.shiftKey)
+          } else unselect()
         }}
         onCopy={(e) => {
           if (!picked.length || !window.getSelection()?.isCollapsed) return
           e.preventDefault()
-          e.clipboardData.setData('text/plain', selection())
+          e.clipboardData.setData('text/plain', textOf(picked))
           setNotice('已复制 ' + picked.length + ' 条')
         }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') unselect()
-          if (
-            e.ctrlKey &&
-            e.key.toLowerCase() === 'c' &&
-            picked.length &&
-            window.getSelection()?.isCollapsed
-          ) {
-            e.preventDefault()
-            void copy(selection())
-          }
-          if (e.ctrlKey && e.key.toLowerCase() === 'a') {
-            e.preventDefault()
-            window.getSelection()?.removeAllRanges()
-            setSelected(new Set(matches.filter((row) => !row.marker).map((row) => row.id)))
-            setBottom(false)
-          }
-        }}
+        onKeyDown={keyDown}
       >
         {matches.map((row) => (
-          <LogRow key={row.id} row={row} selected={selected.has(row.id)} copy={copy} />
+          <LogRow
+            key={row.id}
+            row={row}
+            selected={selected.has(row.id)}
+            copy={copy}
+            needle={needle}
+            setTask={setTask}
+            setTag={setTag}
+          />
         ))}
-        {!error && !count && (
-          <p>
-            {pending
-              ? disabled
-                ? '未启用设备端调试工具，可查看宿主机日志'
-                : '等待固件启动…'
-              : origin
-                ? '没有匹配的记录'
-                : '正在读取…'}
-          </p>
+        {(!error || blocked) && !count && (
+          <div className="log-empty">
+            {blocked
+              ? blockedReason
+              : loading
+                ? '正在读取…'
+                : filtered
+                  ? '没有匹配的记录'
+                  : live && follow
+                    ? '等待新日志…'
+                    : '暂无日志'}
+            {!blocked && !loading && filtered && <button onClick={resetFilters}>清除全部筛选</button>}
+          </div>
         )}
       </div>
       <footer>
-        <span title={notice || origin}>
-          {notice || (canFollow && !error ? (follow ? '实时跟随' : '已暂停接收') : origin)}
+        <span
+          className="log-status"
+          data-live={live && follow && !loading && !blocked && !error && !notice}
+          title={notice || origin || status}
+        >
+          {notice || status}
         </span>
-        {picked.length ? (
+        {picked.length > 0 ? (
           <>
-            <button onClick={() => copy(selection())} data-hint="Ctrl 点选多条，Shift 连选，Ctrl+C 复制">
+            <button onClick={() => copy(textOf(picked))} data-hint="Ctrl 点选多条，Shift 连选，Ctrl+C 复制">
               <Copy />
               复制 {picked.length} 条
             </button>
@@ -543,11 +579,27 @@ function LogStream({
             </button>
           </>
         ) : (
-          <span>{count} 条</span>
+          <>
+            {firmware && (errors > 0 || level === 'error') && (
+              <button
+                className="log-errors"
+                aria-pressed={level === 'error'}
+                aria-label="仅显示错误"
+                onClick={() => setLevel(level === 'error' ? '' : 'error')}
+              >
+                {errors} 错误
+              </button>
+            )}
+            <span title="当前显示的日志数">{count} 条</span>
+          </>
         )}
-        <button className={bottom ? 'chosen' : ''} aria-pressed={bottom} onClick={() => setBottom(!bottom)}>
+        <button
+          className="log-tail"
+          aria-pressed={bookmark === null}
+          onClick={() => setBookmark(bookmark === null ? lastId : null)}
+        >
           <ArrowDownToLine />
-          {bottom ? '自动滚动' : '回到底部'}
+          {bookmark === null ? '自动滚动' : unread ? unread + ' 条新日志' : '回到底部'}
         </button>
       </footer>
     </div>

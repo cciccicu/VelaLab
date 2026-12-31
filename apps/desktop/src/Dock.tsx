@@ -3,7 +3,7 @@ import { Power, Sun, Link, Moon, LoaderCircle, MonitorOff, Folder, Logs, Termina
 import { DockFrame } from './DockFrame'
 import { openTab, type Layout, type Tab, type Rect } from './dockLayout'
 import { Actions } from './Actions'
-import { LogViewer } from './Logs'
+import { LogViewer, type LogFilter } from './Logs'
 import { Files } from './Files'
 import { Resources } from './Resources'
 import type { Installer } from './Installer'
@@ -61,6 +61,8 @@ function unavailable(tab: Tab, ctl: Controller) {
     return { icon: Power, label: '设备已暂停', action: '继续运行', run: () => ctl.operate('resume') }
   if (!running) return { icon: Power, label: '设备已关机', action: '开机', run: () => ctl.power('start') }
   if (!token) return { icon: Link, label: '尚未连接设备', action: '连接', run: () => ctl.power('connect') }
+  if (tab === 'nsh' && !status.tools)
+    return { icon: TerminalSquare, label: '未启用设备端调试工具', detail: '关机后可在实例配置中启用' }
   const terminal = tab === 'nsh' || tab === 'uart' || tab === 'gdb'
   if (terminal && !status.debug)
     return { icon: TerminalSquare, label: '本次运行未启用调试端口', detail: '在此窗口重启设备即可启用' }
@@ -146,7 +148,11 @@ export function Dock({
   onConnection,
 }: Props) {
   const { token, status, instance } = ctl
-  const [logFilter, setLogFilter] = useState<{ task: string }>()
+  const [logFilter, setLogFilter] = useState<(LogFilter & { generation?: number })>()
+  function openLogs(source: LogFilter['source'], pid?: number | null) {
+    setLogFilter({ source, task: pid == null ? '' : String(pid), generation: status?.generation })
+    arrange(openTab(layout, 'logs'))
+  }
   const [folder, setFolder] = useState<{ path: string }>()
   const xring = !!ctl.model?.xring
   const ready = status?.boot?.state === 'ready'
@@ -186,10 +192,7 @@ export function Dock({
               setFolder({ path })
               arrange(openTab(layout, 'files'))
             }}
-            openLogs={(pid) => {
-              setLogFilter({ task: pid == null ? '' : String(pid) })
-              arrange(openTab(layout, 'logs'))
-            }}
+            openLogs={(pid) => openLogs('quickapp', pid)}
           />
         )
       case 'phone':
@@ -203,17 +206,20 @@ export function Dock({
             raw={raw}
             instance={instance}
             status={status}
+            openTaskLogs={(pid) => openLogs('system', pid)}
             overview={destination?.tab === 'diagnostics' ? destination : undefined}
           />
         )
       case 'logs':
         return (
           <LogViewer
+            key={status?.generation}
             {...props}
             instance={instance}
             waiting={ctl.running && (!token || !status || status.boot?.state === 'starting')}
             disabled={!!token && status?.tools === false}
-            filter={logFilter}
+            paused={!!status?.paused}
+            filter={logFilter?.generation === status?.generation ? logFilter : undefined}
           />
         )
       case 'actions':

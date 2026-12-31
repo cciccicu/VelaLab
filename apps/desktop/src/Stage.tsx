@@ -12,6 +12,7 @@ import {
   Ellipsis,
   House,
   Minus,
+  Moon,
   Plus,
   Power,
   PowerOff,
@@ -264,11 +265,11 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
           {!official && <>
             <button
               className="icon"
-              aria-label="唤醒屏幕"
+              aria-label={status?.panel === 'awake' ? '关闭屏幕' : '唤醒屏幕'}
               disabled={!online || booting}
-              onClick={() => operate('wake')}
+              onClick={() => operate(status?.panel === 'awake' ? 'screen_off' : 'wake')}
             >
-              <Sun />
+              {status?.panel === 'awake' ? <Moon /> : <Sun />}
             </button>
           </>}
           {model!.buttons.map((id) => {
@@ -338,6 +339,10 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
           </>}
           {running && (
             <ActionMenu title="更多设备操作" icon={<Ellipsis />} placement="left">
+              {!official && <>
+                <button disabled={!online || booting} onClick={() => operate('keep_awake_on')}><Sun />开启调试常亮</button>
+                <button disabled={!online || booting} onClick={() => operate('keep_awake_off')}><Moon />恢复自动熄屏</button>
+              </>}
               <button disabled={!token || !!busy} onClick={() => operate(status?.paused ? 'resume' : 'pause')}>
                 {status?.paused ? <Play /> : <Pause />}
                 {status?.paused ? '继续运行' : '暂停运行'}

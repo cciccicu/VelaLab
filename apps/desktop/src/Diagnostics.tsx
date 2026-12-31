@@ -20,6 +20,7 @@ import { Picker } from './Picker'
 type Props = {
   status?: Status
   overview?: object
+  openTaskLogs: (pid: number) => void
   instance: string
   token: string
   raw: boolean
@@ -197,7 +198,7 @@ type TaskList = {
   }[]
   missing: number[]
 }
-function Tasks({ data }: { data: TaskList }) {
+function Tasks({ data, openTaskLogs }: { data: TaskList } & Pick<Props, 'openTaskLogs'>) {
   const [filter, setFilter] = useState('')
   const matches = data.entries.filter((item) =>
     (item.name + ' ' + item.pid).toLowerCase().includes(filter.trim().toLowerCase()),
@@ -230,7 +231,12 @@ function Tasks({ data }: { data: TaskList }) {
         <tbody>
           {matches.map((t) => (
             <tr key={t.pid}>
-              <td>{t.pid}</td>
+              <td>
+                <button className="task-logs" data-hint={'查看任务 ' + t.pid + ' 的系统日志'}
+                  aria-label={'查看任务 ' + t.pid + ' 的系统日志'} onClick={() => openTaskLogs(t.pid)}>
+                  {t.pid}
+                </button>
+              </td>
               <td>{t.name}</td>
               <td>{t.group ?? '—'}</td>
               <td>{t.state}</td>
@@ -315,14 +321,14 @@ type Responses = {
   hardware: { readings: Record<string, Scalar | number[]> | null; [k: string]: unknown }
 }
 type Response = { [K in Kind]: { kind: K; data: Responses[K] } }[Kind]
-function Report({ kind, data }: Response) {
+function Report({ kind, data, openTaskLogs }: Response & Pick<Props, 'openTaskLogs'>) {
   switch (kind) {
     case 'overview':
       return <Summary data={data} />
     case 'faults':
       return <FaultReport data={data} />
     case 'tasks':
-      return <Tasks data={data} />
+      return <Tasks data={data} openTaskLogs={openTaskLogs} />
     case 'guest':
       return (
         <Fields
@@ -409,7 +415,7 @@ export function Diagnostics(props: Props) {
   return <DiagnosticPanel key={props.instance + '/' + props.token} {...props} />
 }
 
-function DiagnosticPanel({ instance, token, raw, active, status, overview }: Props) {
+function DiagnosticPanel({ instance, token, raw, active, status, overview, openTaskLogs }: Props) {
   const [kind, setKind] = useState<Kind>('overview')
   const [path, setPath] = useState('/data')
   const [result, setResult] = useState<Response>()
@@ -430,7 +436,7 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
     if (!token) return true
     return (
       ['system', 'tasks', 'storage', 'guest'].includes(target) &&
-      (!status?.tools || status.boot?.state === 'starting')
+      (!status?.tools || status.paused || status.boot?.state === 'starting')
     )
   }
   const blocked = unavailable(kind)
@@ -439,7 +445,6 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
     if (!background) {
       setBusy(true)
       setCopied(false)
-      setResult(undefined)
     }
     setError('')
     try {
@@ -463,7 +468,7 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
   }, [active, kind, blocked])
 
   useEffect(() => {
-    if (overview && !busy) choose('overview')
+    if (overview) choose('overview')
   }, [overview])
 
   useEffect(() => {
@@ -492,6 +497,7 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
   function choose(target: Kind) {
     if (target === kind) return
     sequence.current++
+    setBusy(false)
     setKind(target)
     setSource(false)
     setCopied(false)
@@ -577,14 +583,14 @@ function DiagnosticPanel({ instance, token, raw, active, status, overview }: Pro
           </button>
           <button type="submit" disabled={blocked || busy}>
             <RefreshCw size={14} />
-            刷新
+            {busy ? '读取中…' : '刷新'}
           </button>
         </form>
         <div className="diag-output" key={kind}>
           {blocked && <p>此项在当前设备状态下暂不可用</p>}
           {!blocked && error && <pre className="diag-error">{error}</pre>}
-          {busy && <p>正在读取…</p>}
-          {!blocked && result && (source ? <pre>{asText()}</pre> : <Report {...result} />)}
+          {busy && !result && <p>正在读取…</p>}
+          {!blocked && result && (source ? <pre>{asText()}</pre> : <Report {...result} openTaskLogs={openTaskLogs} />)}
         </div>
       </section>
     </div>

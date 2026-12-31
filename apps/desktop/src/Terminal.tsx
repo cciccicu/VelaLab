@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import { Code2, Copy, Eraser, Keyboard, Play, Unplug, X } from 'lucide-react'
+import { Check, Code2, Copy, Eraser, Keyboard, Play, Unplug, X } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
 
@@ -127,6 +127,8 @@ export function Terminal({
   instance,
 }: Props) {
   const gdb = kind === 'gdb'
+  // Guest Tools owns one shell per boot. UART also has a single reader.
+  const exclusive = kind === 'uart' || (kind === 'nsh' && !instance.startsWith('official/'))
   const host = useRef<HTMLDivElement>(null)
   const screen = useRef<XTerm | null>(null)
   const handle = useRef<number | null>(null)
@@ -139,6 +141,12 @@ export function Terminal({
   const [output, setOutput] = useState('')
   const [commandError, setCommandError] = useState('')
   const [pending, setPending] = useState(false)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const id = window.setTimeout(() => setCopied(false), 1600)
+    return () => clearTimeout(id)
+  }, [copied])
   const connected = stage === 'online'
   const idle = stage === 'idle'
 
@@ -150,6 +158,23 @@ export function Terminal({
 
   function failure(message: unknown) {
     screen.current?.write('\r\n\x1b[31m' + String(message) + '\x1b[0m\r\n')
+  }
+
+  async function copyTerminal() {
+    const term = screen.current
+    if (!term) return
+    const selected = term.hasSelection()
+    if (!selected) term.selectAll()
+    const text = term.getSelection()
+    if (!selected) term.clearSelection()
+    term.focus()
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+    } catch (e) {
+      failure(e)
+    }
   }
 
   useEffect(() => {
@@ -173,10 +198,10 @@ export function Terminal({
     })
     resize.observe(element)
     term.attachCustomKeyEventHandler((event) => {
-      if (event.ctrlKey && event.key.toLowerCase() === 'c' && term.hasSelection()) {
+      if (event.ctrlKey && event.key.toLowerCase() === 'c' && (term.hasSelection() || event.shiftKey)) {
         if (event.type === 'keydown') {
           event.preventDefault()
-          navigator.clipboard.writeText(term.getSelection()).catch(failure)
+          void copyTerminal()
         }
         return false
       }
@@ -254,13 +279,13 @@ export function Terminal({
   }
 
   useEffect(() => {
-    if (!active || !idle || attempted.current) return
+    if (!active || !idle || attempted.current || showCommand || pending) return
     const term = screen.current
     queueMicrotask(() => {
       if (screen.current !== term || attempted.current) return
       if (kind === 'nsh' && token && ready && tools) void connect()
     })
-  }, [active, idle, token, ready, tools, kind])
+  }, [active, idle, token, ready, tools, kind, showCommand, pending])
 
   function toggle() {
     const id = handle.current
@@ -325,8 +350,9 @@ export function Terminal({
         <button
           className="icon"
           aria-label={gdb ? '查看 GDB 脚本' : '单次命令'}
+          data-hint={exclusive && !idle ? '请先断开交互终端，再执行单次命令' : undefined}
           disabled={
-            !showCommand && (pending || (kind === 'uart' ? !idle : kind === 'nsh' && (!ready || !tools)))
+            !showCommand && (pending || (exclusive && !idle) || (kind === 'nsh' && (!ready || !tools)))
           }
           aria-pressed={showCommand}
           onClick={() => {
@@ -365,6 +391,15 @@ export function Terminal({
         <button
           className="icon"
           hidden={showCommand}
+          aria-label={copied ? '已复制' : '复制终端内容'}
+          data-hint={copied ? '已复制' : '复制选区，未选中时复制全部输出（Ctrl+Shift+C）'}
+          onClick={copyTerminal}
+        >
+          {copied ? <Check /> : <Copy />}
+        </button>
+        <button
+          className="icon"
+          hidden={showCommand}
           aria-label="清屏"
           onClick={() => {
             screen.current?.clear()
@@ -377,7 +412,7 @@ export function Terminal({
           hidden={showCommand && !connected}
           onClick={toggle}
           disabled={
-            (kind === 'uart' && (showCommand || pending)) ||
+            (exclusive && (showCommand || pending)) ||
             (!idle && !connected) ||
             !token ||
             (!connected && kind === 'nsh' && (!ready || !tools))
@@ -388,7 +423,9 @@ export function Terminal({
         </button>
       </div>
       {showCommand && (
-        <section className="term-command">
+        <section className="term-command" onKeyDown={(e) => {
+          if (e.key === 'Escape' && !e.nativeEvent.isComposing) setShowCommand(false)
+        }}>
           <form
             className="row"
             onSubmit={(e) => {
@@ -405,7 +442,7 @@ export function Terminal({
                   placeholder="单次命令"
                   autoFocus
                   value={command}
-                  disabled={pending}
+                  readOnly={pending}
                   onChange={(e) => setCommand(e.target.value)}
                 />
                 <button type="submit" disabled={!command.trim() || pending}>

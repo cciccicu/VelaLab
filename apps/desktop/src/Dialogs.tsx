@@ -266,7 +266,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
         {(create || sdk) && (
           <nav className="pref-tabs">
             <button type="button" aria-pressed={create} disabled={busy} onClick={() => onPage('new')}>真机固件模拟器</button>
-            <button type="button" aria-pressed={sdk} disabled={busy} onClick={() => onPage('official')}>官方模拟器</button>
+            <button type="button" aria-pressed={sdk} disabled={busy} onClick={() => onPage('official')}>官方模拟器（不建议使用）</button>
           </nav>
         )}
         {settings && (
@@ -285,6 +285,9 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
           </nav>
         )}
         <div className={system ? 'dialog-content system-content' : 'dialog-content'} key={section}>
+          {sdk && !busy && (
+            <p>官方模拟器仅支持快应用。通用 SDK 镜像的系统接口和外设行为可能与目标机型不同，日常调试建议选择真机固件模拟器。</p>
+          )}
           {sdk && (busy ? official.progress : form(official.fields()))}
           {settings && section === '固件缓存' && <FirmwareCache ctl={ctl} busy={busy} setBusy={setBusy} />}
           {page === 'clone' && (

@@ -225,6 +225,11 @@ pub async fn operate(
         "wake" => {
             s.wake().await.map_err(crate::message)?;
         }
+        "screen_off" => s.screen_off().await.map_err(crate::message)?,
+        "keep_awake_on" | "keep_awake_off" => s
+            .keep_awake(action == "keep_awake_on")
+            .await
+            .map_err(crate::message)?,
         "home" | "down" | "sport" => {
             let key = match action.as_str() {
                 "home" => Button::Home,

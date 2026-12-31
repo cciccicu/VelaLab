@@ -6,7 +6,7 @@ import { Picker } from './Picker'
 import type { Model } from './api'
 import './actions.css'
 
-const labels = { wake: '唤醒', delay: '等待', tap: '点击', swipe: '滑动', button: '按键', crown: '旋转表冠' }
+const labels = { wake: '唤醒', screen_off: '灭屏', delay: '等待', tap: '点击', swipe: '滑动', button: '按键', crown: '旋转表冠' }
 const buttons = { home: '主键', down: '下键', sport: '运动键' }
 type Kind = keyof typeof labels
 type Step = { type: Kind; button?: keyof typeof buttons } & Partial<Record<keyof typeof fields, number>>
@@ -25,6 +25,7 @@ function initial(type: Kind, model: Model): Step {
   const y = Math.floor(height / 2)
   switch (type) {
     case 'wake':
+    case 'screen_off':
       return { type }
     case 'delay':
       return { type, duration_ms: 300 }

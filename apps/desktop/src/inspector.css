@@ -117,6 +117,9 @@
 .wi-tree [role='treeitem']:hover {
   background: var(--hover);
 }
+.wi-tree [data-match='true']:not([aria-selected='true']) {
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+}
 .wi-tree [aria-selected='true'] {
   box-shadow: inset 2px 0 var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--bg));
@@ -164,6 +167,25 @@
 .wi-details header strong,
 .wi-details dd {
   color: var(--fg);
+}
+.wi-details .wi-text {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+}
+.wi-details .wi-text .icon {
+  width: 21px;
+  height: 21px;
+}
+.wi-details .wi-center {
+  height: 21px;
+  padding: 0 3px;
+  margin-left: -3px;
+}
+.wi-details :is(.wi-center, .wi-text) svg {
+  width: 13px;
+  color: var(--muted);
 }
 .wi-details dl {
   display: grid;
@@ -221,6 +243,7 @@
   .wi-body .wi-empty {
     height: auto;
     flex-direction: row;
+    padding: 5px;
   }
   .wi-tools {
     display: grid;

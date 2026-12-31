@@ -116,25 +116,34 @@ function displayKind(row: Row) {
 function size([l, t, r, b]: Bounds) {
   return r - l + 1 + ' × ' + (b - t + 1)
 }
-function Details({ row, parent, goTo }: { row: Row; parent?: Row; goTo: (row: Row) => void }) {
-  const [copied, setCopied] = useState(false)
+function widgetText({ path, depth, children, ...widget }: Row) {
+  return JSON.stringify(widget, null, 2)
+}
+
+function Details({ row, parent, goTo, close }: {
+  row: Row
+  parent?: Row
+  goTo: (row: Row) => void
+  close: () => void
+}) {
+  const [copied, setCopied] = useState('')
   const [error, setError] = useState('')
   useEffect(() => {
     if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 1400)
+    const timer = setTimeout(() => setCopied(''), 1400)
     return () => clearTimeout(timer)
   }, [copied])
-  async function copy() {
-    const { path, depth, children, ...widget } = row
+  async function copy(label: string, text: string) {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(widget, null, 2))
-      setCopied(true)
+      await navigator.clipboard.writeText(text)
+      setCopied(label)
       setError('')
     } catch (e) {
       setError(String(e))
     }
   }
   const [l, t, r, b] = row.bounds
+  const center = [Math.floor((l + r) / 2), Math.floor((t + b) / 2)]
   return (
     <aside className="wi-details">
       <header>
@@ -142,16 +151,22 @@ function Details({ row, parent, goTo }: { row: Row; parent?: Row; goTo: (row: Ro
         <span>#{row.id}</span>
         {displayKind(row) !== row.kind && <span>{row.kind}</span>}
         <div className="spacer" />
-        <button className="icon" aria-label={copied ? '已复制' : '复制控件属性'} onClick={copy}>
-          {copied ? <Check /> : <Copy />}
+        <button className="icon" aria-label="复制控件属性" onClick={() => copy('属性', widgetText(row))}>
+          {copied === '属性' ? <Check /> : <Copy />}
         </button>
+        <button className="icon" aria-label="取消选择（Esc）" onClick={close}><X /></button>
       </header>
       {error && <div className="error-line">{error}</div>}
       <dl>
         {row.text != null && (
           <>
             <dt>文字</dt>
-            <dd>{row.text}</dd>
+            <dd className="wi-text">
+              <span>{row.text}</span>
+              <button className="icon" aria-label="复制控件文字" onClick={() => copy('文字', row.text!)}>
+                {copied === '文字' ? <Check /> : <Copy />}
+              </button>
+            </dd>
           </>
         )}
         <dt>位置</dt>
@@ -160,7 +175,11 @@ function Details({ row, parent, goTo }: { row: Row; parent?: Row; goTo: (row: Ro
         </dd>
         <dt>中心</dt>
         <dd>
-          x {Math.floor((l + r) / 2)}　y {Math.floor((t + b) / 2)}
+          <button className="wi-center" data-hint="复制中心坐标，可粘贴到坐标框"
+            onClick={() => copy('坐标', center.join(', '))}>
+            x {center[0]}　y {center[1]}
+            {copied === '坐标' ? <Check /> : <Copy />}
+          </button>
         </dd>
         <dt>尺寸</dt>
         <dd>{size(row.bounds)} px</dd>
@@ -259,6 +278,14 @@ function SessionTree({ token, active, pick, onMark }: Props) {
     )
   }, [query, tree, coords])
   const cursor = current ? matches.indexOf(current) : -1
+  const found = useMemo(() => new Set(matches), [matches])
+
+  function clearSelection() {
+    setSelected(undefined)
+    setQuery('')
+    setHover(undefined)
+    list.current?.focus({ preventScroll: true })
+  }
 
   function reveal(view: Tree, row: Row) {
     setClosed((previous) => {
@@ -383,6 +410,11 @@ function SessionTree({ token, active, pick, onMark }: Props) {
     setSelected(row.path)
   }
   function navigate(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      if (busy === 'wait') cancel()
+      else clearSelection()
+      return
+    }
     if (!tree || !visible.length) return
     const i = current ? visible.indexOf(current) : -1
     let row = current ?? visible[0]
@@ -425,7 +457,7 @@ function SessionTree({ token, active, pick, onMark }: Props) {
         <button
           className="icon"
           aria-label={follow ? '暂停自动刷新' : '恢复自动刷新'}
-          aria-pressed={follow}
+          aria-pressed={!follow}
           onClick={() => setFollow(!follow)}
         >
           {follow ? <Pause size={15} /> : <Play size={15} />}
@@ -475,11 +507,13 @@ function SessionTree({ token, active, pick, onMark }: Props) {
             value={coords ? point : query}
             onChange={(e) => (coords ? setPoint(e.target.value) : setQuery(e.target.value))}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
               if (e.key === 'Escape') {
+                if (busy === 'wait') cancel()
                 setQuery('')
                 setCoords(false)
               }
-              if (e.key === 'Enter' && e.shiftKey) {
+              if (e.key === 'Enter' && e.shiftKey && !coords) {
                 e.preventDefault()
                 jump(-1)
               }
@@ -545,6 +579,11 @@ function SessionTree({ token, active, pick, onMark }: Props) {
             aria-activedescendant={current && 'wi-' + current.id}
             onMouseLeave={() => setHover(undefined)}
             onKeyDown={navigate}
+            onCopy={(event) => {
+              if (!current || !window.getSelection()?.isCollapsed) return
+              event.preventDefault()
+              event.clipboardData.setData('text/plain', widgetText(current))
+            }}
           >
             {visible.map((row) => {
               const Icon = row.kind === 'label' ? Type : ['img', 'image'].includes(row.kind) ? Image : Box
@@ -556,6 +595,7 @@ function SessionTree({ token, active, pick, onMark }: Props) {
                   aria-level={row.depth + 1}
                   aria-expanded={row.children ? !closed.has(row.path) : undefined}
                   aria-selected={row === current}
+                  data-match={found.has(row)}
                   style={{ paddingLeft: 8 + row.depth * 11 }}
                   className={row.visible === false ? 'wi-hidden' : ''}
                   onMouseEnter={() => setHover(row)}
@@ -587,6 +627,7 @@ function SessionTree({ token, active, pick, onMark }: Props) {
             <Details
               key={current.path}
               row={current}
+              close={clearSelection}
               parent={current.parent == null ? undefined : tree.byId.get(current.parent)}
               goTo={(row) => {
                 setQuery('')

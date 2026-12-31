@@ -52,11 +52,13 @@ export function DeviceSystem({ ctl, tools, languages, busy, setBusy }: Props) {
     ? '设备已关机'
     : !token || !status
       ? '等待连接设备'
-      : status.boot?.state === 'starting'
-        ? '设备正在启动'
-        : status.boot?.state === 'failed'
-          ? (status.boot.error?.message ?? '设备启动失败')
-          : ''
+      : status.paused
+        ? '设备已暂停，请继续运行后调整设置'
+        : status.boot?.state === 'starting'
+          ? '设备正在启动'
+          : status.boot?.state === 'failed'
+            ? (status.boot.error?.message ?? '设备启动失败')
+            : ''
   const unavailable =
     connection ||
     (tools === false
@@ -96,7 +98,7 @@ export function DeviceSystem({ ctl, tools, languages, busy, setBusy }: Props) {
         <div className="system-scroll" key={[group, token, status?.generation, revision, readable].join('/')}>
           {isClock ? (
             connection ? (
-              <small>{connection}，连接后可查看语言、时区与时制，或通过伴侣校时。</small>
+              <small>{connection}</small>
             ) : (
               <DeviceClock token={token} tools={tools} languages={languages} setBusy={setBusy} />
             )
