@@ -1,6 +1,6 @@
 # 原厂 OTA 缓存
 
-`Host::firmware_cache()` 和 `velalab emulator cache` 查询受管固件目录，按所选 `VELALAB_HOME/cache/firmware` 中的下载文件名分组。返回该文件对应的全部设备和版本、目录标注的下载长度、已缓存的逻辑字节数，以及整份目录中已知固件的逻辑字节数。普通版和 NFC 使用同一个文件名时只计一次。两条路径即使内容相同仍占两个目录项。不计入实例、临时下载、目录元数据和未登记的文件。
+`Host::firmware_cache()` 和 `velalab emulator cache --details` 查询受管固件目录，按所选 `VELALAB_HOME/cache/firmware` 中的下载文件名分组。返回该文件对应的全部设备和版本、目录标注的下载长度、已缓存的逻辑字节数，以及整份目录中已知固件的逻辑字节数。普通版和 NFC 使用同一个文件名时只计一次。两条路径即使内容相同仍占两个目录项。不计入实例、临时下载、目录元数据和未登记的文件。
 
 | 状态 | 依据 |
 |---|---|
@@ -16,6 +16,10 @@ cargo test --locked -p velalab-emulator --lib inspect_firmware_cache -- --ignore
 ```
 
 [固件归档检查](../scripts/firmware/README.md)可独立比较上游记录和本地内容。这个开发工具与用户创建实例时的下载器分开。
+
+## 离线存档
+
+[独立固件仓库](https://github.com/cciccicu/VelaLab-Firmware)按完整包摘要整理公开预设与实验板型。在仓库中运行 `python firmware.py fetch o66@3.1.33` 后，可用 `velalab emulator create o66@3.1.33 lab10 --ota ./archive/miwear.watch.o66cn_v3.1.33_full_1426746f.bin` 创建实例。存档与受管缓存相互独立，正常在线创建无需访问该仓库。
 
 ## 由 VelaLab 管理的下载
 

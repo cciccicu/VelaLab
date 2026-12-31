@@ -223,6 +223,9 @@ mod tests {
                 let profile = profile(model.board, fw.version)?;
                 entries.push(serde_json::json!({
                     "target": format!("{}@{}", model.board, fw.version),
+                    "name": model.name,
+                    "model_number": model.model_number,
+                    "default": fw.version == model.versions[0].version,
                     "product": model.product,
                     "public": public,
                     "url": fw.url,
