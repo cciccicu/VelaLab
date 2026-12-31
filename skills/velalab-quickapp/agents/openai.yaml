@@ -1,0 +1,4 @@
+interface:
+  display_name: "Vela 快应用开发"
+  short_description: "为小米手环和手表编写快应用页面，适配不同屏幕并调试手机通信"
+  default_prompt: "用 $velalab-quickapp 给我的快应用加一个计数页面，退出后保留计数，手环和圆表上都能用。"

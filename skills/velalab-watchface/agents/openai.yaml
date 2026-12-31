@@ -1,0 +1,4 @@
+interface:
+  display_name: "VelaLab 表盘开发"
+  short_description: "为手环和手表设计动态表盘，适配不同机型并验证息屏显示"
+  default_prompt: "用 $velalab-watchface 为小米手环 10 做一款数字表盘，亮屏时显示电量，息屏时只保留时间。"

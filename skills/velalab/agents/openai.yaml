@@ -1,0 +1,4 @@
+interface:
+  display_name: "VelaLab 工程与模拟器"
+  short_description: "用 VelaLab 构建工程，在原厂固件模拟器上安装和调试作品"
+  default_prompt: "用 $velalab 把当前工程装到我的手环模拟器上，看看首页能不能正常操作。"

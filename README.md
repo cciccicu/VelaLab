@@ -10,11 +10,11 @@ VelaLab 提供一套 Rust 工具，用于开发小米 Vela 快应用、Canopus �
 
 [构建与创建实例](docs/BUILD.md) · [机型与固件](docs/DEVICES.md) · [VelaLab Emulator UI](docs/DESKTOP.md) · [CLI](docs/CLI.md) · [模拟器 MCP](docs/EMULATOR-MCP.md) · [Python SDK](sdk/python/README.md) · [Rust 接口](docs/RUST.md) · [实测记录](docs/RESULTS.md) · [项目规划](docs/PLAN.md)
 
-原厂设备支持[关机克隆、重置和离线文件](docs/OFFLINE.md)、[固件缓存](docs/FIRMWARE_CACHE.md)、[暂停与继续](docs/PAUSE.md)及[跨版本 Canopus 开发](docs/CANOPUS-DEVELOPMENT.md)。快应用另可通过 `velalab official` 显式使用[官方 SDK 镜像](docs/OFFICIAL.md)和 [Inspector](docs/OFFICIAL-INSPECTOR.md)。两套模拟器各自管理设备和会话。
+原厂设备支持[关机克隆、重置和离线文件](docs/OFFLINE.md)、[固件缓存](docs/FIRMWARE_CACHE.md)、[暂停与继续](docs/PAUSE.md)及[跨版本 Canopus 开发](docs/CANOPUS-DEVELOPMENT.md)。日常调试**不建议使用[官方模拟器](docs/OFFICIAL.md)**。它只支持快应用，通用 SDK 镜像的系统接口和外设行为可能与目标机型不同。需要 [Inspector](docs/OFFICIAL-INSPECTOR.md) 时可用 `velalab official`。
 
 ## 项目目标
 
-开发者可以通过 [VS Code 插件](apps/vscode/README.md) 识别工程、准备环境、构建、选择模拟器和部署，在辅助侧边栏操作实时模拟器，在原生视图中检查控件和资源、模拟硬件输入，在底部查看日志或使用交互终端。AI 可直接阅读源码和工程配置，用 CLI 构建，再用模拟器 MCP 或 CLI 在设备上验证。独立的 [VelaLab Emulator UI](docs/DESKTOP.md) 用 Tauri 2 和 React 显示实时画面，支持交互终端、控件检查和设备调试。Skills 留到开发流程稳定后再整理。各部分的进度与先后顺序见[项目规划](docs/PLAN.md)。
+开发者可以通过 [VS Code 插件](apps/vscode/README.md) 识别工程、准备环境、构建、选择模拟器和部署，在辅助侧边栏操作实时模拟器，在原生视图中检查控件和资源、模拟硬件输入，在底部查看日志或使用交互终端。AI 可按[开发 Skills](skills/) 阅读源码和工程配置，用 CLI 构建，再用模拟器 MCP 或 CLI 在设备上验证。独立的 [VelaLab Emulator UI](docs/DESKTOP.md) 用 Tauri 2 和 React 显示实时画面，支持交互终端、控件检查和设备调试。各部分的进度与先后顺序见[项目规划](docs/PLAN.md)。
 
 ## 已确定的方向
 
@@ -93,7 +93,7 @@ Start-Sleep -Seconds 2
 
 ### 屏幕、按键与应用
 
-坐标原点在屏幕左上角，单位为设备像素。`wake` 只在熄屏时发出机型对应的轻触、双击或按键。支持实体键的手表可用 `button home` 按压表冠或上键，用 `button down` 按压下键。以下示例使用名为 `s5` 的 Watch S5 41mm 实例。首次使用先执行 `velalab emulator create q63 s5`，启动后完成引导与配对，再从表盘打开运动列表。
+坐标原点在屏幕左上角，单位为设备像素。`wake` 在黑屏或息屏显示时通过设备调试服务调用固件亮屏接口，已亮屏时直接返回。测试按键、双击或上滑时请单独发送对应操作。支持实体键的手表可用 `button home` 按压表冠或上键，用 `button down` 按压下键。以下示例使用名为 `s5` 的 Watch S5 41mm 实例。首次使用先执行 `velalab emulator create q63 s5`，启动后完成引导与配对，再从表盘打开运动列表。
 
 ```powershell
 .\bin\velalab.exe device s5 start
@@ -140,6 +140,8 @@ print(session.frame())
 
 ### 接入 AI
 
+按开发目标选用[快应用](skills/velalab-quickapp/SKILL.md)、[表盘](skills/velalab-watchface/SKILL.md)或 [Canopus 模块](skills/velalab-canopus/SKILL.md) Skill。搭配 [VelaLab](skills/velalab/SKILL.md) 查工具链、构建和设备操作。安装方法和可直接交给模型的任务见 [Skills 目录](skills/)。
+
 建议在单独的 PowerShell 窗口运行 `.\bin\velalab-mcp.exe --http 17867`，把 MCP 客户端的 Streamable HTTP 地址设为 `http://127.0.0.1:17867/mcp`，本机回环连接应直连。客户端断开后实例仍能运行。服务仅在本机监听。按 Ctrl+C 停用服务，实例可用 `device <实例标识> stop` 关机。
 
 也支持 stdio。客户端的命令填 `velalab-mcp`，无需参数。若客户端没有继承 PATH，填 `bin\velalab-mcp.exe` 的绝对路径。部分 Windows 客户端在结束 stdio 会话时会结束它创建的整个进程树。需要跨会话保留运行中设备时，使用上面的独立 HTTP 服务，或先从 CLI 启动实例。
@@ -164,7 +166,7 @@ print(session.frame())
 | [crates/paths/](crates/paths/) | 用户数据、实例、固件缓存和受管工具链的路径 |
 | [crates/artifacts/](crates/artifacts/) · [crates/images/](crates/images/) | 分别负责离线产物校验和 PNG、LVGL、RLE 图像处理 |
 | [docs/](docs/) | 面向开发者的操作说明、接口参考与实测记录 |
-| [skills/](skills/) | 预留给后续整理的 AI 工作流 |
+| [skills/](skills/) | 三类工程开发 Skill 和通用 VelaLab 调试 Skill |
 | [examples/](examples/) · [scripts/](scripts/) | 示例工程与 Windows、Linux 构建脚本 |
 
 以上是源码目录。构建产物的布局见[程序与数据目录](docs/BUILD.md#程序与数据目录)。只需把 `bin/` 加入 PATH。开发时可将 `VELALAB_HOME` 设为仓库下 `.local/home` 的绝对路径，隔离开发实例、下载缓存和工具链。
