@@ -113,13 +113,13 @@ def main():
     if not __debug__:
         parser.error("run without -O to enable assertions")
     host, compiler = args.velalab.resolve(), args.compiler.resolve()
-    catalog = json.loads(run(compiler, "targets"))
+    catalog = json.loads(run(compiler, "targets", "--details"))
     total = errors = 0
     for pattern in ["*/*.vwf", "*/*.fprj", "*/resources/manifest.xml", "*/wfDef.json"]:
         entries = sorted(EXAMPLES.glob(pattern))
         assert entries, pattern
         for entry in entries:
-            targets = json.loads(run(compiler, "targets", "-p", entry))
+            targets = json.loads(run(compiler, "targets", "--details", "-p", entry))
             assert targets, entry
             built = 0
             for target in targets:

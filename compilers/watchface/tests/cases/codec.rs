@@ -123,7 +123,7 @@ fn nested_batch_high_color_input_is_deterministic_and_strict() {
     lab.write("frames/a.png", png(3, 1, &[RED, FG, BG].concat()));
     lab.write("frames/note.txt", b"ignore");
     for dir in ["first", "again"] {
-        let m = lab.cmd(&["lvgl", "encode", "frames", "-o", dir]);
+        let m = lab.cmd(&["lvgl", "encode", "frames", "-o", dir, "--details"]);
         assert_eq!(m["images"].as_array().unwrap().len(), 2);
     }
     let b = lab.read("first/nested/sun.bin");
@@ -330,6 +330,7 @@ fn v9_padded_rows_planes_and_compression_keep_pixel_values() {
                 "encode",
                 "frame.png",
                 "--v9",
+                "--details",
                 "-f",
                 format,
                 flag,
@@ -374,7 +375,7 @@ fn v9_native_row_alignment_user_flags_and_extra_stock_rle_unit() {
     ];
     lab.write("stock.bin", indexed);
     lab.cmd(&["lvgl", "transcode", "stock.bin", "-o", "same.rle"]);
-    let decoded_info = lab.cmd(&["lvgl", "decode", "same.rle", "-o", "pic.png"]);
+    let decoded_info = lab.cmd(&["lvgl", "decode", "same.rle", "-o", "pic.png", "--details"]);
     assert_eq!(decoded_info["image"]["user_flags"], 256);
     assert_eq!(
         decoded(&lab.path("pic.png")).2,

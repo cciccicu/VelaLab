@@ -59,8 +59,26 @@ pub fn unpack(path: &Path, directory: &Path, package: bool) -> Result<()> {
     })
 }
 
-fn describe(path: &Path, bundle: bool, stage: Option<&Path>) -> Result<Value> {
+/// Validate the same runtime and package as a detailed inspection, without
+/// serializing page contents when only identity and version are needed.
+pub fn inspect_summary(path: &Path, bundle: bool) -> Result<crate::FaceInfo> {
+    let (manifest, _, bytes) = read_face(path, bundle, None)?;
+    Ok(crate::FaceInfo {
+        version_code: manifest.version,
+        watchface_id: manifest.watchface_id,
+        title: manifest.title,
+        device_type: manifest.device_type,
+        bytes,
+    })
+}
+
+fn read_face(
+    path: &Path,
+    bundle: bool,
+    stage: Option<&Path>,
+) -> Result<(runtime::Manifest, Option<package::Package>, u64)> {
     let data = files::read(path, files::MAX_FACE)?;
+    let bytes = data.len() as u64;
     let (runtime, meta) = if bundle {
         let (bytes, meta) =
             package::load(&data).with_context(|| format!("读取分发包 {}", path.display()))?;
@@ -84,13 +102,20 @@ fn describe(path: &Path, bundle: bool, stage: Option<&Path>) -> Result<Value> {
         Ok(())
     };
     let sink = stage.map(|_| &mut output as &mut runtime::Extractor<'_>);
-    let manifest =
-        runtime::parse(&runtime, sink).with_context(|| format!("检查 {}", path.display()))?;
-    if let Some(meta) = meta {
+    let manifest = runtime::parse(&runtime, sink)
+        .map_err(|e| anyhow::anyhow!("检查 {} 失败：{e:#}", path.display()))?;
+    if let Some(meta) = &meta {
         meta.check_id(&manifest.watchface_id)?;
         if let Some(stage) = stage {
             fs::write(stage.join("resource.bin"), &runtime)?;
         }
+    }
+    Ok((manifest, meta, bytes))
+}
+
+fn describe(path: &Path, bundle: bool, stage: Option<&Path>) -> Result<Value> {
+    let (manifest, meta, _) = read_face(path, bundle, stage)?;
+    if let Some(meta) = meta {
         Ok(json!({"kind":"distribution","package":meta,"runtime":manifest}))
     } else {
         let mut value = serde_json::to_value(manifest)?;

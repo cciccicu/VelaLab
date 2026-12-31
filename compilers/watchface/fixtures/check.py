@@ -243,7 +243,7 @@ def check_firmware(compiler, source, folder):
     entry = folder / "Portal.vwf"
     for key, expected in [("M2401B1@3.1.190", False), ("M2402B1@2.1.59", True)]:
         entry.write_text(xml.replace("<watchface ", f'<watchface firmware="{key}" ', 1), encoding="utf-8")
-        view, = json.loads(subprocess.check_output([compiler, "targets", "-p", entry]))
+        view, = json.loads(subprocess.check_output([compiler, "targets", "--details", "-p", entry]))
         assert view["id"] == "xmb9p" and view["model_numbers"] == [key.split("@")[0]]
         assert view["lua_entry"] and view["lua_shortcuts"] == expected
         assert check_case(compiler, "portal", entry, view, folder / "pinned.face") == expected
@@ -258,7 +258,7 @@ def main():
     if not __debug__:
         parser.error("run without -O to enable assertions")
     compiler = args.compiler.resolve()
-    targets = json.loads(subprocess.check_output([compiler, "targets"]))
+    targets = json.loads(subprocess.check_output([compiler, "targets", "--details"]))
     if args.target:
         targets = [t for t in targets if t["id"] == args.target]
         if not targets:

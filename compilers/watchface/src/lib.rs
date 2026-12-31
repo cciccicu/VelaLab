@@ -19,15 +19,15 @@ mod sources;
 mod typography;
 mod workouts;
 
-pub use artifacts::{compile_pair, inspect_details, unpack};
+pub use artifacts::{compile_pair, inspect_details, inspect_summary, unpack};
 pub use engine::{
     EntryFormat, compile, compile_for_target, fprj_directory_entry, inspect, is_aod_page,
     project_device_type, project_header, project_targets, validate_project,
 };
 pub use glyphs::{GlyphSheet, render_glyphs};
 pub use profiles::{
-    AppRoute, Encoding, IndexedLayout, Profile, ScreenShape, TargetCapabilities, profile,
-    resolve_target, target_capabilities, targets, validate_target,
+    AppRoute, Encoding, IndexedLayout, Profile, ScreenShape, TargetCapabilities, TargetSummary,
+    profile, resolve_target, target_capabilities, targets, validate_target,
 };
 pub use runtime::validate_id;
 pub use sources::{DATA_SOURCES, DataSource, ValueType};

@@ -110,18 +110,20 @@ fn build(source: &Path, output: PathBuf, id: String, resource: &str) -> Result<(
 - [VWF 源码指南](../../docs/WATCHFACE-SOURCE.md) 说明内置源码、样式表、组件、数据绑定及交互。
 - [控件和资源](AUTHORING.md) 说明 FPRJ、Vela XML、GMF 入口、实时文字与数据、动画、主题、点击和 Lua。
 - [二进制说明](FORMAT.md) 记录表盘、LVGL 图片与分发容器的校验约定。
-- 独立程序 `velalab-watchface` 成功向 stdout 写 JSON。业务错误向 stderr 写 JSON，退出码为 1，参数错误为 2。库返回 `anyhow::Result`。主命令 `velalab` 使用终端文本输出。
+- 独立程序 `velalab-watchface` 成功向 stdout 写 JSON。业务错误向 stderr 写 JSON，退出码为 1，参数错误为 2。库返回 `anyhow::Result`。主命令 `velalab` 默认输出文本，脚本可加 `--json`。
 
 ### 检查和解包
+
+`targets`、`inspect` 和 `lvgl` 的默认结果与主命令的 JSON 摘要对应。加 `--details` 分别查看完整设备能力、表盘清单或图片编码参数与批量文件列表。`--pretty` 只改变 JSON 缩进。独立编译器的 `compile` 保留单文件或双文件的编译回执。
 
 以下命令假设已将程序放入 `PATH`。`inspect` 读取并校验整个文件。`--details` 提供目录、偏移、长度、控件属性、来源编号和引用目标。常规格式的 `unpack` 写出同样的 `manifest.json`、`preview.png`、`normal/images/0000.png`、`normal/atlases/0000/000.png`、`app/…` 及对应的息屏或主题资源。具体路径见清单。解包保留 Lua 字节。RGB565 等有损格式输出按记录还原的 RGBA。不会虚构原工程的文件名或已丢弃的图层。
 
 ```sh
-velalab-watchface inspect watch.mwz --package --pretty
+velalab-watchface inspect watch.mwz --package --details --pretty
 velalab-watchface unpack watch.mwz --package -o distribution
 ```
 
-`--package` 显式选择 ZIP 分发层，返回 `package` 和 `runtime` 两部分，并在解包时保存内层 `resource.bin`。只支持[已识别的有限布局](FORMAT.md#分发容器)，不验证商店许可、签名或安装资格，不生成分发包。
+`--package` 显式选择 ZIP 分发层。`inspect --package` 返回表盘 ID、版本、路径和包大小，追加 `--details` 后展开 `package` 和 `runtime` 两部分。解包时会保存内层 `resource.bin`。只支持[已识别的有限布局](FORMAT.md#分发容器)，不验证商店许可、签名或安装资格，不生成分发包。
 
 ### 字形与 LVGL 图片
 

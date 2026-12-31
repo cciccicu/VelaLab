@@ -271,7 +271,16 @@ fn rebuild_helper_from_source_pngs() -> Result<()> {
         fs::copy(entry.path(), dir.join("original").join(entry.file_name()))?;
     }
     let bins = "app/images/helper-animation-bin";
-    let enc = run(&["lvgl", "encode", "original", "-o", bins, "-f", "i8"])?;
+    let enc = run(&[
+        "lvgl",
+        "encode",
+        "original",
+        "-o",
+        bins,
+        "-f",
+        "i8",
+        "--details",
+    ])?;
     ensure!(enc["images"].as_array().context("没有图片")?.len() == 16);
     run(&[
         "compile",

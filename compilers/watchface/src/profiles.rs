@@ -1039,7 +1039,24 @@ pub fn targets() -> Result<Vec<TargetCapabilities>> {
     devices::TARGETS.iter().map(target_capabilities).collect()
 }
 
+#[derive(Debug, Serialize)]
+pub struct TargetSummary {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub canvas: (u16, u16),
+    pub shape: ScreenShape,
+}
+
 impl TargetCapabilities {
+    pub fn summary(&self) -> TargetSummary {
+        TargetSummary {
+            id: self.id,
+            name: self.name,
+            canvas: self.profile.canvas,
+            shape: self.profile.shape,
+        }
+    }
+
     /// Tests the firmware route, not whether the package is installed.
     pub fn opens_app(&self, value: &str) -> Result<bool> {
         Ok(renderer(self.id)?.opens(app_name(value)?))

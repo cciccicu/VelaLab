@@ -112,6 +112,29 @@ impl Options {
 }
 
 #[derive(Debug, Serialize)]
+pub struct Summary {
+    pub version: u8,
+    pub width: u16,
+    pub height: u16,
+    pub format: Format,
+    pub compression: Compression,
+    pub bytes: usize,
+}
+
+impl Info {
+    pub fn summary(&self) -> Summary {
+        Summary {
+            version: self.version,
+            width: self.width,
+            height: self.height,
+            format: self.format,
+            compression: self.compression,
+            bytes: self.bytes,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub struct Info {
     pub version: u8,
     pub stride: u16,

@@ -201,7 +201,7 @@ fn distribution_layer_is_explicit_and_ignored_members_are_never_written() {
                 .to_string()
                 .contains("ZIP")
         );
-        let m = lab.cmd(&["inspect", "album.zip", "--package"]);
+        let m = lab.cmd(&["inspect", "album.zip", "--package", "--details"]);
         assert_eq!(m["kind"], "distribution");
         assert_eq!(m["runtime"]["watchface_id"], ID);
         assert_eq!(m["package"]["runtime_path"], file);
@@ -296,7 +296,7 @@ fn distribution_named_payload_and_manifest_ids_must_agree() {
         ("979800034301.bin", &runtime),
     ]);
     lab.write("watch.mwz", archive);
-    let m = lab.cmd(&["inspect", "watch.mwz", "--package"]);
+    let m = lab.cmd(&["inspect", "watch.mwz", "--package", "--details"]);
     assert_eq!(m["package"]["runtime_path"], "979800034301.bin");
     assert_eq!(m["runtime"]["watchface_id"], "979800034301");
     assert_eq!(m["package"]["manifest_id"], "979800034301");

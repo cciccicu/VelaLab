@@ -9,7 +9,7 @@ use std::{
 };
 use velalab_images::lvgl;
 use velalab_watchface::{
-    CompileRequest, compile, compile_for_target, compile_pair, inspect, inspect_details,
+    CompileRequest, compile, compile_for_target, compile_pair, inspect_details, inspect_summary,
     render_glyphs, resolve_target, target_capabilities, targets, unpack,
 };
 
@@ -28,8 +28,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// 列出资源 ID、工程 DeviceType、画布、预览尺寸与编译选项
+    /// 列出资源 ID、设备名称、画布和屏幕形状
     Targets {
+        /// 展开预览尺寸、编译选项和固件能力
+        #[arg(long)]
+        details: bool,
         /// 根据工程声明的机型和画布筛选目标，不读取任何图片
         #[arg(short, long)]
         project: Option<PathBuf>,
@@ -90,6 +93,9 @@ enum Command {
     },
     /// 转换 LVGL v8 / v9 图片
     Lvgl {
+        /// 展开编码参数和每张图片的转换结果
+        #[arg(long, global = true)]
+        details: bool,
         #[command(subcommand)]
         command: Lvgl,
     },
@@ -214,10 +220,17 @@ fn main() -> ExitCode {
 
 fn run(cmd: Command) -> Result<Value> {
     match cmd {
-        Command::Targets { project } => Ok(json!(match project {
-            Some(entry) => velalab_watchface::project_targets(&entry)?,
-            None => targets()?,
-        })),
+        Command::Targets { project, details } => {
+            let items = match project {
+                Some(entry) => velalab_watchface::project_targets(&entry)?,
+                None => targets()?,
+            };
+            if details {
+                Ok(json!(items))
+            } else {
+                Ok(json!(items.iter().map(|t| t.summary()).collect::<Vec<_>>()))
+            }
+        }
         Command::Sources { target } => match target {
             Some(id) => Ok(json!(target_capabilities(resolve_target(&id)?)?.sources()?)),
             None => Ok(json!(velalab_watchface::DATA_SOURCES)),
@@ -258,13 +271,18 @@ fn run(cmd: Command) -> Result<Value> {
         }
         Command::Inspect {
             input,
-            details: false,
-            package: false,
+            package,
+            details,
         } => {
-            let info = inspect(&input)?;
-            Ok(json!(info))
+            if details {
+                return inspect_details(&input, package);
+            }
+            let info = inspect_summary(&input, package)?;
+            Ok(json!({
+                "kind":"watchface", "id":info.watchface_id, "version_code":info.version_code,
+                "path":std::path::absolute(&input)?, "bytes":info.bytes
+            }))
         }
-        Command::Inspect { input, package, .. } => inspect_details(&input, package),
         Command::Unpack {
             input,
             output,
@@ -273,15 +291,15 @@ fn run(cmd: Command) -> Result<Value> {
             unpack(&input, &output, package)?;
             Ok(json!({"manifest":output.join("manifest.json"),"output":output}))
         }
-        Command::Lvgl { command } => match command {
-            Lvgl::Inspect { input } => Ok(serde_json::to_value(lvgl::inspect_file(&input)?)?),
+        Command::Lvgl { command, details } => match command {
+            Lvgl::Inspect { input } => image_info(&lvgl::inspect_file(&input)?, details),
             Lvgl::Transcode { input, output } => {
                 let image = lvgl::transcode_file(&input, &output)?;
-                Ok(json!({"output":output,"image":image}))
+                Ok(json!({"output":output,"image":image_info(&image,details)?}))
             }
             Lvgl::Decode { input, output } => {
                 let image = lvgl::decode_file(&input, &output)?;
-                Ok(json!({"output":output,"image":image}))
+                Ok(json!({"output":output,"image":image_info(&image,details)?}))
             }
             Lvgl::Encode {
                 input,
@@ -313,10 +331,14 @@ fn run(cmd: Command) -> Result<Value> {
                 };
                 if input.is_dir() {
                     let images = lvgl::encode_directory(&input, &output, options)?;
-                    Ok(json!({"output":output,"images":images}))
+                    let mut result = json!({"output":output,"count":images.len()});
+                    if details {
+                        result["images"] = serde_json::to_value(images)?;
+                    }
+                    Ok(result)
                 } else {
                     let image = lvgl::encode_file(&input, &output, options)?;
-                    Ok(json!({"output":output,"image":image}))
+                    Ok(json!({"output":output,"image":image_info(&image,details)?}))
                 }
             }
         },
@@ -330,4 +352,12 @@ fn run(cmd: Command) -> Result<Value> {
             &font, &output, size, &chars, &color,
         )?)?),
     }
+}
+
+fn image_info(info: &lvgl::Info, details: bool) -> Result<Value> {
+    Ok(if details {
+        serde_json::to_value(info)?
+    } else {
+        serde_json::to_value(info.summary())?
+    })
 }

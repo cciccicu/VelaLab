@@ -87,14 +87,5 @@ fn build(
 }
 
 pub fn inspect(path: &Path) -> Result<FaceInfo> {
-    let data = files::read(path, files::MAX_FACE)?;
-    let report = runtime::parse(&data, None)
-        .map_err(|e| anyhow::anyhow!("检查 {} 失败：{e:#}", path.display()))?;
-    Ok(FaceInfo {
-        version_code: report.version,
-        watchface_id: report.watchface_id,
-        title: report.title,
-        device_type: report.device_type,
-        bytes: data.len() as u64,
-    })
+    crate::inspect_summary(path, false)
 }
