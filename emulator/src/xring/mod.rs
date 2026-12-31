@@ -205,6 +205,5 @@ pub(super) async fn probe(socket: &mut crate::qmp::Socket) -> anyhow::Result<cra
         bt_page_scan,
         xring: Some(snapshot.diagnostics),
         firmware_aod: None,
-        slide_up: None,
     })
 }

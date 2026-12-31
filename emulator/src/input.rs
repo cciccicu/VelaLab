@@ -1,5 +1,5 @@
 use crate::{
-    Button, ErrorCode, InputDelivery, Model, OperationError, Session, WakeMethod,
+    Button, ErrorCode, InputDelivery, Model, OperationError, Session,
     lifecycle::Run,
     protocol::{self, Channel, Motion, PRESS_TIMEOUT, REQUEST_TIMEOUT, Request},
 };
@@ -95,20 +95,12 @@ impl Touch {
 
 #[derive(Debug, Serialize)]
 pub struct Wake {
-    pub taps: u8,
-    pub slide_up: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub button: Option<Button>,
-}
-
-impl Wake {
-    pub fn sent(&self) -> bool {
-        self.taps > 0 || self.slide_up || self.button.is_some()
-    }
+    /// False when the display was already interactive.
+    pub sent: bool,
 }
 
 #[derive(Debug)]
-struct Unconfirmed;
+pub(crate) struct Unconfirmed;
 impl std::fmt::Display for Unconfirmed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("输入已开始，结果未知")
@@ -177,11 +169,8 @@ impl Session {
 
     pub async fn touch_down(&self, pos: [u16; 2]) -> Result<Touch> {
         validate(self.model(), self.raw_screen, pos)?;
-        self.press(&self.active()?, pos).await
-    }
-    async fn press(&self, run: &Run, pos: [u16; 2]) -> Result<Touch> {
         let io = submit(
-            run,
+            &self.active()?,
             Request::Down(pos, self.sequence_generation),
             PRESS_TIMEOUT,
             "等待按下响应超时",
@@ -233,11 +222,8 @@ impl Session {
             (1..=10000).contains(&duration_ms),
             ErrorCode::InvalidArgument.with_message("按键时长须在 1 到 10000 ms 之间")
         );
-        self.send_button(&self.active()?, button, duration_ms).await
-    }
-    async fn send_button(&self, run: &Run, button: Button, duration_ms: u32) -> Result<()> {
         submit(
-            run,
+            &self.active()?,
             Request::Button(button, duration_ms, self.sequence_generation),
             PRESS_TIMEOUT + Duration::from_millis(duration_ms.into()),
             "等待按键响应超时",
@@ -264,57 +250,17 @@ impl Session {
         Ok(())
     }
 
-    /// Success confirms the active panel. An already awake device receives no input.
+    /// Ask the firmware to light the display, without injecting input.
+    /// Success confirms an interactive panel, including when leaving AOD.
     pub async fn wake(&self) -> Result<Wake> {
         let session = self.clone().bind_sequence().await?;
         let run = session.active()?;
         let state = session.device.probe(&run).await?;
-        let mut result = Wake {
-            taps: 0,
-            slide_up: false,
-            button: None,
-        };
         if state.screen_state() == crate::ScreenState::Awake {
             session.check_sequence().await?;
-            return Ok(result);
+            return Ok(Wake { sent: false });
         }
-        let model = self.model();
-        // Under -icount the firmware can miss a short wall-clock press,
-        // and scanout may lag several seconds behind the input. Keep the
-        // XRING frame check and explicit button durations independent.
-        let (home_ms, panel_secs) = if model.uses_bes_instruction_clock() {
-            (550, 12)
-        } else {
-            (100, 3)
-        };
-        match model.wake {
-            WakeMethod::Tap | WakeMethod::DoubleTap if state.slide_up == Some(true) => {
-                let [w, h] = model.screen;
-                session
-                    .swipe([w / 2, h - h / 6], [w / 2, h / 6], 230)
-                    .await?;
-                result.slide_up = true;
-            }
-            WakeMethod::Tap => result.taps = 1,
-            WakeMethod::DoubleTap => result.taps = 2,
-            WakeMethod::Home => {
-                session.send_button(&run, Button::Home, home_ms).await?;
-                result.button = Some(Button::Home);
-            }
-        }
-        for i in 0..result.taps {
-            if i != 0 {
-                sleep(Duration::from_millis(100)).await;
-            }
-            let press = session.press(&run, model.screen.map(|v| v / 2)).await;
-            let mut touch = match press {
-                Err(e) if i > 0 && !e.is::<Unconfirmed>() => return Err(e.context(Unconfirmed)),
-                result => result?,
-            };
-            touch
-                .send(Motion::Up, sleep(Duration::from_millis(80)))
-                .await?;
-        }
+        session.wake_screen().await?;
         if let Some(display) = state.xring {
             self.device
                 .wait_xring_panel(&run, display.frames)
@@ -322,6 +268,11 @@ impl Session {
                 .context(Unconfirmed)?;
         } else {
             // A static GRAM image can be displayed without a new transfer.
+            let panel_secs = if self.model().uses_bes_instruction_clock() {
+                12
+            } else {
+                3
+            };
             timeout(Duration::from_secs(panel_secs), async {
                 loop {
                     let probe = self.device.probe(&run).await?;
@@ -333,19 +284,12 @@ impl Session {
                 }
             })
             .await
-            .with_context(|| {
-                let hint = if result.taps > 0 && state.slide_up.is_none() {
-                    "，请核对设备是否设置为上滑唤醒"
-                } else {
-                    ""
-                };
-                format!("{} 唤醒后 {panel_secs} 秒内屏幕未点亮{hint}", self.device.name)
-            })
+            .with_context(|| format!("{} 唤醒后 {panel_secs} 秒内屏幕未点亮", self.device.name))
             .and_then(|r| r)
             .context(Unconfirmed)?;
         }
         session.check_sequence().await.context(Unconfirmed)?;
-        Ok(result)
+        Ok(Wake { sent: true })
     }
 }
 

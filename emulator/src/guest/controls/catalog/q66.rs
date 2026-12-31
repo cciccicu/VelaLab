@@ -44,7 +44,7 @@ impl Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q66_139: Bindings = Services {
-    base: Bindings::new(0x200c30e4, 0x200c2518, 0xc338cdc, 0xc3571dc, 0xc4af338),
+    base: Bindings::new(0x200c30e4, 0x200c2518, Display::new(0xc6d0e78, 0xc6cdfdc, 0xc6cd6a8, 0xc6cf254, 0xc6cdb84, 0xc6cf33c), 0xc338cdc, 0xc3571dc, 0xc4af338),
     automatic: 0xc6c87e4,
     screen: Screen {
         dimmer: 0xc6cdd1c, auto_brightness: 0xc6cd644, brightness: 0xc6cd670,
@@ -56,7 +56,7 @@ pub(in crate::guest) static Q66_139: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q66_155: Bindings = Services {
-    base: Bindings::new(0x200c30e4, 0x200c2518, 0xc338cdc, 0xc3571dc, 0xc4af338),
+    base: Bindings::new(0x200c30e4, 0x200c2518, Display::new(0xc6d0e68, 0xc6cdfcc, 0xc6cd698, 0xc6cf244, 0xc6cdb74, 0xc6cf32c), 0xc338cdc, 0xc3571dc, 0xc4af338),
     automatic: 0xc6c87d4,
     screen: Screen {
         dimmer: 0xc6cdd0c, auto_brightness: 0xc6cd634, brightness: 0xc6cd660,
@@ -68,7 +68,7 @@ pub(in crate::guest) static Q66_155: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q66_177: Bindings = Services {
-    base: Bindings::new(0x200c2a7c, 0x200c1eb0, 0xc338cdc, 0xc356e08, 0xc4af170),
+    base: Bindings::new(0x200c2a7c, 0x200c1eb0, Display::new(0xc6cf1d4, 0xc6cc338, 0xc6cba04, 0xc6cd5b0, 0xc6cbee0, 0xc6cd698), 0xc338cdc, 0xc356e08, 0xc4af170),
     automatic: 0xc6c6b2c,
     screen: Screen {
         dimmer: 0xc6cc078, auto_brightness: 0xc6cb9a0, brightness: 0xc6cb9cc,
@@ -80,7 +80,7 @@ pub(in crate::guest) static Q66_177: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q66_179: Bindings = Services {
-    base: Bindings::new(0x200c2a7c, 0x200c1eb0, 0xc338cdc, 0xc356e08, 0xc4af178),
+    base: Bindings::new(0x200c2a7c, 0x200c1eb0, Display::new(0xc6cf254, 0xc6cc3b8, 0xc6cba84, 0xc6cd630, 0xc6cbf60, 0xc6cd718), 0xc338cdc, 0xc356e08, 0xc4af178),
     automatic: 0xc6c6bac,
     screen: Screen {
         dimmer: 0xc6cc0f8, auto_brightness: 0xc6cba20, brightness: 0xc6cba4c,
@@ -92,7 +92,7 @@ pub(in crate::guest) static Q66_179: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q66_188: Bindings = Services {
-    base: Bindings::new(0x200c334c, 0x200c2780, 0xc338dac, 0xc3575e8, 0xc4aff34),
+    base: Bindings::new(0x200c334c, 0x200c2780, Display::new(0xc6d6464, 0xc6d47bc, 0xc6d2424, 0xc6d4840, 0xc6d458c, 0xc6d4928), 0xc338dac, 0xc3575e8, 0xc4aff34),
     automatic: 0xc6cdd5c,
     screen: Screen {
         dimmer: 0xc6d2708, auto_brightness: 0xc6d3d10, brightness: 0xc6d3d3c,
@@ -104,7 +104,7 @@ pub(in crate::guest) static Q66_188: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q66_211_215: Bindings = Services {
-    base: Bindings::new(0x200c30ac, 0x200c24e0, 0xc338eb4, 0xc3575e8, 0xc4aff80),
+    base: Bindings::new(0x200c30ac, 0x200c24e0, Display::new(0xc6dbda0, 0xc6d8814, 0xc6d7ee0, 0xc6d9d6c, 0xc6d83bc, 0xc6d9e54), 0xc338eb4, 0xc3575e8, 0xc4aff80),
     automatic: 0xc6d36e0,
     screen: Screen {
         dimmer: 0xc6d8554, auto_brightness: 0xc6d7e7c, brightness: 0xc6d7ea8,
@@ -116,7 +116,7 @@ pub(in crate::guest) static Q66_211_215: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q66_230: Bindings = Services {
-    base: Bindings::new(0x200c2a9c, 0x200c1ed0, 0xc338cdc, 0xc3571dc, 0xc4af200),
+    base: Bindings::new(0x200c2a9c, 0x200c1ed0, Display::new(0xc6d074c, 0xc6cd8b0, 0xc6ccf7c, 0xc6ceb28, 0xc6cd458, 0xc6cec10), 0xc338cdc, 0xc3571dc, 0xc4af200),
     automatic: 0xc6c80a4,
     screen: Screen {
         dimmer: 0xc6cd5f0, auto_brightness: 0xc6ccf18, brightness: 0xc6ccf44,
@@ -129,7 +129,7 @@ pub(in crate::guest) static Q66_230: Bindings = Services {
 #[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static Q66GL_4_200_086: Bindings = Services {
-    base: Bindings::new(0x200c242c, 0x200c1860, 0xc325794, 0xc33fa08, 0xc49954c),
+    base: Bindings::new(0x200c242c, 0x200c1860, Display::new(0xc684898, 0xc68220c, 0xc681380, 0xc681a60, 0xc6818a8, 0xc681b48), 0xc325794, 0xc33fa08, 0xc49954c),
     automatic: 0xc67d5c4,
     screen: Screen {
         dimmer: 0xc681c4c, auto_brightness: 0xc68131c, brightness: 0xc681348,

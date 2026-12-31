@@ -33,7 +33,7 @@ pub(super) fn prepare(dest: &Path) -> Result<tempfile::TempDir> {
             .with_context(|| dest.display().to_string());
     }
     let root = dest.parent().context("缺少实例目录")?;
-    fs::create_dir_all(root)?;
+    crate::writing(root, "创建实例目录", fs::create_dir_all(root))?;
     let mut builder = tempfile::Builder::new();
     // Protect writable flash and future HCI state, even under a permissive umask.
     #[cfg(unix)]
@@ -41,7 +41,11 @@ pub(super) fn prepare(dest: &Path) -> Result<tempfile::TempDir> {
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(fs::Permissions::from_mode(0o700));
     }
-    Ok(builder.prefix(".creating-").tempdir_in(root)?)
+    crate::writing(
+        root,
+        "在该目录创建实例",
+        builder.prefix(".creating-").tempdir_in(root),
+    )
 }
 
 pub(super) fn publish(tmp: tempfile::TempDir, dest: &Path) -> Result<()> {
@@ -50,11 +54,14 @@ pub(super) fn publish(tmp: tempfile::TempDir, dest: &Path) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
-        renameat_with(CWD, tmp.path(), CWD, dest, RenameFlags::NOREPLACE)
-            .with_context(|| format!("保存实例 {}", dest.display()))?;
+        crate::writing(
+            dest,
+            "保存实例",
+            renameat_with(CWD, tmp.path(), CWD, dest, RenameFlags::NOREPLACE).map_err(Into::into),
+        )?;
     }
     #[cfg(not(target_os = "linux"))]
-    fs::rename(tmp.path(), dest).with_context(|| format!("保存实例 {}", dest.display()))?;
+    crate::writing(dest, "保存实例", fs::rename(tmp.path(), dest))?;
     Ok(())
 }
 

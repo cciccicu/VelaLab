@@ -15,6 +15,9 @@ pub enum LogSource {
 
 #[derive(Args)]
 pub struct Options {
+    /// 输出 JSON，--follow 每批输出一行
+    #[arg(long)]
+    json: bool,
     /// 按分类读取固件日志，省略时查看最近一次运行的串口、模拟器和蓝牙输出
     #[arg(long, value_enum, value_name = "分类")]
     source: Option<LogSource>,
@@ -32,6 +35,7 @@ pub struct Options {
 impl Options {
     pub async fn run(self, d: &Device) -> Result<()> {
         let Self {
+            json,
             source,
             lines,
             follow,
@@ -39,12 +43,21 @@ impl Options {
         } = self;
         let Some(source) = source else {
             let logs = d.logs(lines)?;
+            if json {
+                return crate::json(&logs);
+            }
             let label = if logs.running {
                 "当前运行"
             } else {
                 "上次运行 · 已结束"
             };
-            writeln!(std::io::stdout(), "【{label}  {}】", logs.session)?;
+            writeln!(
+                std::io::stdout(),
+                "【{label}  {}  {}】  {}",
+                logs.instance,
+                logs.session,
+                logs.path.display()
+            )?;
             for (title, body) in [
                 ("设备", logs.uart),
                 ("模拟器", logs.qemu),
@@ -70,24 +83,38 @@ impl Options {
                 Some(session) => session.read_log(source, n, errors, cursor.as_ref()).await?,
                 None => d.read_log(source, n, errors, None).await?,
             };
-            if cursor.is_none() || batch.gap {
-                writeln!(
-                    std::io::stdout(),
-                    "【{}  {}】",
-                    if batch.live { "实时" } else { "存档" },
-                    batch.path
-                )?;
+            let show =
+                cursor.is_none() || batch.gap || batch.truncated || !batch.entries.is_empty();
+            if json && show {
+                // The continuation cursor is private to this invocation of --follow.
+                let report = serde_json::json!({
+                    "path":batch.path,"live":batch.live,"entries":batch.entries,
+                    "gap":batch.gap,"truncated":batch.truncated
+                });
+                if !follow {
+                    return crate::json(&report);
+                }
+                crate::json_line(&report)?;
+            } else if show {
+                if cursor.is_none() || batch.gap {
+                    writeln!(
+                        std::io::stdout(),
+                        "【{}  {}】",
+                        if batch.live { "实时" } else { "存档" },
+                        batch.path
+                    )?;
+                }
+                if batch.gap {
+                    eprintln!("无法确认日志续读位置，部分记录可能重复或缺失");
+                }
+                if batch.truncated {
+                    eprintln!("日志已截断，仅显示最近记录");
+                }
+                if !follow && batch.entries.is_empty() {
+                    writeln!(std::io::stdout(), "没有匹配的日志")?;
+                }
+                print_entries(batch.entries)?;
             }
-            if batch.gap {
-                eprintln!("无法确认日志续读位置，部分记录可能重复或缺失");
-            }
-            if batch.truncated {
-                eprintln!("日志已截断，仅显示最近记录");
-            }
-            if !follow && batch.entries.is_empty() {
-                writeln!(std::io::stdout(), "没有匹配的日志")?;
-            }
-            print_entries(batch.entries)?;
             if !follow {
                 return Ok(());
             }

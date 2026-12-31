@@ -41,11 +41,14 @@ pub enum Command {
     Rm { path: String },
 }
 
-pub async fn run(d: &Session, command: Command) -> Result<()> {
+pub async fn run(d: &Session, command: Command, json: bool) -> Result<()> {
     let mut out = std::io::stdout();
     match command {
         Command::Ls { path } => {
             let entries = d.files().list(&path).await?;
+            if json {
+                return crate::json(&entries);
+            }
             for entry in &entries {
                 let kind = match entry.kind {
                     4 => "目录",
@@ -61,6 +64,11 @@ pub async fn run(d: &Session, command: Command) -> Result<()> {
         }
         Command::Stat { path } => {
             let s = d.files().stat(&path).await?;
+            if json {
+                return crate::json(
+                    &serde_json::json!({"path":path,"mode":s.mode,"size":s.size,"mtime":s.mtime}),
+                );
+            }
             let kind = if s.directory() {
                 "目录"
             } else if s.regular() {
@@ -76,31 +84,43 @@ pub async fn run(d: &Session, command: Command) -> Result<()> {
                 s.mtime
             )?;
         }
-        Command::Get { path, output } => writeln!(
-            out,
-            "已下载 {} B 到 {}",
-            d.files().get(&path, &output).await?,
-            output.display()
-        )?,
+        Command::Get { path, output } => {
+            let bytes = d.files().get(&path, &output).await?;
+            if json {
+                return crate::json(&serde_json::json!({"path":output,"bytes":bytes}));
+            }
+            writeln!(out, "已下载 {bytes} B 到 {}", output.display())?;
+        }
         Command::Put {
             input,
             path,
             replace,
-        } => writeln!(
-            out,
-            "已上传 {} B 到 {path}",
-            d.files().put(&input, &path, replace).await?
-        )?,
+        } => {
+            let bytes = d.files().put(&input, &path, replace).await?;
+            if json {
+                return crate::json(&serde_json::json!({"path":path,"bytes":bytes}));
+            }
+            writeln!(out, "已上传 {bytes} B 到 {path}")?;
+        }
         Command::Mkdir { path } => {
             d.files().mkdir(&path).await?;
+            if json {
+                return crate::json(&serde_json::json!({"path":path}));
+            }
             writeln!(out, "已创建 {path}")?;
         }
         Command::Mv { path, dest } => {
             d.files().rename(&path, &dest).await?;
+            if json {
+                return crate::json(&serde_json::json!({"path":dest}));
+            }
             writeln!(out, "已移动到 {dest}")?;
         }
         Command::Rm { path } => {
             d.files().remove(&path).await?;
+            if json {
+                return crate::json(&serde_json::json!({"path":path}));
+            }
             writeln!(out, "已删除 {path}")?;
         }
     }

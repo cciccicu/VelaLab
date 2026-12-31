@@ -135,14 +135,6 @@ impl Tcg {
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum WakeMethod {
-    Tap,
-    DoubleTap,
-    Home,
-}
-
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
 pub enum Storage {
     /// Firmware identifier in ota.json, independent of the selected hardware.
     Yaffs { pages: u32, magic: &'static str },
@@ -249,7 +241,6 @@ pub struct Model {
     pub buttons: &'static [Button],
     /// Rotation is independent of pressing the Home key.
     pub crown: bool,
-    pub wake: WakeMethod,
     pub storage: Storage,
     pub boot_seconds: u64,
     /// Images required by the QEMU machine on every boot.

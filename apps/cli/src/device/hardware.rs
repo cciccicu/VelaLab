@@ -13,11 +13,15 @@ pub enum Command {
     #[command(flatten)]
     Input(Input),
     /// 面板可见性、亮度和帧传输统计
-    Display,
+    Display(crate::Output),
     /// 马达触发、完成和拒绝情况
-    Haptic,
+    Haptic(crate::Output),
     /// 查看光学传感器，或提交采样数据
+    #[command(args_conflicts_with_subcommands = true)]
     Optical {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
         #[command(subcommand)]
         action: Option<Optical>,
     },
@@ -263,7 +267,7 @@ fn transfer_stats(transfer: PanelTransfer) {
     }
 }
 
-pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
+pub async fn run(device: &Device, command: Option<Command>, json: bool) -> Result<()> {
     if let Some(command) = command {
         let session = device.session()?;
         match command {
@@ -271,8 +275,11 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
                 session.set_hardware(input.into()).await?;
                 println!("硬件已接收输入");
             }
-            Command::Display => {
+            Command::Display(output) => {
                 let panel = session.display_status().await?;
+                if output.json {
+                    return crate::json(&panel);
+                }
                 println!(
                     "面板  {}  {}  合成 {} 帧  设备时间 {} μs",
                     if panel.visible { "可见" } else { "不可见" },
@@ -287,10 +294,18 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
                 if let (Some(raw), Some(bits)) = (panel.brightness, panel.brightness_bits) {
                     println!("面板亮度  {raw}（{bits} 位原始值）");
                 }
+                println!(
+                    "复位代次  {}  复位线低电平  {}",
+                    panel.boot_generation,
+                    super::yes_no(Some(panel.reset_low))
+                );
                 transfer_stats(panel.transfer);
             }
-            Command::Haptic => {
+            Command::Haptic(output) => {
                 let h = session.haptic_status().await?;
+                if output.json {
+                    return crate::json(&h);
+                }
                 println!(
                     "马达  {}  触发 {}  完成 {}  停止 {}  错误 {}",
                     if h.active { "振动中" } else { "静止" },
@@ -299,6 +314,7 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
                     h.stopped,
                     h.errors
                 );
+                println!("复位代次  {}", h.boot_generation);
                 if let Some(last) = h.last {
                     println!(
                         "最近波形 {}  增益 {}  开始 {} μs  已运行 {} μs  时长 {}",
@@ -314,11 +330,14 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
                     println!("最近拒绝  波形 {}  {} μs  {}", e.wave, e.time_us, e.reason);
                 }
             }
-            Command::Optical { action } => {
+            Command::Optical { action, json } => {
                 let optical = session.optical();
                 match action {
                     None => {
                         let o = optical.status().await?;
+                        if json {
+                            return crate::json(&o);
+                        }
                         println!(
                             "{}  {}  时隙 {}  阈值 {}  队列 {}/{} 字",
                             match o.chip {
@@ -338,6 +357,10 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
                             o.discarded_bytes,
                             o.signal_rate_hz,
                             o.signal_samples
+                        );
+                        println!(
+                            "复位代次  {}  待处理 {}  排队 {} 字节",
+                            o.boot_generation, o.pending, o.queued_bytes
                         );
                         crate::table(
                             &["时隙", "接收器", "分频"],
@@ -374,6 +397,10 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
     let readings = match device.session() {
         Ok(session) => {
             let p = session.peripherals().await?;
+            let readings = session.hardware().await?;
+            if json {
+                return crate::json(&serde_json::json!({"peripherals":p,"readings":readings}));
+            }
             let mut names = vec![];
             if p.display {
                 names.push("显示");
@@ -381,8 +408,8 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
             if p.haptic {
                 names.push("振动");
             }
-            if p.optical.is_some() {
-                names.push("光学");
+            if let Some(OpticalChip::Gh3020) = p.optical {
+                names.push("光学 GH3020");
             }
             if p.audio {
                 names.push("音频");
@@ -391,7 +418,7 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
                 names.push("独立扬声器");
             }
             println!("运行中外设  {}", names.join("、"));
-            session.hardware().await?
+            readings
         }
         Err(e)
             if matches!(
@@ -399,6 +426,9 @@ pub async fn run(device: &Device, command: Option<Command>) -> Result<()> {
                 Some(InstanceError::NotRunning)
             ) =>
         {
+            if json {
+                return crate::json(&serde_json::json!({"capabilities":device.model().hardware()}));
+            }
             println!("实例已停止，以下为该机型可设置的输入");
             crate::table(
                 &["输入", "单位", "范围"],

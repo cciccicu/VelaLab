@@ -25,6 +25,14 @@ pub struct Firmware {
     pub bluetooth_delete_instance: Option<unsafe extern "C" fn(*mut u8)>,
     pub preferences: super::preferences::Bindings,
     pub app_exit: page::Exit,
+    pub screen_turn_on: unsafe extern "C" fn(*const u8, u32),
+    // Some versions accept only the tag. On AAPCS32 the extra state
+    // argument stays in r1 and is ignored by those versions.
+    pub screen_turn_off: unsafe extern "C" fn(*const u8, u32),
+    pub screen_create: unsafe extern "C" fn(*const u8) -> u32,
+    pub screen_start: unsafe extern "C" fn(u32, u32),
+    pub screen_keep: unsafe extern "C" fn(u32, u32),
+    pub screen_destroy: unsafe extern "C" fn(u32),
     pub zone: [u8; super::wire::ZONE_SIZE],
 }
 

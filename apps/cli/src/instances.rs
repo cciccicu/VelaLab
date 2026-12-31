@@ -14,11 +14,21 @@ use unicode_width::UnicodeWidthStr;
 #[derive(Subcommand)]
 pub enum Emulator {
     /// 查看设备代号、AstroBox 别名和可选固件
-    Presets,
+    Presets {
+        /// 显示每个固件版本的下载地址
+        #[arg(long)]
+        details: bool,
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// 查看已创建的实例
-    List,
+    List(crate::Output),
     /// 从原厂固件创建独立实例，不预装快应用
     Create {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
         /// 小米设备代号或 AstroBox 资源 ID，可指定固件版本
         #[arg(value_name = "PRESET[@VERSION]")]
         preset: String,
@@ -32,6 +42,9 @@ pub enum Emulator {
     },
     /// 查看实例配置。停机后可修改，未指定的设置保持原值
     Config {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
         instance: String,
         #[command(flatten)]
         config: Settings,
@@ -41,6 +54,9 @@ pub enum Emulator {
     },
     /// 复制已关机实例的存储，生成独立实例
     Clone {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
         instance: String,
         destination: String,
         #[arg(long)]
@@ -48,6 +64,9 @@ pub enum Emulator {
     },
     /// 用原厂固件重建已关机实例，清除设备数据
     Reset {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
         instance: String,
         #[arg(long)]
         ota: Option<PathBuf>,
@@ -58,11 +77,20 @@ pub enum Emulator {
     Cache {
         #[arg(long, value_name = "PRESET@VERSION")]
         remove: Option<String>,
+        /// 同时列出未缓存的版本
+        #[arg(long, conflicts_with = "remove")]
+        details: bool,
+        /// 输出 JSON
         #[arg(long)]
         json: bool,
     },
     /// 删除已停止的实例和它的全部存档
-    Delete { instance: String },
+    Delete {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+        instance: String,
+    },
 }
 
 #[derive(Args)]
@@ -215,83 +243,129 @@ fn creation_progress() -> impl FnMut(CreateProgress) {
 impl Emulator {
     pub async fn run(self) -> Result<()> {
         match self {
-            Self::Presets => crate::table(
-                &["预设", "设备", "别名", "屏幕", "固件（首项为默认）"],
-                MODELS
-                    .iter()
-                    .map(|m| {
-                        let alias = if resolve_board(m.astrobox_id) == Some(m.board) {
-                            m.astrobox_id
-                        } else {
-                            "-"
-                        };
-                        vec![
-                            m.board.into(),
-                            format!("{}{}", m.name, if m.experimental { "（实验）" } else { "" }),
-                            alias.into(),
-                            format!(
-                                "{}×{} {} R{}",
-                                m.screen[0],
-                                m.screen[1],
-                                match m.shape {
-                                    ScreenShape::Pill => "胶囊",
-                                    ScreenShape::RoundedRect => "圆角矩形",
-                                    ScreenShape::Round => "圆形",
-                                },
-                                m.corner_radius,
-                            ),
-                            m.versions
-                                .iter()
-                                .map(|v| match v.quick_app_note {
-                                    Some(QuickAppNote::NoService) => {
-                                        format!("{}（无快应用服务）", v.version)
-                                    }
-                                    Some(QuickAppNote::LaunchCrash) => {
-                                        format!("{}（快应用无法启动）", v.version)
-                                    }
-                                    None => v.version.to_owned(),
-                                })
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                        ]
-                    })
-                    .collect(),
-            )?,
-            Self::List => crate::table(
-                &["实例标识", "名称 / 机型", "预设", "固件", "状态"],
-                local_host()?
-                    .devices()?
-                    .into_iter()
-                    .map(|row| {
-                        let d = match row {
-                            Ok(d) => d,
-                            Err(issue) => {
-                                return vec![
-                                    issue.instance,
-                                    "—".into(),
-                                    "—".into(),
-                                    "—".into(),
-                                    format!("无法读取  {}", issue.error),
-                                ];
-                            }
-                        };
-                        let name = device_name(&d);
-                        vec![
-                            d.instance,
-                            name,
-                            d.model,
-                            d.version,
-                            if d.pid.is_some() {
-                                "运行中"
-                            } else {
-                                "已停止"
-                            }
-                            .into(),
-                        ]
-                    })
-                    .collect(),
-            )?,
+            Self::Presets { json, details } => {
+                let presets = MODELS.iter().map(|m| {
+                    let alias =
+                        (resolve_board(m.astrobox_id) == Some(m.board)).then_some(m.astrobox_id);
+                    (m, alias)
+                });
+                if json {
+                    let rows = presets.map(|(m, alias)| {
+                        let versions = m.versions.iter().map(|f| f.version).collect::<Vec<_>>();
+                        let notes = m.versions.iter()
+                            .filter_map(|f| f.quick_app_note.map(|note| (f.version,note)))
+                            .collect::<std::collections::BTreeMap<_,_>>();
+                        let mut item = serde_json::json!({
+                            "board": m.board, "name": m.name, "astrobox_id": m.astrobox_id, "alias": alias,
+                            "experimental": m.experimental, "screen": m.screen, "shape": m.shape,
+                            "corner_radius": m.corner_radius, "default_version": versions[0],
+                            "versions": versions, "quick_app_notes": notes,
+                        });
+                        if details {
+                            item["firmware"] = serde_json::to_value(m.versions)?;
+                        }
+                        Ok(item)
+                    }).collect::<Result<Vec<_>>>()?;
+                    return crate::json(&rows);
+                }
+                crate::table(
+                    &[
+                        "预设",
+                        "设备",
+                        "资源目标",
+                        "别名",
+                        "屏幕",
+                        "固件（首项为默认）",
+                    ],
+                    presets
+                        .map(|(m, alias)| {
+                            vec![
+                                m.board.into(),
+                                format!(
+                                    "{}{}",
+                                    m.name,
+                                    if m.experimental { "（实验）" } else { "" }
+                                ),
+                                m.astrobox_id.into(),
+                                alias.unwrap_or("-").into(),
+                                format!(
+                                    "{}×{} {} R{}",
+                                    m.screen[0],
+                                    m.screen[1],
+                                    match m.shape {
+                                        ScreenShape::Pill => "胶囊",
+                                        ScreenShape::RoundedRect => "圆角矩形",
+                                        ScreenShape::Round => "圆形",
+                                    },
+                                    m.corner_radius
+                                ),
+                                m.versions
+                                    .iter()
+                                    .map(|v| match v.quick_app_note {
+                                        Some(QuickAppNote::NoService) => {
+                                            format!("{}（无快应用服务）", v.version)
+                                        }
+                                        Some(QuickAppNote::LaunchCrash) => {
+                                            format!("{}（快应用无法启动）", v.version)
+                                        }
+                                        None => v.version.to_owned(),
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                            ]
+                        })
+                        .collect(),
+                )?;
+                if details {
+                    for m in MODELS {
+                        for f in m.versions {
+                            println!("{}@{}  {}", m.board, f.version, f.url);
+                        }
+                    }
+                }
+            }
+            Self::List(output) => {
+                let host = local_host()?;
+                let mut instances = Vec::new();
+                let mut issues = Vec::new();
+                for row in host.devices()? {
+                    match row {
+                        Ok(d) => instances.push(d),
+                        Err(issue) => issues.push(issue),
+                    }
+                }
+                if output.json {
+                    return crate::json(
+                        &serde_json::json!({"directory":host.instances_dir(),"instances":instances,"issues":issues}),
+                    );
+                }
+                println!("实例目录  {}", host.instances_dir().display());
+                for issue in issues {
+                    eprintln!("{}  无法读取  {}", issue.instance, issue.error);
+                }
+                crate::table(
+                    &["实例标识", "名称 / 机型", "预设", "固件", "屏幕", "状态"],
+                    instances
+                        .into_iter()
+                        .map(|d| {
+                            let name = device_name(&d);
+                            vec![
+                                d.instance,
+                                name,
+                                d.model,
+                                d.version,
+                                format!("{}×{}", d.screen[0], d.screen[1]),
+                                d.pid.map_or_else(
+                                    || "已停止".into(),
+                                    |pid| format!("运行中  PID {pid}"),
+                                ),
+                            ]
+                        })
+                        .collect(),
+                )?;
+            }
             Self::Create {
+                json,
                 preset,
                 instance,
                 ota,
@@ -320,26 +394,39 @@ impl Emulator {
                         eprintln!();
                     }
                 })?;
+                if json {
+                    return crate::json(
+                        &serde_json::json!({"instance":instance,"model":board,"version":cfg.version}),
+                    );
+                }
                 println!("已创建 {instance}  {board}  固件 {}", cfg.version);
             }
             Self::Config {
+                json,
                 instance,
                 config,
                 clear_setup,
             } => {
                 let d = local_host()?.device(&instance)?;
-                if !clear_setup
+                let unchanged = !clear_setup
                     && config.display_name.is_none()
                     && config.debug_service.is_none()
-                    && config.setup.is_none()
-                {
-                    print_config(d.config()?);
+                    && config.setup.is_none();
+                let settings = if unchanged {
+                    d.config()?
                 } else {
-                    print_config(d.update_config(config.update(clear_setup))?);
+                    d.update_config(config.update(clear_setup))?
+                };
+                if json {
+                    return crate::json(&settings);
+                }
+                print_config(settings);
+                if !unchanged {
                     println!("配置已保存");
                 }
             }
             Self::Clone {
+                json,
                 instance,
                 destination,
                 display_name,
@@ -348,9 +435,15 @@ impl Emulator {
                     .device(&instance)?
                     .offline()?
                     .clone_to(&destination, display_name)?;
+                if json {
+                    return crate::json(
+                        &serde_json::json!({"source":instance,"destination":destination}),
+                    );
+                }
                 println!("已从 {instance} 克隆到 {destination}");
             }
             Self::Reset {
+                json,
                 instance,
                 ota,
                 confirm,
@@ -360,12 +453,21 @@ impl Emulator {
                     .device(&instance)?
                     .offline()?
                     .factory_reset(ota.as_deref())?;
-                println!("已恢复出厂设置  {instance}  {}", reset.identity.version);
                 if let Some(error) = reset.cleanup_error {
                     eprintln!("旧存储清理失败  {error:#}")
                 }
+                if json {
+                    return crate::json(
+                        &serde_json::json!({"instance":instance,"version":reset.identity.version}),
+                    );
+                }
+                println!("已恢复出厂设置  {instance}  {}", reset.identity.version);
             }
-            Self::Cache { remove, json } => {
+            Self::Cache {
+                remove,
+                json,
+                details,
+            } => {
                 let host = local_host()?;
                 if let Some(preset) = remove {
                     let (board, version) = parse_preset(&preset)?;
@@ -374,10 +476,10 @@ impl Emulator {
                         version.context("指定缓存需要机型和版本，例如 n67@3.1.190")?,
                     )?;
                     if json {
-                        return crate::json(&outcome);
+                        crate::json(&outcome)?;
                     }
                     match outcome {
-                        emulator::CacheRemoval::Missing => println!("未缓存 {preset}"),
+                        emulator::CacheRemoval::Missing if !json => println!("未缓存 {preset}"),
                         emulator::CacheRemoval::Protected => {
                             anyhow::bail!("文件不属于可清理的受管缓存，已保留")
                         }
@@ -385,41 +487,52 @@ impl Emulator {
                             bytes,
                             marker_error,
                         } => {
-                            println!("已清理 {bytes} 字节");
+                            if !json {
+                                println!("已清理 {bytes} 字节");
+                            }
                             if let Some(e) = marker_error {
                                 eprintln!("缓存标记清理失败  {e}")
                             }
                         }
+                        _ => {}
                     }
                 } else {
-                    let cache = host.firmware_cache()?;
+                    let mut cache = host.firmware_cache()?;
+                    if !details {
+                        cache
+                            .files
+                            .retain(|_, e| e.state != emulator::CacheState::Missing);
+                    }
                     if json {
                         return crate::json(&cache);
                     }
-                    for entry in cache
-                        .files
-                        .values()
-                        .filter(|e| e.state != emulator::CacheState::Missing)
-                    {
+                    for (file, entry) in cache.files {
                         let versions = entry
                             .versions
                             .iter()
                             .map(|v| format!("{}@{}", v.board, v.version))
                             .collect::<Vec<_>>()
                             .join("、");
-                        let kind = match entry.state {
+                        let state = match entry.state {
                             emulator::CacheState::WrongSize => "大小不符",
                             emulator::CacheState::NotRegular => "非常规文件",
-                            _ if entry.managed => "受管",
-                            _ => "受保护",
+                            emulator::CacheState::Missing => "未缓存",
+                            emulator::CacheState::Present => "已缓存",
                         };
-                        println!("{versions}  {} 字节  {kind}", entry.cached_bytes);
+                        let managed = if entry.managed { "受管" } else { "非受管" };
+                        println!(
+                            "{versions}  {} / {} 字节  {state}  {managed}  {file}",
+                            entry.cached_bytes, entry.download_bytes
+                        );
                     }
                     println!("本地固件共 {} 字节", cache.cached_bytes);
                 }
             }
-            Self::Delete { instance } => {
+            Self::Delete { instance, json } => {
                 local_host()?.device(&instance)?.delete()?;
+                if json {
+                    return crate::json(&serde_json::json!({"removed":instance}));
+                }
                 println!("已删除 {instance}");
             }
         }

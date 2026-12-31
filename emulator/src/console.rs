@@ -100,7 +100,7 @@ impl Device {
         previous: Option<&GuestLogCursor>,
     ) -> Result<LogBatch> {
         if let Some(run) = self.active_run()?
-            && run.endpoints.guest.is_some()
+            && run.endpoints.guest_tools
         {
             return self
                 .bind_session(run.session)

@@ -6,6 +6,9 @@ use velalab_watchface::{resolve_target, target_capabilities};
 
 #[derive(Args)]
 pub struct Tools {
+    /// 显示每张图片的完整编码参数
+    #[arg(long, global = true)]
+    details: bool,
     /// 以 JSON 输出图片信息和生成结果
     #[arg(long, global = true)]
     json: bool,
@@ -62,27 +65,13 @@ impl Tools {
         let (output, image) = match self.action {
             Action::Inspect { input } => {
                 let image = lvgl::inspect_file(&input)?;
-                if self.json {
-                    return crate::json(&image);
+                if self.details {
+                    return crate::report::show(self.json, &image);
                 }
-                let compression = match image.compression {
-                    Compression::None => "无压缩",
-                    Compression::Rle => "RLE",
-                    Compression::Lz4 => "LZ4",
-                };
-                let format = image
-                    .format
-                    .to_possible_value()
-                    .context("缺少 LVGL 图片格式名称")?;
-                println!(
-                    "LVGL v{}  {}×{}  {}  {compression}  {} 字节",
-                    image.version,
-                    image.width,
-                    image.height,
-                    format.get_name(),
-                    image.bytes
-                );
-                return Ok(());
+                if self.json {
+                    return crate::json(&image.summary());
+                }
+                return print_info(&image);
             }
             Action::Decode(Files { input, output }) => {
                 let info = lvgl::decode_file(&input, &output)?;
@@ -119,8 +108,16 @@ impl Tools {
                 };
                 if input.is_dir() {
                     let images = lvgl::encode_directory(&input, &output, options)?;
+                    if self.details {
+                        return crate::report::show(
+                            self.json,
+                            &serde_json::json!({"output":output,"count":images.len(),"images":images}),
+                        );
+                    }
                     if self.json {
-                        return crate::json(&serde_json::json!({"output":output,"images":images}));
+                        return crate::json(
+                            &serde_json::json!({"output":output,"count":images.len()}),
+                        );
                     }
                     println!("已转换 {} 张图片  {}", images.len(), output.display());
                     return Ok(());
@@ -129,15 +126,38 @@ impl Tools {
                 (output, info)
             }
         };
-        if self.json {
-            return crate::json(&serde_json::json!({"output":output,"image":image}));
+        if self.details {
+            return crate::report::show(
+                self.json,
+                &serde_json::json!({"output":output,"image":image}),
+            );
         }
-        println!(
-            "已生成 {}×{} 图片  {}",
-            image.width,
-            image.height,
-            output.display()
-        );
+        if self.json {
+            return crate::json(&serde_json::json!({"output":output,"image":image.summary()}));
+        }
+        println!("已生成 {}", output.display());
+        print_info(&image)?;
         Ok(())
     }
+}
+
+fn print_info(image: &lvgl::Info) -> Result<()> {
+    let compression = match image.compression {
+        Compression::None => "无压缩",
+        Compression::Rle => "RLE",
+        Compression::Lz4 => "LZ4",
+    };
+    let format = image
+        .format
+        .to_possible_value()
+        .context("缺少 LVGL 图片格式名称")?;
+    println!(
+        "LVGL v{}  {}×{}  {}  {compression}  {} 字节",
+        image.version,
+        image.width,
+        image.height,
+        format.get_name(),
+        image.bytes
+    );
+    Ok(())
 }

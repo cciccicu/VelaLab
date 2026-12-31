@@ -125,7 +125,7 @@ impl NativeConsent {
                 .await?;
             ensure!(response.data.is_empty(), "原厂蓝牙确认响应长度异常");
             if accepted(self.system, response.arg)? {
-                eprintln!("开发初始化已通过原厂配对服务提交本机虚拟配对确认");
+                log::info!("开发初始化已通过原厂配对服务提交本机虚拟配对确认");
                 return Ok(());
             }
             sleep(Duration::from_millis(40)).await;
@@ -157,14 +157,14 @@ pub(crate) async fn with_confirmation<T>(
         Ok(Some(request)) => request,
         Ok(None) => return sync.await,
         Err(error) => {
-            eprintln!("未能提交开发配对确认，可在设备上确认，{error:#}");
+            log::info!("未能提交开发配对确认，可在设备上确认，{error:#}");
             return sync.await;
         }
     };
     let submit = request.submit(radio, probe);
     let (answer, outcome) = tokio::join!(biased; submit, sync);
     if let Err(error) = answer {
-        eprintln!("原厂蓝牙确认未获成功回执，未重复提交，{error:#}");
+        log::info!("原厂蓝牙确认未获成功回执，未重复提交，{error:#}");
     }
     outcome
 }
@@ -220,7 +220,7 @@ async fn prepare_confirmation(
                 "配对请求已变化，未提交确认"
             );
             session.tap(pos, duration).await?;
-            eprintln!("开发初始化已提交本机虚拟配对确认，按压 {duration} ms");
+            log::info!("开发初始化已提交本机虚拟配对确认，按压 {duration} ms");
             return Ok(None);
         }
     }

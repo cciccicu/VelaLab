@@ -61,7 +61,7 @@ pub struct Sdk {
 }
 
 impl Init {
-    pub fn run(self) -> Result<()> {
+    pub fn run(self, json: bool) -> Result<()> {
         let options = match self {
             Self::Quickapp { id, sdk } => InitOptions::QuickApp {
                 package: id,
@@ -83,13 +83,24 @@ impl Init {
             },
         };
         let p = init(Path::new("."), options)?;
-        println!("已初始化{}工程  {}", label(p.kind), p.entry.display());
+        if json {
+            return crate::json(&p);
+        }
+        println!(
+            "已初始化{}工程  {}\n工程入口  {}",
+            label(p.kind),
+            p.root.display(),
+            p.entry.display()
+        );
         Ok(())
     }
 }
 
 #[derive(Args)]
 pub struct Build {
+    /// 将编译工具的详细输出实时写入标准错误
+    #[arg(long, short = 'v')]
+    verbose: bool,
     /// 以 JSON 输出产物清单
     #[arg(long)]
     json: bool,
@@ -128,12 +139,43 @@ impl Build {
         }
         .resolve(self.project)
         .await?;
-        let artifacts = build::build(&request).await?;
+        use velalab_toolchain::process;
+        let started = std::time::Instant::now();
+        let build = process::with_diagnostics(
+            |item| {
+                if item.error {
+                    return;
+                } // Reported once by the failed build.
+                let mut location = item
+                    .file
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                for n in [item.line, item.column].into_iter().flatten() {
+                    location.push_str(&format!(":{n}"));
+                }
+                eprintln!("警告  {location}  {}", item.message);
+            },
+            build::build(&request),
+        );
+        let artifacts = if self.verbose {
+            process::with_output(true, |_, _, text| eprint!("{text}"), build).await?
+        } else {
+            build.await?
+        };
+        eprintln!("构建完成  {:.2} 秒", started.elapsed().as_secs_f32());
         if self.json {
             return crate::json(&artifacts);
         }
         for artifact in artifacts {
-            println!("{}  {}", label(artifact.kind), artifact.path.display());
+            let target = artifact
+                .target
+                .map(|id| format!("  {id}"))
+                .unwrap_or_default();
+            println!(
+                "{}{target}  {}",
+                label(artifact.kind),
+                artifact.path.display()
+            );
         }
         Ok(())
     }
@@ -141,7 +183,10 @@ impl Build {
 
 #[derive(Args)]
 pub struct Targets {
-    /// 以 JSON 输出完整目标信息
+    /// 显示机型能力、封面尺寸或完整固件目标信息
+    #[arg(long)]
+    details: bool,
+    /// 输出 JSON
     #[arg(long)]
     json: bool,
     /// 省略时根据工程选择
@@ -154,8 +199,11 @@ pub struct Targets {
     sdk: Sdk,
 }
 
-fn supported(value: bool) -> String {
-    if value { "支持" } else { "—" }.into()
+#[derive(serde::Serialize)]
+struct ModuleTarget {
+    target_id: String,
+    firmware_version: String,
+    language: String,
 }
 
 impl Targets {
@@ -169,58 +217,45 @@ impl Targets {
             .project
             .or_else(|| kind.is_none().then(|| PathBuf::from(".")));
         let targets = build::targets(path, kind, self.sdk.version, self.sdk.path).await?;
-        if self.json {
-            return crate::json(&targets);
+        if self.details && !matches!(targets, build::Targets::CanopusSdk(_)) {
+            return crate::report::show(self.json, &targets);
         }
         match targets {
-            build::Targets::Watchface(items) => crate::table(
-                &[
-                    "目标",
-                    "设备",
-                    "分辨率",
-                    "屏幕",
-                    "原生分支上限",
-                    "候选项上限",
-                    "条件与当前天气同页",
-                    "文字旋转",
-                    "Lua 入口",
-                    "Lua 独立页",
-                ],
-                items
-                    .into_iter()
-                    .map(|t| {
-                        vec![
-                            t.id.into(),
-                            t.name.into(),
-                            format!("{}×{}", t.profile.canvas.0, t.profile.canvas.1),
-                            match t.profile.shape {
-                                velalab_watchface::ScreenShape::Pill => "pill",
-                                velalab_watchface::ScreenShape::Round => "round",
-                                velalab_watchface::ScreenShape::RoundedRect => "rounded-rect",
-                            }
-                            .into(),
-                            t.max_branches.to_string(),
-                            t.max_choices.to_string(),
-                            supported(t.conditional_weather),
-                            supported(t.rotated_system_text),
-                            supported(t.lua_entry),
-                            supported(t.lua_shortcuts),
-                        ]
-                    })
-                    .collect(),
-            )?,
-            build::Targets::Canopus(items) => crate::table(
+            build::Targets::Watchface(items) => crate::report::rows(
+                self.json,
+                &["目标", "设备", "分辨率", "屏幕"],
+                items.iter().map(|t| t.summary()).collect(),
+                |t| {
+                    vec![
+                        t.id.into(),
+                        t.name.into(),
+                        format!("{}×{}", t.canvas.0, t.canvas.1),
+                        match t.shape {
+                            velalab_watchface::ScreenShape::Pill => "pill",
+                            velalab_watchface::ScreenShape::Round => "round",
+                            velalab_watchface::ScreenShape::RoundedRect => "rounded-rect",
+                        }
+                        .into(),
+                    ]
+                },
+            ),
+            build::Targets::Canopus(items) => crate::report::rows(
+                self.json,
                 &["目标", "固件", "语言"],
                 items
                     .into_iter()
-                    .map(|t| vec![t.target_id, t.firmware_version, t.language])
+                    .map(|t| ModuleTarget {
+                        target_id: t.target_id,
+                        firmware_version: t.firmware_version,
+                        language: t.language,
+                    })
                     .collect(),
-            )?,
+                |t| vec![t.target_id, t.firmware_version, t.language],
+            ),
             build::Targets::CanopusSdk(ids) => {
-                crate::table(&["固件目标"], ids.into_iter().map(|id| vec![id]).collect())?
+                crate::report::rows(self.json, &["固件目标"], ids, |id| vec![id])
             }
         }
-        Ok(())
     }
 }
 
@@ -232,43 +267,75 @@ pub struct Inspect {
     /// 核对 Canopus 包中的固件目标
     #[arg(long)]
     target: Option<String>,
-    /// 输出表盘的页面、控件、图片和脚本清单（JSON）
-    #[arg(long, conflicts_with = "target")]
+    /// 显示工程根目录或完整安装包信息，表盘包含页面、控件、图片和脚本
+    #[arg(long)]
     details: bool,
     /// 以 JSON 输出工程或安装包信息
     #[arg(long)]
     json: bool,
 }
 
+#[derive(serde::Serialize)]
+struct Entry {
+    kind: ProjectKind,
+    entry: PathBuf,
+}
+
 impl Inspect {
     pub fn run(self) -> Result<()> {
         use artifacts::Contents;
-        if self.details {
-            return crate::json(&velalab_project::inspect_watchface(&self.path)?);
-        }
         if self.path.is_dir()
             || self.path.ends_with("velalab.json")
             || velalab_project::entry_kind(&self.path).is_some()
-            || self.path.extension().is_some_and(|e| e == "code-workspace")
         {
             ensure!(self.target.is_none(), "--target 仅适用于 Canopus 安装包");
             let projects = detect_projects(&self.path)?;
             ensure!(!projects.is_empty(), "未识别到工程 {}", self.path.display());
-            if self.json {
-                return crate::json(&projects);
+            if self.details {
+                return crate::report::show(self.json, &projects);
             }
-            crate::table(
+            return crate::report::rows(
+                self.json,
                 &["类型", "工程入口"],
                 projects
                     .into_iter()
-                    .map(|p| vec![label(p.kind).into(), p.entry.display().to_string()])
+                    .map(|p| Entry {
+                        kind: p.kind,
+                        entry: p.entry,
+                    })
                     .collect(),
-            )?;
-            return Ok(());
+                |p| vec![label(p.kind).into(), p.entry.display().to_string()],
+            );
         }
         let package = artifacts::inspect_artifact(&self.path, self.target.as_deref())?;
+        if self.details {
+            if matches!(&package.contents, Contents::Watchface(_)) {
+                let manifest = velalab_project::inspect_watchface(&self.path)?;
+                return if self.json {
+                    crate::json(&manifest)
+                } else {
+                    crate::report::text(&manifest)
+                };
+            }
+            return crate::report::show(self.json, &package);
+        }
         if self.json {
-            return crate::json(&package);
+            let mut summary = match &package.contents {
+                Contents::QuickApp(app) => serde_json::json!({
+                    "kind":"quick_app","package":app.package,"version_name":app.version_name,
+                    "version_code":app.version_code,"bytecode":app.bytecode
+                }),
+                Contents::Watchface(face) => serde_json::json!({
+                    "kind":"watchface","id":face.id,"version_code":face.version_code
+                }),
+                Contents::Canopus(module) => serde_json::json!({
+                    "kind":"canopus","module_id":module.module_id,"version":module.version,
+                    "targets":module.artifacts.iter().map(|a| &a.target_id).collect::<Vec<_>>()
+                }),
+            };
+            summary["path"] = serde_json::to_value(&package.path)?;
+            summary["bytes"] = package.bytes.into();
+            return crate::json(&summary);
         }
         println!("{}  {} 字节", package.path.display(), package.bytes);
         match package.contents {
@@ -321,7 +388,11 @@ impl Unpack {
                 &serde_json::json!({"output":out,"manifest":out.join("manifest.json")}),
             );
         }
-        println!("已解包到 {}", out.display());
+        println!(
+            "已解包到 {}\n清单  {}",
+            out.display(),
+            out.join("manifest.json").display()
+        );
         Ok(())
     }
 }

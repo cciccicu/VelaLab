@@ -4,7 +4,7 @@ pub const HEADER: usize = 6 * 4;
 pub const CAPACITY: usize = 16384;
 pub const ABI_OFFSET: usize = 0x3c00;
 pub const ROM_SIZE: usize = 0x4000;
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 14;
 // A normal response from the stock pairing service, never a transport
 // error. The owner has not seen a request and has not sent a decision.
 pub const NO_PAIR_REQUEST: u32 = 11;
@@ -78,4 +78,7 @@ operations! {
     ClockFormat = 23,
     AppPage = 24,
     AppExit = 25,
+    Wake = 26,
+    ScreenOff = 27,
+    KeepAwake = 28,
 }

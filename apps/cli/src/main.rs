@@ -30,6 +30,7 @@ mod help;
 mod instances;
 mod lvgl;
 mod project;
+mod report;
 mod toolchain;
 mod watchface;
 
@@ -51,11 +52,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Action {
     /// 在当前目录创建工程，已有同名文件不会被覆盖
-    #[command(
-        subcommand,
-        after_help = help::INIT
-    )]
-    Init(project::Init),
+    #[command(after_help = help::INIT)]
+    Init(CommandGroup<project::Init>),
     /// 构建当前目录或指定工程，输出构建产物的路径
     #[command(
         after_help = help::BUILD
@@ -84,7 +82,7 @@ enum Action {
         after_help = help::TOOLCHAIN
     )]
     Toolchain(toolchain::Toolchain),
-    /// 在独立的官方 SDK 镜像中开发和调试快应用
+    /// 官方模拟器（不建议使用），通用镜像与真机固件有差异
     #[command(disable_help_flag = true)]
     Official {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -120,7 +118,7 @@ fn device_help(command: clap::Command) -> clap::Command {
 impl Action {
     async fn run(self) -> Result<()> {
         match self {
-            Self::Init(args) => args.run(),
+            Self::Init(args) => args.command.run(args.json),
             Self::Build(args) => tokio::select! {
                 signal = tokio::signal::ctrl_c() => {
                     signal?;
@@ -152,6 +150,32 @@ impl Action {
             Self::Device { instance, action } => action.run(&instance).await,
         }
     }
+}
+
+/// For command families where every leaf produces a report.
+#[derive(clap::Args)]
+pub(crate) struct CommandGroup<T: Subcommand> {
+    /// 输出 JSON
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: T,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct Output {
+    /// 输出 JSON
+    #[arg(long)]
+    json: bool,
+}
+
+fn json_line(value: &impl serde::Serialize) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    serde_json::to_writer(&mut out, value)?;
+    writeln!(out)?;
+    out.flush()?;
+    Ok(())
 }
 
 fn json(value: &impl serde::Serialize) -> Result<()> {

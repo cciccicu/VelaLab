@@ -1,7 +1,7 @@
 //! Each row is attached to one verified AP by profile/catalog.rs. Even
 //! instruction addresses, unmodified data addresses. No runtime scanning.
 use super::super::{
-    controls::{Bindings, TimeoutPolicy},
+    controls::{Bindings, Display, TimeoutPolicy},
     preferences::{
         COMMIT_NO_REPLY,
         Domain::{self, *},
@@ -235,7 +235,7 @@ impl AdaptiveScreen {
 }
 
 pub(in crate::guest) static N62: Bindings =
-    Bindings::new(0x3c2ce250, 0x3c2bf5a8, 0x2c5fff80, 0x2c32b444, 0x2c74243c)
+    Bindings::new(0x3c2ce250, 0x3c2bf5a8, Display::new(0x2c6c6518, 0x2c6c5f9c, 0x2c6c4cd4, 0x2c6c55f4, 0x2c6c5948, 0x2c6c56e0), 0x2c5fff80, 0x2c32b444, 0x2c74243c)
         .boot_session(0x8c0)
         .screen(
             Dimmer5000,
@@ -270,7 +270,7 @@ pub(in crate::guest) static N62: Bindings =
         );
 
 pub(in crate::guest) static N62CAR: Bindings =
-    Bindings::new(0x3c2e0248, 0x3c2d14b0, 0x2c627910, 0x2c333e58, 0x2c7d8694)
+    Bindings::new(0x3c2e0248, 0x3c2d14b0, Display::new(0x2c712ca0, 0x2c711050, 0x2c70fd54, 0x2c710674, 0x2c7109c8, 0x2c710760), 0x2c627910, 0x2c333e58, 0x2c7d8694)
         .boot_session(0x8c0)
         .screen(
             Dimmer5000,
@@ -305,7 +305,7 @@ pub(in crate::guest) static N62CAR: Bindings =
         );
 
 pub(in crate::guest) static N62CG: Bindings =
-    Bindings::new(0x3c2dfe30, 0x3c2d11c0, 0x2c6260a4, 0x2c333e78, 0x2c7d84ec)
+    Bindings::new(0x3c2dfe30, 0x3c2d11c0, Display::new(0x2c712af8, 0x2c710ea8, 0x2c70fbac, 0x2c7104cc, 0x2c710820, 0x2c7105b8), 0x2c6260a4, 0x2c333e78, 0x2c7d84ec)
         .boot_session(0x8c0)
         .screen(
             Dimmer5000,
@@ -340,7 +340,7 @@ pub(in crate::guest) static N62CG: Bindings =
         );
 
 pub(in crate::guest) static N62LTE: Bindings =
-    Bindings::new(0x3c2e0248, 0x3c2d14b0, 0x2c627908, 0x2c333e78, 0x2c7d8734)
+    Bindings::new(0x3c2e0248, 0x3c2d14b0, Display::new(0x2c712d68, 0x2c711118, 0x2c70fe1c, 0x2c71073c, 0x2c710a90, 0x2c710828), 0x2c627908, 0x2c333e78, 0x2c7d8734)
         .boot_session(0x8c0)
         .screen(
             Dimmer5000,
@@ -375,7 +375,7 @@ pub(in crate::guest) static N62LTE: Bindings =
         );
 
 pub(in crate::guest) static N62S: Bindings =
-    Bindings::new(0x3c3e4ad8, 0x3c3d3bd0, 0x2c6af914, 0x2c33b138, 0x2c8679fc)
+    Bindings::new(0x3c3e4ad8, 0x3c3d3bd0, Display::new(0x2c7a95dc, 0x2c7a5a74, 0x2c7a4868, 0x2c7a52ec, 0x2c7a54e0, 0x2c7a53d8), 0x2c6af914, 0x2c33b138, 0x2c8679fc)
         .boot_session(0x8c0)
         .screen(
             Dimmer5000,
@@ -405,7 +405,7 @@ pub(in crate::guest) static N62S: Bindings =
         .with(ManualDnd, Switch, CachedByte(0x3c3d4d95, 0x2c760c90));
 
 pub(in crate::guest) static N62W: Bindings =
-    Bindings::new(0x3cdcfc20, 0x3ccced08, 0x2c6a3cd8, 0x2c32330c, 0x2c714288)
+    Bindings::new(0x3cdcfc20, 0x3ccced08, Display::new(0x2c752034, 0x2c75209c, 0x2c751950, 0x2c751a6c, 0x2c751c68, 0x2c7519c8), 0x2c6a3cd8, 0x2c32330c, 0x2c714288)
         .boot_session(0x850)
         .flags(COMMIT_NO_REPLY)
         .with(
@@ -436,7 +436,7 @@ pub(in crate::guest) mod n67;
 
 // mq_send here is the firmware specialization with priority fixed to 0.
 pub(in crate::guest) static N67GL: Bindings =
-    Bindings::new(0x200c9578, 0x200b1cd8, 0x0c31cce4, 0x0c4715aa, 0x0c434bec)
+    Bindings::new(0x200c9578, 0x200b1cd8, Display::new(0xc3eaee0, 0xc3e8ba8, 0xc3e7d30, 0xc3e8c14, 0xc3e8924, 0xc3e8d00), 0x0c31cce4, 0x0c4715aa, 0x0c434bec)
         .boot_session(0x898)
         .flags(COMMIT_NO_REPLY)
         .screen(
@@ -462,7 +462,7 @@ pub(in crate::guest) static N67GL: Bindings =
 pub(in crate::guest) mod s4;
 
 pub(in crate::guest) static O62GL: Bindings =
-    Bindings::new(0x3c2f7848, 0x3c2f9200, 0x2c667bc8, 0x2c1ea9c4, 0x2c880da4)
+    Bindings::new(0x3c2f7848, 0x3c2f9200, Display::new(0x2c821bf4, 0x2c821c5c, 0x2c8214b0, 0x2c8215cc, 0x2c8217c8, 0x2c821528), 0x2c667bc8, 0x2c1ea9c4, 0x2c880da4)
         .boot_session(0x8c0)
         .screen(
             Dimmer5000,
@@ -502,7 +502,7 @@ pub(in crate::guest) mod o65;
 pub(in crate::guest) mod p65;
 
 pub(in crate::guest) static O65M_078: Bindings =
-    Bindings::new(0x61bc7470, 0x61bd5d08, 0x60b7ad30, 0x605c22c0, 0x6116eda0)
+    Bindings::new(0x61bc7470, 0x61bd5d08, Display::new(0x60f0bb00, 0x60f0bb68, 0x60f0b3a4, 0x60f0b4cc, 0x60f0b6c8, 0x60f0b424), 0x60b7ad30, 0x605c22c0, 0x6116eda0)
         .boot_session(0x8c0)
         .screen(
             Dimmer4800,
@@ -530,7 +530,7 @@ pub(in crate::guest) static O65M_078: Bindings =
         .with(ManualDnd, Switch, CachedByte(0x61bc796d, 0x60eaffa8));
 
 pub(in crate::guest) static O62M: Bindings =
-    Bindings::new(0x616a09c0, 0x6168b098, 0x609ce434, 0x605c923c, 0x60d07a1c)
+    Bindings::new(0x616a09c0, 0x6168b098, Display::new(0x60b22cd8, 0x60b24114, 0x60b1fcac, 0x60b24554, 0x60b24020, 0x60b247b4), 0x609ce434, 0x605c923c, 0x60d07a1c)
         .boot_session(0xa00)
         .screen(
             Dimmer5000,
@@ -563,7 +563,7 @@ pub(in crate::guest) mod p67;
 pub(in crate::guest) mod q66;
 
 pub(in crate::guest) static O65M_075: Bindings =
-    Bindings::new(0x61bc7530, 0x61bd5dc8, 0x60b7add0, 0x605c22c0, 0x6116ee40)
+    Bindings::new(0x61bc7530, 0x61bd5dc8, Display::new(0x60f0bba0, 0x60f0bc08, 0x60f0b444, 0x60f0b56c, 0x60f0b768, 0x60f0b4c4), 0x60b7add0, 0x605c22c0, 0x6116ee40)
         .boot_session(0x8c0)
         .screen(
             Dimmer4800,
@@ -584,7 +584,7 @@ pub(in crate::guest) static O65M_075: Bindings =
         .with(ManualDnd, Switch, CachedByte(0x61bc7a2d, 0x60eb0048));
 
 pub(in crate::guest) static O65M_029: Bindings =
-    Bindings::new(0x61bb82d0, 0x61bc6988, 0x60b74e90, 0x605c22c0, 0x611653b8)
+    Bindings::new(0x61bb82d0, 0x61bc6988, Display::new(0x60f02190, 0x60f021f8, 0x60f01a34, 0x60f01b5c, 0x60f01d58, 0x60f01ab4), 0x60b74e90, 0x605c22c0, 0x611653b8)
         .boot_session(0x8c0)
         .screen(
             Dimmer4800,

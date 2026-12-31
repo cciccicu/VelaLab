@@ -5,8 +5,10 @@ import { catalog, discoverSdk, host, installedParts } from './index.mjs'
 import { openSession } from './console.mjs'
 
 const help = [
-  '官方 SDK 开发镜像 · 仅用于快应用验证',
+  '官方模拟器（不建议使用）· 仅支持快应用',
+  '通用 SDK 镜像的系统接口和外设行为可能与目标机型不同。日常调试建议使用 velalab emulator。',
   '用法  velalab official <命令> [--root 数据目录] [--toolkit aiot-toolkit目录]',
+  '  --json                          以 JSON 输出查询和创建结果',
   '  catalog                         列出当前平台可用的镜像和运行程序',
   '  discover                        只读查看 AIoT IDE 的 SDK',
   '  parts                           查看独立目录内已安装的组件',
@@ -23,7 +25,7 @@ const help = [
 function parse(args) {
   return parseArgs({ args, allowPositionals: true, options: {
     help: { type: 'boolean', short: 'h' }, root: { type: 'string' }, toolkit: { type: 'string' },
-    window: { type: 'boolean' }, debug: { type: 'boolean' },
+    json: { type: 'boolean' }, window: { type: 'boolean' }, debug: { type: 'boolean' },
     runtime: { type: 'string' }, shape: { type: 'string' }, flavor: { type: 'string' },
     width: { type: 'string' }, height: { type: 'string' }, radius: { type: 'string' }, density: { type: 'string' },
   } })
@@ -123,15 +125,60 @@ async function terminal(initial) {
   }
 }
 
+function showParts(parts) {
+  if (!parts.length) console.log('暂无组件')
+  for (const part of parts) {
+    console.log(part.kind, part.id, part.version ?? '版本未知', part.directory)
+    if (part.buildId) console.log('  构建编号', part.buildId)
+    if (part.executable) console.log('  运行程序', part.executable)
+    if (part.missing.length) console.log('  缺少', part.missing.join('、'))
+  }
+}
+
+function show(command, result) {
+  switch (command) {
+    case 'catalog':
+      for (const p of result) console.log(p.id + '@' + p.version, p.bytes, '字节')
+      break
+    case 'discover':
+      console.log('SDK 目录', result.root)
+      for (const [key, version] of Object.entries(result.declared)) console.log('  声明版本', key, version)
+      if (result.metadataError) console.log(result.metadataError)
+      showParts(result.parts)
+      break
+    case 'parts':
+      showParts(result)
+      break
+    case 'list':
+      if (!result.length) console.log('暂无官方模拟器实例')
+      for (const device of result) {
+        if (device.error) console.log(device.name, '读取失败', device.error)
+        else console.log(device.name, device.image, '运行版本', device.runtime)
+      }
+      break
+    case 'create': {
+      const s = result.screen
+      console.log('已创建', result.name, result.image, '运行版本', result.runtime)
+      console.log(s.flavor, s.shape, s.width + '×' + s.height, s.density, 'DPI  圆角', s.radius)
+      break
+    }
+  }
+}
+
 async function main() {
   const [command, name] = positionals
   if (!command || values.help || command === 'help') return console.log(help)
+  if (values.json && (command === 'console' || command === 'start')) {
+    throw new Error('交互终端不支持 --json')
+  }
   if (command === 'console') return terminal()
   if (command === 'start') {
     if (!name) throw new Error('请指定官方设备名称')
     return terminal(name)
   }
-  console.log(JSON.stringify(await manage(positionals, values), null, 2))
+  const result = await manage(positionals, values)
+  if (values.json) console.log(JSON.stringify(result, null, 2))
+  else show(command, result)
 }
 
 main().catch(error => {

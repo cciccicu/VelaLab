@@ -91,6 +91,16 @@ fn velalab_dispatch(
         };
         return Ok(0);
     }
+    if let Ok(op @ (Op::Wake | Op::ScreenOff | Op::KeepAwake)) = Op::decode(packet.op) {
+        if packet.len as usize != wire::HEADER || packet.arg > u32::from(op == Op::KeepAwake) {
+            return Err(22);
+        }
+        let errno = dispatch::run(fw, op, packet.arg, 0)?;
+        if errno != 0 {
+            return Err(errno as i32);
+        }
+        return Ok(0);
+    }
     if packet.op == Op::SetupConfirmation as u32 {
         return fw.setup_confirmation(packet, &mut state.confirmed);
     }

@@ -95,7 +95,7 @@ impl Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P65_3_1_209: Bindings = Services {
-    base: Bindings::new(0x3c48803c, 0x3c48a300, 0xc9281d4, 0xc4b8100, 0xcb663c8),
+    base: Bindings::new(0x3c48803c, 0x3c48a300, Display::new(0xca48530, 0xca48598, 0xca47dec, 0xca47f08, 0xca48104, 0xca47e64), 0xc9281d4, 0xc4b8100, 0xcb663c8),
     dimmer: (0xca47860, 0xca4780c), auto: (0xca47d54, 0xca47d08), level: (0xca47dd4, 0xca47d7c),
     double_tap: (0xca47c74, 0xca47bd0), palm: (0xca47cf0, 0xca47ca4),
     aod: (0xca4791c, 0xca47878), wrist: (0xca47ac8, 0xc913518),
@@ -108,7 +108,7 @@ pub(in crate::guest) static P65_3_1_209: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P65_3_1_221: Bindings = Services {
-    base: Bindings::new(0x3c488734, 0x3c48a9f8, 0xc928cec, 0xc4b86d8, 0xcb66f80),
+    base: Bindings::new(0x3c488734, 0x3c48a9f8, Display::new(0xca490e8, 0xca49150, 0xca489a4, 0xca48ac0, 0xca48cbc, 0xca48a1c), 0xc928cec, 0xc4b86d8, 0xcb66f80),
     dimmer: (0xca48418, 0xca483c4), auto: (0xca4890c, 0xca488c0), level: (0xca4898c, 0xca48934),
     double_tap: (0xca4882c, 0xca48788), palm: (0xca488a8, 0xca4885c),
     aod: (0xca484d4, 0xca48430), wrist: (0xca48680, 0xc914030),
@@ -121,7 +121,7 @@ pub(in crate::guest) static P65_3_1_221: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P65_3_1_225: Bindings = Services {
-    base: Bindings::new(0x3c48860c, 0x3c48a8d0, 0xc928b74, 0xc4b8678, 0xcb66e08),
+    base: Bindings::new(0x3c48860c, 0x3c48a8d0, Display::new(0xca48f70, 0xca48fd8, 0xca4882c, 0xca48948, 0xca48b44, 0xca488a4), 0xc928b74, 0xc4b8678, 0xcb66e08),
     dimmer: (0xca482a0, 0xca4824c), auto: (0xca48794, 0xca48748), level: (0xca48814, 0xca487bc),
     double_tap: (0xca486b4, 0xca48610), palm: (0xca48730, 0xca486e4),
     aod: (0xca4835c, 0xca482b8), wrist: (0xca48508, 0xc913eb8),
@@ -134,7 +134,7 @@ pub(in crate::guest) static P65_3_1_225: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P65_3_100_023: Bindings = Services {
-    base: Bindings::new(0x3c494334, 0x3c496860, 0xc94745c, 0xc4c38d4, 0xcb943d0),
+    base: Bindings::new(0x3c494334, 0x3c496860, Display::new(0xca6a340, 0xca6a3a8, 0xca69bfc, 0xca69d18, 0xca69f14, 0xca69c74), 0xc94745c, 0xc4c38d4, 0xcb943d0),
     dimmer: (0xca69670, 0xca6961c), auto: (0xca69b64, 0xca69b18), level: (0xca69be4, 0xca69b8c),
     double_tap: (0xca69a84, 0xca699e0), palm: (0xca69b00, 0xca69ab4),
     aod: (0xca6972c, 0xca69688), wrist: (0xca698d8, 0xc932778),
@@ -147,7 +147,7 @@ pub(in crate::guest) static P65_3_100_023: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P65_3_100_031: Bindings = Services {
-    base: Bindings::new(0x3c494314, 0x3c496840, 0xc947434, 0xc4c38b4, 0xcb943a8),
+    base: Bindings::new(0x3c494314, 0x3c496840, Display::new(0xca6a318, 0xca6a380, 0xca69bd4, 0xca69cf0, 0xca69eec, 0xca69c4c), 0xc947434, 0xc4c38b4, 0xcb943a8),
     dimmer: (0xca69648, 0xca695f4), auto: (0xca69b3c, 0xca69af0), level: (0xca69bbc, 0xca69b64),
     double_tap: (0xca69a5c, 0xca699b8), palm: (0xca69ad8, 0xca69a8c),
     aod: (0xca69704, 0xca69660), wrist: (0xca698b0, 0xc932750),
@@ -160,7 +160,7 @@ pub(in crate::guest) static P65_3_100_031: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P65_3_100_039: Bindings = Services {
-    base: Bindings::new(0x3c494194, 0x3c4966c0, 0xc945fdc, 0xc4c3734, 0xcb92f50),
+    base: Bindings::new(0x3c494194, 0x3c4966c0, Display::new(0xca68ec0, 0xca68f28, 0xca6877c, 0xca68898, 0xca68a94, 0xca687f4), 0xc945fdc, 0xc4c3734, 0xcb92f50),
     dimmer: (0xca681f0, 0xca6819c), auto: (0xca686e4, 0xca68698), level: (0xca68764, 0xca6870c),
     double_tap: (0xca68604, 0xca68560), palm: (0xca68680, 0xca68634),
     aod: (0xca682ac, 0xca68208), wrist: (0xca68458, 0xc9312f8),
@@ -173,7 +173,7 @@ pub(in crate::guest) static P65_3_100_039: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P65_3_100_043: Bindings = Services {
-    base: Bindings::new(0x3c4942d4, 0x3c496800, 0xc94631c, 0xc4c3874, 0xcb93290),
+    base: Bindings::new(0x3c4942d4, 0x3c496800, Display::new(0xca69200, 0xca69268, 0xca68abc, 0xca68bd8, 0xca68dd4, 0xca68b34), 0xc94631c, 0xc4c3874, 0xcb93290),
     dimmer: (0xca68530, 0xca684dc), auto: (0xca68a24, 0xca689d8), level: (0xca68aa4, 0xca68a4c),
     double_tap: (0xca68944, 0xca688a0), palm: (0xca689c0, 0xca68974),
     aod: (0xca685ec, 0xca68548), wrist: (0xca68798, 0xc931638),
@@ -186,7 +186,7 @@ pub(in crate::guest) static P65_3_100_043: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P65GL_3_200_085: Bindings = Services {
-    base: Bindings::new(0x3c4768bc, 0x3c478bc0, 0xc8e729c, 0xc4b21b4, 0xca885e8),
+    base: Bindings::new(0x3c4768bc, 0x3c478bc0, Display::new(0xca02478, 0xca024e0, 0xca01d14, 0xca01e30, 0xca0202c, 0xca01d8c), 0xc8e729c, 0xc4b21b4, 0xca885e8),
     dimmer: (0xca01788, 0xca01734), auto: (0xca01c7c, 0xca01c30), level: (0xca01cfc, 0xca01ca4),
     double_tap: (0xca01b9c, 0xca01af8), palm: (0xca01c18, 0xca01bcc),
     aod: (0xca01844, 0xca017a0), wrist: (0xca019f0, 0xc8d2788),
@@ -199,7 +199,7 @@ pub(in crate::guest) static P65GL_3_200_085: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P65GL_3_200_087: Bindings = Services {
-    base: Bindings::new(0x3c4768c4, 0x3c478bc8, 0xc8e72b4, 0xc4b21b4, 0xca88600),
+    base: Bindings::new(0x3c4768c4, 0x3c478bc8, Display::new(0xca02490, 0xca024f8, 0xca01d2c, 0xca01e48, 0xca02044, 0xca01da4), 0xc8e72b4, 0xc4b21b4, 0xca88600),
     dimmer: (0xca017a0, 0xca0174c), auto: (0xca01c94, 0xca01c48), level: (0xca01d14, 0xca01cbc),
     double_tap: (0xca01bb4, 0xca01b10), palm: (0xca01c30, 0xca01be4),
     aod: (0xca0185c, 0xca017b8), wrist: (0xca01a08, 0xc8d27a0),

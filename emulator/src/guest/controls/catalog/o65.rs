@@ -40,7 +40,7 @@ impl Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O65_3_100_038: Bindings = Services {
-    base: Bindings::new(0x3c276dc4, 0x3c25a648, 0xc555558, 0xc258964, 0xc6943e8),
+    base: Bindings::new(0x3c276dc4, 0x3c25a648, Display::new(0xc654934, 0xc654354, 0xc64e8ec, 0xc654540, 0xc654278, 0xc65462c), 0xc555558, 0xc258964, 0xc6943e8),
     screen: Screen {
         dimmer: 0xc6547c0, auto_brightness: 0xc64e888, brightness: 0xc64e8b4,
         double_tap: 0xc64e7ec, palm: 0xc64e85c, always_on: 0xc6554dc, wrist: 0xc64e770,
@@ -52,7 +52,7 @@ pub(in crate::guest) static O65_3_100_038: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O65_3_100_096: Bindings = Services {
-    base: Bindings::new(0x3c27b1c4, 0x3c25dcb0, 0xc560cb4, 0xc25c334, 0xc696b6c),
+    base: Bindings::new(0x3c27b1c4, 0x3c25dcb0, Display::new(0xc6598c0, 0xc6570c4, 0xc655e80, 0xc6568ec, 0xc656ae0, 0xc6569d8), 0xc560cb4, 0xc25c334, 0xc696b6c),
     screen: Screen {
         dimmer: 0xc6582f4, auto_brightness: 0xc6583f0, brightness: 0xc65841c,
         double_tap: 0xc658378, palm: 0xc6583c4, always_on: 0xc658624, wrist: 0xc658320,
@@ -64,7 +64,7 @@ pub(in crate::guest) static O65_3_100_096: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O65_3_100_102: Bindings = Services {
-    base: Bindings::new(0x3c27b194, 0x3c25da60, 0xc560d34, 0xc25c334, 0xc696bec),
+    base: Bindings::new(0x3c27b194, 0x3c25da60, Display::new(0xc659940, 0xc657144, 0xc655f00, 0xc65696c, 0xc656b60, 0xc656a58), 0xc560d34, 0xc25c334, 0xc696bec),
     screen: Screen {
         dimmer: 0xc658374, auto_brightness: 0xc658470, brightness: 0xc65849c,
         double_tap: 0xc6583f8, palm: 0xc658444, always_on: 0xc6586a4, wrist: 0xc6583a0,
@@ -76,7 +76,7 @@ pub(in crate::guest) static O65_3_100_102: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O65_3_100_105: Bindings = Services {
-    base: Bindings::new(0x3c27b2a4, 0x3c25dc28, 0xc55b4d8, 0xc25c414, 0xc696c24),
+    base: Bindings::new(0x3c27b2a4, 0x3c25dc28, Display::new(0xc659978, 0xc65717c, 0xc655f38, 0xc6569a4, 0xc656b98, 0xc656a90), 0xc55b4d8, 0xc25c414, 0xc696c24),
     screen: Screen {
         dimmer: 0xc6583ac, auto_brightness: 0xc6584a8, brightness: 0xc6584d4,
         double_tap: 0xc658430, palm: 0xc65847c, always_on: 0xc6586dc, wrist: 0xc6583d8,
@@ -88,7 +88,7 @@ pub(in crate::guest) static O65_3_100_105: Bindings = Services {
 
 #[cfg(velalab_device_lab)]
 pub(in crate::guest) static O65W_2_2_111: Bindings =
-    Bindings::new(0x3c26fde4, 0x3c268f48, 0xc4a3f28, 0xc57d15e, 0xc539378)
+    Bindings::new(0x3c26fde4, 0x3c268f48, Display::new(0xc5226f0, 0xc52084c, 0xc51ee2c, 0xc51f83c, 0xc520174, 0xc51f928), 0xc4a3f28, 0xc57d15e, 0xc539378)
         .boot_session(0x8c0)
         .screen(
             Dimmer4800,

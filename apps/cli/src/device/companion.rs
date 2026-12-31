@@ -153,25 +153,40 @@ fn cursor(s: &str) -> Result<Cursor> {
     })
 }
 
-async fn events(phone: &Companion<'_>, mut after: Option<Cursor>, follow: bool) -> Result<()> {
+async fn events(
+    phone: &Companion<'_>,
+    mut after: Option<Cursor>,
+    follow: bool,
+    json: bool,
+) -> Result<()> {
     let mut first = true;
     loop {
         let batch = phone.events(after.as_ref()).await?;
-        if batch.missed != 0 {
-            eprintln!("已有 {} 条伴侣事件移出历史窗口", batch.missed);
-        }
         let show = first || !batch.events.is_empty() || batch.missed != 0;
-        if first && batch.events.is_empty() {
-            println!("没有新的设备上报");
-        }
-        for event in batch.events {
-            events::print(event)?;
-        }
-        if show {
-            println!(
-                "下次续读  --cursor {}:{}",
-                batch.cursor.session, batch.cursor.sequence
-            );
+        if json {
+            if !follow {
+                return crate::json(&batch);
+            }
+            if show {
+                crate::json_line(&batch)?;
+            }
+        } else {
+            if batch.missed != 0 {
+                eprintln!("已有 {} 条伴侣事件移出历史窗口", batch.missed);
+            }
+
+            if first && batch.events.is_empty() {
+                println!("没有新的设备上报");
+            }
+            for event in batch.events {
+                events::print(event)?;
+            }
+            if show {
+                println!(
+                    "下次续读  --cursor {}:{}",
+                    batch.cursor.session, batch.cursor.sequence
+                );
+            }
         }
         if !follow || crate::OUTPUT_ERROR.get().is_some() {
             return Ok(());
@@ -183,25 +198,34 @@ async fn events(phone: &Companion<'_>, mut after: Option<Cursor>, follow: bool) 
 }
 
 impl Command {
-    pub async fn run(self, session: &Session) -> Result<()> {
+    pub async fn run(self, session: &Session, json: bool) -> Result<()> {
         let phone = session.companion();
         let ack = match self {
             Self::Astrobox => {
                 phone.open_astrobox().await?;
+                if json {
+                    return crate::json(&serde_json::json!({"astrobox_requested":true}));
+                }
                 println!("已请求 AstroBox 接管，请在 Mirage Connect 查看连接结果");
                 return Ok(());
             }
             Self::Builtin => {
                 phone.connect().await?;
+                if json {
+                    return crate::json(&serde_json::json!({"connected":true}));
+                }
                 println!("内置伴侣已连接");
                 return Ok(());
             }
             Self::Disconnect => {
                 phone.disconnect().await?;
+                if json {
+                    return crate::json(&serde_json::json!({"connected":false}));
+                }
                 println!("内置伴侣已断开");
                 return Ok(());
             }
-            Self::Events { cursor, follow } => return events(&phone, cursor, follow).await,
+            Self::Events { cursor, follow } => return events(&phone, cursor, follow, json).await,
             Self::Request { query } => phone.request(query.into()).await?,
             Self::Notify(notice) => phone.post_notice(notice.into()).await?,
             Self::Withdraw { source, id } => phone.withdraw_notice(&source, id).await?,
@@ -211,6 +235,9 @@ impl Command {
             }
             Self::Weather(w) => w.send(&phone).await?,
         };
+        if json {
+            return crate::json(&ack);
+        }
         println!(
             "请求已入队  连接 {}  查看上报  companion events --cursor {}:{}",
             ack.link, ack.before.session, ack.before.sequence

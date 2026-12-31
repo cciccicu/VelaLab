@@ -1,5 +1,5 @@
 //! Local client ↔ supervisor protocol. One request per connection except
-//! for a touch, which owns its connection until release or cancellation.
+//! for streams and operations whose ownership lasts until disconnect.
 use crate::{OperationError, Probe, lifecycle::Run};
 use anyhow::{Context, Result, ensure};
 use companion::{Operation, State};
@@ -56,6 +56,8 @@ pub(crate) enum Request {
         target: crate::worker::execution::Target,
     },
     WaitBoot,
+    Guest(Option<u64>),
+    LockApp(String),
     Inspect,
     Interconnect {
         package: Option<String>,
@@ -77,7 +79,8 @@ impl Request {
     pub(super) fn generation(&self, current: u64) -> Result<u64> {
         let expected = match self {
             Self::Execution { generation, .. } => Some(*generation),
-            Self::Radio(_, generation)
+            Self::Guest(generation)
+            | Self::Radio(_, generation)
             | Self::Button(_, _, generation)
             | Self::Crown(_, generation)
             | Self::Down(_, generation) => *generation,
@@ -142,7 +145,7 @@ pub(crate) async fn connect(run: &Run) -> Result<Channel> {
     let stream = TcpStream::connect((LOCAL, run.endpoints.service))
         .await
         .map_err(OperationError::transport)
-        .context("管理进程无响应")?;
+        .context("无法连接本机模拟器管理进程，请检查运行状态及本机回环连接权限")?;
     stream
         .set_nodelay(true)
         .map_err(OperationError::transport)?;

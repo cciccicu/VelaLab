@@ -103,8 +103,8 @@ fn exercise(var: &str, board: &str, screen: [u32; 2]) -> Result<()> {
                 && !awake.xring.panel_idle
                 && awake.xring.panel_valid_frame
                 && awake.xring.frames > end.xring.frames
-                && awake.xring.key_edges == end.xring.key_edges + 2,
-            "{board} 未通过单次按键成功唤醒"
+                && awake.xring.key_edges == end.xring.key_edges,
+            "{board} 固件亮屏失败或产生了额外按键事件"
         );
         lab.capture("after.png", screen)?;
         lab.command(&["widget-tree"])?;

@@ -187,6 +187,45 @@ pub enum Commit {
     Submitted,
 }
 
+pub(super) fn values(key: Key, domain: Domain) -> Values {
+    match domain {
+        Domain::Unsupported => unreachable!(),
+        Domain::Switch if key == Key::VibrationMode => Values::Mode { max: 1 },
+        Domain::Boolean | Domain::SunlightMode | Domain::Switch => Values::Switch,
+        Domain::Mode | Domain::WristPolicy => Values::Mode { max: 2 },
+        Domain::Brightness31 => Values::Brightness { min: 31, max: 255 },
+        Domain::Window | Domain::CompactWindow => Values::LocalTimeWindow,
+        Domain::DialDelay | Domain::HomeDelay => Values::Milliseconds {
+            choices: &HOME_DELAYS,
+            automatic: false,
+        },
+        Domain::Dimmer4800 => Values::Milliseconds {
+            choices: DIMMER_4800,
+            automatic: false,
+        },
+        Domain::Dimmer5000 | Domain::AdaptiveDimmer => Values::Milliseconds {
+            choices: DIMMER_5000,
+            automatic: domain == Domain::AdaptiveDimmer,
+        },
+    }
+}
+
+impl std::fmt::Display for Values {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Switch => f.write_str("开或关"),
+            Self::Mode { max } => write!(f, "0 至 {max}"),
+            Self::Brightness { min, max } => write!(f, "{min} 至 {max}"),
+            Self::Milliseconds { choices, automatic } => write!(
+                f,
+                "{choices:?} 毫秒{}",
+                if *automatic { "，或自动" } else { "" }
+            ),
+            Self::LocalTimeWindow => f.write_str("本地时间 00:00 至 23:59"),
+        }
+    }
+}
+
 impl crate::Device {
     /// Supported by this firmware, even when the instance is stopped or Guest Tools are absent.
     pub fn settings_catalog(&self) -> Result<Catalog> {
@@ -194,26 +233,7 @@ impl crate::Device {
         let entries = bindings
             .descriptors()
             .map(|d| {
-                let values = match d.domain {
-                    Domain::Unsupported => unreachable!(),
-                    Domain::Switch if d.key == Key::VibrationMode => Values::Mode { max: 1 },
-                    Domain::Boolean | Domain::SunlightMode | Domain::Switch => Values::Switch,
-                    Domain::Mode | Domain::WristPolicy => Values::Mode { max: 2 },
-                    Domain::Brightness31 => Values::Brightness { min: 31, max: 255 },
-                    Domain::Window | Domain::CompactWindow => Values::LocalTimeWindow,
-                    Domain::DialDelay | Domain::HomeDelay => Values::Milliseconds {
-                        choices: &HOME_DELAYS,
-                        automatic: false,
-                    },
-                    Domain::Dimmer4800 => Values::Milliseconds {
-                        choices: DIMMER_4800,
-                        automatic: false,
-                    },
-                    Domain::Dimmer5000 | Domain::AdaptiveDimmer => Values::Milliseconds {
-                        choices: DIMMER_5000,
-                        automatic: d.domain == Domain::AdaptiveDimmer,
-                    },
-                };
+                let values = values(d.key, d.domain);
                 SettingDescriptor {
                     key: d.key,
                     writable: d.writable,
@@ -281,7 +301,7 @@ impl Settings<'_> {
         let (mut client, mut last) = self.dispatch(requested).await?;
         let wait = client.observe_setting(requested, &mut last);
         let last = publication(
-            tokio::time::timeout(self.0.preference_wait(), wait).await,
+            tokio::time::timeout(self.0.ui_dispatch_wait(), wait).await,
             last,
         )?;
         if !can_commit {

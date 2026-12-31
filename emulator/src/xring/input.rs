@@ -21,6 +21,6 @@ impl Device {
             }
         })
         .await
-        .with_context(|| format!("{} 已发送唤醒键，等待 XRING 唤醒后的新帧超时", self.name))?
+        .with_context(|| format!("{} 已请求亮屏，等待 XRING 唤醒后的新帧超时", self.name))?
     }
 }

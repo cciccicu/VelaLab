@@ -57,19 +57,19 @@ fn model() -> Value {
             ("model_name", string()),
             ("model", string()),
             ("default_version", string()),
-            ("versions", array(string())),
             ("screen", dimensions(2)),
             (
                 "shape",
                 json!({"type":"string", "enum":["pill", "rounded_rect", "round"]}),
             ),
-            ("corner_radius", integer()),
-            ("buttons", array(string())),
-            ("crown", boolean()),
             ("watchface_target", string()),
             ("experimental", boolean()),
         ],
         &[
+            ("versions", array(string())),
+            ("corner_radius", integer()),
+            ("buttons", array(string())),
+            ("crown", boolean()),
             ("hardware", array(typed::<emulator::HardwareCapability>())),
             (
                 "quick_app_notes",
@@ -170,15 +170,19 @@ fn widget() -> Value {
     object(
         &[
             ("id", integer()),
-            ("parent", nullable(integer())),
             ("kind", string()),
-            ("text", nullable(string())),
-            ("bounds", dimensions(4)),
-            ("unclipped_bounds", nullable(dimensions(4))),
-            ("properties", array(typed::<emulator::WidgetProperty>())),
-            ("visible", nullable(boolean())),
+            (
+                "bounds",
+                json!({"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4}),
+            ),
         ],
-        &[],
+        &[
+            ("parent", integer()),
+            ("text", string()),
+            ("unclipped_bounds", dimensions(4)),
+            ("properties", array(typed::<emulator::WidgetProperty>())),
+            ("visible", boolean()),
+        ],
     )
 }
 
@@ -243,15 +247,13 @@ fn device(name: &str) -> Option<Value> {
         "device_status" => return Some(status(false)),
         "device_logs" => {
             let entry = object(
+                &[("time", string()), ("message", string())],
                 &[
-                    ("time", string()),
-                    ("task", integer()),
-                    ("level", nullable(string())),
+                    ("task", json!({"type":"integer"})),
                     ("core", string()),
+                    ("level", nullable(string())),
                     ("tag", nullable(string())),
-                    ("message", string()),
                 ],
-                &[],
             );
             return Some(variants(
                 &fields,
@@ -269,7 +271,6 @@ fn device(name: &str) -> Option<Value> {
                     object(
                         &[
                             ("source", typed::<emulator::LogSource>()),
-                            ("path", string()),
                             ("live", boolean()),
                             ("entries", array(entry)),
                             (
@@ -279,7 +280,7 @@ fn device(name: &str) -> Option<Value> {
                             ("gap", boolean()),
                             ("truncated", boolean()),
                         ],
-                        &[],
+                        &[("path", string())],
                     ),
                 ],
             ));

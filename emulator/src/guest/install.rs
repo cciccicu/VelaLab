@@ -83,6 +83,7 @@ fn service(d: &Device, profile: &Profile, flags: u32) -> Result<Vec<u8>> {
     .chain(profile.confirmation.imports(flags))
     .chain(super::controls::bindings(profile, flags).words())
     .chain(profile.app_exit.imports(flags))
+    .chain(profile.controls.display.imports().map(|(_, addr)| addr | 1))
     {
         rom.extend(value.to_le_bytes());
     }
@@ -167,7 +168,7 @@ impl Device {
         {
             return Ok(Some(profile.controls.boot_state()));
         }
-        eprintln!("当前 AP 缺少已验证的系统启动信号，仅核对蓝牙扫描与首帧");
+        log::info!("当前 AP 缺少已验证的系统启动信号，仅核对蓝牙扫描与首帧");
         Ok(None)
     }
 

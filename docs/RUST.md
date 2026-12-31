@@ -4,6 +4,8 @@
 
 ## 实例、运行和存档
 
+- `Host::instances_dir()` 返回实际使用的实例目录。`Host::devices()` 对每条记录分别返回实例或读取错误。只读查询通过每次启动的 `ready` 文件锁识别管理进程。Guest Tools 通信和快应用操作互斥均通过管理进程完成，客户端无需向运行目录写入锁文件。无法查看宿主进程统计或连接回环端口时分别查看 `Overview.issues` 和 `Status.worker_error`。
+- `Device::start` 和 `restart` 由管理进程写入运行文件。写入权限不足时，`OperationError::classify` 返回 `ErrorCode::PermissionDenied`，消息包含失败操作和路径。`Device::stop` 无需实例目录写权限。强制停止以 `Stopped.reason` 为准，`Exit.requested` 只记录可观察到的退出请求。
 - `Host::firmware_cache` 返回按下载文件去重的清单，`remove_cached_firmware(board, version)` 返回清理结果。
 - `Device::offline` 返回关机独占句柄。用 `data_partition()` 选择用户数据卷，`files` 读取，`edit_files` 批量写入。克隆和重置分别使用 `clone_to`、`factory_reset`。重置成功后仍需查看 `cleanup_error`。详见[关机存储](OFFLINE.md)。
 - `Session` 负责 `pause`、`resume` 和 `nsh_commands`。需要绑定指定启动代次时使用 [`set_execution`](PAUSE.md)。`Probe::paused()` 和 `screen_state()` 分别表示虚拟 CPU 和屏幕状态。
@@ -14,7 +16,7 @@
 
 | Rust 包 | 接口 |
 |---|---|
-| [velalab-project](../crates/project/) | 用 `init::init` 在已有目录中创建工程，`detect_projects_in` 扫描工作区，`select_project` 选定入口。通过 `toolchain` 检查或显式安装工具，`build::build` 只构建产物 |
+| [velalab-project](../crates/project/) | 用 `init::init` 在已有目录中创建工程，`detect_projects` 只列出一个工程根目录的入口，`select_project` 选定入口。通过 `toolchain` 检查或显式安装工具，`build::build` 只构建产物 |
 | [velalab-toolchain](../crates/toolchain/) | 宿主工具检查、EasyFace 本地版本管理、Cargo 工作区定位与进程执行 |
 | [velalab-paths](../crates/paths/) | `home`、`instances`、`firmware_cache` 和 `toolchains` 解析用户数据路径 |
 | [velalab-quickapp](../compilers/quickapp/) | `build` 调用官方构建器并返回 `StagedRpk`。持有该对象期间可读取其 `path`，释放时清理临时目录。`managed` 管理跨工程共享的 Toolkit 和 JSC |
@@ -122,8 +124,9 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 | 日志 | 同步调用 `logs(lines)` 读串口和宿主日志，`Logs.session` 和 `Logs.running` 标明日志所属的运行及其是否仍在运行。`read_log(LogSource::Quickapp, lines, false, None).await` 读快应用输出和 JS 调用栈，`LogSource::System` 读系统日志。第三个参数为 `true` 时先筛选错误，再取最近 `lines` 条 |
 | 硬件输入 | `device.model().hardware()` 查询支持项与范围，`session.hardware().await` 读取当前输入和采样数，`session.set_hardware(input).await` 设置 `HardwareInput`。`hardware::InputSpec` 描述范围、单位和分量。`HardwareReading.value` 按 `HardwareValue` 枚举读取，GNSS 仅报告信号。详见[传感器](SENSORS.md) |
 | 实时画面 | `session.frame().await` 获取一帧，`session.subscribe_frames().await` 持续接收原始画面 |
-| 截图 | `session.screenshot(None).await` 保存当前画面至实例目录的 `screenshot.png`。`session.screenshot(Some(path)).await` 只保存至指定路径。仅需内存中的 PNG 时使用 `session.frame().await?.png()?` |
-| 触摸 | `session.touch_down([x, y])`、`Touch::move_to([x, y])` 和 `Touch::up()`，或直接使用 `tap`、`swipe`、`wake`。触摸唤醒会读取已适配固件的上滑设置，`Wake.slide_up` 表示发出过上滑。`wake` 成功表示已亮屏并退出息屏表盘，`wake.sent()` 表示是否实际发送了唤醒动作 |
+| 截图 | `session.screenshot(None).await` 保存当前画面至调用进程工作目录的 `screenshot.png`。`session.screenshot(Some(path)).await` 只保存至指定路径。仅需内存中的 PNG 时使用 `session.frame().await?.png()?` |
+| 亮屏 | `session.wake().await?` 通过 Guest Tools 在固件界面线程调用 `screen_turn_on`，确认屏幕已进入可交互状态。已亮屏时 `Wake.sent` 为 `false`。从息屏表盘唤醒也走同一个入口。无需 GDB，调试服务未启用时无法请求亮屏 |
+| 触摸 | `session.touch_down([x, y])`、`Touch::move_to([x, y])` 和 `Touch::up()`，或直接使用 `tap`、`swipe`。测试触摸唤醒手势时显式发送相应输入 |
 | 手表按键 | `session.button(velalab_emulator::Button::Home, 100).await` 按压上键或表冠 100 毫秒，`Button::Down` 对应下键。可用按键见 `device.model().buttons`，支持旋转时可调用 `session.crown(steps).await`。仅在芯片调试时使用 `session.raw_xring_crown(counts)` 注入光学传感器计数 |
 | 快应用 | `session.quickapps(None)` 查全部，`session.quickapps(Some(package))` 查单包。`session.registered_apps()` 只读伴侣登记。用 `launch_app`、`stop_app`、`restart_app`、`uninstall_app` 分别控制生命周期 |
 | 设备时钟 | 每次开机自动校时一次。用 `session.set_time(time, None).await?` 发送 `chrono::DateTime<FixedOffset>` 和宿主时区。默认读取并沿用设备时制，服务未配置或属性缺失时交给固件决定。传 `Some(HourCycle::H12)` 或 `Some(HourCycle::H24)` 显式切换。返回已入队的时间字符串。用 `session.hour_cycle().await?` 读回时制，未发布返回 `None`，缺少 Guest Tools 会报错 |
@@ -142,7 +145,7 @@ async fn create_lab(host: &Host) -> anyhow::Result<InstanceIdentity> {
 }
 ```
 
-由 `device.model()` 取 `screen`、`shape`、`corner_radius`、`wake` 和 `buttons`。`model.visible_span(y)` 返回该行落在[屏幕轮廓](DEVICES.md#屏幕形状与遮罩)内的横坐标区间，包含起点且不包含终点。坐标及 RGB 缓冲区仍使用完整矩形。RFB 的行对齐已由宿主处理，212 像素和 466 像素宽的画面无需二次裁切。
+由 `device.model()` 取 `screen`、`shape`、`corner_radius` 和 `buttons`。`model.visible_span(y)` 返回该行落在[屏幕轮廓](DEVICES.md#屏幕形状与遮罩)内的横坐标区间，包含起点且不包含终点。坐标及 RGB 缓冲区仍使用完整矩形。RFB 的行对齐已由宿主处理，212 像素和 466 像素宽的画面无需二次裁切。
 
 ## 设备系统设置
 

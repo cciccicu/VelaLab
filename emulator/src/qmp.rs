@@ -202,7 +202,6 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin> Monitor<R, W> {
             bt_page_scan,
             xring: None,
             firmware_aod: None,
-            slide_up: None,
         })
     }
 

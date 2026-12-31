@@ -23,7 +23,6 @@ pub(super) const PRESET: Model = Model {
     uart: 1,
     buttons: &[],
     crown: false,
-    wake: WakeMethod::Tap,
     board_id: Some(2),
     storage: Storage::Yaffs {
         pages: 65536,

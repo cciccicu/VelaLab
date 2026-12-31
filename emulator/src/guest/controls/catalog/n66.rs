@@ -10,7 +10,7 @@ const fn bind(services: BandServices, (get, set): (u32, u32)) -> Bindings {
 
 #[rustfmt::skip]
 pub(in crate::guest) static N66_17: Bindings = bind(BandServices {
-    base: Bindings::new(0x200a8fb8, 0x2009b090, 0xc399254, 0xc141544, 0xc3f1858),
+    base: Bindings::new(0x200a8fb8, 0x2009b090, Display::new(0xc461880, 0xc45e834, 0xc45da5c, 0xc45e8a0, 0xc45e6a0, 0xc45e98c), 0xc399254, 0xc141544, 0xc3f1858),
     screen: Screen {
         dimmer: 0xc460170, auto_brightness: 0xc460300, brightness: 0xc46032c,
         double_tap: 0xc46023c, palm: 0xc4602d4, always_on: 0xc46019c, wrist: 0xc4601e4,
@@ -23,7 +23,7 @@ pub(in crate::guest) static N66_17: Bindings = bind(BandServices {
 
 #[rustfmt::skip]
 pub(in crate::guest) static N66_32: Bindings = bind(BandServices {
-    base: Bindings::new(0x200a8d30, 0x2009b330, 0xc392c94, 0xc141544, 0xc3e67a0),
+    base: Bindings::new(0x200a8d30, 0x2009b330, Display::new(0xc45fff0, 0xc45db30, 0xc45cd58, 0xc45db9c, 0xc45d99c, 0xc45dc88), 0xc392c94, 0xc141544, 0xc3e67a0),
     screen: Screen {
         dimmer: 0xc45f558, auto_brightness: 0xc45f6e8, brightness: 0xc45f714,
         double_tap: 0xc45f624, palm: 0xc45f6bc, always_on: 0xc45f584, wrist: 0xc45f5cc,
@@ -36,7 +36,7 @@ pub(in crate::guest) static N66_32: Bindings = bind(BandServices {
 
 #[rustfmt::skip]
 pub(in crate::guest) static N66_35: Bindings = bind(BandServices {
-    base: Bindings::new(0x200a8ca8, 0x2009b2b0, 0xc392e14, 0xc141534, 0xc3e6920),
+    base: Bindings::new(0x200a8ca8, 0x2009b2b0, Display::new(0xc460168, 0xc45dca8, 0xc45ced0, 0xc45dd14, 0xc45db14, 0xc45de00), 0xc392e14, 0xc141534, 0xc3e6920),
     screen: Screen {
         dimmer: 0xc45f6d0, auto_brightness: 0xc45f860, brightness: 0xc45f88c,
         double_tap: 0xc45f79c, palm: 0xc45f834, always_on: 0xc45f6fc, wrist: 0xc45f744,
@@ -50,7 +50,7 @@ pub(in crate::guest) static N66_35: Bindings = bind(BandServices {
 #[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static N66GL_2_3_98: Bindings = bind(BandServices {
-    base: Bindings::new(0x200ac628, 0x2009f200, 0xc38a6c0, 0xc14140c, 0xc3e1b00),
+    base: Bindings::new(0x200ac628, 0x2009f200, Display::new(0xc451558, 0xc44ea70, 0xc44dc98, 0xc44eadc, 0xc44e8dc, 0xc44ebc8), 0xc38a6c0, 0xc14140c, 0xc3e1b00),
     screen: Screen {
         dimmer: 0xc4503f8, auto_brightness: 0xc450588, brightness: 0xc4505b4,
         double_tap: 0xc4504c4, palm: 0xc45055c, always_on: 0xc450424, wrist: 0xc45046c,

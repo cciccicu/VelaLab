@@ -9,6 +9,9 @@ use std::io::Write;
 
 #[derive(Args)]
 pub struct Options {
+    /// 输出 JSON
+    #[arg(long)]
+    json: bool,
     /// 显示会话标识和退出详情，运行中另查调试端口、寄存器、时制、时钟和内存池
     #[arg(long)]
     details: bool,
@@ -41,7 +44,23 @@ impl Options {
             overview.issues.remove("hour_cycle");
             overview.issues.remove("registers");
         }
-        status(overview.status, self.details);
+        let guest = match challenge {
+            Some((session, token)) => Some(session?.guest_info(token).await?),
+            None => None,
+        };
+        if self.json {
+            let mut value = if self.details {
+                serde_json::to_value(&overview)?
+            } else {
+                summary(&overview)?
+            };
+            add_display_state(&mut value["status"], &overview.status)?;
+            if let Some(info) = guest {
+                value["guest"] = serde_json::to_value(info)?;
+            }
+            return crate::json(&value);
+        }
+        status(overview.status, self.details)?;
         if let Some(cycle) = overview.hour_cycle {
             println!("设备时制  {} 小时", u8::from(cycle));
         }
@@ -78,8 +97,7 @@ impl Options {
             )?;
         }
         super::issues(overview.issues);
-        if let Some((session, challenge)) = challenge {
-            let info = session?.guest_info(challenge).await?;
+        if let Some(info) = guest {
             writeln!(
                 out,
                 "{}  Guest Tools v{}  回显 {}  请求数 {}",
@@ -90,9 +108,69 @@ impl Options {
                 "设备运行 {} ms  QEMU 虚拟时间 {} ms  服务启动于虚拟时钟 {} ms",
                 info.uptime_ms, info.virtual_ms, info.service_start_ms
             )?;
+            writeln!(out, "设备 Unix 时间 {} ms", info.realtime_ms)?;
         }
         Ok(())
     }
+}
+
+fn add_display_state(value: &mut serde_json::Value, state: &Status) -> Result<()> {
+    if state.device.pid.is_some() {
+        value["debug_enabled"] = state.debug.is_some().into();
+    }
+    if let Some(p) = &state.probe {
+        value["screen_state"] = serde_json::to_value(p.screen_state())?;
+    }
+    Ok(())
+}
+
+fn summary(overview: &emulator::Overview) -> Result<serde_json::Value> {
+    use serde_json::json;
+    let s = &overview.status;
+    let mut status = serde_json::to_value(&s.device)?;
+    status["started"] = json!(s.started);
+    status["boot"] = json!(s.boot);
+    status["bluetooth"] = json!(s.bluetooth);
+    if let Some(probe) = &s.probe {
+        status["qmp"] = json!(probe.qmp);
+        if matches!(s.boot, Some(BootState::Starting)) {
+            status["bt_page_scan"] = json!(probe.bt_page_scan);
+        }
+    }
+    if let Some(exit) = &s.exit {
+        status["exit"] = json!({"at":exit.at, "code":exit.code, "reason":exit.reason});
+    }
+    if let Some(time) = &s.time_sent {
+        status["time_sent"] = json!(time);
+    }
+    for (key, error) in [
+        ("clock_error", &s.clock_error),
+        ("worker_error", &s.worker_error),
+        ("qmp_error", &s.qmp_error),
+    ] {
+        if let Some(error) = error {
+            status[key] = json!(error);
+        }
+    }
+    let diagnostics = overview.diagnostics.as_ref().map(|d| {
+        json!({
+            "info":{"version":d.info.version,"uptime_ms":d.info.uptime_ms},
+            "cpu_load":d.cpu_load,"locale":d.preferences.locale,
+            "tutorial":d.preferences.tutorial,"time_zone":d.preferences.time_zone,
+            "setup_errno":d.preferences.setup_errno
+        })
+    });
+    let faults = overview.faults.as_ref().map(|f| {
+        json!({
+            "last_reset":f.last_reset,
+            "uart":f.uart.iter().map(|u|json!({"reason":u.reason})).collect::<Vec<_>>()
+        })
+    });
+    Ok(json!({
+        "status":status,"config":overview.config,"resources":overview.resources,
+        "diagnostics":diagnostics,"faults":faults,"tasks":overview.tasks,
+        "storage":overview.storage,"issues":overview.issues
+    }))
 }
 
 fn val(v: Option<u32>) -> String {
@@ -130,8 +208,8 @@ fn diagnostics(s: GuestDiagnostics, details: bool, out: &mut impl Write) -> Resu
         }
         writeln!(
             out,
-            "{}  {}  服务启动于虚拟时钟 {} ms",
-            s.info.target, s.kernel, s.info.service_start_ms
+            "{}  {}  服务启动于虚拟时钟 {} ms  回显 {}  请求数 {}",
+            s.info.target, s.kernel, s.info.service_start_ms, s.info.echo, s.info.requests
         )?;
         writeln!(
             out,
@@ -197,18 +275,19 @@ fn faults(report: FaultReport, uart: u8, details: bool) {
 fn print_tasks(tasks: GuestTasks, out: &mut impl Write) -> Result<()> {
     writeln!(
         out,
-        "  PID  组号  优先级     CPU  栈已用/容量 (B)   状态和任务名"
+        "  PID  组号  优先级     CPU  栈已用/容量 (B)  扩展内存  状态和任务名"
     )?;
     for t in tasks.entries {
         writeln!(
             out,
-            "{:5} {:5} {:>6} {:>8} {:>7}/{:<7}  {}  {}",
+            "{:5} {:5} {:>6} {:>8} {:>7}/{:<7}  {}  {}  {}",
             t.pid,
             val(t.group),
             t.priority,
             t.usage.cpu_load.as_deref().unwrap_or("-"),
             val(t.usage.stack_used_bytes),
             val(t.usage.stack_bytes),
+            super::yes_no(t.usage.stack_in_extension),
             t.state,
             t.name
         )?;
@@ -219,15 +298,30 @@ fn print_tasks(tasks: GuestTasks, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
-pub fn started(result: Started) {
-    status(result.status, true);
+pub fn started(json: bool, result: Started) -> Result<()> {
+    if json {
+        let mut value = serde_json::to_value(&result)?;
+        add_display_state(&mut value["status"], &result.status)?;
+        return crate::json(&value);
+    }
+    status(result.status, true)?;
     if let Some(prefs) = result.guest_preferences {
         println!(
             "固件保存的语言和时区  {}  {}",
             prefs.locale.as_deref().unwrap_or("-"),
             prefs.time_zone.as_deref().unwrap_or("-")
         );
+        if let Some(offset) = prefs.time_zone_offset {
+            println!("时区偏移原值 {offset}");
+        }
+        if let Some(tutorial) = prefs.tutorial {
+            println!("新手引导  {}", super::yes_no(Some(tutorial)));
+        }
+        if let Some(errno) = prefs.setup_errno {
+            eprintln!("初始化设置失败  errno {errno}");
+        }
     }
+    Ok(())
 }
 
 fn local_time(value: Option<&str>) -> String {
@@ -243,15 +337,17 @@ fn local_time(value: Option<&str>) -> String {
     }
 }
 
-fn status(s: Status, details: bool) {
+fn status(s: Status, details: bool) -> Result<()> {
     let d = s.device;
     let running = d.pid.is_some();
     println!(
-        "{}  {} ({})  固件 {}  {}",
+        "{}  {} ({})  固件 {}  {}×{}  {}",
         d.instance,
         crate::instances::device_name(&d),
         d.model,
         d.version,
+        d.screen[0],
+        d.screen[1],
         if !running {
             "已停止"
         } else if s.probe.as_ref().is_some_and(|p| p.paused()) {
@@ -261,6 +357,17 @@ fn status(s: Status, details: bool) {
         }
     );
 
+    if let Some(pid) = d.pid {
+        println!("进程  PID {pid}");
+    }
+    if details {
+        if let Some(path) = &s.logs {
+            println!("日志目录  {}", path.display());
+        }
+        if let Some(at) = &s.uart_updated {
+            println!("串口更新  {}", local_time(Some(at)));
+        }
+    }
     if let Some(session) = &s.session {
         let label = if running {
             "启动时间"
@@ -282,7 +389,6 @@ fn status(s: Status, details: bool) {
             (Some("guest-shutdown"), _) => "设备请求关机",
             (Some("guest-panicked"), _) => "固件崩溃",
             (Some(reason), _) => reason,
-            (None, _) if exit.requested.as_deref() == Some("forced") => "宿主请求强制关闭",
             _ => "原因未知",
         };
         println!("最近退出  {}  {reason}", local_time(exit.at.as_deref()));
@@ -317,6 +423,23 @@ fn status(s: Status, details: bool) {
         println!("UART  127.0.0.1:{}", ports.uart);
     }
     if let Some(ref p) = s.probe {
+        if details {
+            println!(
+                "面板可见  {}  蓝牙寻呼扫描  {}",
+                super::yes_no(Some(p.panel_visible)),
+                super::yes_no(Some(p.bt_page_scan))
+            );
+            if let Some(frame) = &p.last_frame {
+                println!("最近画面  {frame}");
+            }
+            if let Some(aod) = p.firmware_aod {
+                println!("固件息屏表盘  {}", super::yes_no(Some(aod)));
+            }
+            if let Some(xring) = &p.xring {
+                println!("Xring");
+                crate::report::show(false, xring)?;
+            }
+        }
         if p.qmp != "running" && !p.paused() {
             println!("虚拟机状态  {}", p.qmp);
         }
@@ -334,22 +457,27 @@ fn status(s: Status, details: bool) {
     }
     if let Some(e) = s.worker_error {
         eprintln!("管理进程未响应  {e}");
-        return;
+        return Ok(());
     }
     match s.boot {
-        None => return,
+        None => return Ok(()),
         Some(BootState::Starting) => {
             println!("固件  启动中");
-            if let Some(p) = s.probe
-                && !p.bt_page_scan
-            {
-                println!("蓝牙  尚未开放连接");
+            if let Some(p) = s.probe {
+                println!(
+                    "蓝牙  {}",
+                    if p.bt_page_scan {
+                        "已开放连接"
+                    } else {
+                        "尚未开放连接"
+                    }
+                );
             }
-            return;
+            return Ok(());
         }
         Some(BootState::Failed { error }) => {
             eprintln!("固件启动检查失败  {error}");
-            return;
+            return Ok(());
         }
         Some(BootState::Ready) => println!("固件  已就绪"),
     }
@@ -370,6 +498,7 @@ fn status(s: Status, details: bool) {
     } else if s.time_sent.is_none() {
         println!("等待首次校时，若设备显示配对请求，请在设备上确认");
     }
+    Ok(())
 }
 
 fn registers(r: emulator::faults::Registers) {

@@ -24,7 +24,6 @@ pub(super) const PRESET: Model = Model {
     uart: 0,
     buttons: &[Button::Home, Button::Down],
     crown: true,
-    wake: WakeMethod::Home,
     board_id: Some(2),
     storage: Storage::Emmc {
         gib: 4,

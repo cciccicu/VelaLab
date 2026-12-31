@@ -243,9 +243,9 @@ impl Inspector {
         ensure!(p.qmp == "running", "QEMU 当前状态为 {}", p.qmp);
         ensure!(p.last_frame.is_some(), "固件尚未输出首帧");
         match p.screen_state() {
-            crate::ScreenState::Off => anyhow::bail!("屏幕未点亮，请先唤醒后再观察"),
+            crate::ScreenState::Off => anyhow::bail!(crate::ErrorCode::ScreenOff.with_message("屏幕已熄灭，请先唤醒后再观察")),
             crate::ScreenState::AlwaysOn => {
-                anyhow::bail!("息屏表盘不提供活动控件树，请先唤醒后再观察")
+                anyhow::bail!(crate::ErrorCode::ScreenOff.with_message("当前显示息屏表盘，请先唤醒后再观察活动页面"))
             }
             crate::ScreenState::Awake => Ok(p),
         }

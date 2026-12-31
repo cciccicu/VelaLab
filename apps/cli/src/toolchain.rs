@@ -9,7 +9,7 @@ use velalab_project::toolchain::{
 #[derive(Subcommand)]
 pub enum Toolchain {
     /// 查看 VelaLab 管理的工具版本
-    List,
+    List(crate::Output),
     /// 检查工程或指定类型的开发环境
     Check {
         /// quickapp、canopus、watchface 或 easyface，可加 @版本
@@ -47,6 +47,9 @@ pub enum Toolchain {
     },
     /// 移除一个受管工具，多个版本时请指定版本
     Remove {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
         /// quickapp、canopus 或 easyface，可加 @版本
         tool: String,
     },
@@ -54,6 +57,12 @@ pub enum Toolchain {
 
 #[derive(Args)]
 pub struct Selection {
+    /// 显示 Canopus SDK 的提交、目标及编译工具
+    #[arg(long)]
+    details: bool,
+    /// 输出 JSON
+    #[arg(long)]
+    json: bool,
     /// 指定工程目录或入口
     #[arg(long)]
     project: Option<PathBuf>,
@@ -72,8 +81,12 @@ fn parse_tool(value: &str) -> Result<(&str, Option<&str>)> {
     }
 }
 
-fn list() -> Result<()> {
-    let rows = manage::list()?
+fn list(output: crate::Output) -> Result<()> {
+    let tools = manage::list()?;
+    if output.json {
+        return crate::json(&tools);
+    }
+    let rows = tools
         .into_iter()
         .map(|tool| {
             let mut versions = if tool.versions.is_empty() {
@@ -91,9 +104,12 @@ fn list() -> Result<()> {
     Ok(())
 }
 
-fn remove(value: &str) -> Result<()> {
+fn remove(value: &str, json: bool) -> Result<()> {
     let (tool, version) = parse_tool(value)?;
     let id = manage::remove(tool, version)?;
+    if json {
+        return crate::json(&serde_json::json!({"kind":tool,"version":id}));
+    }
     println!("已移除 {tool} {id}");
     Ok(())
 }
@@ -107,6 +123,10 @@ impl Selection {
     ) -> Result<()> {
         let (kind, version) = match tool.as_deref() {
             Some(tool) => {
+                ensure!(
+                    !matches!(tool, "." | "..") && !tool.contains(['/', '\\']),
+                    "位置参数应为工具类型。检查工程请用 --project \"{tool}\""
+                );
                 let (kind, version) = parse_tool(tool)?;
                 (Some(kind), version)
             }
@@ -115,7 +135,7 @@ impl Selection {
         let project = self
             .project
             .or_else(|| kind.is_none().then(|| PathBuf::from(".")));
-        let report = manage::run(
+        let mut report = manage::run(
             operation,
             project,
             kind,
@@ -124,6 +144,35 @@ impl Selection {
             self.language.as_deref(),
         )
         .await?;
+        if !self.details {
+            report.canopus = None;
+        }
+        if self.json {
+            crate::json(&report)?;
+        } else {
+            let source = match report.status.source {
+                Source::Custom => "自定义命令",
+                Source::Builtin => "内置",
+                Source::External => "外部",
+                Source::Managed => "受管",
+            };
+            let state = if report.status.ready {
+                "已就绪"
+            } else {
+                "未就绪"
+            };
+            println!(
+                "{} {}  {source}  {state}",
+                report.kind,
+                report.status.version.as_deref().unwrap_or_default()
+            );
+            if let Some(path) = &report.status.path {
+                println!("工具路径  {}", path.display());
+            }
+            if let Some(sdk) = &report.canopus {
+                crate::report::show(false, sdk)?;
+            }
+        }
         if let Err(error) = report.require_ready() {
             if operation == Operation::Check
                 && report.status.source == Source::Managed
@@ -142,24 +191,6 @@ impl Selection {
             }
             return Err(error);
         }
-        let source = match report.status.source {
-            Source::Custom => {
-                println!("quickapp  调试和发布均使用自定义命令，工具和依赖由命令自行管理");
-                return Ok(());
-            }
-            Source::Builtin => "内置",
-            Source::External => "外部",
-            Source::Managed => "受管",
-        };
-        let mut version = report.status.version.unwrap_or_default();
-        if let Some(commit) = report.canopus.and_then(|d| d.sdk_commit) {
-            version.push('+');
-            version.extend(commit.chars().take(7));
-        }
-        println!("{} {version}  {source}  已就绪", report.kind);
-        if let Some(path) = report.status.path {
-            println!("工具路径  {}", path.display());
-        }
         Ok(())
     }
 }
@@ -167,7 +198,7 @@ impl Selection {
 impl Toolchain {
     pub async fn run(self) -> Result<()> {
         match self {
-            Self::List => list(),
+            Self::List(output) => list(output),
             Self::Check {
                 tool,
                 selection,
@@ -192,7 +223,7 @@ impl Toolchain {
                     .await
             }
             Self::Update { tool, selection } => selection.run(Operation::Update, tool, None).await,
-            Self::Remove { tool } => remove(&tool),
+            Self::Remove { tool, json } => remove(&tool, json),
         }
     }
 }

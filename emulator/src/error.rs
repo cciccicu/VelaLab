@@ -38,6 +38,7 @@ pub enum ErrorCode {
     Busy,
     Timeout,
     WidgetPending,
+    ScreenOff,
     SessionChanged,
     BootFailed,
     DebugRequired,
@@ -156,7 +157,9 @@ impl OperationError {
         } else if let Some(io) = error.downcast_ref::<std::io::Error>() {
             match io.kind() {
                 std::io::ErrorKind::NotFound => ErrorCode::PathNotFound,
-                std::io::ErrorKind::PermissionDenied => ErrorCode::PermissionDenied,
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => {
+                    ErrorCode::PermissionDenied
+                }
                 std::io::ErrorKind::AlreadyExists => ErrorCode::PathAlreadyExists,
                 std::io::ErrorKind::TimedOut => ErrorCode::Timeout,
                 std::io::ErrorKind::InvalidInput => ErrorCode::InvalidArgument,

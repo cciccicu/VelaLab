@@ -9,15 +9,21 @@ use velalab_device_io::settings::{Auto, Key, Value};
 #[derive(Subcommand)]
 pub enum Command {
     /// 列出固件支持的设置、写入权限和取值范围，关机时也可查询
-    List,
+    List(crate::Output),
     /// 读取运行值和已发布的属性，两者不同时分别显示
     Get {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
         /// 用 settings list 查看当前固件提供的设置
         #[arg(value_parser = parse_key)]
         key: Key,
     },
     /// 等待写入生效并发布，固件支持时提交设置库中全部待保存项
     Set {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
         /// 用 settings list 查看可写项和取值范围
         #[arg(value_parser = parse_key)]
         key: Key,
@@ -135,8 +141,11 @@ fn show(r: SettingReading) {
 impl Command {
     pub async fn run(self, device: &Device) -> Result<()> {
         match self {
-            Self::List => {
+            Self::List(output) => {
                 let list = device.settings_catalog()?;
+                if output.json {
+                    return crate::json(&list);
+                }
                 crate::table(
                     &["设置", "权限", "可选值"],
                     list.entries
@@ -159,26 +168,40 @@ impl Command {
                     }
                 );
             }
-            Self::Get { key } => {
+            Self::Get { key, json } => {
                 let reading = device.session()?.settings().read(key.into()).await?;
                 if let (Err(live), Err(published)) = (&reading.live, &reading.published) {
                     anyhow::bail!("{}  运行值与属性均读取失败，{live}，{published}", name(key));
                 }
+                if json {
+                    return crate::json(&reading);
+                }
                 show(reading);
             }
-            Self::Set { key, value } => {
-                let (reading, saved) = device
+            Self::Set { key, value, json } => {
+                let result = device
                     .session()?
                     .settings()
                     .write_and_save(key.setting(parse(key, &value)?)?)
-                    .await
-                    .inspect_err(|error| {
-                        if let Some(e) =
-                            error.downcast_ref::<emulator::settings::PublicationError>()
-                        {
-                            show(e.last.clone());
-                        }
-                    })?;
+                    .await;
+                if let Err(error) = &result
+                    && let Some(e) = error.downcast_ref::<emulator::settings::PublicationError>()
+                {
+                    if json {
+                        crate::json(&serde_json::json!({"observed":e.last}))?;
+                    } else {
+                        show(e.last.clone());
+                    }
+                }
+                let (reading, saved) = result?;
+                if json {
+                    let commit = match saved {
+                        Some(Commit::Confirmed) => "confirmed",
+                        Some(Commit::Submitted) => "submitted",
+                        None => "firmware",
+                    };
+                    return crate::json(&serde_json::json!({"observed":reading,"commit":commit}));
+                }
                 show(reading);
                 println!(
                     "{}",

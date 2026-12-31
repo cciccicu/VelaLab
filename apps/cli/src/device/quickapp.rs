@@ -49,15 +49,24 @@ pub enum AppData {
 }
 
 impl Command {
-    pub(super) async fn run(self, target: Target<'_>) -> Result<()> {
+    pub(super) async fn run(self, target: Target<'_>, json: bool) -> Result<()> {
         match self {
             Self::Install(args) => {
                 target
-                    .install(ResourceKind::QuickApp, args.file, args.if_changed)
+                    .install(
+                        ResourceKind::QuickApp,
+                        args.file,
+                        args.if_changed,
+                        args.details,
+                        json,
+                    )
                     .await?
             }
             Self::List { package } => {
                 let snapshot = target.session()?.quickapps(package.as_deref()).await?;
+                if json {
+                    return crate::json(&snapshot);
+                }
                 let incomplete = !snapshot.issues.is_empty();
                 super::issues(snapshot.issues);
                 if incomplete && snapshot.apps.is_empty() {
@@ -116,7 +125,10 @@ impl Command {
             Self::Data { package, action } => match action {
                 None => {
                     let data = target.session()?.app_data(&package).await?;
-                    println!("程序  {}", data.program);
+                    if json {
+                        return crate::json(&data);
+                    }
+                    println!("{}  程序  {}", data.package, data.program);
                     if let Some(pid) = data.pid {
                         println!("运行中  PID {pid}");
                     }
@@ -129,34 +141,44 @@ impl Command {
                 }
                 Some(AppData::Clear) => {
                     let n = target.session()?.clear_app_data(&package).await?;
+                    if json {
+                        return crate::json(&serde_json::json!({"package":package,"removed":n}));
+                    }
                     println!("已清理 {package} 的 {n} 个文件和目录");
                 }
-                Some(AppData::Export { archive }) => report(
-                    "导出",
-                    &package,
-                    target
+                Some(AppData::Export { archive }) => {
+                    let stats = target
                         .session()?
                         .export_app_data(&package, &archive)
-                        .await?,
-                ),
-                Some(AppData::Import { archive }) => report(
-                    "导入",
-                    &package,
-                    target
+                        .await?;
+                    return transfer(json, "导出", &package, &archive, stats);
+                }
+                Some(AppData::Import { archive }) => {
+                    let stats = target
                         .session()?
                         .import_app_data(&package, &archive)
-                        .await?,
-                ),
+                        .await?;
+                    return transfer(json, "导入", &package, &archive, stats);
+                }
             },
-            Self::Stop { package } => match target.session()?.stop_app(&package).await? {
-                emulator::StopOutcome::Stopped => println!("已退出 {package}"),
-                emulator::StopOutcome::AlreadyStopped => println!("{package} 未在运行"),
-            },
+            Self::Stop { package } => {
+                let outcome = target.session()?.stop_app(&package).await?;
+                if json {
+                    return crate::json(&serde_json::json!({"package":package,"outcome":outcome}));
+                }
+                match outcome {
+                    emulator::StopOutcome::Stopped => println!("已退出 {package}"),
+                    emulator::StopOutcome::AlreadyStopped => println!("{package} 未在运行"),
+                }
+            }
             Self::Restart { package, page } => {
                 let pid = target
                     .session()?
                     .restart_app(&package, page.as_deref())
                     .await?;
+                if json {
+                    return crate::json(&serde_json::json!({"package":package,"pid":pid}));
+                }
                 println!("已启动 {package}  PID {pid}");
             }
             Self::Launch { package, page } => {
@@ -164,10 +186,16 @@ impl Command {
                     .session()?
                     .launch_app(&package, page.as_deref())
                     .await?;
+                if json {
+                    return crate::json(&serde_json::json!({"package":package,"queued":true}));
+                }
                 println!("{package} 启动请求已入队");
             }
             Self::Remove { package } => {
                 target.session()?.uninstall_app(&package).await?;
+                if json {
+                    return crate::json(&serde_json::json!({"removed":package}));
+                }
                 println!("已卸载 {package}");
             }
         }
@@ -175,9 +203,25 @@ impl Command {
     }
 }
 
-fn report(op: &str, package: &str, stats: GuestDataTransfer) {
+fn transfer(
+    json: bool,
+    op: &str,
+    package: &str,
+    archive: &std::path::Path,
+    stats: GuestDataTransfer,
+) -> Result<()> {
+    if json {
+        return crate::json(&serde_json::json!({
+            "package":package, "archive":archive, "files":stats.files,
+            "directories":stats.directories, "bytes":stats.bytes
+        }));
+    }
     println!(
-        "已{op} {package}  {} 个目录  {} 个文件  {} B",
-        stats.directories, stats.files, stats.bytes
+        "已{op} {package}  {} 个目录  {} 个文件  {} B  {}",
+        stats.directories,
+        stats.files,
+        stats.bytes,
+        archive.display()
     );
+    Ok(())
 }

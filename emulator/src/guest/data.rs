@@ -270,7 +270,7 @@ impl Session {
         if NESTED.program(package)?.len() + 1 + name.len() <= MAX_PATH_BYTES {
             return Ok(());
         }
-        let layout = if self.active()?.endpoints.guest.is_some() {
+        let layout = if self.active()?.endpoints.guest_tools {
             self.guest().await?.app_layout(package).await?
         } else {
             None
@@ -316,7 +316,7 @@ impl Session {
     }
 
     pub async fn export_app_data(&self, package: &str, output: &Path) -> Result<GuestDataTransfer> {
-        let _guard = self.lock_app(package)?;
+        let _guard = self.lock_app(package).await?;
         let output = std::path::absolute(output)?;
         ensure!(
             !output.try_exists()?,
@@ -354,7 +354,7 @@ impl Session {
     }
 
     pub async fn clear_app_data(&self, package: &str) -> Result<usize> {
-        let _guard = self.lock_app(package)?;
+        let _guard = self.lock_app(package).await?;
         let (mut c, layout) = self.data_client(package).await?;
         let files = c.data_tree(layout, package).await?;
         let limit = self.device.guest_profile()?.layout.dirent_bytes;
@@ -385,7 +385,7 @@ impl Session {
         package: &str,
         archive: &Path,
     ) -> Result<GuestDataTransfer> {
-        let _guard = self.lock_app(package)?;
+        let _guard = self.lock_app(package).await?;
         let (mut c, layout) = self.data_client(package).await?;
         let available = c.storage("/data").await?.available_bytes;
         let boot = c.boot.clone();

@@ -48,14 +48,17 @@ pub enum Action {
     RestoreFactoryMirror,
 }
 
-fn save(local: PathBuf, data: &[u8]) -> Result<()> {
+fn save(json: bool, local: PathBuf, data: &[u8]) -> Result<()> {
     use std::io::Write;
     fs::File::create_new(&local)?.write_all(data)?;
+    if json {
+        return crate::json(&serde_json::json!({"path":local,"bytes":data.len()}));
+    }
     println!("已保存 {} 字节到 {}", data.len(), local.display());
     Ok(())
 }
 impl Action {
-    pub(super) fn run(self, device: &emulator::Device) -> Result<()> {
+    pub(super) fn run(self, device: &emulator::Device, json: bool) -> Result<()> {
         let mut storage = device.offline()?;
         match self {
             Self::List {
@@ -68,6 +71,9 @@ impl Action {
                 } else {
                     storage.files(&partition)?.list(&path)?
                 };
+                if json {
+                    return crate::json(&items);
+                }
                 for item in items {
                     let kind = match item.kind {
                         Kind::Directory => "目录",
@@ -86,9 +92,17 @@ impl Action {
                 romfs,
             } => {
                 return if romfs {
-                    save(local, storage.romfs(&partition)?.read(&path, usize::MAX)?)
+                    save(
+                        json,
+                        local,
+                        storage.romfs(&partition)?.read(&path, usize::MAX)?,
+                    )
                 } else {
-                    save(local, &storage.files(&partition)?.read(&path, usize::MAX)?)
+                    save(
+                        json,
+                        local,
+                        &storage.files(&partition)?.read(&path, usize::MAX)?,
+                    )
                 };
             }
             Self::Put {
@@ -98,14 +112,16 @@ impl Action {
                 replace,
             } => {
                 ensure!(local.is_file(), "请选择本地文件");
+                let data = fs::read(local)?;
                 storage.edit_files(
                     &partition,
                     &[Edit::Put {
                         path: &path,
-                        data: &fs::read(local)?,
+                        data: &data,
                         replace,
                     }],
                 )?;
+                return written(json, &partition, &path, data.len());
             }
             Self::Mkdir { partition, path } => {
                 storage.edit_files(&partition, &[Edit::Mkdir(&path)])?
@@ -125,20 +141,42 @@ impl Action {
                 storage.edit_files(&partition, &[Edit::Remove(&path)])?
             }
             Self::ExportRomfs { partition, local } => {
-                return save(local, storage.romfs(&partition)?.image());
+                return save(json, local, storage.romfs(&partition)?.image());
             }
             Self::ReplaceRomfs { partition, local } => {
-                storage.replace_romfs(&partition, &fs::read(local)?)?
+                let data = fs::read(local)?;
+                storage.replace_romfs(&partition, &data)?;
+                return written(json, &partition, "/", data.len());
             }
-            Self::FactoryInfo => return crate::json(&storage.factory_info()?),
+            Self::FactoryInfo => return crate::report::show(json, &storage.factory_info()?),
             Self::RestoreFactoryMirror => {
-                if !storage.restore_factory_mirror()? {
-                    println!("无需修复");
-                    return Ok(());
+                let restored = storage.restore_factory_mirror()?;
+                if json {
+                    return crate::json(&serde_json::json!({"restored":restored}));
                 }
+                println!(
+                    "{}",
+                    if restored {
+                        "已修复镜像副本"
+                    } else {
+                        "无需修复"
+                    }
+                );
+                return Ok(());
             }
+        }
+        if json {
+            return crate::json(&serde_json::json!({"written":true}));
         }
         println!("已写入关机实例");
         Ok(())
     }
+}
+
+fn written(json: bool, partition: &str, path: &str, bytes: usize) -> Result<()> {
+    if json {
+        return crate::json(&serde_json::json!({"partition":partition,"path":path,"bytes":bytes}));
+    }
+    println!("已写入 {partition}  {path}  {bytes} 字节");
+    Ok(())
 }

@@ -48,7 +48,7 @@ impl Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static N67_171: Bindings = Services {
-    base: Bindings::new(0x200d3710, 0x200b6680, 0xc381a3c, 0xc0c3434, 0xc49f828),
+    base: Bindings::new(0x200d3710, 0x200b6680, Display::new(0xc451c3c, 0xc44ef88, 0xc44e208, 0xc44eff4, 0xc44edf8, 0xc44f0e0), 0xc381a3c, 0xc0c3434, 0xc49f828),
     screen: Screen {
         dimmer: 0xc44e1dc, auto_brightness: 0xc44f298, brightness: 0xc44f2c4,
         double_tap: 0xc44e014, palm: 0xc44e0ac, always_on: 0xc44dbbc, wrist: 0xc44de60,
@@ -60,7 +60,7 @@ pub(in crate::guest) static N67_171: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static N67_175: Bindings = Services {
-    base: Bindings::new(0x200d29b8, 0x200b6680, 0xc384cac, 0xc0c3434, 0xc49dbf4),
+    base: Bindings::new(0x200d29b8, 0x200b6680, Display::new(0xc450978, 0xc44e798, 0xc44da18, 0xc44e804, 0xc44e608, 0xc44e8f0), 0xc384cac, 0xc0c3434, 0xc49dbf4),
     screen: Screen {
         dimmer: 0xc44d9ec, auto_brightness: 0xc44eaa8, brightness: 0xc44ead4,
         double_tap: 0xc44d824, palm: 0xc44d8bc, always_on: 0xc44d3cc, wrist: 0xc44d670,
@@ -72,7 +72,7 @@ pub(in crate::guest) static N67_175: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static N67_187: Bindings = Services {
-    base: Bindings::new(0x200d2940, 0x200b5be0, 0xc37fc2c, 0xc0c29b4, 0xc49f368),
+    base: Bindings::new(0x200d2940, 0x200b5be0, Display::new(0xc450aa8, 0xc44dfc8, 0xc44d248, 0xc44e034, 0xc44de38, 0xc44e120), 0xc37fc2c, 0xc0c29b4, 0xc49f368),
     screen: Screen {
         dimmer: 0xc44d21c, auto_brightness: 0xc44e2d8, brightness: 0xc44e304,
         double_tap: 0xc44d054, palm: 0xc44d0ec, always_on: 0xc44cbfc, wrist: 0xc44cea0,
@@ -84,7 +84,7 @@ pub(in crate::guest) static N67_187: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static N67_190: Bindings = Services {
-    base: Bindings::new(0x200d1684, 0x200b5bd0, 0xc3802bc, 0xc0c29b4, 0xc49d69c),
+    base: Bindings::new(0x200d1684, 0x200b5bd0, Display::new(0xc44e76c, 0xc44c990, 0xc44bc10, 0xc44c9fc, 0xc44c800, 0xc44cae8), 0xc3802bc, 0xc0c29b4, 0xc49d69c),
     screen: Screen {
         dimmer: 0xc44bbe4, auto_brightness: 0xc44cca0, brightness: 0xc44cccc,
         double_tap: 0xc44ba1c, palm: 0xc44bab4, always_on: 0xc44b5c4, wrist: 0xc44b868,

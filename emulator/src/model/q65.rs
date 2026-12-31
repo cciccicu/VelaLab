@@ -24,7 +24,6 @@ pub(super) const PRESET: Model = Model {
     uart: 2,
     buttons: &[Button::Home, Button::Down],
     crown: false,
-    wake: WakeMethod::Home,
     board_id: None,
     storage: Storage::Resource { pages: 120320 },
     factory: Factory::LittleFs {

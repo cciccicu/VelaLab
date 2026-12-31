@@ -70,9 +70,16 @@ impl Service {
             .await
         {
             let error = OperationError::new(e, ErrorCode::BootFailed);
-            eprintln!("固件启动检查失败，{error}");
+            log::info!("固件启动检查失败，{error}");
             self.update(generation, |s| s.boot = BootState::Failed { error });
             return;
+        }
+        // A dedicated firmware session for this boot, independent of setup,
+        // pairing, the debug sockets and the lifetime of any client window.
+        if self.guest.is_some()
+            && let Err(error) = self.session.keep_awake(true).await
+        {
+            log::warn!("未能启用调试常亮，{error:#}");
         }
         // Publish firmware readiness before opening the first companion link.
         if !self.update(generation, |s| s.boot = BootState::Ready) {
@@ -89,7 +96,7 @@ impl Service {
             crate::guest::setup::with_confirmation(&self.session, &self.radio, &self.probe, sync)
                 .await
         } else {
-            eprintln!("正在连接设备，若出现配对请求请在设备上确认");
+            log::info!("正在连接设备，若出现配对请求请在设备上确认");
             sync.await
         }
         .and_then(|outcome| {
@@ -100,8 +107,8 @@ impl Service {
         })
         .map_err(|e| OperationError::new(e, ErrorCode::DeviceOperationFailed));
         match &result {
-            Ok(time) => eprintln!("开机校时已入队 {time}"),
-            Err(error) => eprintln!("开机校时失败，{error}"),
+            Ok(time) => log::info!("开机校时已入队 {time}"),
+            Err(error) => log::info!("开机校时失败，{error}"),
         }
         self.update(generation, |s| {
             s.clock = Some(result.map(|time| s.time_sent = Some(time)));

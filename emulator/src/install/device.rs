@@ -60,7 +60,7 @@ impl Session {
     }
 
     pub async fn uninstall_app(&self, package: &str) -> Result<(), Failure> {
-        let _guard = self.lock_app(package)?;
+        let _guard = self.lock_app(package).await?;
         let op = Operation::Uninstall {
             package: package.to_owned(),
         };

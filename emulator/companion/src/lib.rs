@@ -71,20 +71,6 @@ impl std::error::Error for CompanionDisconnected {}
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
 
-struct BridgeLog;
-
-impl log::Log for BridgeLog {
-    fn enabled(&self, meta: &log::Metadata) -> bool {
-        meta.target() == "emubt" && meta.level() <= log::Level::Info
-    }
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            eprintln!("{}", record.args());
-        }
-    }
-    fn flush(&self) {}
-}
-
 fn development_key(dir: &Path) -> Result<String> {
     let data: Value = serde_json::from_slice(&fs::read(dir.join("companion.json"))?)?;
     Ok(data["authkey"]
@@ -171,8 +157,6 @@ pub struct Radio {
 
 impl Radio {
     pub fn new(addr: String, dir: PathBuf, port: u16) -> Result<Self> {
-        log::set_logger(&BridgeLog).map_err(|e| anyhow!("{e}"))?;
-        log::set_max_level(log::LevelFilter::Info);
         ecs::init_runtime_default();
         Ok(Self {
             messages: interconnect::listen(addr.clone()),

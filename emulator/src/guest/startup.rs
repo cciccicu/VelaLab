@@ -18,7 +18,7 @@ fn clock_flag(value: &[u8]) -> Result<Option<bool>> {
 
 impl Session {
     pub(crate) async fn clock_format(&self) -> Result<Option<bool>> {
-        if self.active()?.endpoints.guest.is_none() {
+        if !self.active()?.endpoints.guest_tools {
             return Ok(None);
         }
         let mut client = self.guest().await?;

@@ -16,8 +16,10 @@ pub use diagnostics::{
     GuestDiagnostics, GuestHeap, GuestPreferences, GuestStorage, GuestTask, GuestTasks, GuestUsage,
 };
 mod logs;
+mod mailbox;
 use logs::GuestLog;
 pub use logs::GuestLogCursor;
+pub(crate) use mailbox::Mailbox;
 pub(crate) mod controls;
 mod image;
 mod install;
@@ -34,15 +36,15 @@ mod terminal;
 pub use terminal::{GuestTerminal, NshCommands, TerminalFrame};
 #[path = "../guest/wire.rs"]
 mod wire;
+use crate::protocol::{self as ipc, Channel, Request};
 use crate::{Device, Session};
 use anyhow::{Context, Result, ensure};
 pub(crate) use install::GuestSettings;
 pub(crate) use install::ROM;
 use serde::Serialize;
-use std::{fs::File, net::Ipv4Addr, time::Duration};
+use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
     time::{Instant, timeout_at},
 };
 use wire::*;
@@ -53,6 +55,7 @@ const WAIT: Duration = Duration::from_secs(3);
 // diagnostics and other individual frames retain their shorter budget.
 const UI_WAIT: Duration = Duration::from_secs(16);
 const SLOT_WAIT: Duration = Duration::from_millis(750);
+const STREAM_WAIT: Duration = Duration::from_secs(15);
 #[derive(Debug)]
 pub(crate) enum LinkError {
     Disabled,
@@ -86,12 +89,6 @@ fn link_failures_keep_their_machine_codes() {
     }
 }
 
-struct Connection {
-    stream: TcpStream,
-    _slot: File,
-    next: File,
-}
-
 struct Reply {
     arg: u32,
     data: Vec<u8>,
@@ -102,7 +99,7 @@ fn protocol(message: &'static str) -> crate::OperationError {
 }
 
 struct Client {
-    link: Option<Connection>,
+    link: Option<Channel>,
     session: Session,
     boot: String,
     /// Virtual clock at the greeting, for timing actions on slow TCG guests.
@@ -111,21 +108,6 @@ struct Client {
     /// All frames of a bounded observation share its wall-clock deadline.
     deadline: Option<Instant>,
     id: u32,
-}
-
-async fn acquire(file: &File, deadline: Instant) -> Result<()> {
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(()),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                if Instant::now() >= deadline {
-                    return Err(GuestError(-16)).context("此实例的 Guest Tools 正忙");
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
-        }
-    }
 }
 
 fn word(buf: &[u8], index: usize) -> u32 {
@@ -142,27 +124,24 @@ impl Client {
         Ok(response.arg == 1)
     }
 
-    // Only between complete chunks. A waiting peer holds 'next' until it
-    // has the slot, so it cannot be overtaken by the transfer resuming.
-    // No disconnect on an uncontended transfer, and no frame is replayed.
+    // Yield only between confirmed chunks. The supervisor keeps the same
+    // connection pinned to this boot while other clients use the mailbox.
     async fn share_slot(&mut self) -> Result<()> {
         if self.since.elapsed() < Duration::from_millis(200) {
             return Ok(());
         }
+        let mut io = self.link.take().context(LinkError::Disconnected)?;
+        let deadline = self
+            .deadline
+            .unwrap_or_else(|| Instant::now() + STREAM_WAIT);
+        timeout_at(deadline, async {
+            io.get_mut().write_u32_le(mailbox::YIELD).await?;
+            ipc::response::<()>(&mut io).await
+        })
+        .await
+        .context("等待 Guest Tools 继续传输超时")??;
+        self.link = Some(io);
         self.since = Instant::now();
-        let next = &self.link.as_ref().context(LinkError::Disconnected)?.next;
-        match next.try_lock() {
-            Ok(()) => return Ok(next.unlock()?),
-            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
-            Err(std::fs::TryLockError::WouldBlock) => (),
-        }
-        drop(self.link.take());
-        let peer = match self.deadline {
-            Some(deadline) => self.session.guest_until(deadline).await?,
-            None => self.session.resume_stream().await?,
-        };
-        ensure!(peer.boot == self.boot, crate::OperationError::changed());
-        *self = peer;
         Ok(())
     }
 
@@ -200,16 +179,14 @@ impl Client {
         // or incomplete frame must not be mistaken for the next command's result.
         let mut link = self.link.take().context(LinkError::Disconnected)?;
         let (status, reply) = timeout_at(deadline, async {
-            let stream = &mut link.stream;
             let mut header = [0; HEADER];
-            stream
+            link.get_mut()
                 .write_all(&request)
                 .await
                 .context(LinkError::Disconnected)?;
             // A length-only frame comes from the mailbox, before the
             // firmware has accepted this request. EOF alone is ambiguous.
-            stream
-                .read_exact(&mut header[..4])
+            link.read_exact(&mut header[..4])
                 .await
                 .context(LinkError::Disconnected)?;
             ensure!(
@@ -217,8 +194,7 @@ impl Client {
                 crate::ErrorCode::Busy
                     .with_message("Guest Tools 仍在处理前一个请求，本次请求未送达设备")
             );
-            stream
-                .read_exact(&mut header[4..])
+            link.read_exact(&mut header[4..])
                 .await
                 .context(LinkError::Disconnected)?;
             let [len, magic, id, operation, status, arg]: [u32; HEADER / 4] =
@@ -232,8 +208,7 @@ impl Client {
                 LinkError::Protocol
             );
             let mut data = vec![0; len - HEADER];
-            stream
-                .read_exact(&mut data)
+            link.read_exact(&mut data)
                 .await
                 .context(LinkError::Disconnected)?;
             Ok::<_, anyhow::Error>((status as i32, Reply { arg, data }))
@@ -263,15 +238,6 @@ impl Session {
         client.system_ready().await
     }
 
-    fn run_lock_file(&self, name: &str) -> Result<File> {
-        Ok(File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.device.logs_dir(self.id()).join(name))?)
-    }
-
     // Check the live target and version before any file operation.
     async fn greeting(
         &self,
@@ -280,30 +246,20 @@ impl Session {
         deadline: Option<Instant>,
     ) -> Result<(Client, GuestInfo)> {
         let run = self.active()?;
-        let port = run.endpoints.guest.context(LinkError::Disabled)?;
-        let next = self.run_lock_file("guest-next.lock")?;
-        let slot = self.run_lock_file("guest.lock")?;
-        // One mailbox per run, including across separate CLI processes.
-        // Wait for local ownership only. Never retry an exchange.
+        ensure!(run.endpoints.guest_tools, LinkError::Disabled);
         let limit = deadline.unwrap_or_else(|| Instant::now() + queue);
-        acquire(&next, limit).await?;
-        acquire(&slot, limit).await?;
-        next.unlock()?;
-        let stream = timeout_at(
-            deadline.unwrap_or_else(|| Instant::now() + WAIT),
-            TcpStream::connect((Ipv4Addr::LOCALHOST, port)),
+        let mut io = timeout_at(
+            limit,
+            ipc::open(&run, Request::Guest(self.sequence_generation)),
         )
         .await
-        .context("连接 Guest Tools 超时")?
-        .context(LinkError::Connect)?;
-        stream.set_nodelay(true)?;
-        self.active()?;
+        .context("连接模拟器管理进程超时")??;
+        timeout_at(limit, ipc::response::<()>(&mut io))
+            .await
+            .map_err(|_| GuestError(-16))
+            .context("此实例的 Guest Tools 正忙")??;
         let mut client = Client {
-            link: Some(Connection {
-                stream,
-                _slot: slot,
-                next,
-            }),
+            link: Some(io),
             session: self.clone(),
             boot: run.session,
             virtual_ms: 0,
@@ -334,10 +290,7 @@ impl Session {
     // Extend only the local queue timeout for an ongoing transfer, live
     // log or terminal. The NSH lease is 30 virtual seconds.
     async fn resume_stream(&self) -> Result<Client> {
-        Ok(self
-            .greeting(getrandom::u32()?, Duration::from_secs(15), None)
-            .await?
-            .0)
+        Ok(self.greeting(getrandom::u32()?, STREAM_WAIT, None).await?.0)
     }
 
     pub async fn guest_info(&self, challenge: u32) -> Result<GuestInfo> {

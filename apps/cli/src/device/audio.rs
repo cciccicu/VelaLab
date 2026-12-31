@@ -11,9 +11,12 @@ use velalab_device_io::audio::{self, Port};
 #[derive(Subcommand)]
 pub enum Command {
     /// 查看设备音频输入、输出和队列
-    Status,
+    Status(crate::Output),
     /// 注入整数 PCM WAV。原始 PCM 文件须同时提供 --rate、--channels 和 --bits
     Feed {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
         file: PathBuf,
         #[arg(long)]
         rate: Option<u32>,
@@ -27,7 +30,13 @@ pub enum Command {
     /// 每次开启都会替换该端口上次捕获的数据，关闭后仍可导出
     Capture { port: Port, state: Switch },
     /// 将当前窗口保存到新文件，.wav 写 WAV，其他后缀写原始 PCM
-    Export { port: Port, file: PathBuf },
+    Export {
+        /// 输出 JSON
+        #[arg(long)]
+        json: bool,
+        port: Port,
+        file: PathBuf,
+    },
 }
 
 fn format(f: Option<PcmFormat>) -> String {
@@ -40,6 +49,13 @@ fn format(f: Option<PcmFormat>) -> String {
             )
         },
     )
+}
+
+fn stream_stats(stream: &emulator::hardware::audio::Stream) {
+    println!(
+        "  启动 {} 次  停止 {} 次  累计 {} 个采样、{} 帧  当前流 {} 帧",
+        stream.starts, stream.stops, stream.samples, stream.frames, stream.stream_frames
+    );
 }
 
 fn output(name: &str, o: Output) {
@@ -60,14 +76,19 @@ fn output(name: &str, o: Output) {
         o.first,
         o.next
     );
+    stream_stats(&o.stream);
 }
 
 impl Command {
     pub async fn run(self, session: &Session) -> Result<()> {
         let audio = session.audio();
         match self {
-            Self::Status => {
+            Self::Status(options) => {
                 let status = audio.status().await?;
+                if options.json {
+                    return crate::json(&status);
+                }
+                println!("复位代次  {}", status.boot_generation);
                 let m = status.microphone;
                 println!(
                     "麦克风  {}  {}  已读取 {} 帧  补静音 {} 帧  丢弃 {} 帧",
@@ -87,6 +108,12 @@ impl Command {
                     m.queue.frames,
                     m.queue.free_bytes
                 );
+                stream_stats(&m.stream);
+                println!(
+                    "  已提交 {} 帧  传输中 {}",
+                    m.submitted,
+                    super::yes_no(Some(m.in_flight))
+                );
                 if m.queue.mismatch {
                     eprintln!("输入格式与当前录音格式不匹配，设备正在接收静音");
                 }
@@ -96,6 +123,7 @@ impl Command {
                 }
             }
             Self::Feed {
+                json,
                 file,
                 rate,
                 channels,
@@ -112,6 +140,11 @@ impl Command {
                 };
                 let (fmt, pcm) = audio::load(&file, raw)?;
                 audio.feed_microphone(fmt, &pcm).await?;
+                if json {
+                    return crate::json(
+                        &serde_json::json!({"format":fmt,"bytes":pcm.len(),"queued":true}),
+                    );
+                }
                 println!("麦克风已入队  {}  {} 字节", format(Some(fmt)), pcm.len());
             }
             Self::Clear => {
@@ -130,9 +163,14 @@ impl Command {
                     }
                 );
             }
-            Self::Export { port, file } => {
+            Self::Export { port, file, json } => {
                 let block = audio.playback_since(port.into(), None).await?;
                 audio::export(&file, block.format, &block.pcm)?;
+                if json {
+                    return crate::json(&serde_json::json!({
+                        "path":file,"format":block.format,"first_frame":block.first.frame,"next_frame":block.next.frame
+                    }));
+                }
                 println!(
                     "{}  {}  帧 [{}..{})",
                     file.display(),

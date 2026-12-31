@@ -67,7 +67,7 @@ impl Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q63_4_101_020: Bindings = Services {
-    base: Bindings::new(0x1892567c, 0x18924d40, 0x1083ddb0, 0x1086f1da, 0x10bea9a0),
+    base: Bindings::new(0x1892567c, 0x18924d40, Display::new(0x110b4014, 0x110b3e88, 0x110b31d4, 0x110b3240, 0x110b34e4, 0x110b3314), 0x1083ddb0, 0x1086f1da, 0x10bea9a0),
     automatic: 0x110b2de8, set_property: 0x10beb160,
     screen: Screen {
         dimmer: 0x110b2e1c, auto_brightness: 0x110b3128, brightness: 0x110b316c,
@@ -82,7 +82,7 @@ pub(in crate::guest) static Q63_4_101_020: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q63_4_101_026: Bindings = Services {
-    base: Bindings::new(0x1892567c, 0x18924d40, 0x1083ddb0, 0x1086f1da, 0x10bea9a0),
+    base: Bindings::new(0x1892567c, 0x18924d40, Display::new(0x110b3fc4, 0x110b3e38, 0x110b3184, 0x110b31f0, 0x110b3494, 0x110b32c4), 0x1083ddb0, 0x1086f1da, 0x10bea9a0),
     automatic: 0x110b2d98, set_property: 0x10beb160,
     screen: Screen {
         dimmer: 0x110b2dcc, auto_brightness: 0x110b30d8, brightness: 0x110b311c,
@@ -97,7 +97,7 @@ pub(in crate::guest) static Q63_4_101_026: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static Q63_4_101_038: Bindings = Services {
-    base: Bindings::new(0x18928354, 0x18927a18, 0x10840818, 0x1087231a, 0x10bee0d0),
+    base: Bindings::new(0x18928354, 0x18927a18, Display::new(0x110a9568, 0x110a93dc, 0x110a8728, 0x110a8794, 0x110a8a38, 0x110a8868), 0x10840818, 0x1087231a, 0x10bee0d0),
     automatic: 0x110a833c, set_property: 0x10bee890,
     screen: Screen {
         dimmer: 0x110a8370, auto_brightness: 0x110a867c, brightness: 0x110a86c0,
@@ -113,7 +113,7 @@ pub(in crate::guest) static Q63_4_101_038: Bindings = Services {
 #[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static Q63GL_4_201_050: Bindings = Services {
-    base: Bindings::new(0x186ded8c, 0x186de270, 0x105fcf2c, 0x1062dd0a, 0x1095c5e0),
+    base: Bindings::new(0x186ded8c, 0x186de270, Display::new(0x10e6ce10, 0x10e6cc84, 0x10e6bfd0, 0x10e6c03c, 0x10e6c2e0, 0x10e6c110), 0x105fcf2c, 0x1062dd0a, 0x1095c5e0),
     automatic: 0x10e6bbe4, set_property: 0x1095cda0,
     screen: Screen {
         dimmer: 0x10e6bc18, auto_brightness: 0x10e6bf24, brightness: 0x10e6bf68,

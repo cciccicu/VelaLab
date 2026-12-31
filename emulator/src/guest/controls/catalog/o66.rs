@@ -8,7 +8,7 @@ const fn bind(services: BandServices) -> Bindings {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O66_16: Bindings = bind(BandServices {
-    base: Bindings::new(0x200b1e24, 0x200a1108, 0xc38d810, 0xc0e937c, 0xc4ca8f8),
+    base: Bindings::new(0x200b1e24, 0x200a1108, Display::new(0xc46f174, 0xc46d298, 0xc46c7b4, 0xc46c824, 0xc46ce54, 0xc46c910), 0xc38d810, 0xc0e937c, 0xc4ca8f8),
     screen: Screen {
         dimmer: 0xc46e170, auto_brightness: 0xc46e2b8, brightness: 0xc46e2e4,
         double_tap: 0xc46e1f4, palm: 0xc46e28c, always_on: 0xc46e510, wrist: 0xc46e19c,
@@ -21,7 +21,7 @@ pub(in crate::guest) static O66_16: Bindings = bind(BandServices {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O66_23: Bindings = bind(BandServices {
-    base: Bindings::new(0x200b2c8c, 0x200a1a98, 0xc38e394, 0xc0e9498, 0xc4d02e8),
+    base: Bindings::new(0x200b2c8c, 0x200a1a98, Display::new(0xc47565c, 0xc473780, 0xc472c9c, 0xc472d0c, 0xc47333c, 0xc472df8), 0xc38e394, 0xc0e9498, 0xc4d02e8),
     screen: Screen {
         dimmer: 0xc474658, auto_brightness: 0xc4747a0, brightness: 0xc4747cc,
         double_tap: 0xc4746dc, palm: 0xc474774, always_on: 0xc4749f8, wrist: 0xc474684,
@@ -34,7 +34,7 @@ pub(in crate::guest) static O66_23: Bindings = bind(BandServices {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O66_26: Bindings = bind(BandServices {
-    base: Bindings::new(0x200b4aec, 0x200a33e8, 0xc3979c8, 0xc0eb344, 0xc4d2ea8),
+    base: Bindings::new(0x200b4aec, 0x200a33e8, Display::new(0xc4785f8, 0xc4764c0, 0xc4759dc, 0xc475a4c, 0xc47607c, 0xc475b38), 0xc3979c8, 0xc0eb344, 0xc4d2ea8),
     screen: Screen {
         dimmer: 0xc4769ec, auto_brightness: 0xc476b34, brightness: 0xc476b60,
         double_tap: 0xc476a70, palm: 0xc476b08, always_on: 0xc476d88, wrist: 0xc476a18,
@@ -47,7 +47,7 @@ pub(in crate::guest) static O66_26: Bindings = bind(BandServices {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O66_28: Bindings = bind(BandServices {
-    base: Bindings::new(0x200b4b4c, 0x200a32f8, 0xc397a9c, 0xc0eb344, 0xc4d2d94),
+    base: Bindings::new(0x200b4b4c, 0x200a32f8, Display::new(0xc478508, 0xc4763d0, 0xc4758ec, 0xc47595c, 0xc475f8c, 0xc475a48), 0xc397a9c, 0xc0eb344, 0xc4d2d94),
     screen: Screen {
         dimmer: 0xc4768fc, auto_brightness: 0xc476a44, brightness: 0xc476a70,
         double_tap: 0xc476980, palm: 0xc476a18, always_on: 0xc476c98, wrist: 0xc476928,
@@ -60,7 +60,7 @@ pub(in crate::guest) static O66_28: Bindings = bind(BandServices {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O66_33: Bindings = bind(BandServices {
-    base: Bindings::new(0x200b40e8, 0x200a3330, 0xc395d68, 0xc0eb344, 0xc4d3d3c),
+    base: Bindings::new(0x200b40e8, 0x200a3330, Display::new(0xc478e68, 0xc476b0c, 0xc476028, 0xc476098, 0xc4766c8, 0xc476184), 0xc395d68, 0xc0eb344, 0xc4d3d3c),
     screen: Screen {
         dimmer: 0xc47725c, auto_brightness: 0xc4773a4, brightness: 0xc4773d0,
         double_tap: 0xc4772e0, palm: 0xc477378, always_on: 0xc4775f8, wrist: 0xc477288,
@@ -74,7 +74,7 @@ pub(in crate::guest) static O66_33: Bindings = bind(BandServices {
 #[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static O66GL_3_2_7: Bindings = bind(BandServices {
-    base: Bindings::new(0x200ae850, 0x200a7220, 0xc3733b8, 0xc0ea118, 0xc4baf6c),
+    base: Bindings::new(0x200ae850, 0x200a7220, Display::new(0xc4570ac, 0xc4552b8, 0xc4547d4, 0xc454844, 0xc454e74, 0xc454930), 0xc3733b8, 0xc0ea118, 0xc4baf6c),
     screen: Screen {
         dimmer: 0xc4560a8, auto_brightness: 0xc4561f0, brightness: 0xc45621c,
         double_tap: 0xc45612c, palm: 0xc4561c4, always_on: 0xc456448, wrist: 0xc4560d4,

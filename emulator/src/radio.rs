@@ -69,7 +69,7 @@ impl Session {
     }
     /// Queue a launch request. None selects the default page. Use quickapps to check for a task.
     pub async fn launch_app(&self, package: &str, page: Option<&str>) -> Result<()> {
-        let _guard = self.lock_app(package)?;
+        let _guard = self.lock_app(package).await?;
         self.launch_in(package, page).await
     }
     pub(crate) async fn launch_in(&self, package: &str, page: Option<&str>) -> Result<()> {
@@ -87,7 +87,7 @@ impl Session {
     /// Read the published clock preference. None means that it is not set.
     pub async fn hour_cycle(&self) -> Result<Option<HourCycle>> {
         anyhow::ensure!(
-            self.active()?.endpoints.guest.is_some(),
+            self.active()?.endpoints.guest_tools,
             crate::ErrorCode::GuestDisabled.with_message("读取时制需要 Guest Tools")
         );
         Ok(self

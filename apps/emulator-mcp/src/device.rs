@@ -89,6 +89,13 @@ fn default_lines() -> usize {
 #[serde(deny_unknown_fields)]
 struct Logs {
     instance: String,
+    /// 消息包含的文字。与 tag 一起在最近 500 条指定来源的记录中筛选。
+    contains: Option<String>,
+    /// 精确匹配固件标签，例如 quickapp 只看该标签的 Console，AIOTJS 查看框架。
+    tag: Option<String>,
+    /// 附带每条记录的任务、处理器及日志路径。
+    #[serde(default)]
+    details: bool,
     /// quickapp 读取 Console、JS 异常及调用栈，navigation 读取系统视图、应用状态与路由事件，system 读取全部系统日志。省略时返回串口、模拟器和蓝牙输出。
     source: Option<emulator::LogSource>,
     #[serde(default = "default_lines")]
@@ -222,16 +229,47 @@ impl Server {
     async fn device_logs(&self, Parameters(p): Parameters<Logs>) -> CallToolResult {
         self.on_device(&p.instance, |d| async move {
             if let Some(source) = p.source {
-                let log = d
-                    .read_log(source, p.lines, p.errors_only, p.cursor.as_ref())
+                anyhow::ensure!(
+                    (1..=500).contains(&p.lines),
+                    emulator::ErrorCode::InvalidArgument.with_message("日志条数应在 1 到 500 之间")
+                );
+                let count = if p.contains.is_some() || p.tag.is_some() {
+                    500
+                } else {
+                    p.lines
+                };
+                let mut log = d
+                    .read_log(source, count, p.errors_only, p.cursor.as_ref())
                     .await?;
+                log.entries.retain(|e| {
+                    p.contains.as_ref().is_none_or(|q| e.message.contains(q))
+                        && p.tag.as_ref().is_none_or(|t| e.tag.as_ref() == Some(t))
+                });
+                if log.entries.len() > p.lines {
+                    log.entries.drain(..log.entries.len() - p.lines);
+                    log.truncated = true;
+                }
                 let mut out = serde_json::to_value(log)?;
+                if !p.details {
+                    let obj = out.as_object_mut().unwrap();
+                    obj.remove("path");
+                    for item in obj["entries"].as_array_mut().unwrap() {
+                        item.as_object_mut().unwrap().retain(|key, value| {
+                            !value.is_null() && key != "task" && key != "core"
+                        });
+                    }
+                }
                 out["source"] = json!(source);
                 return Ok(out);
             }
             anyhow::ensure!(
-                p.cursor.is_none() && !p.errors_only,
-                emulator::ErrorCode::InvalidArgument.with_message("续读或筛选错误需要指定 source")
+                p.cursor.is_none()
+                    && !p.errors_only
+                    && p.contains.is_none()
+                    && p.tag.is_none()
+                    && !p.details,
+                emulator::ErrorCode::InvalidArgument
+                    .with_message("续读、详情或筛选日志需要指定 source")
             );
             tokio::task::spawn_blocking(move || {
                 let logs = d.logs(p.lines)?;

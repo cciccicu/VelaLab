@@ -100,7 +100,7 @@ struct AppProgress {
 
 impl AppProgress {
     async fn wake(&mut self, session: &Session) -> Result<bool> {
-        let sent = session.wake().await?.sent();
+        let sent = session.wake().await?.sent;
         if sent {
             self.completed.push(AppStep::Wake);
         }
@@ -201,23 +201,16 @@ impl QuickApp {
 }
 
 impl Session {
-    // Coordinate writers across CLI, MCP and Desktop, scoped to this run
-    // and package. The firmware can still start tasks independently.
-    pub(crate) fn lock_app(&self, package: &str) -> Result<std::fs::File> {
-        use sha2::{Digest, Sha256};
-        self.active()?;
-        let key = hex::encode(Sha256::digest(package.as_bytes()));
-        let file = self.run_lock_file(&format!("app-{key}.lock"))?;
-        match file.try_lock() {
-            Ok(()) => (),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(crate::ErrorCode::Busy
-                    .with_message(format!("快应用 {package} 正在执行另一项操作"))
-                    .into());
-            }
-            Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
-        }
-        Ok(file)
+    pub(crate) async fn lock_app(&self, package: &str) -> Result<crate::protocol::Channel> {
+        use crate::protocol::{self, Request};
+        tokio::time::timeout(protocol::REQUEST_TIMEOUT, async {
+            let mut io =
+                protocol::open(&self.active()?, Request::LockApp(package.to_owned())).await?;
+            protocol::response::<()>(&mut io).await?;
+            Ok(io)
+        })
+        .await
+        .context("等待应用操作权限超时")?
     }
 
     /// Join companion registration, on-device programs and live evidence by package.
@@ -324,7 +317,7 @@ impl Session {
     pub async fn stop_app(&self, package: &str) -> Result<StopOutcome, AppActionError> {
         let mut progress = AppProgress::default();
         let result = async {
-            let _guard = self.lock_app(package)?;
+            let _guard = self.lock_app(package).await?;
             let mut client = self.guest_until(Instant::now() + STOP_WINDOW).await?;
             let (_, app) = client.installed_app(package).await?;
             self.stop_app_in(client, app, &mut progress).await
@@ -382,7 +375,7 @@ impl Session {
     ) -> Result<u32, AppActionError> {
         let mut progress = AppProgress::default();
         let result: Result<u32> = async {
-            let _guard = self.lock_app(package)?;
+            let _guard = self.lock_app(package).await?;
             // Restart needs the phone. Check that it can launch the app before
             // closing a running task, especially when AstroBox owns the link.
             self.check_app_support(true)?;
@@ -485,8 +478,10 @@ mod tests {
         let active = "===Info:=== app's lifecycle hook function onShow executed!";
         let front = "demo.pad: [toFG]-->[forground]";
         let back = "demo.pad: [forground]-->[background]";
-        let show = "[event:173] Page show page_info:name:pages/main,component:main,path:/pages/main";
-        let hide = "[event:173] Page hide page_info:name:pages/main,component:main,path:/pages/main";
+        let show =
+            "[event:173] Page show page_info:name:pages/main,component:main,path:/pages/main";
+        let hide =
+            "[event:173] Page hide page_info:name:pages/main,component:main,path:/pages/main";
         for (pid, tag, event, ready) in [
             (139, "quickapp", shown, false),
             (27, "qapp", front, false),

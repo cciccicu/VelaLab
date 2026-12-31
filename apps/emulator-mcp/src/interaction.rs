@@ -23,13 +23,16 @@ struct Screenshot {
 }
 
 fn page_size() -> usize {
-    100
+    40
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Tree {
     instance: String,
+    /// 包含底层属性、裁切前边界及可见性。
+    #[serde(default)]
+    details: bool,
     /// 仅保留文本包含此字符串的控件
     text: Option<String>,
     /// 等待整页条件满足后，仅输出矩形包含页面逻辑坐标 [x,y] 的节点。不会点击。
@@ -201,7 +204,17 @@ impl Server {
                 tree.nodes.retain(|n| n.text.as_ref().is_some_and(|s| s.contains(text)));
             }
             let total = tree.nodes.len();
-            let nodes = tree.nodes.into_iter().skip(p.offset).take(p.limit).collect::<Vec<_>>();
+            let nodes = tree.nodes.into_iter().skip(p.offset).take(p.limit).map(|node| {
+                let mut out = json!({"id":node.id,"kind":node.kind,"bounds":node.bounds});
+                if let Some(parent) = node.parent {out["parent"] = json!(parent);}
+                if let Some(text) = node.text {out["text"] = json!(text);}
+                if p.details {
+                    if !node.properties.is_empty() {out["properties"] = json!(node.properties);}
+                    if let Some(rect) = node.unclipped_bounds {out["unclipped_bounds"] = json!(rect);}
+                    if let Some(visible) = node.visible {out["visible"] = json!(visible);}
+                }
+                out
+            }).collect::<Vec<_>>();
             let end = p.offset + nodes.len();
             Ok(json!({"screen":tree.screen,"layer":tree.layer,"revision":tree.revision,
                 "total":total,"offset":p.offset, "next_offset":(end<total).then_some(end),"nodes":nodes}))
@@ -213,12 +226,12 @@ impl Server {
             Ok(result) => result,
             Err(_) => CallToolResult::structured_error(json!({
                 "error":"widget_timeout","instance":p.instance,"text":p.text,"timeout_ms":p.timeout_ms,
-                "message":"在指定时间内未观测到匹配的控件树"
+                "after":p.after, "message":"等待控件超时。去掉 text 和 after 读取当前页面，或截图确认页面与屏幕状态"
             })),
         }
     }
 
-    /// 按顺序操作设备，触点用截图像素，delay 按宿主时间等待毫秒数。失败即停。sent 只统计已发出的输入，页面变化需另行观察，尤其是 failed_delivery 为 unknown 时。
+    /// 按顺序操作设备，触点用截图像素，wake 亮屏，screen_off 灭屏，keep_awake 切换本次开机的调试常亮，delay 按宿主时间等待毫秒数。失败即停。sent 统计实际发送的操作，页面变化需另行观察，尤其是 failed_delivery 为 unknown 时。
     #[tool(annotations(destructive_hint = false))]
     async fn device_interact(
         &self,

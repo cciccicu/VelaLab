@@ -1,12 +1,14 @@
 # VelaLab 模拟器 MCP
 
-模拟器 MCP 与本机的 [VelaLab CLI](CLI.md) 共用实例。AI 可用 **23 个工具**管理实例、操作一台设备和验证结果。工程构建和工具链管理使用 CLI。
+模拟器 MCP 与本机的 [VelaLab CLI](CLI.md) 共用实例。AI 可用 **23 个工具**管理实例、操作一台设备和验证结果。常规工程构建和工具链管理使用 CLI。Canopus 另提供结合实例的开发流程。给模型接入时可从 [VelaLab Skill](../skills/velalab/SKILL.md) 和[工具速查](../skills/velalab/references/tools.md) 开始。
 
 客户端通过 stdio 启动 `velalab-mcp`，无需参数。若未继承 PATH，可填 `bin/velalab-mcp` 的绝对路径，Windows 上加 `.exe`。也可运行 `velalab-mcp --http 17867`，连接 `http://127.0.0.1:17867/mcp`。两种方式的 `serverInfo.name` 均为 `velalab-mcp`，工具及参数相同。使用独立开发目录时，给服务进程设置与 CLI 相同的 [`VELALAB_HOME`](BUILD.md#程序与数据目录)。接入方法见[接入 AI](../README.md#接入-ai)。
 
 真机固件模拟器除查机型和列实例外，每次调用传一个实例标识 `instance`。同一资源有多个操作时用 `action` 选择，只传该动作需要的参数。下面每行都是一条独立的 `tools/call` 请求的 `params`。
 
 ## 官方模拟器
+
+不建议使用官方模拟器进行日常调试。通用 SDK 镜像只支持快应用，系统接口和外设行为可能与目标机型不同。优先用 `emulator_instances` 选择真机固件实例。
 
 `official_emulator` 单独管理[小米 SDK 开发镜像](OFFICIAL.md)。用 `name` 选定设备。`presets` 返回镜像、推荐运行时和 DPI。`list` 列出设备及状态。单台设备读取失败时，该行返回 `name` 和 `error`，其他设备仍可查询。`logs` 的 `limit` 也适用于带 `cursor` 的续读，下一次传入本页返回的游标。`pause` 和 `resume` 返回的 `changed` 表示本次是否改变了运行状态。以下各行独立调用，使用已有设备时跳过创建和开机。
 
@@ -51,7 +53,7 @@
 
 | 工具 | 参数与效果 |
 |---|---|
-| `emulator_models` | 按 `query` 查找机型，省略时列出全部。`models` 默认返回代号 `model`、名称 `model_name`、固件版本、屏幕、按键、表冠和表盘目标 `watchface_target`。传 `include_hardware:true` 附加硬件输入规格 |
+| `emulator_models` | 按 `query` 查找机型，省略时列出全部。`models` 默认返回代号 `model`、名称 `model_name`、默认固件、屏幕和表盘目标 `watchface_target`。传 `query` 或 `details:true` 查看可选固件、按键和表冠。传 `include_hardware:true` 附加硬件输入规格 |
 | `emulator_firmware` | `list` 按包统计缓存，可指定 `model`。`remove` 需要 `model`、`version`，仅清理已核验的托管下载。 |
 | `emulator_instances` | `clone` 传关机实例和 `destination`。`reset` 需要 `confirm:true`，清除关机实例数据，使用已记录的全量包或显式 `ota`。 `list` 可按 `query` 查找，返回 `instances`，无法读取的实例列在 `issues`。`create` 传 `instance` 和 `model`，可指定 `version`、本地原厂全量固件 `ota`、初始 `config`，创建后保持关机。`delete` 永久删除已停机实例及全部存档 |
 | `emulator_config` | 关机时直接传需要更改的 `display_name`、`debug_service`、`development_setup`，未传项保持原值，返回保存后的 `config` |
@@ -78,7 +80,7 @@
 |---|---|
 | `device_lifecycle` | `pause`、`resume` 仅控制当前运行，返回 `paused` 和 `changed`。 `start`、`restart` 默认等待固件就绪，自动连接并校时一次。`wait:false` 提前返回。仅等待时可选正数 `timeout_seconds`，超时后后台继续启动。`debug:true` 仅本次开放本机调试端口。使用 `device_shell` 或通过 `device_settings` 读写设置须启用调试服务，并在启动或重启时传 `debug:true`。`stop`、`restart` 可选 `force:true` 处理失联实例 |
 | `device_status` | 只传实例标识即可查看运行、屏幕、蓝牙、校时、配置、进程资源、设备诊断和故障摘要。`include` 数组可选 `tasks`、`registers`、`debug_connection`、`hour_cycle`。时制读数为 12、24 或 `null`，未能读取时查看 `issues.hour_cycle`。`storage` 另查一个挂载点，如 `/data` |
-| `device_logs` | 默认取最近一次运行的串口、模拟器和蓝牙日志，`session` 标明所属运行，`running:false` 表示该次运行已结束。`source` 可选 `quickapp`（Console、JS 异常及栈）、`navigation`（页面和路由事件）、`system`（系统日志）。`lines` 默认 40，范围 1 至 500。指定分类后可选 `errors_only:true` 或用 `cursor` 续读 |
+| `device_logs` | 默认取最近一次运行的串口、模拟器和蓝牙日志，`session` 标明所属运行，`running:false` 表示该次运行已结束。`source` 可选 `quickapp`（Console、JS 异常及栈）、`navigation`（页面和路由事件）、`system`（系统日志）。`lines` 默认 40，范围 1 至 500。指定 `source` 后可用 `contains` 匹配消息子串、`tag` 精确匹配固件标签，在最近 500 条记录中筛选。`details:true` 附带任务、处理器和日志路径。指定分类后可选 `errors_only:true` 或用 `cursor` 续读 |
 | `device_enable_app_events` | 显式请求本次开机的系统 INFO 日志，需授权开发初始化。每次开机首次请求生效，部分固件会覆盖 DEBUG。`requested:false` 表示该固件未配置日志级别控制 |
 
 `running` 表示 QEMU 进程是否仍在运行。停机后 `session`、`exit` 和 `faults` 对应上次运行。`screen_state` 为 `off`（熄灭）、`always_on`（息屏表盘）、`awake`（已唤醒）或 `null`（未取得状态）。`boot.state` 为 `starting`、`ready` 或 `failed`，失败原因见 `boot.error`。重新启动会更换 `session`。同一次运行中固件每次复位，`boot_generation` 加 1，旧的 `time_sent` 随之清空。`clock_error` 单独记录开机校时错误。
@@ -97,8 +99,8 @@
 | 工具 | 参数与效果 |
 |---|---|
 | `device_screenshot` | 直接返回 PNG、采集时间、尺寸和 `raw`，不写入磁盘。屏幕轮廓外默认透明，`raw:true` 返回完整画布。需要保存文件时可用 CLI 的 `screenshot` |
-| `device_widget_tree` | 按 `text` 子串筛选，或用 `at:[x,y]` 查该点上的控件。`offset` 默认 0，`limit` 默认 100，`next_offset` 为下一页起点。`bounds` 按左、上、右、下排列，节点 ID 仅当次有效。`bounds` 和 `at` 均为页面逻辑坐标，若固件旋转了画面，先对照截图换算触点 |
-| `device_interact` | 顺序执行非空 `actions` 数组。`type` 支持 `wake`、`tap`、`swipe`、`button`、`crown` 和 `delay`。`wake` 在已适配的触摸唤醒设备上按当前设置上滑或点屏。参数见[连续操作](MCP-DESIGN.md#连续操作) |
+| `device_widget_tree` | 按 `text` 子串筛选，或用 `at:[x,y]` 查该点上的控件。`offset` 默认 0，`limit` 默认 40，`details:true` 附带属性、裁切前边界和可见性。`next_offset` 为下一页起点。`bounds` 按左、上、右、下排列，节点 ID 仅当次有效。`bounds` 和 `at` 均为页面逻辑坐标，若固件旋转了画面，先对照截图换算触点 |
+| `device_interact` | 顺序执行非空 `actions` 数组。`type` 支持 `wake`、`screen_off`、`keep_awake`、`tap`、`swipe`、`button`、`crown` 和 `delay`。`wake` 通过调试服务调用固件亮屏接口，已亮屏时跳过。`screen_off` 请求固件灭屏，遵循 AOD 设置。启用调试服务后默认常亮，`{"type":"keep_awake","enabled":false}` 恢复本次开机的自动熄屏。测试按键和手势时单独发出相应动作。参数见[连续操作](MCP-DESIGN.md#连续操作) |
 | `device_hardware` | `get` 返回 `hardware` 数组，每项含 `type`、可写格式 `input`、当前读数 `value` 和采样数 `samples`。`set` 必须传 `type` 和 `value`。`accepted:true` 表示硬件已接受，采样和应用处理要分别观察 |
 | `device_set_time` | `time` 支持 `09:30`、`2026-12-31 23:58:00` 和带偏移的 RFC 3339。使用宿主时区，可传 `hour_cycle` 指定 12 或 24，省略时沿用 Guest Tools 可读取的设备时制。`time_sent` 表示请求已入队，下次开机重新同步宿主时间 |
 
@@ -114,7 +116,7 @@ stdio 收到取消通知时会停止等待和后续动作，已经发出的手�
 
 坐标使用截图像素，左上角为 `(0,0)`。点按和按键默认按住 100 ms，滑动默认 300 ms，可传 `duration_ms` 调整，范围 1 至 10000 ms。滑动另传 `to_x`、`to_y`，实体键传 `button`，表冠传带方向的 `steps`。`raw:true` 允许操作轮廓外的画布，仍须在矩形范围内。`delay` 仅等待宿主机经过指定毫秒数，需判断页面变化时请分次操作并读取控件树。
 
-`results` 按顺序列出完成的动作。`sent` 只统计确认已发出的输入步骤，等待和已亮屏时无需发送的唤醒均不计入。失败即停止，`failed_index` 是原数组中从零开始的位置。`failed_delivery:not_sent` 表示失败步骤未发送，`unknown` 表示该步骤可能已生效，即使 `sent` 为 0 也应先观察再决定是否重发。等待期间设备重启或复位会中止序列。
+`results` 按顺序列出完成的动作。`sent` 只统计确认已发出的操作，等待和已亮屏时无需发送的唤醒均不计入。失败即停止，`failed_index` 是原数组中从零开始的位置。`failed_delivery:not_sent` 表示失败步骤未发送，`unknown` 表示该步骤可能已生效，即使 `sent` 为 0 也应先观察再决定是否重发。等待期间设备重启或复位会中止序列。
 
 开机前向 `emulator_models` 传 `{"query":"n67","include_hardware":true}` 可查看该机型的 `hardware` 数组，按 `type` 获取与运行时相同的 `input`。例如加速度的 `input` 为 `{"kind":"integer","min":-16000,"max":16000,"unit":"mg","count":3}`，写入三轴整数，每轴独立检查范围。复合输入按 `fields` 提供所有字段，详见[传感器](SENSORS.md#rust-与模拟器-mcp)。
 

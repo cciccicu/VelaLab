@@ -55,7 +55,7 @@ pub use interaction::{InputAction, InputDelivery, InputStep, InteractionError};
 pub use lifecycle::{
     DebugPorts, DeviceInfo, Exit, Logs, Probe, ScreenState, StartOptions, Started, Status, Stopped,
 };
-pub use model::{Button, MODELS, Model, Platform, ScreenShape, Storage, WakeMethod};
+pub use model::{Button, MODELS, Model, Platform, ScreenShape, Storage};
 pub use overview::{HostResources, Overview, OverviewOptions};
 pub use protocol::BootState;
 pub use radio::HourCycle;
@@ -154,15 +154,35 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let bytes = fs::read(path).with_context(|| path.display().to_string())?;
     serde_json::from_slice(&bytes).with_context(|| path.display().to_string())
 }
+/// Report the actual failed operation. Opening a read-only instance for
+/// observation must never require a probe write.
+fn writing<T>(path: &Path, action: &str, result: std::io::Result<T>) -> Result<T> {
+    result.map_err(|error| {
+        let reason = match error.kind() {
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => {
+                "写入权限不足，无法"
+            }
+            _ => "无法",
+        };
+        anyhow::Error::new(error).context(format!("{reason}{action} {}", path.display()))
+    })
+}
 fn staged(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("无效路径")?)?;
-    tmp.write_all(bytes)?;
+    let parent = path.parent().context("无效路径")?;
+    let mut tmp = writing(
+        path,
+        "创建临时文件以写入",
+        tempfile::NamedTempFile::new_in(parent),
+    )?;
+    writing(path, "写入", tmp.write_all(bytes))?;
     Ok(tmp)
 }
 fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
-    staged(path, bytes)?
-        .persist(path)
-        .with_context(|| format!("写入 {}", path.display()))?;
+    writing(
+        path,
+        "保存",
+        staged(path, bytes)?.persist(path).map_err(|e| e.error),
+    )?;
     Ok(())
 }
 fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {

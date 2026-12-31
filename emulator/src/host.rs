@@ -109,7 +109,8 @@ impl Host {
             if e.downcast_ref::<std::io::Error>()
                 .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
             {
-                anyhow::Error::new(InstanceError::NotFound).context(name.to_owned())
+                anyhow::Error::new(InstanceError::NotFound)
+                    .context(format!("{name}（实例目录 {}）", self.instances.display()))
             } else {
                 e
             }
@@ -125,13 +126,23 @@ impl Host {
         })
     }
 
+    /// Effective storage location, including a VELALAB_HOME override.
+    pub fn instances_dir(&self) -> &Path {
+        &self.instances
+    }
+
     /// A broken instance never hides the other devices in the directory.
     pub fn devices(&self) -> Result<Vec<Result<DeviceInfo, DeviceIssue>>> {
         let mut list = Vec::new();
-        if !self.instances.try_exists()? {
-            return Ok(list);
-        }
-        for entry in fs::read_dir(&self.instances)? {
+        let entries = match fs::read_dir(&self.instances) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(list),
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("无法读取实例目录 {}", self.instances.display()));
+            }
+        };
+        for entry in entries {
             let entry = entry?;
             if !entry.file_type()?.is_dir() {
                 continue;
@@ -164,27 +175,51 @@ impl Host {
             instance: String,
             #[arg(hide = true)]
             instance_id: uuid::Uuid,
-            session: String,
             #[arg(long)]
             instances: PathBuf,
             #[arg(long)]
             qemu: PathBuf,
             #[arg(long)]
             debug: bool,
+            #[arg(long)]
+            restart: bool,
+            #[arg(long, requires = "restart")]
+            force: bool,
+        }
+
+        // Only the startup response travels over stdout. A launcher may leave
+        // before publication without interrupting the running emulator.
+        fn report(result: Result<&crate::lifecycle::Run, &crate::OperationError>) -> Result<()> {
+            use std::io::Write;
+            let line = serde_json::to_string(&result)?;
+            let _ = writeln!(std::io::stdout().lock(), "{line}");
+            Ok(())
         }
 
         let args = Worker::parse();
-        let session = &args.session;
-        ensure!(
-            !session.is_empty() && session.bytes().all(|b| b.is_ascii_digit() || b == b'-'),
-            "运行编号无效"
-        );
-        let host = Self::new(local_executable()?, args.qemu, args.instances);
-        let d = host.device(&args.instance)?;
-        ensure!(
-            d.config.instance_id == args.instance_id,
-            InstanceError::Replaced
-        );
-        worker::run(d, session, args.debug).await
+        let started = async {
+            let host = Self::new(local_executable()?, args.qemu, args.instances);
+            let d = host.device(&args.instance)?;
+            ensure!(
+                d.config.instance_id == args.instance_id,
+                InstanceError::Replaced
+            );
+            worker::start(d, args.debug, args.restart.then_some(args.force)).await
+        }
+        .await;
+        match started {
+            Ok((run, serve)) => {
+                report(Ok(&run))?;
+                serve
+                    .await
+                    .inspect_err(|e| log::error!("管理进程退出，{e:#}"))
+            }
+            Err(e) => {
+                let error = crate::OperationError::new(e, crate::ErrorCode::BootFailed);
+                log::error!("启动失败，{error}");
+                report(Err(&error))?;
+                Err(error.into())
+            }
+        }
     }
 }

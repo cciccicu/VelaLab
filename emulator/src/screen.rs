@@ -119,18 +119,9 @@ impl Session {
 
     /// Capture a live frame and write one PNG to the requested destination.
     pub async fn screenshot(&self, output: Option<&Path>) -> Result<Screenshot> {
-        let path = match output {
-            Some(path) => std::path::absolute(path)?,
-            None => self.device.path.join("screenshot.png"),
-        };
+        let path = std::path::absolute(output.unwrap_or_else(|| Path::new("screenshot.png")))?;
         let frame = self.frame().await?;
         let png = frame.png()?;
-        // The default destination is inside this instance, which may have
-        // been deleted and re-created during capture.
-        let _lock = output
-            .is_none()
-            .then(|| self.device.lifecycle_lock())
-            .transpose()?;
         replace(&path, &png)?;
         Ok(Screenshot {
             instance: self.device.name.clone(),

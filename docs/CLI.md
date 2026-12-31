@@ -15,6 +15,42 @@
 
 查询多级帮助时，`velalab help device logs` 无需指定实例。已写好命令时，也可以在末尾加 `-h` 或 `--help`，例如 `velalab device lab9 logs --help`。查看帮助不会启动设备。
 
+## 脚本调用
+
+默认输出便于直接阅读。`--json` 只改变输出格式，返回相同的记录和信息，退出码保持一致。支持 `--details` 的命令可单独展开详情，也可用 `--details --json` 让脚本读取详情。
+
+加 `--json` 后，单次操作向标准输出写一个 JSON 值，进度与错误使用标准错误。检查进程退出码，工具链未就绪、批量安装部分失败时仍可读到结构化报告。`--follow` 或 `--watch` 配合 `--json` 时，每批一行完整 JSON，首批可能为空。
+
+```powershell
+velalab toolchain check quickapp --json
+velalab emulator list --json
+velalab device lab10 status --json
+velalab device lab10 status --details --json
+velalab device lab10 quickapp list --json
+velalab device lab10 interconnect messages org.example.demo --follow --json
+```
+
+| 范围 | 支持 `--json` 的命令 |
+|---|---|
+| 工程和工具链 | `init`、`inspect`、`build`、`targets`、`unpack`、`watchface`、`lvgl`、`toolchain` |
+| 模拟器 | `emulator` 各子命令，以及 `official catalog/discover/parts/list/create` |
+| 设备控制 | `start`、`stop`、`restart`、`status`、`pause`、`resume`、`wake`、`set-time`、`enable-app-events` |
+| 观察和存储 | `commands`、`logs`、`widget-tree`、`screenshot`、`files`、`offline` |
+| 设置和外设 | `settings`、`hardware` 及 `display/haptic/optical` 查询、`audio status/feed/export` |
+| 通信与资源 | `interconnect`、`companion`、`quickapp`、`watchface`、`canopus` 各子命令，包括 `quickapp data` 的导入导出和 `canopus dev` |
+
+有结构化结果时，脚本可以从回执取值。`quickapp launch` 的 `queued` 表示启动请求已入队，`quickapp restart` 成功后返回核对过的 `pid`。`interconnect send` 返回入队编号 `id`，应用回复从 `messages` 读取。消息和伴侣事件续读都用 `--cursor 会话:序号`，分别取 `cursor.after` 和 `cursor.sequence`。
+
+`tap`、`swipe`、`button`、`crown`、`screen-off`、`keep-awake`、硬件输入和音频捕获开关等简单操作检查退出码即可。`shell`、`gdb` 和 `official start/console` 保留终端或脚本原始输出。
+
+`emulator presets --details` 补充各固件的下载地址。`emulator cache` 默认只列出本地文件，`--details` 同时列出未缓存的版本。三类 `install` 命令默认返回各实例的安装结果和失败数，`--details` 同时提供包信息和完整回执。`canopus status --details` 可查看协议参数和模块槽位，`toolchain check canopus --details` 可查看 SDK 目标和编译工具。
+
+`emulator list --json` 返回实际实例目录 `directory`、可读取的 `instances` 和逐实例错误 `issues`。`pid` 非空表示实例运行中。受限环境可能重定向用户数据目录，确认连接同一数据目录时可显式指定 `VELALAB_HOME` 为 `instances` 的父目录。列表和状态查询只需读取实例目录。实时查询还需要连接本机模拟器管理进程，调试服务通信和快应用操作的互斥由管理进程负责。
+
+原厂固件实例的 `start` 和 `restart` 由 `velalab-emulator` 创建运行目录、日志和运行记录。CLI 只需读取实例并启动管理进程。若子进程继承了沙箱的写入限制，命令会直接报告写入权限不足、失败步骤和路径。`stop` 只读打开现有锁文件，正常停止需要本机 QMP 连接，`--force` 需要结束对应宿主进程的权限。创建、删除、重置和修改实例配置仍需写入权限。
+
+`device <实例> status --json` 的 `status.worker_error` 表示无法获得管理进程应答。实时调试还需要本机回环连接权限。`issues.resources` 单独报告进程统计读取问题，不代表设备已退出。只要已取得部分结果，就应检查 `issues` 和具体观察项中的错误字段。
+
 ## 运行控制与离线维护
 
 ```sh
@@ -34,7 +70,7 @@ velalab device copy10 offline list data /
 
 `velalab emulator reset copy10 --confirm` 会清除副本存档。原厂全量包不在原位置时用 `--ota 路径` 指定同版本文件。`velalab emulator cache --remove 型号@版本` 只清理已核验的受管下载包。分区命名与整卷操作见[关机存储](OFFLINE.md)。
 
-快应用可用 `velalab official catalog` 查看开发镜像，通过 `velalab official create lab50 vela-watch-5.0@20261106` 自动匹配运行时。屏幕参数与 `velalab official console` 的用法见[官方模拟器](OFFICIAL.md)。原厂固件的设备列表和启动命令始终只操作原厂实例。
+日常调试不建议使用官方模拟器。通用 SDK 镜像只支持快应用，系统接口和外设行为可能与目标机型不同。需要官方环境时，可用 `velalab official catalog` 查看开发镜像，通过 `velalab official create lab50 vela-watch-5.0@20261106` 自动匹配运行时。屏幕参数与 `velalab official console` 的用法见[官方模拟器](OFFICIAL.md)。原厂固件的设备列表和启动命令始终只操作原厂实例。
 
 ## 快速开始
 
@@ -69,7 +105,7 @@ velalab device lab9 stop
 | `init quickapp` | 创建快应用。可用 `--id` 指定包名，用 `--tool-version` 或 `--tool-path` 指定 Toolkit |
 | `init watchface` | 生成带动态时钟和息屏的 [`main.vwf`](WATCHFACE-SOURCE.md) 与封面。表盘 ID 写入源码，`velalab.json` 记录工程类型和默认目标 `xmb10` |
 | `init canopus` | 从已安装的 SDK 初始化模块。`--template` 可选 `c`、`rust`、`c-ui`、`rust-ui`，默认 `c` |
-| `inspect [路径]` | 列出目录或工作区中的工程，也可直接检查 RPK、表盘或 Canopus 包。用 `--target` 核对 Canopus 固件目标 |
+| `inspect [路径]` | 列出指定工程根目录的入口，也可直接检查 RPK、表盘或 Canopus 包。用 `--target` 核对 Canopus 固件目标 |
 | `targets [watchface或canopus]` | 省略类型时从当前工程推断。指定类型时列出全部目标，加 `--project 路径` 可按工程筛选 |
 | `build [路径]` | 构建指定工程。默认写入 `dist/`，快应用自定义命令沿用自己的产物路径。可用 `-o 目录` 或 `--output 目录` 指定产物目录 |
 | `unpack 文件 [-o 目录]` | 解包表盘的图片、脚本和清单。默认新建同名无扩展名目录 |
@@ -78,15 +114,17 @@ velalab device lab9 stop
 | `watchface glyphs 字体 -o 新目录` | 将字符渲染为等尺寸、统一基线的 PNG 帧 |
 | `lvgl encode / decode / transcode / inspect` | 编码、解码、转码和检查 LVGL 图片 |
 
-`build`、`inspect`、`targets`、`unpack`、`watchface` 和 `lvgl` 支持 `--json`。`inspect 文件 --details` 直接输出表盘完整的 JSON 清单，包括页面、控件、图片和脚本。详细检查和解包都可直接读取分发 ZIP。
+`build`、`inspect`、`targets`、`unpack`、`watchface` 和 `lvgl` 支持 `--json`。`inspect --details` 显示工程根目录，或展开安装包信息。快应用可查看 Toolkit 和证书标记，Canopus 可查看各目标的 `artifacts`，表盘可查看页面、控件、图片和脚本。表盘详细检查和解包都可直接读取分发 ZIP。独立的 [表盘编译器](../compilers/watchface/README.md) 默认输出 JSON，`--pretty` 只控制缩进。`lvgl` 批量转换默认报告输出目录和数量，`--details` 列出各文件的编码信息。
 
 初始化只在当前目录写入模板，不创建外层目录，不覆盖同名文件。新工程在根目录的 `velalab.json` 声明 `type`，可选 `quickapp`、`watchface` 或 `canopus`。可直接用工程目录、`velalab.json` 或具体入口构建。已有官方工程无需补配置，打开时不会改写文件。构建、安装、启动彼此独立。
 
-- 优先使用检测返回的具体文件。目录或本地 `.code-workspace` 通常需要唯一候选。同目录的每个 `.vwf` 都是独立作品，有多个入口时请指定文件，例如 `velalab build Blue.vwf`，默认输出 `dist/Blue.face`。目录中多份 FPRJ 若组成[同一表盘的多个样式](../compilers/watchface/AUTHORING.md#样式配色和息屏)，可用目录构建，用文件指定首样式。支持 JSONC 注释、多根、嵌套工程和同目录多个入口。跳过依赖、常见生成目录及目录符号链接。属于主表盘的 `AOD` 息屏页不单列为候选。带独立 `velalab.json` 的子工程仍单独列出。检测不会执行 JS。构建时独占该工程，多个进程争用时会报错，检查仍可单独执行。
+- `inspect`、`build`、`targets` 和工具链命令只识别指定工程根目录的入口，包括约定路径 `src/manifest.json` 和 `resources/manifest.xml`。不会搜索子工程或向上查找父工程配置。工程在子目录时直接传入该目录或入口文件。
+- 同目录的每个 `.vwf` 都是独立作品，有多个入口时请指定文件，例如 `velalab build Blue.vwf`，默认输出 `dist/Blue.face`。目录中多份 FPRJ 若组成[同一表盘的多个样式](../compilers/watchface/AUTHORING.md#样式配色和息屏)，可用目录构建，用文件指定首样式。`AOD` 目录中的息屏页不单列为候选。
+- 检测不会执行 JS。构建时独占该工程，多个进程争用时会报错，检查仍可单独执行。
 - 快应用默认构建调试版，加 `--release` 使用发布配置。表盘和 Canopus 直接构建发布版。
 - 表盘默认使用内置 Rust 编译器。四种入口为 [VWF（`.vwf`）](WATCHFACE-SOURCE.md)、`.fprj`、Vela `manifest.xml` 和 GMF `wfDef.json`。VWF 从根元素读取 `id`，导入工程可在 `velalab.json` 中设置 `id`。默认目标读取 `velalab.json` 的 `target`。`--id` 和 `--target` 可临时覆盖。ID 为 1 至 12 位十进制字符串，保留前导零。只有 `.fprj` 能按 DeviceType 省略目标，涉及同类型设备的能力差异时仍需指定。
 - 使用内置表盘编译器时，输出不能覆盖声明的输入文件，也不能放进会被递归打包的目录，例如 FPRJ 使用的 `app/`、`AOD/app/` 或 VWF 用 `<files src="lua/"/>` 引入的目录。只引用单个脚本时，仍可在同目录生成不同名的产物。
-- `targets watchface` 列出画布、屏幕形状、原生分支与候选项上限、条件与天气同页、文字旋转、Lua 入口和 Lua 独立页。Lua 入口允许表盘运行脚本，Lua 独立页表示固件能从原生热区打开另一个脚本页。`targets --project 路径` 按主屏 `media`、工程设备或画布声明筛选。构建时再核对控件和素材。资源目标与模拟器预设的对应关系见[设备清单](DEVICES.md)，实测范围见[表盘验证记录](WATCHFACE-VALIDATION.md)。
+- `targets watchface` 列出目标、设备、画布和屏幕形状。加 `--details` 查看封面尺寸、原生分支与候选项上限、条件与天气同页、文字旋转、Lua 入口和 Lua 独立页。Lua 入口允许表盘运行脚本，Lua 独立页表示固件能从原生热区打开另一个脚本页。`targets --project 路径` 按主屏 `media`、工程设备或画布声明筛选。构建时再核对控件和素材。资源目标与模拟器预设的对应关系见[设备清单](DEVICES.md)，实测范围见[表盘验证记录](WATCHFACE-VALIDATION.md)。
 - 默认使用内置 Rust 编译器。Windows 上可为 `.fprj` 显式选择 [EasyFace](#easyface)，构建时加 `--compiler easyface`。临时工程保留同目录的其他样式和 AOD 目录，交由 EasyFace 识别。复制时跳过旧产物、独立子工程和 adb，清除子进程 PATH 后按 `Compiler.exe -b 工程文件 输出目录 输出文件名 ID` 调用。对已知头部布局使用用户给出的 1 到 10 位十进制 ID 并读回验证。工程引用的素材应位于入口目录内。
 
 ### 表盘素材与 LVGL 图片
@@ -103,13 +141,17 @@ velalab lvgl transcode encoded/000.rle -o expanded.bin
 velalab inspect dist/main.face --details
 ```
 
-`sources` 和 `workouts` 省略目标时列出全集。`glyphs` 接受 TTF 或 OTF，默认字号 40 像素，默认字符为 `0123456789-`，默认白色。`--json` 可同时读取基线和位图列表。
+`sources` 和 `workouts` 省略目标时列出全集。`glyphs` 接受 TTF 或 OTF，默认字号 40 像素，默认字符为 `0123456789-`，默认白色。结果包含字符顺序、尺寸、基线和位图列表。
 
 `lvgl encode` 接受 PNG、JPEG、BMP 或目录。可用 `--target` 选择目标的原生透明格式，也可手动指定 `--format`、`--container` 和 `--helper-palette`。默认使用 i8 和 v8。容器可选 `v8`、`v8-rle`、`v9`、`v9-rle`、`v9-lz4`，RLE 输出用 `.rle`，其余用 `.bin`。批量转换保留相对目录结构。
 
 ### 快应用工程
 
-内置的 Toolkit 适配器为每次构建创建独立临时目录，构建结束后清理该目录。它不会使用或删除工程旁同名的 `.temp_<工程名>`。构建会跳过已有 RPK，以及带 `velalab.json` 的子工程和由 `manifest.json`、`app.ux` 共同标识的嵌套应用。快应用构建取消或超时时，宿主会结束本次构建的子进程，避免旧命令继续写入产物。
+第一次开发可从[两页计数器](../skills/velalab-quickapp/references/tally.md)开始，按需查阅 [UX 组件语法](../skills/velalab-quickapp/references/ux.md)、[多屏布局](../skills/velalab-quickapp/references/screens.md)和[系统接口](../skills/velalab-quickapp/references/apis.md)。
+
+快应用默认显示 Toolkit 提供的警告与源码位置，`--verbose` 将编译过程输出到标准错误。构建耗时写入标准错误。`--json` 的标准输出只含构建产物数组，每项给出类型、目标和路径。固件运行日志与编译诊断分开查看。
+
+内置的 Toolkit 适配器在工程根目录内创建独立的 `.velalab-build-*` 临时目录，构建结束后清理该目录。它不会使用或删除工程旁同名的 `.temp_<工程名>`。构建会跳过已有 RPK，以及带 `velalab.json` 的子工程和由 `manifest.json`、`app.ux` 共同标识的嵌套应用。快应用构建取消或超时时，宿主会结束本次构建的子进程，避免旧命令继续写入产物。
 
 在准备好的空目录执行以下命令。首次安装共享工具需要 Node.js 和 npm，日常构建只需要 Node.js 和已安装的 Toolkit。
 
@@ -157,7 +199,7 @@ velalab toolchain update quickapp
 velalab toolchain remove quickapp@2.0.5
 ```
 
-- `check`、`install`、`update` 省略类型时使用当前工程，也可用 `--project` 指定工程。类型后加 `@版本` 选择具体版本。内置表盘编译器随 VelaLab 更新。
+- `check`、`install`、`update` 省略类型时使用当前工程，也可用 `--project` 指定工程。尚未创建工程时直接指定类型，例如 `velalab toolchain check quickapp`。类型后加 `@版本` 选择具体版本。内置表盘编译器随 VelaLab 更新。
 - 共享 AIoT Toolkit 和 Canopus SDK 按版本独立存放。更新保留其他版本，移除只处理对应的受管版本。Canopus 的更新和移除不清理公用宿主编译器。存放位置见[程序与数据目录](BUILD.md#程序与数据目录)。
 - 快应用首次默认安装 Toolkit 2.0.5 和 JSC 1.0.8。没有指定版本时使用已安装的最高受管版本。受管 JSC 只在启用时加载。外部 Toolkit 按自己的规则加载 JSC。显式检查会加载构建适配器依赖的接口、核对工程依赖范围和 JSC 可执行文件，不执行工程配置脚本。Toolkit 及受管 JSC 按所选工具链确定版本，不按工程的 npm 版本约束选择。脚本动态启用且未声明的依赖由实际构建判断。VelaLab 不修改外部工具或向工程写入依赖。
 - 在 `velalab.json` 用 `"toolkit": "2.0.5"` 固定版本，或用 `"toolkitPath": "node_modules/aiot-toolkit"` 选择外部包。Canopus 使用 `sdk`、`sdkPath` 和 `target`。配置文件中的路径相对于工程根目录。命令行显式指定的版本或路径会取代工程的工具选择。
@@ -218,8 +260,11 @@ velalab emulator config dev1 --debug-service enabled
 | `shell --serial "uname -a"` | 通过本次调试启动的串口执行单条命令。无需调试服务，须有实时 NSH 提示符 |
 | `widget-tree [--details] [--watch] [--at X Y]` | 查看交互状态和裁剪前的逻辑坐标。屏幕旋转后请对照截图换算触点。`--at` 只显示矩形覆盖坐标的节点，`--watch` 随整页变化更新。三个选项可单独使用 |
 | `hardware`、`hardware 子命令` | 停机时显示可设置的输入、单位和范围。运行时另显示挂载的外设、当前读数与采样数，可用子命令设置输入。`× 3` 表示三轴分别适用该范围。GNSS 只显示有无信号。详见[传感器](SENSORS.md) |
-| `screenshot [文件]`、`widget-tree` | 保存实时 PNG 或查看当前控件层次。省略文件时写入实例目录的 `screenshot.png`。`--raw` 保留完整矩形画布 |
-| `wake`、`tap X Y`、`swipe X Y X2 Y2` | 亮屏、点按或滑动。触摸唤醒按已适配的上滑设置选择手势，已亮屏时不发送输入。后两者可加 `--duration 毫秒` 指定时长，或加 `--raw` 放开屏幕轮廓限制 |
+| `screenshot [文件]`、`widget-tree` | 保存实时 PNG 或查看当前控件层次。省略文件时写入当前工作目录的 `screenshot.png`。`--raw` 保留完整矩形画布 |
+| `screen-off` | 调用固件灭屏，息屏表盘由固件和设备设置决定 |
+| `keep-awake on`、`keep-awake off` | 启用调试服务时每次开机默认常亮。关闭后恢复系统超时。切换常亮不会代替唤醒或修改系统设置 |
+| `wake` | 通过设备调试服务调用固件亮屏接口，确认屏幕已进入可交互状态。已亮屏时跳过。息屏表盘也可以唤醒。不会模拟按键或触摸 |
+| `tap X Y`、`swipe X Y X2 Y2` | 点按或滑动。可加 `--duration 毫秒` 指定时长，或加 `--raw` 放开屏幕轮廓限制 |
 | `button 按键`、`crown 步数` | 按实体键或旋转表冠。按键可加 `--duration 毫秒`，表冠可用负数 |
 | `settings list`、`settings get 键`、`settings set 键 值` | 查看[固件系统设置](#设备设置和时制)的取值范围、读数和保存结果 |
 | `hardware display`、`hardware haptic`、`hardware optical` | 查看[面板、马达和光学传感器](#外设和音频)状态 |
@@ -399,7 +444,7 @@ CLI 区分内容相同已跳过、已确认、已接收但还未确认、需要�
 
 | 可见结果 | 如何判断 |
 |---|---|
-| `device_quickapp` 执行 `launch` 的 `sent=true` 或 `device_set_time` 的 `time_sent` | 请求已入队。用截图或控件树核对实际效果 |
+| `device_quickapp` 执行 `launch` 的 `queued=true` 或 `device_set_time` 的 `time_sent` | 请求已入队。用截图或控件树核对实际效果 |
 | 错误对象有 `error`，没有 `accepted` | 没有可用的成功回执。可能是输入或配对问题、传输中断、对端拒绝或不支持。超时后需先查询设备 |
 | `accepted=false, confirmed=false` | 已收到明确的 CPC2 失败或拒绝回执，见 `result` 及设备诊断 |
 | `error=readback_failed, accepted=true, confirmed=false` | 已收到接受回执，后续读回失败。先查看 `reason` 和设备状态 |

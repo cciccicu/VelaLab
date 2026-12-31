@@ -255,7 +255,7 @@ impl Prepared {
     async fn install(&self, session: &Session) -> Result<Installation> {
         let contents = &self.artifact.contents;
         let _guard = match contents {
-            Contents::QuickApp(info) => Some(session.lock_app(&info.package)?),
+            Contents::QuickApp(info) => Some(session.lock_app(&info.package).await?),
             _ => None,
         };
         if let (Contents::QuickApp(info), Some(name)) = (contents, &self.longest_entry) {

@@ -29,6 +29,8 @@
 ## 模拟器内部边界
 
 - [管理进程](../emulator/src/worker.rs)持有 QEMU 进程和通信通道，分发单次请求。[启动逻辑](../emulator/src/worker/startup.rs)负责开机、复位和等待条件。[输入逻辑](../emulator/src/worker/input.rs)负责独占输入和松开按键、触点。流式外设使用独立于触摸的通道。
+- 运行中的设备由管理进程协调 [Guest Tools 通信](../emulator/src/guest/mailbox.rs)和各快应用的写入操作。各客户端共用同一套本机通信接口，查询和调试操作不在实例目录创建锁文件。创建、配置和离线维护由 `Host` 和 `Device` 协调。用户导出的截图或文件由调用方写入指定路径。
+- 启动、重启的锁和运行文件由新管理进程创建，通过启动管道向调用方回传运行记录或明确的错误。停止由调用方只读打开已有的生命周期锁，直接发送 QMP 退出命令或按进程身份强制结束。强制停止的回执来自调用方，退出记录只反映管理进程观察到的结果。
 - [固件适配表](../emulator/src/guest/profile/catalog.rs)按已选固件关联 Guest Tools 和已知安装目录。已安装应用优先采用设备上查到的路径。宿主与[设备端](../emulator/guest/main.rs)共用协议和 ABI 定义。
 - [蓝牙伴侣](../emulator/companion/src/operation.rs)定义哪些操作需要快应用服务、哪些操作会变更模块。宿主依据当前固件决定操作是否可用，伴侣负责通信与回执。
 - [官方模拟器](../crates/official/src/actions.rs)独立管理 SDK 镜像。图形端用 `Setup` 查询预设、创建设备，运行中操作使用已绑定的 `Session`。[画面、触摸和终端](../crates/official/src/streams.rs)的通信细节由 Rust 客户端处理。

@@ -66,7 +66,9 @@ impl crate::Session {
             true,
             ProcessRefreshKind::nothing().with_cpu().with_memory(),
         );
-        let process = sys.process(pid).context("QEMU 已退出")?;
+        let process = sys
+            .process(pid)
+            .context("无法读取 QEMU 进程资源，进程可能已退出或当前环境无权查看")?;
         self.active()?;
         ensure!(
             process.start_time() == run.created as u64,
@@ -108,7 +110,7 @@ impl Device {
             }
             // Host observations work while paused. The guest cannot service requests.
             if !paused {
-                if session.active()?.endpoints.guest.is_some() {
+                if session.active()?.endpoints.guest_tools {
                     diagnostics = observe(&mut issues, "diagnostics", session.diagnostics().await);
                 }
                 if options.hour_cycle {

@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::{env, fs, path::PathBuf, time::Duration};
 use tokio::time::{sleep, timeout};
-use velalab_emulator::{Button, Host, Session};
+use velalab_emulator::{Host, Session};
 
 struct Run {
     session: Session,
@@ -75,11 +75,7 @@ impl Run {
         let p = self.after(start, 65_000).await?;
         ensure!(p.frames > start.frames, "跨分钟未观察到新帧");
         ensure!(before != self.capture("later").await?, "息屏画面没有变化");
-        let wake = self.session.wake().await?;
-        ensure!(
-            matches!(wake.button, Some(Button::Home)) && wake.taps == 0,
-            "未通过一次 Home 按键唤醒"
-        );
+        ensure!(self.session.wake().await?.sent, "未发送固件亮屏请求");
         Ok(p)
     }
 
@@ -103,9 +99,9 @@ impl Run {
 
     async fn exercise(&self, mode: &str) -> Result<()> {
         let start = self.panel().await?;
-        let (last, edges) = match mode {
-            "aod" => (self.aod(&start).await?, 2),
-            "double" => (self.double(&start).await?, 0),
+        let last = match mode {
+            "aod" => self.aod(&start).await?,
+            "double" => self.double(&start).await?,
             _ => bail!("未知模式 {mode}"),
         };
         let awake = timeout(Duration::from_secs(8), async {
@@ -119,10 +115,7 @@ impl Run {
         })
         .await
         .context("等待唤醒后的新帧超时")??;
-        ensure!(
-            awake.key_edges == start.key_edges + edges,
-            "按键边沿数量不符"
-        );
+        ensure!(awake.key_edges == start.key_edges, "按键边沿数量不符");
         self.capture("awake").await?;
         let tree = self.session.inspect().await?;
         ensure!(!tree.nodes.is_empty(), "未读到当前页面");

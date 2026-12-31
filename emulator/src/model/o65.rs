@@ -22,7 +22,6 @@ pub(super) const PRESET: Model = Model {
     uart: 1,
     buttons: &[Button::Home],
     crown: true,
-    wake: WakeMethod::Home,
     board_id: None,
     storage: Storage::IndexedYaffs {
         pages: 102400,

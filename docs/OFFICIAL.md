@@ -1,6 +1,8 @@
 # 官方 Vela 模拟器
 
-[官方 SDK 模块](../emulator/official/index.mjs) 在独立数据目录中管理开发镜像。原厂实例、Rust 模拟器和 MCP 不会隐式选择这些镜像。开发镜像用于快应用验证，不能据此推断穿戴设备原厂固件的行为。
+**不建议使用官方模拟器进行日常调试，优先选择真机固件模拟器。** 官方模拟器仅支持快应用，运行的是通用 SDK 开发镜像。即使把屏幕尺寸和 DPI 设成与目标机型相同，系统接口、传感器和其他外设的行为仍可能不同。需要用 Inspector 查看快应用组件树或内存时，可以单独使用官方镜像，再回到目标固件验证。
+
+[官方 SDK 模块](../emulator/official/index.mjs) 在独立数据目录中管理开发镜像。原厂实例、Rust 模拟器和 MCP 不会隐式选择这些镜像。
 
 ## 命令行和图形端入口
 
@@ -15,7 +17,7 @@ velalab official start lab50 --window
 
 ### 从界面创建
 
-在 VelaLab Emulator UI 或 VS Code 中点「新建设备 → 官方模拟器」。选镜像和日期，再设定屏幕与名称。确认后按需下载运行时、镜像和调制解调器，显示组件、下载量和速度。可用 `velalab official list` 查询自动分配的名称，如 `sdk-1`。原厂固件设备继续由 `velalab emulator list` 管理。
+在 VelaLab Emulator UI 或 VS Code 中点「新建设备 → 官方模拟器（不建议使用）」。选镜像和日期，再设定屏幕与名称。确认后按需下载运行时、镜像和调制解调器，显示组件、下载量和速度。可用 `velalab official list` 查询自动分配的名称，如 `sdk-1`。原厂固件设备继续由 `velalab emulator list` 管理。
 
 - 运行时默认按镜像选择。20250716 的两款 5.0 镜像使用 0.1.0，其余当前镜像使用 0.2.0。可以用 `--runtime` 或界面选项手动指定。手动组合的实测范围见[镜像矩阵](OFFICIAL-MATRIX.md)。
 - 通用镜像可选手环或手表，宽高为 101 至 799 像素。圆屏等宽高，胶囊屏用 `pill-shaped`，矩形用 `rect` 并可指定 `--radius`。Miwear 和 4.0 Release 固定 466 × 466 圆屏手表。`--density` 使用 SDK 支持的 DPI 值。

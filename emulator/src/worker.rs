@@ -21,12 +21,14 @@ use tokio::{
 mod clock;
 pub(crate) mod execution;
 mod input;
+mod logging;
 mod startup;
 
 pub(super) struct Service {
     session: crate::Session,
     radio: Radio,
-    guest: bool,
+    guest: Option<crate::guest::Mailbox>,
+    app_writers: Mutex<std::collections::HashSet<String>>,
     setup: Option<String>,
     signals: Option<crate::lifecycle::SystemSignals>,
     startup: watch::Sender<Startup>,
@@ -95,7 +97,7 @@ impl Service {
     }
 
     pub(super) async fn guest_ready(&self) -> Result<bool> {
-        Ok(!self.guest || self.session.system_ready().await?)
+        Ok(self.guest.is_none() || self.session.system_ready().await?)
     }
 
     // The boot observer and host status share a channel, not a sample.
@@ -115,6 +117,23 @@ impl Service {
         .with_context(|| format!("QMP 状态查询超时 ({timeout_secs}s)"))?
     }
 
+    // One writer per package, independent of the Guest Tools queue. The
+    // client holds its connection across the whole operation, including radio I/O.
+    async fn lock_app(&self, io: &mut Channel, package: String) -> Result<()> {
+        ensure!(
+            self.app_writers.lock().await.insert(package.clone()),
+            ErrorCode::Busy.with_message(format!("快应用 {package} 正在执行另一项操作"))
+        );
+        let result = async {
+            send(io, Ok::<_, OperationError>(())).await?;
+            io.fill_buf().await?;
+            Ok(())
+        }
+        .await;
+        self.app_writers.lock().await.remove(&package);
+        result
+    }
+
     async fn handle(&self, io: &mut Channel) -> Result<()> {
         let (session, req): (String, Request) = timeout(IO_TIMEOUT, receive(io))
             .await
@@ -131,6 +150,14 @@ impl Service {
                 };
                 send(io, Ok::<_, OperationError>(receipt)).await
             }
+            Request::Guest(_) => {
+                let mailbox = self
+                    .guest
+                    .as_ref()
+                    .context(crate::guest::LinkError::Disabled)?;
+                self.until_reset(generation, mailbox.serve(io)).await
+            }
+            Request::LockApp(package) => self.lock_app(io, package).await,
             Request::WaitBoot => send(io, Ok::<_, OperationError>(())).await,
             Request::Interconnect {
                 package,
@@ -187,7 +214,7 @@ impl Service {
                         self.update(generation, |s| s.time_sent = Some(time_sent.clone())),
                         OperationError::changed()
                     );
-                    eprintln!("手动校时已入队 {time_sent}");
+                    log::info!("手动校时已入队 {time_sent}");
                 }
                 send(io, Ok::<_, OperationError>(result)).await
             }
@@ -221,12 +248,34 @@ fn socket(id: &str) -> String {
     format!("socket,id={id},host=127.0.0.1,port=0,server=on,wait=off,nodelay=on")
 }
 
-pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
+pub(super) async fn start(
+    d: Device,
+    debug: bool,
+    restart: Option<bool>,
+) -> Result<(Run, impl Future<Output = Result<()>>)> {
+    let lifecycle = d.lifecycle_lock()?;
+    d.check_start_files()?;
+    let previous = d.active_run()?;
+    if let (None, Some(run)) = (restart, &previous) {
+        return Err(crate::InstanceError::Running(run.pid)).context(d.name.clone());
+    }
+
+    // Open the new run's files before taking a running device down.
+    let session = chrono::Local::now().format("%Y%m%d-%H%M%S-%6f").to_string();
+    let runs = d.path.join("runs");
+    let logs = d.logs_dir(&session);
+    crate::writing(&runs, "创建运行目录", std::fs::create_dir_all(&runs))?;
+    crate::writing(&logs, "创建本次运行目录", std::fs::create_dir(&logs))?;
+    logging::init(&logs.join("companion.log"))?;
+    let qemu_path = logs.join("qemu.log");
+    let qemu_log = crate::writing(&qemu_path, "创建 QEMU 日志", File::create(&qemu_path))?;
+    if let (Some(force), Some(run)) = (restart, previous) {
+        d.stop_run(run, force).await?;
+    }
     // Keep ownership of the images even if current.json is lost.
     let ownership = d.startup_lock()?;
     let (kernel, settings) = d.guest_boot(debug)?;
     let signals = d.system_signals(settings.is_some())?;
-    let logs = d.path.join("runs").join(session);
     let api = TcpListener::bind((LOCAL, 0)).await?;
     let service = api.local_addr()?.port();
     let mut cmd = Command::new(&d.host.qemu);
@@ -234,7 +283,7 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
         .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(File::create(logs.join("qemu.log"))?)
+        .stderr(qemu_log)
         .arg("-L")
         .arg(d.host.qemu.parent().context("QEMU 路径无效")?)
         .args([
@@ -329,8 +378,8 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
     cmd.creation_flags(0x08000000);
     let mut child = cmd.spawn().context("启动 QEMU 失败")?;
     let pid = child.id().context("QEMU 已退出")?;
-    let created = process_time(pid)?.context("QEMU 启动后立即退出")? as f64;
-    let (monitor, vnc, sockets) = timeout(d.boot_wait_limit(false), async {
+    let (created, monitor, vnc, sockets) = timeout(d.boot_wait_limit(false), async {
+        let created = process_time(pid)?.context("QEMU 启动后立即退出")? as f64;
         let mut monitor =
             qmp::Monitor::init(child.stdout.take().unwrap(), child.stdin.take().unwrap()).await?;
         let vnc = monitor.execute("query-vnc", serde_json::json!({})).await?;
@@ -341,10 +390,14 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
         let sockets = monitor
             .execute("query-chardev", serde_json::json!({}))
             .await?;
-        Ok::<_, anyhow::Error>((monitor, port, sockets))
+        Ok::<_, anyhow::Error>((created, monitor, port, sockets))
     })
     .await
-    .context("QEMU 初始化超时")??;
+    .context("QEMU 初始化超时")?
+    .with_context(|| match crate::lifecycle::tail(&qemu_path, 12) {
+        Ok(detail) if !detail.is_empty() => format!("QEMU 启动失败\n{detail}"),
+        _ => format!("QEMU 启动失败，日志 {}", qemu_path.display()),
+    })?;
     let port = |name: &str| qmp::socket_port(&sockets, name);
     let radio = Radio::new(
         d.identity().mac.clone(),
@@ -361,9 +414,10 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
         None
     };
     let state = Arc::new(Service {
-        session: d.bind_session(session.to_owned()),
+        session: d.bind_session(session.clone()),
         radio,
-        guest: guest.is_some(),
+        guest: guest.map(crate::guest::Mailbox::new),
+        app_writers: Mutex::default(),
         setup: settings.and_then(|s| s.setup),
         signals,
         startup: watch::channel(Startup::new(0)).0,
@@ -382,60 +436,69 @@ pub(super) async fn run(d: Device, session: &str, debug: bool) -> Result<()> {
             reason: reason.into(),
         };
         if let Err(error) = write_json(&reset_path, &reset) {
-            eprintln!("无法记录 QMP 复位事件 {reset:?}，{error:#}");
+            log::error!("无法记录 QMP 复位事件 {reset:?}，{error:#}");
         }
     }));
     let run = Run {
         instance_id: d.config.instance_id,
-        session: session.to_owned(),
+        session,
         pid,
         created,
         endpoints: Endpoints {
-            guest,
+            guest_tools: guest.is_some(),
             debug,
             control: port("control")?,
             service,
             vnc,
         },
     };
+    // A session-specific lock lets read-only clients distinguish this worker
+    // from startup, offline maintenance, or a later boot of the same instance.
+    let marker = logs.join("ready");
+    let live = crate::writing(&marker, "创建运行标记", File::create(&marker))?;
+    live.lock()?;
     write_json(&d.path.join("current.json"), &run)?;
-    File::create(logs.join("ready"))?;
-    let startup = state.clone();
-    let startup_logs = logs.clone();
-    tokio::spawn(async move { startup.observe_boots(&startup_logs).await });
-    let result = loop {
-        tokio::select! {
-            result=child.wait()=>break result?,
-            client=api.accept()=>{
-                let (stream,_)=client?;
-                stream.set_nodelay(true)?;
-                let shared=state.clone();
-                tokio::spawn(async move {
-                    let mut io=BufReader::new(stream);
-                    if let Err(e)=shared.handle(&mut io).await {
-                        let _=send(&mut io,Err::<(),_>(OperationError::new(e, ErrorCode::DeviceOperationFailed))).await;
-                    }
-                });
+    drop(lifecycle);
+
+    let serve = async move {
+        let startup = state.clone();
+        let startup_logs = logs.clone();
+        tokio::spawn(async move { startup.observe_boots(&startup_logs).await });
+        let result = loop {
+            tokio::select! {
+                result=child.wait()=>break result?,
+                client=api.accept()=>{
+                    let (stream,_)=client?;
+                    stream.set_nodelay(true)?;
+                    let shared=state.clone();
+                    tokio::spawn(async move {
+                        let mut io=BufReader::new(stream);
+                        if let Err(e)=shared.handle(&mut io).await {
+                            let _=send(&mut io,Err::<(),_>(OperationError::new(e, ErrorCode::DeviceOperationFailed))).await;
+                        }
+                    });
+                }
             }
-        }
+        };
+        drop(ownership); // QEMU has released the images. Final logging is per-run.
+        drop(live);
+        let reason = events.await?;
+        // QEMU can abort before sending SHUTDOWN. ExitStatus::code is
+        // absent for a signal, so keep the kernel's cause in that case.
+        #[cfg(unix)]
+        let reason = {
+            use std::os::unix::process::ExitStatusExt;
+            reason.or_else(|| result.signal().map(|n| format!("signal-{n}")))
+        };
+        let exit = Exit {
+            code: result.code(),
+            requested: (reason.as_deref() == Some("host-qmp-quit")).then(|| "quit".to_owned()),
+            reason,
+            at: Some(stamp()),
+        };
+        write_json(&logs.join("exit.json"), &exit)
     };
-    drop(ownership); // QEMU has released the images. Final logging is per-run.
-    let reason = events.await?;
-    // QEMU can abort before sending SHUTDOWN. ExitStatus::code is
-    // absent for a signal, so keep the kernel's cause in that case.
-    #[cfg(unix)]
-    let reason = {
-        use std::os::unix::process::ExitStatusExt;
-        reason.or_else(|| result.signal().map(|n| format!("signal-{n}")))
-    };
-    let exit = Exit {
-        code: result.code(),
-        reason,
-        at: Some(stamp()),
-        requested: None,
-    };
-    write_json(&logs.join("exit.json"), &exit)?;
-    Ok(())
+    Ok((run, serve))
 }
 
 #[cfg(test)]

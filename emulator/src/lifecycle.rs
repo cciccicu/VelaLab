@@ -2,7 +2,7 @@ use crate::{
     BluetoothState, BootState, Device, ErrorCode, OperationError, Session, Subscription,
     format_time, protocol, qmp, read_json, timestamp,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -13,6 +13,7 @@ use std::{
 };
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::{
+    io::{AsyncBufReadExt, BufReader},
     process::Command,
     time::{Instant, sleep, timeout},
 };
@@ -53,8 +54,8 @@ pub struct DebugPorts {
 
 #[derive(Serialize, Deserialize, Debug)]
 pub(crate) struct Endpoints {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub guest: Option<u16>,
+    #[serde(default)]
+    pub guest_tools: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub debug: Option<DebugPorts>,
     pub control: u16,
@@ -113,9 +114,6 @@ pub struct Probe {
     /// Live AOD sample. Absence means that only hardware diagnostics are available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firmware_aod: Option<bool>,
-    /// Effective touch wake policy, sampled on sleeping panels with a known binding.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slide_up: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -235,7 +233,7 @@ async fn confirm_closed_quit(dir: &Path, error: anyhow::Error) -> Result<()> {
     Err(error).with_context(|| format!("未确认正常关机，请检查 {}", path.display()))
 }
 
-fn tail(path: &Path, n: usize) -> Result<String> {
+pub(super) fn tail(path: &Path, n: usize) -> Result<String> {
     tail_since(path, n, 0)
 }
 
@@ -260,6 +258,22 @@ fn modified(path: &Path) -> Result<Option<String>> {
     Ok(Some(format_time(fs::metadata(path)?.modified()?)))
 }
 
+// Never create a file or request write access while inspecting an instance.
+fn lock_held(path: &Path) -> Result<bool> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e).with_context(|| format!("无法读取实例锁 {}", path.display())),
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Ok(false),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+        Err(std::fs::TryLockError::Error(e)) => {
+            Err(e).with_context(|| format!("无法检查实例锁 {}", path.display()))
+        }
+    }
+}
+
 impl Device {
     pub(super) fn check_identity(&self) -> Result<Device> {
         let current = self.host.device(&self.name)?;
@@ -274,22 +288,36 @@ impl Device {
         Ok(current)
     }
 
-    fn current(&self) -> Result<Option<Run>> {
+    fn current(&self) -> Result<Option<(Run, bool)>> {
         self.check_identity()?;
         self.read_run()
     }
 
-    fn read_run(&self) -> Result<Option<Run>> {
-        if let Some(run) = self.run_record()?
-            && run.alive()?
-        {
-            return Ok(Some(run));
+    // The worker owns a marker unique to this boot. A read-only observer can
+    // check it even when the OS hides processes belonging to another sandbox.
+    fn read_run(&self) -> Result<Option<(Run, bool)>> {
+        let run = self.run_record()?;
+        if let Some(run) = run {
+            let marker = self.logs_dir(&run.session).join("ready");
+            // QEMU can outlive a crashed worker. Keep the PID + start-time
+            // check for that case and for lifecycle operations.
+            if lock_held(&marker)? || run.alive()? {
+                return Ok(Some((run, true)));
+            }
+            self.check_idle()?;
+            Ok(Some((run, false)))
+        } else {
+            self.check_idle()?;
+            Ok(None)
         }
-        // A missing/stale record is not evidence of a stopped worker.
-        let _idle = self
-            .try_lock("starting.lock")
-            .context("实例正在启动或运行记录不可用")?;
-        self.run_record()
+    }
+
+    fn check_idle(&self) -> Result<()> {
+        ensure!(
+            !lock_held(&self.path.join("starting.lock"))?,
+            ErrorCode::Busy.with_message("实例正被占用，尚无可确认的运行记录")
+        );
+        Ok(())
     }
 
     fn run_record(&self) -> Result<Option<Run>> {
@@ -305,12 +333,7 @@ impl Device {
         Ok(Some(run))
     }
     pub(super) fn active_run(&self) -> Result<Option<Run>> {
-        if let Some(run) = self.current()?
-            && run.alive()?
-        {
-            return Ok(Some(run));
-        }
-        Ok(None)
+        Ok(self.current()?.and_then(|(run, live)| live.then_some(run)))
     }
     pub(super) fn running(&self) -> Result<Option<u32>> {
         Ok(self.active_run()?.map(|run| run.pid))
@@ -356,7 +379,7 @@ impl Device {
         registers: bool,
         mut issues: Option<&mut std::collections::BTreeMap<String, OperationError>>,
     ) -> Result<crate::faults::FaultReport> {
-        let run = self.current()?.context("实例尚未启动过")?;
+        let (run, live) = self.current()?.context("实例尚未启动过")?;
         let reset = self.logs_dir(&run.session).join("last-reset.json");
         let reset = reset
             .try_exists()
@@ -380,7 +403,7 @@ impl Device {
             live_error: None,
             uart,
         };
-        if registers && run.alive()? {
+        if registers && live {
             match timeout(protocol::REQUEST_TIMEOUT, protocol::cpu(&run)).await {
                 Ok(Ok(sample)) => report.live = Some(sample),
                 Ok(Err(e)) => report.live_error = Some(OperationError::classify(&e)),
@@ -396,14 +419,14 @@ impl Device {
     }
     pub fn logs(&self, lines: usize) -> Result<Logs> {
         crate::console::validate_lines(lines)?;
-        let run = self.current()?.context("实例尚未启动过")?;
+        let (run, live) = self.current()?.context("实例尚未启动过")?;
         let path = self.logs_dir(&run.session);
         Ok(Logs {
             instance: self.name.clone(),
             qemu: tail(&path.join("qemu.log"), lines)?,
             companion: tail(&path.join("companion.log"), lines)?,
             uart: self.uart_tail(&run, lines)?,
-            running: run.alive()?,
+            running: live,
             session: run.session,
             path,
         })
@@ -414,7 +437,7 @@ impl Device {
             protocol::health(run, timeout_secs),
         )
         .await
-        .context("等待管理进程超时")?
+        .context("连接本机模拟器管理进程超时，请检查进程响应和本机回环连接权限")?
     }
     fn probe_seconds(&self) -> u8 {
         if cfg!(windows) && self.model.is_xring() {
@@ -452,7 +475,7 @@ impl Device {
             qmp_error: None,
             exit: None,
         };
-        let Some(run) = current.read_run()? else {
+        let Some((run, live)) = current.read_run()? else {
             ensure!(session.is_none(), crate::InstanceError::NotRunning);
             return Ok(s);
         };
@@ -464,7 +487,7 @@ impl Device {
         s.session = Some(run.session.clone());
         s.started = Some(timestamp((run.created * 1000.0) as i64)?);
         s.uart_updated = modified(&self.uart(&dir))?;
-        if run.alive()? {
+        if live {
             s.device.pid = Some(run.pid);
             s.debug = run.endpoints.debug;
             match Self::health(&run, self.probe_seconds()).await {
@@ -484,7 +507,7 @@ impl Device {
         } else {
             ensure!(session.is_none(), crate::InstanceError::NotRunning);
             let path = dir.join("exit.json");
-            let mut exit: Exit = if path.try_exists()? {
+            let exit: Exit = if path.try_exists()? {
                 read_json(&path)?
             } else {
                 Exit {
@@ -494,9 +517,6 @@ impl Device {
                     requested: None,
                 }
             };
-            if dir.join("stop.txt").try_exists()? {
-                exit.requested = Some(fs::read_to_string(dir.join("stop.txt"))?);
-            }
             s.exit = Some(exit);
         }
         s.logs = Some(dir);
@@ -537,12 +557,17 @@ impl Session {
 
 impl Device {
     fn try_lock(&self, name: &str) -> Result<File> {
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(self.path.join(name))?;
+        let path = self.path.join(name);
+        let file = crate::writing(
+            &path,
+            "打开实例锁文件",
+            File::options()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(&path),
+        )?;
         file.try_lock()
             .with_context(|| format!("{} 正在启动或停止", self.name))?;
         Ok(file)
@@ -586,14 +611,12 @@ impl Device {
         }
         lock
     }
-    fn check_start_files(&self) -> Result<std::path::PathBuf> {
-        let qemu = std::path::absolute(&self.host.qemu)?;
+    pub(super) fn check_start_files(&self) -> Result<()> {
         ensure!(
-            self.host.executable.components().count() == 1 || self.host.executable.is_file(),
+            self.host.qemu.is_file(),
             "缺少文件 {}",
-            self.host.executable.display()
+            self.host.qemu.display()
         );
-        ensure!(qemu.is_file(), "缺少文件 {}", self.host.qemu.display());
         for name in self
             .model
             .firmware_files
@@ -605,65 +628,53 @@ impl Device {
             let path = self.path.join(name);
             ensure!(path.is_file(), "缺少文件 {}", path.display());
         }
-        self.check_guest_start()?;
-        Ok(qemu)
+        self.check_guest_start()
     }
-    async fn spawn(&self, debug: bool, qemu: &std::path::Path) -> Result<Run> {
-        // The worker rechecks under this same lock before it opens the images.
-        drop(self.startup_lock()?);
-        let session = chrono::Local::now().format("%Y%m%d-%H%M%S-%6f").to_string();
-        let dir = self.logs_dir(&session);
-        fs::create_dir_all(self.path.join("runs"))?;
-        fs::create_dir(&dir).with_context(|| format!("创建运行目录 {}", dir.display()))?;
-        let log = File::create(dir.join("companion.log"))?;
+    async fn launch(&self, options: StartOptions, restart: Option<bool>) -> Result<Started> {
+        options.validate()?;
+        self.check_identity()?;
         let mut cmd = Command::new(&self.host.executable);
         cmd.arg(&self.name)
             .arg(self.config.instance_id.to_string())
-            .arg(&session)
             .arg("--instances")
             .arg(&self.host.instances)
             .arg("--qemu")
-            .arg(qemu)
+            .arg(std::path::absolute(&self.host.qemu)?)
             .stdin(Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log);
-        if debug {
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if options.debug {
             cmd.arg("--debug");
+        }
+        if let Some(force) = restart {
+            cmd.arg("--restart");
+            if force {
+                cmd.arg("--force");
+            }
         }
         #[cfg(windows)]
         cmd.creation_flags(0x08000000 | 0x200);
         #[cfg(unix)]
         cmd.process_group(0);
-        let mut worker = cmd.spawn().context("启动管理进程失败")?;
-        // The worker owns QEMU initialization and reports failure by exiting.
-        loop {
-            if let Some(code) = worker.try_wait()? {
-                bail!(
-                    "{} 启动退出 ({code})\n{}\n{}",
-                    self.name,
-                    tail(&dir.join("qemu.log"), 12)?,
-                    tail(&dir.join("companion.log"), 12)?
-                );
-            }
-            // Don't keep opening current.json while the worker replaces it on Windows.
-            if dir.join("ready").try_exists()? {
-                let run = self.current()?.context("未找到启动记录")?;
-                ensure!(run.session == session, "启动记录与当前实例不符");
-                return Ok(run);
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
+        let run = {
+            let mut worker = cmd.spawn().with_context(|| {
+                format!("无法启动模拟器管理进程 {}", self.host.executable.display())
+            })?;
+            let output = worker.stdout.take().context("无法读取模拟器启动结果")?;
+            protocol::next_response(&mut BufReader::new(output).lines()).await?
+        };
+        self.started(run, options).await
     }
     async fn started(&self, run: Run, options: StartOptions) -> Result<Started> {
         let preferences = if options.wait {
-            let setup = run.endpoints.guest.is_some()
+            let setup = run.endpoints.guest_tools
                 && self.guest_settings()?.is_some_and(|s| s.setup.is_some());
             let limit = options
                 .wait_timeout
                 .unwrap_or_else(|| self.boot_wait_limit(setup));
             timeout(limit, async {
                 protocol::wait_boot(&run).await?;
-                if run.endpoints.guest.is_some() {
+                if run.endpoints.guest_tools {
                     self.bind_session(run.session.clone())
                         .guest_started(setup, limit)
                         .await
@@ -695,15 +706,9 @@ impl Device {
         })
     }
     pub async fn start(&self, options: StartOptions) -> Result<Started> {
-        options.validate()?;
-        let run = {
-            let _lock = self.lifecycle_lock()?;
-            let qemu = self.check_start_files()?;
-            self.spawn(options.debug, &qemu).await?
-        };
-        self.started(run, options).await
+        self.launch(options, None).await
     }
-    async fn stop_run(&self, run: Run, force: bool) -> Result<Stopped> {
+    pub(super) async fn stop_run(&self, run: Run, force: bool) -> Result<Stopped> {
         let dir = self.logs_dir(&run.session);
         let reason = if force {
             let sys = system(run.pid)?;
@@ -726,15 +731,17 @@ impl Device {
             "quit"
         };
         let deadline = Instant::now() + Duration::from_secs(4);
-        while run.alive()? {
+        // The supervisor releases the image lock before releasing this
+        // session's marker. Restart can then safely acquire the images.
+        let marker = dir.join("ready");
+        while run.alive()? || lock_held(&marker)? {
             ensure!(
                 Instant::now() < deadline,
-                "等待进程退出超时，PID {}",
+                "等待模拟器退出超时，PID {}",
                 run.pid
             );
             sleep(Duration::from_millis(40)).await;
         }
-        fs::write(dir.join("stop.txt"), reason)?;
         Ok(Stopped {
             instance: self.name.clone(),
             pid: run.pid,
@@ -743,22 +750,23 @@ impl Device {
         })
     }
     pub async fn stop(&self, force: bool) -> Result<Stopped> {
-        let _lock = self.lifecycle_lock()?;
+        // A running worker has already created this file. Serialize with
+        // restart and offline operations without ever opening it for write.
+        let path = self.path.join("lifecycle.lock");
+        let lock = match File::open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                self.check_identity()?;
+                return Err(crate::InstanceError::NotRunning).context(self.name.clone());
+            }
+            Err(e) => return Err(e).with_context(|| format!("无法读取实例锁 {}", path.display())),
+        };
+        lock.try_lock()
+            .with_context(|| format!("{} 正在启动或停止", self.name))?;
         self.stop_run(self.active()?, force).await
     }
     pub async fn restart(&self, force: bool, options: StartOptions) -> Result<Started> {
-        options.validate()?;
-        let run = {
-            let _lock = self.lifecycle_lock()?;
-            let qemu = self.check_start_files()?;
-            if let Some(run) = self.current()?
-                && run.alive()?
-            {
-                self.stop_run(run, force).await?;
-            }
-            self.spawn(options.debug, &qemu).await?
-        };
-        self.started(run, options).await
+        self.launch(options, Some(force)).await
     }
 }
 
@@ -785,7 +793,7 @@ mod tests {
             pid,
             created: process_time(pid)?.context("缺少测试进程")? as f64,
             endpoints: Endpoints {
-                guest: None,
+                guest_tools: false,
                 debug: None,
                 control: 0,
                 service: 0,

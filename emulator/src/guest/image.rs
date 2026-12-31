@@ -51,7 +51,7 @@ impl crate::Session {
             .endpoints
             .debug
             .ok_or_else(crate::OperationError::debug_required)?;
-        run.endpoints.guest.context(super::LinkError::Disabled)?;
+        ensure!(run.endpoints.guest_tools, super::LinkError::Disabled);
         let profile = self.device.guest_profile()?;
         let (elf, code) = code(&self.device)?;
         let image = fs::read(self.device.path.join(super::ROM))?;

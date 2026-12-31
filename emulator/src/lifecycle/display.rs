@@ -51,13 +51,6 @@ impl Probe {
             let values = q.read_ram(&screen.ranges(signals.screen)).await?;
             p.firmware_aod = Some(screen.always_on(&values));
         }
-        if !matches!(model.wake, crate::WakeMethod::Home)
-            && p.screen_state() != crate::ScreenState::Awake
-            && let Some(addr) = signals.and_then(|s| s.slide_up)
-        {
-            let value = q.read_ram(&[addr..addr + 1]).await?;
-            p.slide_up = Some(value[0] != 0);
-        }
         Ok(p)
     }
 }
@@ -76,7 +69,6 @@ mod tests {
             bt_page_scan: false,
             xring: None,
             firmware_aod: Some(true),
-            slide_up: None,
         };
         assert_eq!(p.screen_state(), ScreenState::AlwaysOn);
         let value = serde_json::to_value(&p).unwrap();

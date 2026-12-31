@@ -60,6 +60,7 @@ struct Completion {
     first: AtomicU32,
     second: AtomicU32,
     value: AtomicU32,
+    screen: AtomicU32,
 }
 
 // Dedicated work RAM after the shell handshake. The queue can outlive the
@@ -87,6 +88,7 @@ pub(super) fn initialize(fw: &Firmware) {
     } else {
         initialize_topic::<6>();
     }
+    completion().screen.store(0, Release);
     completion().state.store(IDLE, Release);
 }
 
@@ -145,6 +147,40 @@ unsafe extern "C" fn execute(_: *const u8, _: *mut u8) {
         // once initialization is complete. Observe on that same loop.
         Ok(Op::SystemReady) => {
             u32::from(unsafe { fw.preferences.boot_session.read_volatile() } == 0)
+        }
+        Ok(Op::Wake) => {
+            // Same software wake reason as the stock uv_brightness callback.
+            const UV_BRIGHTNESS: u32 = 25;
+            unsafe { (fw.screen_turn_on)(c"VelaLab".as_ptr().cast(), UV_BRIGHTNESS) };
+            0
+        }
+        Ok(Op::ScreenOff) => {
+            const OFF: u32 = 4;
+            unsafe { (fw.screen_turn_off)(c"VelaLab".as_ptr().cast(), OFF) };
+            0
+        }
+        Ok(Op::KeepAwake) => {
+            // Only this callback touches the handle, on the firmware UI loop.
+            let current = reply.screen.load(Acquire);
+            if first != 0 && current == 0 {
+                let handle = unsafe { (fw.screen_create)(c"VelaLab".as_ptr().cast()) };
+                if handle == 0 {
+                    12
+                } else {
+                    unsafe {
+                        (fw.screen_keep)(handle, 1);
+                        (fw.screen_start)(handle, 0);
+                    }
+                    reply.screen.store(handle, Release);
+                    0
+                }
+            } else {
+                if first == 0 && current != 0 {
+                    unsafe { (fw.screen_destroy)(current) };
+                    reply.screen.store(0, Release);
+                }
+                0
+            }
         }
         Ok(op @ (Op::AppPage | Op::AppExit)) => {
             u32::from(unsafe { fw.app_exit.request(package(), op == Op::AppExit) })
@@ -243,7 +279,9 @@ fn enqueue(fw: &Firmware, operation: Op, first: u32, second: u32, name: &[u8]) -
     // service's loop, within the original observation budget.
     let budget = match operation {
         Op::SetupConfirmation => 6000,
-        Op::Preference | Op::AppPage | Op::AppExit => 4000,
+        Op::Wake | Op::ScreenOff | Op::KeepAwake | Op::Preference | Op::AppPage | Op::AppExit => {
+            4000
+        }
         _ => 1500,
     };
     let started = virtual_ms();

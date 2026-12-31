@@ -48,7 +48,7 @@ impl Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62_4_103_055: Bindings = Services {
-    base: Bindings::new(0x1853d570, 0x1850d0e8, 0x10bac72c, 0x10bdfa70, 0),
+    base: Bindings::new(0x1853d570, 0x1850d0e8, Display::new(0x10b1ad30, 0x10b1a4bc, 0x10b170d4, 0x10b1e8e8, 0x10b1a384, 0x10b1e9d0), 0x10bac72c, 0x10bdfa70, 0),
     republish: 0x10b187d4,
     screen: Screen {
         dimmer: 0x109a3eb0, auto_brightness: 0x10b19d94, brightness: 0x10b19dc0,
@@ -61,7 +61,7 @@ pub(in crate::guest) static P62_4_103_055: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62_4_103_084: Bindings = Services {
-    base: Bindings::new(0x1853e740, 0x1850e3c0, 0x10bb2f84, 0x10be5c3c, 0),
+    base: Bindings::new(0x1853e740, 0x1850e3c0, Display::new(0x10b21708, 0x10b20e94, 0x10b1daac, 0x10b252c0, 0x10b20d5c, 0x10b253a8), 0x10bb2f84, 0x10be5c3c, 0),
     republish: 0x10b1f1ac,
     screen: Screen {
         dimmer: 0x1099bcb0, auto_brightness: 0x10b2076c, brightness: 0x10b20798,
@@ -74,7 +74,7 @@ pub(in crate::guest) static P62_4_103_084: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62LTE_4_113_071: Bindings = Services {
-    base: Bindings::new(0x185c7ad4, 0x185726f8, 0x10c9ef4c, 0x10cc4020, 0),
+    base: Bindings::new(0x185c7ad4, 0x185726f8, Display::new(0x10c01408, 0x10c00cd8, 0x10bfe1b0, 0x10c06f5c, 0x10c00ba0, 0x10c07044), 0x10c9ef4c, 0x10cc4020, 0),
     republish: 0x10bffd5c,
     screen: Screen {
         dimmer: 0x10a62f24, auto_brightness: 0x10bffd90, brightness: 0x10bffdbc,
@@ -87,7 +87,7 @@ pub(in crate::guest) static P62LTE_4_113_071: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62LTE_4_113_084: Bindings = Services {
-    base: Bindings::new(0x185c8254, 0x18572e38, 0x10c9fd24, 0x10cc4e2c, 0),
+    base: Bindings::new(0x185c8254, 0x18572e38, Display::new(0x10c021f8, 0x10c01ac8, 0x10bfefa0, 0x10c07d4c, 0x10c01990, 0x10c07e34), 0x10c9fd24, 0x10cc4e2c, 0),
     republish: 0x10c00b4c,
     screen: Screen {
         dimmer: 0x10a63ab8, auto_brightness: 0x10c00b80, brightness: 0x10c00bac,
@@ -104,7 +104,7 @@ const fn early(base: Bindings, screen: Screen) -> Bindings {
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62_3_101_044: Bindings = early(
-    Bindings::new(0x1882f178, 0x1882ddb0, 0x1057ab68, 0x105aaff0, 0),
+    Bindings::new(0x1882f178, 0x1882ddb0, Display::new(0x10de0354, 0x10de0474, 0x10ddef60, 0x10ddf600, 0x10ddf764, 0x10ddf6d4), 0x1057ab68, 0x105aaff0, 0),
     Screen {
         dimmer: 0x10ddf2f8, auto_brightness: 0x10ddeed4, brightness: 0x10ddef18,
         double_tap: 0x10ddee24, palm: 0x10ddee98, always_on: 0x10ddfad8, wrist: 0x10ddecf4,
@@ -113,7 +113,7 @@ pub(in crate::guest) static P62_3_101_044: Bindings = early(
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62_3_101_038: Bindings = early(
-    Bindings::new(0x1882e6f8, 0x1882d330, 0x1057a108, 0x105aa590, 0),
+    Bindings::new(0x1882e6f8, 0x1882d330, Display::new(0x10dded34, 0x10ddee54, 0x10ddd940, 0x10dddfe0, 0x10dde144, 0x10dde0b4), 0x1057a108, 0x105aa590, 0),
     Screen {
         dimmer: 0x10dddcd8, auto_brightness: 0x10ddd8b4, brightness: 0x10ddd8f8,
         double_tap: 0x10ddd804, palm: 0x10ddd878, always_on: 0x10dde4b8, wrist: 0x10ddd6d4,
@@ -123,7 +123,7 @@ pub(in crate::guest) static P62_3_101_038: Bindings = early(
 #[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static P62G_3_222_007: Bindings = early(
-    Bindings::new(0x18769f58, 0x18768bb0, 0x10506fb0, 0x10537e2c, 0),
+    Bindings::new(0x18769f58, 0x18768bb0, Display::new(0x10b9c19c, 0x10b9c2bc, 0x10b9ada8, 0x10b9b448, 0x10b9b5ac, 0x10b9b51c), 0x10506fb0, 0x10537e2c, 0),
     Screen {
         dimmer: 0x10b9b140, auto_brightness: 0x10b9ad1c, brightness: 0x10b9ad60,
         double_tap: 0x10b9ac6c, palm: 0x10b9ace0, always_on: 0x10b9b920, wrist: 0x10b9ab3c,
@@ -132,7 +132,7 @@ pub(in crate::guest) static P62G_3_222_007: Bindings = early(
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62LTE_3_111_044: Bindings = early(
-    Bindings::new(0x18898a00, 0x18897590, 0x105cbe88, 0x105fe6e4, 0),
+    Bindings::new(0x18898a00, 0x18897590, Display::new(0x10e82a40, 0x10e82b60, 0x10e8164c, 0x10e81cec, 0x10e81e50, 0x10e81dc0), 0x105cbe88, 0x105fe6e4, 0),
     Screen {
         dimmer: 0x10e819e4, auto_brightness: 0x10e815c0, brightness: 0x10e81604,
         double_tap: 0x10e81510, palm: 0x10e81584, always_on: 0x10e821c4, wrist: 0x10e813e0,
@@ -141,7 +141,7 @@ pub(in crate::guest) static P62LTE_3_111_044: Bindings = early(
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62LTE_3_111_038: Bindings = early(
-    Bindings::new(0x18897ff8, 0x18896b88, 0x105cb468, 0x105fdcc4, 0),
+    Bindings::new(0x18897ff8, 0x18896b88, Display::new(0x10e81460, 0x10e81580, 0x10e8006c, 0x10e8070c, 0x10e80870, 0x10e807e0), 0x105cb468, 0x105fdcc4, 0),
     Screen {
         dimmer: 0x10e80404, auto_brightness: 0x10e7ffe0, brightness: 0x10e80024,
         double_tap: 0x10e7ff30, palm: 0x10e7ffa4, always_on: 0x10e80be4, wrist: 0x10e7fe00,
@@ -150,7 +150,7 @@ pub(in crate::guest) static P62LTE_3_111_038: Bindings = early(
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62LTE_3_112_036: Bindings = early(
-    Bindings::new(0x1861ba10, 0x1861add0, 0x10559884, 0x105811e4, 0),
+    Bindings::new(0x1861ba10, 0x1861add0, Display::new(0x10c3d6f8, 0x10c3e7a8, 0x10c35194, 0x10c3ec00, 0x10c3e668, 0x10c3ee70), 0x10559884, 0x105811e4, 0),
     Screen {
         dimmer: 0x10c3af6c, auto_brightness: 0x10c3aff0, brightness: 0x10c3b01c,
         double_tap: 0x10c3ef9c, palm: 0x10c3efec, always_on: 0x10c3b1e4, wrist: 0x10c3af98,
@@ -159,7 +159,7 @@ pub(in crate::guest) static P62LTE_3_112_036: Bindings = early(
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62LTE_3_112_035: Bindings = early(
-    Bindings::new(0x1861c008, 0x1861b3c8, 0x10559d94, 0x10581950, 0),
+    Bindings::new(0x1861c008, 0x1861b3c8, Display::new(0x10c3eb80, 0x10c3fc30, 0x10c3661c, 0x10c40088, 0x10c3faf0, 0x10c402f8), 0x10559d94, 0x10581950, 0),
     Screen {
         dimmer: 0x10c3c3f4, auto_brightness: 0x10c3c478, brightness: 0x10c3c4a4,
         double_tap: 0x10c40424, palm: 0x10c40474, always_on: 0x10c3c66c, wrist: 0x10c3c420,
@@ -168,7 +168,7 @@ pub(in crate::guest) static P62LTE_3_112_035: Bindings = early(
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62_3_102_036: Bindings = early(
-    Bindings::new(0x18843050, 0x18841b08, 0x1059098c, 0x105c1d64, 0),
+    Bindings::new(0x18843050, 0x18841b08, Display::new(0x10e15f24, 0x10e16044, 0x10e14b30, 0x10e151d0, 0x10e15334, 0x10e152a4), 0x1059098c, 0x105c1d64, 0),
     Screen {
         dimmer: 0x10e14ec8, auto_brightness: 0x10e14aa4, brightness: 0x10e14ae8,
         double_tap: 0x10e149f4, palm: 0x10e14a68, always_on: 0x10e156a8, wrist: 0x10e148c4,
@@ -177,7 +177,7 @@ pub(in crate::guest) static P62_3_102_036: Bindings = early(
 
 #[rustfmt::skip]
 pub(in crate::guest) static P62_3_102_035: Bindings = early(
-    Bindings::new(0x18843658, 0x18842110, 0x10590e88, 0x105c2ef8, 0),
+    Bindings::new(0x18843658, 0x18842110, Display::new(0x10e174a4, 0x10e175c4, 0x10e160b0, 0x10e16750, 0x10e168b4, 0x10e16824), 0x10590e88, 0x105c2ef8, 0),
     Screen {
         dimmer: 0x10e16448, auto_brightness: 0x10e16024, brightness: 0x10e16068,
         double_tap: 0x10e15f74, palm: 0x10e15fe8, always_on: 0x10e16c28, wrist: 0x10e15e44,

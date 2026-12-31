@@ -41,7 +41,7 @@ async fn inspect_pause(device: &Device) -> Result<Session> {
     let boot = generation(&s, "running").await?;
     let before = fs::read(device.path.join("current.json"))?;
     let run = s.active()?;
-    ensure!(run.endpoints.debug.is_none() && run.endpoints.guest.is_none());
+    ensure!(run.endpoints.debug.is_none() && !run.endpoints.guest_tools);
 
     let stale = s.set_execution(boot + 1, Target::Paused).await;
     expect_error(stale, ErrorCode::SessionChanged)?;

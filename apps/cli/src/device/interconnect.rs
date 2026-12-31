@@ -52,7 +52,7 @@ fn parse_cursor(value: &str) -> Result<Cursor> {
 }
 
 impl Command {
-    pub async fn run(self, session: &Session) -> Result<()> {
+    pub async fn run(self, session: &Session, json: bool) -> Result<()> {
         match self {
             Self::Peer { package, state } => {
                 let state = match state {
@@ -61,6 +61,9 @@ impl Command {
                     Peer::Uninstalled => PeerState::Uninstalled,
                 };
                 session.set_interconnect_peer(&package, state).await?;
+                if json {
+                    return crate::json(&serde_json::json!({"package":package,"queued":true}));
+                }
                 println!("{package} 手机端状态通知已入队");
             }
             Self::Send {
@@ -75,6 +78,9 @@ impl Command {
                     None => text.context("缺少消息")?.into_bytes(),
                 };
                 let id = session.send_interconnect(&package, bytes).await?;
+                if json {
+                    return crate::json(&serde_json::json!({"id":id,"queued":true}));
+                }
                 println!("#{id} 已入队，应用回复请查看 messages");
             }
             Self::Messages {
@@ -89,18 +95,24 @@ impl Command {
                         .await?;
                     let mut position = after;
                     loop {
-                        position = show(stream.recv().await?, position);
+                        let batch = stream.recv().await?;
+                        if json {
+                            crate::json_line(&batch)?;
+                        } else {
+                            position = show(batch, position);
+                        }
                         if crate::OUTPUT_ERROR.get().is_some() {
                             return Ok(());
                         }
                     }
                 }
-                show(
-                    session
-                        .interconnect_messages(package.as_deref(), cursor.as_ref())
-                        .await?,
-                    after,
-                );
+                let batch = session
+                    .interconnect_messages(package.as_deref(), cursor.as_ref())
+                    .await?;
+                if json {
+                    return crate::json(&batch);
+                }
+                show(batch, after);
             }
         }
         Ok(())

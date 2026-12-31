@@ -30,10 +30,34 @@ enum TimeoutPolicy {
     },
 }
 
+/// In the same order as the screen imports in guest/abi.rs.
+#[derive(Clone, Copy)]
+pub(super) struct Display([u32; 6]);
+
+impl Display {
+    const fn new(on: u32, off: u32, create: u32, start: u32, keep: u32, destroy: u32) -> Self {
+        Self([on, off, create, start, keep, destroy])
+    }
+
+    pub(super) fn imports(self) -> impl Iterator<Item = (&'static str, u32)> {
+        [
+            "screen_turn_on",
+            "screen_turn_off",
+            "screen_session_create",
+            "screen_session_start",
+            "screen_session_set_keepon",
+            "screen_session_destroy",
+        ]
+        .into_iter()
+        .zip(self.0)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Bindings {
     ui_loop: u32,
     screen_loop: u32,
+    pub(super) display: Display,
     boot_session: u32,
     publish: Option<Publish>,
     enable_all_day: Option<u32>,
@@ -50,17 +74,13 @@ pub(super) struct Bindings {
 
 impl Bindings {
     pub(super) fn boot_state(&self) -> crate::lifecycle::SystemSignals {
-        let mut signals =
-            crate::lifecycle::SystemSignals::new(self.ui_loop, self.screen_loop, self.boot_session);
-        if let Method::CachedByte(addr, _) = self.accessors[Key::SlideUp as usize].method {
-            signals.slide_up = Some(addr);
-        }
-        signals
+        crate::lifecycle::SystemSignals::new(self.ui_loop, self.screen_loop, self.boot_session)
     }
 
     const fn new(
         ui_loop: u32,
         screen_loop: u32,
+        display: Display,
         mq_open: u32,
         mq_send: u32,
         property_connect: u32,
@@ -68,6 +88,7 @@ impl Bindings {
         Self {
             ui_loop,
             screen_loop,
+            display,
             boot_session: 0,
             publish: None,
             enable_all_day: None,
@@ -196,11 +217,12 @@ pub(super) fn bindings(profile: &Profile, flags: u32) -> Bindings {
     if flags & DEBUG != 0 {
         return *controls;
     }
-    // The service barrier is read-only. Do not install any setters or
-    // a database connection without debugging, even on an authorized boot.
+    // Boot readiness and wake use the UI loop even without a debug port.
+    // Keep settings accessors and the database connection out of this mode.
     Bindings::new(
         controls.ui_loop,
         controls.screen_loop,
+        controls.display,
         controls.mq_open,
         controls.mq_send,
         0,
@@ -282,7 +304,7 @@ impl SettingReading {
 }
 
 impl crate::Session {
-    fn preference_wait(&self) -> Duration {
+    fn ui_dispatch_wait(&self) -> Duration {
         // Firmware dispatch can wait four device seconds. A single stock
         // screen setting has taken over 25 wall seconds under BES -icount.
         if self.model().uses_bes_instruction_clock() {
@@ -290,6 +312,44 @@ impl crate::Session {
         } else {
             UI_WAIT
         }
+    }
+
+    pub(crate) async fn wake_screen(&self) -> Result<()> {
+        self.display_command(Op::Wake, 0).await
+    }
+
+    /// Request the firmware's normal screen-off transition (including AOD).
+    pub async fn screen_off(&self) -> Result<()> {
+        self.display_command(Op::ScreenOff, 0).await
+    }
+
+    /// Only changes the Guest Tools display session. Does not turn on the panel.
+    pub async fn keep_awake(&self, enabled: bool) -> Result<()> {
+        self.display_command(Op::KeepAwake, u32::from(enabled))
+            .await
+    }
+
+    async fn display_command(&self, op: Op, arg: u32) -> Result<()> {
+        let mut client = self.guest().await?;
+        self.check_sequence().await?;
+        if let Err(error) = client
+            .exchange_for(op, arg, &[], self.ui_dispatch_wait())
+            .await
+        {
+            // A transport failure after submission or a timeout inside the
+            // callback leaves delivery unknown. A rejected request did not run.
+            if error.is::<super::LinkError>()
+                || error.is::<tokio::time::error::Elapsed>()
+                || matches!(
+                    error.downcast_ref::<super::GuestError>(),
+                    Some(super::GuestError(-110))
+                )
+            {
+                return Err(error.context(crate::input::Unconfirmed));
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn preference_bindings(&self) -> Result<Bindings> {
@@ -316,7 +376,10 @@ impl Client {
             );
             ensure!(
                 accessor.domain.accepts(v),
-                crate::ErrorCode::InvalidArgument.with_message("设置值超出范围")
+                crate::ErrorCode::InvalidArgument.with_message(format!(
+                    "设置值 {v} 超出范围，该固件支持 {}",
+                    settings::values(key, accessor.domain)
+                ))
             );
         }
         let payload = set.map(u32::to_le_bytes);
@@ -325,7 +388,7 @@ impl Client {
                 Op::Preference,
                 key as u32,
                 payload.as_ref().map_or(&[], |p| &p[..]),
-                self.session.preference_wait(),
+                self.session.ui_dispatch_wait(),
             )
             .await
             .with_context(|| format!("访问 {key:?} ({:?})", key.property(accessor.domain)))?;

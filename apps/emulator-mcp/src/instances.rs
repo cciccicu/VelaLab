@@ -23,6 +23,9 @@ fn normalize(value: &str) -> String {
 struct ModelQuery {
     /// 按机型名称、设备代号或表盘目标查找，如 n67。省略时列出全部机型。
     query: Option<String>,
+    /// 列出可选版本、按键与屏幕细节。指定 query 时也会返回这些字段。
+    #[serde(default)]
+    details: bool,
     /// 附带各机型可模拟的硬件输入、单位和范围。建议先用 query 缩小范围。
     #[serde(default)]
     include_hardware: bool,
@@ -55,15 +58,21 @@ fn models(filter: ModelQuery) -> Result<Value> {
             "model": model.board,
             "model_name": model.name,
             "default_version": default.version,
-            "versions": model.versions.iter().map(|f| f.version).collect::<Vec<_>>(),
+
             "screen": model.screen,
             "shape": model.shape,
-            "corner_radius": model.corner_radius,
-            "buttons": model.buttons,
-            "crown": model.crown,
             "watchface_target": model.astrobox_id,
             "experimental": model.experimental,
         });
+        if filter.details
+            || filter.include_hardware
+            || filter.query.as_ref().is_some_and(|q| !q.trim().is_empty())
+        {
+            entry["versions"] = json!(model.versions.iter().map(|f| f.version).collect::<Vec<_>>());
+            entry["corner_radius"] = json!(model.corner_radius);
+            entry["buttons"] = json!(model.buttons);
+            entry["crown"] = json!(model.crown);
+        }
         if filter.include_hardware {
             entry["hardware"] = json!(model.hardware());
         }
@@ -270,7 +279,7 @@ impl Server {
         )
     }
 
-    /// 查找可创建的机型、固件版本、屏幕和表盘目标。创建实例使用 model。需要硬件输入规格时传 include_hardware:true。
+    /// 查找机型及默认固件。用 query 看具体机型的可选版本。创建实例使用 model。
     #[tool(annotations(read_only_hint = true))]
     async fn emulator_models(&self, Parameters(p): Parameters<ModelQuery>) -> CallToolResult {
         reply(models(p), "model_query_failed")

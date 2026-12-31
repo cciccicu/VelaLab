@@ -4,6 +4,8 @@ VelaLab 在 Windows x64 和 Linux x86_64 上直接构建模块，用上游 Canop
 
 ## 从示例开始
 
+初次编写模块时，可用[计分器示例](../skills/velalab-canopus/references/score.md)对照 C 和 Rust 模板。新模块的开发版 Manager 准备、部署和激活见[开发流程](CANOPUS-DEVELOPMENT.md#首次运行一个新模块)。
+
 从工作区根目录运行。下面的 PowerShell 示例选用 [Hydration](../examples/canopus/hydration/) 和手环 11。Linux 使用 `./bin/velalab`。环境准备、构建、安装都是独立操作。
 
 ```powershell
@@ -49,7 +51,7 @@ $pro = 'xiaomi-band-10-pro-3.101.036,xiaomi-band-10-pro-3.101.043'
 & $v build .\examples\canopus\meter\Canopus.pro.toml --tool-version $sdk --target $pro --output out
 ```
 
-将实际产物路径交给 `inspect --json`，检查每个包里的两份 ELF、两份 CMI2 回执和每个目标的空资源列表。部署时只在支持本地模块的开发版上按下文的步骤安装、启用和激活。用 `lab_counter` 操作计数界面。无界面的 `lab_meter` 在每次激活时写入启动次数。
+将实际产物路径交给 `inspect --details --json`，检查每个包里的两份 ELF、两份 CMI2 回执和每个目标的空资源列表。部署时只在支持本地模块的开发版上按下文的步骤安装、启用和激活。用 `lab_counter` 操作计数界面。无界面的 `lab_meter` 在每次激活时写入启动次数。
 
 Meter 两份清单共用[同一份 C 源码](../examples/canopus/meter/src/meter.c)。选择工程目录仍按默认清单生成 `portable` 模块，手环 10 Pro 的加载器不支持它。显式指定 [Canopus.pro.toml](../examples/canopus/meter/Canopus.pro.toml) 才会为两个 Pro 固件按 `target` 构建。参阅[开发版验证](CANOPUS-DEVELOPMENT.md#手环-10-pro-的-3101036-和-3101043)。
 

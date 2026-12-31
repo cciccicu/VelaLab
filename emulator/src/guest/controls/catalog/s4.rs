@@ -79,7 +79,7 @@ impl Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O62_47: Bindings = Services {
-    base: Bindings::new(0x3c2fe184, 0x3c2ea8e8, 0x2c55ae84, 0x2c1f2264, 0x2c69bf14),
+    base: Bindings::new(0x3c2fe184, 0x3c2ea8e8, Display::new(0x2c640984, 0x2c63eb90, 0x2c63d6ec, 0x2c63e1e8, 0x2c63e53c, 0x2c63e2d4), 0x2c55ae84, 0x2c1f2264, 0x2c69bf14),
     screen: Screen {
         dimmer: 0x2c63f65c, auto_brightness: 0x2c63f75c, brightness: 0x2c63f788,
         double_tap: 0x2c63f6e0, palm: 0x2c63f730, always_on: 0x2c63fa30, wrist: 0x2c63f688,
@@ -96,7 +96,7 @@ pub(in crate::guest) static O62_47: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O62_79: Bindings = Services {
-    base: Bindings::new(0x3c2feed0, 0x3c2eb100, 0x2c55d878, 0x2c1f22e4, 0x2c6a108c),
+    base: Bindings::new(0x3c2feed0, 0x3c2eb100, Display::new(0x2c643f94, 0x2c643850, 0x2c6423ac, 0x2c642ea8, 0x2c6431fc, 0x2c642f94), 0x2c55d878, 0x2c1f22e4, 0x2c6a108c),
     screen: Screen {
         dimmer: 0x2c644f0c, auto_brightness: 0x2c64500c, brightness: 0x2c645038,
         double_tap: 0x2c644f90, palm: 0x2c644fe0, always_on: 0x2c6452b8, wrist: 0x2c644f38,
@@ -109,7 +109,7 @@ pub(in crate::guest) static O62_79: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O62LTE_47: Bindings = Services {
-    base: Bindings::new(0x3c310ef4, 0x3c2fd9e0, 0x2c5b4eac, 0x2c1fac58, 0x2c7a7b64),
+    base: Bindings::new(0x3c310ef4, 0x3c2fd9e0, Display::new(0x2c6c1608, 0x2c6bf864, 0x2c6bdbbc, 0x2c6be6b8, 0x2c6bf1dc, 0x2c6be7a4), 0x2c5b4eac, 0x2c1fac58, 0x2c7a7b64),
     screen: Screen {
         dimmer: 0x2c6c0bfc, auto_brightness: 0x2c6c0cfc, brightness: 0x2c6c0d28,
         double_tap: 0x2c6c0c80, palm: 0x2c6c0cd0, always_on: 0x2c6c0fd0, wrist: 0x2c6c0c28,
@@ -126,7 +126,7 @@ pub(in crate::guest) static O62LTE_47: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O62LTE_79: Bindings = Services {
-    base: Bindings::new(0x3c31177c, 0x3c2fd288, 0x2c5b75c4, 0x2c1fadbc, 0x2c7acd28),
+    base: Bindings::new(0x3c31177c, 0x3c2fd288, Display::new(0x2c6c6808, 0x2c6c4a88, 0x2c6c2de0, 0x2c6c38dc, 0x2c6c4400, 0x2c6c39c8), 0x2c5b75c4, 0x2c1fadbc, 0x2c7acd28),
     screen: Screen {
         dimmer: 0x2c6c5e24, auto_brightness: 0x2c6c5f24, brightness: 0x2c6c5f50,
         double_tap: 0x2c6c5ea8, palm: 0x2c6c5ef8, always_on: 0x2c6c61d0, wrist: 0x2c6c5e50,
@@ -139,7 +139,7 @@ pub(in crate::guest) static O62LTE_79: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O63_006: Bindings = Services {
-    base: Bindings::new(0x3c2fd090, 0x3c2e9fb8, 0x2c5476dc, 0x2c1f0d08, 0x2c690588),
+    base: Bindings::new(0x3c2fd090, 0x3c2e9fb8, Display::new(0x2c635654, 0x2c63385c, 0x2c6323ac, 0x2c632eb4, 0x2c633208, 0x2c632fa0), 0x2c5476dc, 0x2c1f0d08, 0x2c690588),
     screen: Screen {
         dimmer: 0x2c63432c, auto_brightness: 0x2c63442c, brightness: 0x2c634458,
         double_tap: 0x2c6343b0, palm: 0x2c634400, always_on: 0x2c634700, wrist: 0x2c634358,
@@ -156,7 +156,7 @@ pub(in crate::guest) static O63_006: Bindings = Services {
 
 #[rustfmt::skip]
 pub(in crate::guest) static O63_032: Bindings = Services {
-    base: Bindings::new(0x3c2fdc10, 0x3c2ea168, 0x2c54f480, 0x2c1f0e48, 0x2c69a914),
+    base: Bindings::new(0x3c2fdc10, 0x3c2ea168, Display::new(0x2c63fb84, 0x2c63ddc0, 0x2c63c910, 0x2c63d418, 0x2c63d76c, 0x2c63d504), 0x2c54f480, 0x2c1f0e48, 0x2c69a914),
     screen: Screen {
         dimmer: 0x2c63e88c, auto_brightness: 0x2c63e98c, brightness: 0x2c63e9b8,
         double_tap: 0x2c63e910, palm: 0x2c63e960, always_on: 0x2c63ec38, wrist: 0x2c63e8b8,
@@ -195,7 +195,7 @@ fn s4_notification_indices_and_quiet_controls_follow_the_service() {
 #[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static O63W_76: Bindings = Services {
-    base: Bindings::new(0x3c2c9990, 0x3c2c3aa0, 0x2c4eae28, 0x2c1ed654, 0x2c5db458),
+    base: Bindings::new(0x3c2c9990, 0x3c2c3aa0, Display::new(0x2c5b13d4, 0x2c5b1530, 0x2c5aff74, 0x2c5b09e8, 0x2c5b0d3c, 0x2c5b0ad4), 0x2c4eae28, 0x2c1ed654, 0x2c5db458),
     screen: Screen {
         dimmer: 0x2c5b22a4, auto_brightness: 0x2c5b23a4, brightness: 0x2c5b23d0,
         double_tap: 0x2c5b2328, palm: 0x2c5b2378, always_on: 0x2c5b2678, wrist: 0x2c5b22d0,

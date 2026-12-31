@@ -15,11 +15,14 @@ fn swipe_duration() -> u32 {
 #[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum InputAction {
+    /// 通过调试服务调用固件亮屏接口，已亮屏时跳过，不模拟触摸或按键。
     Wake {},
+    /// 调用固件灭屏，是否显示 AOD 由固件决定。
+    ScreenOff {},
+    /// 开关本次开机的调试常亮，不阻止手动灭屏。
+    KeepAwake { enabled: bool },
     /// 等待宿主机经过指定毫秒数，不发送输入。
-    Delay {
-        duration_ms: u32,
-    },
+    Delay { duration_ms: u32 },
     Tap {
         x: u16,
         y: u16,
@@ -54,6 +57,8 @@ pub enum InputAction {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum InputStep {
     Wake { sent: bool },
+    ScreenOff,
+    KeepAwake { enabled: bool },
     Delay { duration_ms: u32 },
     Tap,
     Swipe,
@@ -72,7 +77,15 @@ impl InputAction {
         match self {
             Self::Wake {} => {
                 let wake = session.wake().await?;
-                Ok(InputStep::Wake { sent: wake.sent() })
+                Ok(InputStep::Wake { sent: wake.sent })
+            }
+            Self::ScreenOff {} => {
+                session.screen_off().await?;
+                Ok(InputStep::ScreenOff)
+            }
+            Self::KeepAwake { enabled } => {
+                session.keep_awake(enabled).await?;
+                Ok(InputStep::KeepAwake { enabled })
             }
             Self::Delay { duration_ms } => {
                 session.check_sequence().await?;

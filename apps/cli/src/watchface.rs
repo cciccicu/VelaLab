@@ -6,7 +6,7 @@ use velalab_watchface::{self as face, TargetCapabilities, ValueType};
 
 #[derive(Args)]
 pub struct Tools {
-    /// 以 JSON 输出完整结果
+    /// 输出 JSON
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -66,7 +66,14 @@ impl Tools {
                     return crate::json(&items);
                 }
                 crate::table(
-                    &["数据源", "类型", "FPRJ", "XML", "Lua 订阅键"],
+                    &[
+                        "数据源",
+                        "类型",
+                        "FPRJ",
+                        "XML",
+                        "Lua 订阅键",
+                        "固定标签（按值排序）",
+                    ],
                     items
                         .into_iter()
                         .map(|item| {
@@ -81,6 +88,9 @@ impl Tools {
                                 item.code.into(),
                                 item.manifest.unwrap_or("—").into(),
                                 item.dataman.unwrap_or("—").into(),
+                                item.abbreviations
+                                    .map(|labels| labels.join("、"))
+                                    .unwrap_or_default(),
                             ]
                         })
                         .collect(),
@@ -120,6 +130,8 @@ impl Tools {
                     sheet.height,
                     sheet.output.display()
                 );
+                println!("字符  {}  基线  {} px", sheet.chars, sheet.baseline);
+                println!("位图列表  {}", sheet.bitmap_list);
                 Ok(())
             }
         }

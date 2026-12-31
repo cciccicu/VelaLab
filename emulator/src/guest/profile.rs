@@ -196,6 +196,7 @@ pub fn firmware_bindings(
     let profile = profile(board, version)?;
     profile.verify(ap)?;
     let mut bindings: Vec<_> = profile.imports.named().collect();
+    bindings.extend(profile.controls.display.imports());
     for (name, address) in profile.log.imports() {
         if let Some(address) = address {
             bindings.push((name, address));

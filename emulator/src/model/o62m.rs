@@ -42,7 +42,6 @@ pub(super) const PRESET: Model = Model {
     uart: 0,
     buttons: &[Button::Home, Button::Down],
     crown: true,
-    wake: WakeMethod::Home,
     board_id: None,
     storage: Storage::XringEmmc { gib: 4 },
     factory: Factory::Xring,
