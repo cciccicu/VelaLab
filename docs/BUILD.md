@@ -131,7 +131,7 @@ bash scripts/build-unix.sh --release --emulator-ui --fetch
 
 ## macOS
 
-目标为 Apple Silicon 和 Intel Mac，使用当前机器的原生架构构建。可直接[下载配套的核心与桌面应用](GETTING-STARTED.md#macos)。自行编译时，先安装 Xcode Command Line Tools、Rust 1.95 或更高版本及 Homebrew，再执行以下命令。
+预编译包仅提供 Apple Silicon 版本；自行编译使用当前机器的原生架构（Apple Silicon 与 Intel Mac 均可）。可直接[下载配套的核心与桌面应用](GETTING-STARTED.md#macos)。自行编译时，先安装 Xcode Command Line Tools、Rust 1.95 或更高版本及 Homebrew，再执行以下命令。
 
 ```bash
 brew install git make ninja pkgconf python glib pixman node
@@ -268,7 +268,7 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 在 [Actions → 正式出包](https://github.com/cciccicu/VelaLab/actions/workflows/release.yml) 选择 **Run workflow**。默认只构建候选包，不会公开发布。仅构建时可以单独勾选 macOS。
 
-要一次完成正式发布，请选择 `main`，勾选「出包成功后发布为 Latest 并更新官网」。工作流会自动包含两种 macOS 架构。
+要一次完成正式发布，请选择 `main`，勾选「出包成功后发布为 Latest 并更新官网」。工作流会自动包含 macOS Apple Silicon。
 
 发布前请在同一次提交中准备好版本号和 [版本说明](releases/)。文件名为 `docs/releases/<版本>.md`，一级标题用作 GitHub Release 标题，正文作为发布说明。官网和文档使用 `releases/latest/download/` 下的固定附件名。Python wheel 需要保留版本号和平台标记，升级版本时一并更新文件名。
 
@@ -278,7 +278,7 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 | --- | --- |
 | Windows x64 安装程序 | 核心、可选的桌面应用和编辑器扩展 |
 | Linux x86_64 核心包 | 在 Debian 12 上构建，包含 CLI、MCP、模拟器和 VS Code 后端 |
-| macOS 归档 | Apple Silicon 和 Intel 各一份，含核心和桌面应用 |
+| macOS 归档 | Apple Silicon 版本，含核心和桌面应用 |
 | 独立 VSIX | 版本号取自扩展的 `package.json` |
 | Python wheel | Windows x64 和 Linux x86_64 各一份 |
 | Skills 压缩包 | 模拟器、快应用、表盘和 Canopus 开发指南 |
@@ -290,8 +290,8 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 | 工作流 | 运行内容 |
 | --- | --- |
-| [跨平台构建](../.github/workflows/ci.yml) | 推送到 `main`、向 `main` 提交 PR 或手动运行时，原生构建 Windows 和 Linux，并在 Linux 上对 Apple Silicon 和 Intel 执行 `cargo check`。这一步不链接或运行 Mac 应用。 |
-| [单平台原生构建](../.github/workflows/native.yml) | 手动选一个平台构建。需要在 Mac 上验证应用包时，选 `macos-15`（Apple Silicon）或 `macos-15-intel`（Intel）。 |
+| [跨平台构建](../.github/workflows/ci.yml) | 向 `main` 提交 PR 或手动运行时，原生构建 Windows 和 Linux，并在 Linux 上对 Apple Silicon 执行 `cargo check`。这一步不链接或运行 Mac 应用。 |
+| [单平台原生构建](../.github/workflows/native.yml) | 手动选一个平台构建。需要在 Mac 上验证应用包时，选 `macos-15`（Apple Silicon）。 |
 
 原生任务检查命令行、设备预设和 QEMU 机型，Mac 上还会验证本地签名并请求打开应用。任务不下载设备固件，也不验证固件开机。
 

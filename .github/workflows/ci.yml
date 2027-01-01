@@ -1,8 +1,6 @@
 name: 跨平台构建
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,7 +10,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   native:
@@ -25,7 +23,7 @@ jobs:
       runner: ${{ matrix.runner }}
 
   macos-check:
-    name: 在 Linux 检查 macOS 双架构
+    name: 在 Linux 检查 macOS Apple Silicon
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -38,22 +36,20 @@ jobs:
           cache-dependency-path: apps/desktop/package-lock.json
       - name: 准备 Rust 目标和 AstroBox 源码
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup toolchain install stable --profile minimal --no-self-update --target aarch64-apple-darwin
           bash scripts/build-unix.sh --modules-only
       - name: 构建 Desktop 前端
         working-directory: apps/desktop
         run: |
           npm ci --no-audit --no-fund
           npm run build
-      - name: 检查 Apple Silicon 和 Intel 的 Rust 程序
+      - name: 检查 Apple Silicon 的 Rust 程序
         env:
           CC_aarch64_apple_darwin: clang
-          CC_x86_64_apple_darwin: clang
           AR_aarch64_apple_darwin: llvm-ar
-          AR_x86_64_apple_darwin: llvm-ar
           MACOSX_DEPLOYMENT_TARGET: '11.0'
         run: |
           cargo +stable check --locked --bins \
-            --target aarch64-apple-darwin --target x86_64-apple-darwin \
+            --target aarch64-apple-darwin \
             -p velalab-emulator-ui -p velalab-emulator -p velalab-cli \
             -p velalab-mcp -p velalab-vscode

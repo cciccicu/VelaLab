@@ -32,7 +32,7 @@ VelaLab 核心包含模拟器、命令行、MCP 服务和表盘编译器。桌�
 
 - **Windows x64**　运行[安装程序](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Windows-x64-Setup.exe)，选择「推荐安装」即可使用桌面端。可选装 VS Code 扩展。
 - **Linux x86_64**　[预编译包](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Linux-x86_64.tar.gz)包含核心组件，可配合 VS Code 或 AI 助手使用。桌面端需从源码构建。
-- **macOS**　按芯片类型下载 [Apple Silicon](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-macOS-arm64.tar.gz) 或 [Intel](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-macOS-x86_64.tar.gz) 版本。按[安装说明](docs/GETTING-STARTED.md#macos)准备依赖，解压后保留桌面应用和配套目录。
+- **macOS**　下载 [Apple Silicon](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-macOS-arm64.tar.gz) 版本（需 macOS 15 或更高版本）。按[安装说明](docs/GETTING-STARTED.md#macos)准备依赖，解压后保留桌面应用和配套目录。
 
 <details>
 <summary>通过命令行安装核心组件</summary>

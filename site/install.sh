@@ -23,12 +23,12 @@ install_velalab() {
             platform=Linux
             set -- sha256sum
             ;;
-        Darwin-arm64|Darwin-x86_64)
+        Darwin-arm64)
             platform=macOS
             set -- shasum -a 256
             ;;
         *)
-            echo "Supported platforms: Linux x86_64, macOS arm64 and x86_64." >&2
+            echo "Supported platforms: Linux x86_64 and macOS arm64 (Apple Silicon)." >&2
             exit 1
             ;;
     esac

@@ -13,7 +13,7 @@
 | 需要 | 下载与安装 |
 | --- | --- |
 | Windows x64 | [下载安装程序](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Windows-x64-Setup.exe)。默认安装核心，可选桌面应用。检测到已安装的 VS Code 时，「推荐安装」会勾选 VelaLab 扩展。建议保留「将 VelaLab 加入当前用户的命令搜索路径」 |
-| macOS | [Apple Silicon](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-macOS-arm64.tar.gz) · [Intel](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-macOS-x86_64.tar.gz)。含核心和桌面应用，使用前先准备[运行依赖](#macos) |
+| macOS | [Apple Silicon](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-macOS-arm64.tar.gz)。含核心和桌面应用，使用前先准备[运行依赖](#macos) |
 | Linux x86_64 | [下载核心压缩包](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Linux-x86_64.tar.gz)，或用下方脚本安装。需要桌面窗口时按 [Linux 构建说明](BUILD.md#linux)编译 |
 | VS Code 扩展 | [下载 VSIX 0.3.10](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab.vsix)。macOS、Linux 或 Windows 未检测到编辑器时，单独下载扩展，在 VS Code 1.106 或更新版本中打开「扩展 → … → 从 VSIX 安装」。Windows 双击文件可能打开 Visual Studio 的安装程序 |
 | Python SDK | 下载 [Windows x64](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab-0.4.0-cp310-abi3-win_amd64.whl) 或 [Linux x86_64](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab-0.4.0-cp310-abi3-manylinux_2_28_x86_64.whl) 的 wheel，按 [SDK 安装说明](../sdk/python/README.md#安装)用运行脚本的 Python 安装 |
@@ -23,7 +23,7 @@
 
 ### macOS
 
-在「关于本机」中查看芯片类型。M 系列芯片选择 Apple Silicon，Intel 处理器选择 Intel。Apple Silicon 预编译包中的模拟器要求 macOS 15 或更高版本。QEMU 需要 Homebrew 提供的运行库，先在终端执行以下命令。
+预编译包仅提供 Apple Silicon（M 系列芯片）版本，要求 macOS 15 或更高版本。QEMU 需要 Homebrew 提供的运行库，先在终端执行以下命令。
 
 ```sh
 brew install glib pixman

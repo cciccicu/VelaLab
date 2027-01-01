@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       build_run:
-        description: main 分支「正式出包」的运行 ID（包含 macOS 双架构，未完成时自动等待）
+        description: main 分支「正式出包」的运行 ID（包含 macOS Apple Silicon，未完成时自动等待）
         required: true
         type: string
 
@@ -46,7 +46,7 @@ jobs:
         working-directory: dist
         run: |
           sha256sum --check SHA256SUMS
-          for file in Windows-x64-Setup.exe Linux-x86_64.tar.gz macOS-arm64.tar.gz macOS-x86_64.tar.gz Skills.zip; do
+          for file in Windows-x64-Setup.exe Linux-x86_64.tar.gz macOS-arm64.tar.gz Skills.zip; do
             mv "VelaLab-$VERSION-$file" "VelaLab-$file"
           done
           mv velalab-*.vsix velalab.vsix

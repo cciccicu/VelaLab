@@ -19,7 +19,6 @@ on:
           - ubuntu-24.04
           - windows-2025
           - macos-15
-          - macos-15-intel
 
 permissions:
   contents: read
