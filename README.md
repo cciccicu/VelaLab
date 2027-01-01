@@ -8,9 +8,9 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/VelaLab-0.3.2-Windows-x64-Setup.exe">下载 Windows x64 安装程序</a></strong> ·
-  <strong><a href="https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/VelaLab-0.3.2-Linux-x86_64.tar.gz">下载 Linux x86_64 核心包</a></strong> ·
-  <strong><a href="https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/velalab-0.3.7.vsix">VS Code 扩展</a></strong> ·
+  <a href="https://velalab.ccicc.icu/">官网</a> ·
+  <strong><a href="https://velalab.ccicc.icu/#download">下载 VelaLab 0.4.0 Alpha</a></strong> ·
+  <a href="https://github.com/cciccicu/VelaLab/releases/tag/v0.4.0">GitHub Release</a> ·
   <a href="docs/README.md">使用文档</a>
 </p>
 
@@ -26,11 +26,13 @@ VelaLab 是一套开源的小米穿戴设备开发工具，支持 **Vela 快应�
 
 ## 安装
 
-VelaLab 核心包含模拟器、命令行、MCP 服务和表盘编译器。桌面端和 VS Code 扩展均依赖核心，可分别安装。各端共用本机的设备和存档。
+**0.4.0 Alpha** 供开发和测试使用。功能和接口可能调整，升级前请备份重要数据。
 
-- **Windows x64**　运行安装程序，选择「推荐安装」即可使用桌面端。已安装 VS Code 时，安装程序也会默认勾选扩展。
-- **Linux x86_64**　预编译包包含核心组件，可配合 VS Code 或 AI 助手使用。桌面端需从源码构建。
-- **macOS**　提供 Apple Silicon 和 Intel 的[源码构建说明](docs/BUILD.md#macos)，尚未在 Mac 上实测。
+VelaLab 核心包含模拟器、命令行、MCP 服务和表盘编译器。桌面端和 [VS Code 扩展](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.3.10.vsix) 均依赖核心，可分别安装。各端共用本机的设备和存档。
+
+- **Windows x64**　运行[安装程序](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Windows-x64-Setup.exe)，选择「推荐安装」即可使用桌面端。可选装 VS Code 扩展。
+- **Linux x86_64**　[预编译包](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Linux-x86_64.tar.gz)包含核心组件，可配合 VS Code 或 AI 助手使用。桌面端需从源码构建。
+- **macOS**　按芯片类型下载 [Apple Silicon](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-macOS-arm64.tar.gz) 或 [Intel](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-macOS-x86_64.tar.gz) 版本。按[安装说明](docs/GETTING-STARTED.md#macos)准备依赖，解压后保留桌面应用和配套目录。
 
 <details>
 <summary>通过命令行安装核心组件</summary>
@@ -41,7 +43,7 @@ Windows PowerShell
 irm https://velalab.ccicc.icu/install.ps1 | iex
 ```
 
-Linux
+Linux 和 macOS
 
 ```sh
 curl -fsSL https://velalab.ccicc.icu/install.sh | sh
@@ -67,7 +69,7 @@ curl -fsSL https://velalab.ccicc.icu/install.sh | sh
 
 在助手的 MCP 设置中添加本地服务，连接方式选择 `stdio`，启动命令填写 `velalab-mcp`，参数留空。连接后，助手可以直接创建、启动和操作模拟器，无需打开桌面端。
 
-如果助手支持 [Skills](skills/README.md)，可安装用于构建和调试的 `velalab`，再按项目类型选装快应用、表盘或 Canopus 开发指南。各指南均附有语法参考和示例。
+如果助手支持 [Skills](skills/README.md)，可[下载 Skills 压缩包](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Skills.zip)，安装用于构建和调试的 `velalab`，再按项目类型选装快应用、表盘或 Canopus 开发指南。各指南均附有语法参考和示例。
 
 ### 在 VS Code 中开发
 

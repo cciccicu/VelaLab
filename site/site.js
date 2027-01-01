@@ -38,7 +38,6 @@ const icon=k=>'<svg class="icon i-'+k+'" aria-hidden="true" fill="none" viewBox=
 $$('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i));
 function links(){
   $$('[data-doc]').forEach(a=>{a.href=doc(a.dataset.doc);a.target='_blank';a.rel='noopener'});
-  $$('[data-binary]').forEach(a=>a.href=repo+'/releases/download/v0.3.2/'+a.dataset.binary);
 }
 links();
 const put=(el,v)=>$(el).textContent=v;
@@ -176,17 +175,13 @@ function mcpParams(name, args) {
   return JSON.stringify({name, arguments: args}, null, 2)
 }
 
-// Set this to the dedicated distribution URL once available. Until then the
-// copied instructions use the repository's current guide, independent of the site host.
-const coreReleaseUrl = ''
 function setupInstructions() {
-  const source = coreReleaseUrl ? '从 ' + coreReleaseUrl + ' 获取' : '按仓库当前安装指南获取'
   return `请直接为当前 AI 编程助手安装并配置 VelaLab，完成后验证是否可用。
 
 先阅读 ${repo} 中的 docs/GETTING-STARTED.md、skills/README.md 和 docs/EMULATOR-MCP.md。检查本机系统、处理器架构、客户端和已安装组件，复用已有安装，保留其他配置和本地改动。
 
-1. ${source}适合本机的 VelaLab Core 并安装，确保能运行 velalab 和 velalab-mcp。
-2. 将仓库 skills/ 下的 velalab、velalab-quickapp、velalab-watchface、velalab-canopus 四个目录完整安装到当前助手的 Skills 目录。
+1. 从 ${$('#releaseNotes').href} 安装适合本机的 VelaLab 0.4.0 Alpha 核心，确认 velalab 和 velalab-mcp 可以运行。
+2. 从 ${$('#skillsZip').href} 下载并解压 Skills，将 velalab、velalab-quickapp、velalab-watchface、velalab-canopus 四个目录完整安装到当前助手的 Skills 目录。
 3. 在当前助手中注册名为 velalab 的本地 MCP 服务。使用 stdio，启动命令为 velalab-mcp，参数留空。若客户端找不到命令，改用绝对路径。
 4. 运行 velalab --version，检查四个 Skills 能否加载，再通过 MCP 调用 emulator_instances，参数为 {"action":"list"}。空列表也表示连接成功，无需创建设备。
 

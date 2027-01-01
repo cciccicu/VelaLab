@@ -12,13 +12,24 @@
 
 | 需要 | 下载与安装 |
 | --- | --- |
-| Windows x64 | [下载安装程序](https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/VelaLab-0.3.2-Windows-x64-Setup.exe)。核心必装，图形界面和 VS Code 扩展分别勾选。保留「将 VelaLab 加入当前用户的命令搜索路径」 |
-| Linux x86_64 | [下载核心压缩包](https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/VelaLab-0.3.2-Linux-x86_64.tar.gz)，或用下方脚本安装。需要桌面窗口时按 [Linux 构建说明](BUILD.md#linux)编译 |
-| macOS | 提供 [Apple Silicon 和 Intel 的源码构建步骤](BUILD.md#macos)，尚未在 Mac 上实测 |
-| 已装核心，只缺 VS Code 扩展 | [下载 VSIX](https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/velalab-0.3.7.vsix)。在 VS Code 1.106 或更新版本中打开「扩展 → … → 从 VSIX 安装」。Windows 双击文件可能打开 Visual Studio 的安装程序 |
-| Python 自动化 | [Python SDK](../sdk/python/README.md#从源码构建与验证)单独安装到运行脚本的解释器。0.3.2 预发布版未附 Python wheel |
+| Windows x64 | [下载安装程序](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Windows-x64-Setup.exe)。默认安装核心，可选桌面应用。检测到已安装的 VS Code 时，「推荐安装」会勾选 VelaLab 扩展。建议保留「将 VelaLab 加入当前用户的命令搜索路径」 |
+| macOS | [Apple Silicon](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-macOS-arm64.tar.gz) · [Intel](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-macOS-x86_64.tar.gz)。含核心和桌面应用，使用前先准备[运行依赖](#macos) |
+| Linux x86_64 | [下载核心压缩包](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Linux-x86_64.tar.gz)，或用下方脚本安装。需要桌面窗口时按 [Linux 构建说明](BUILD.md#linux)编译 |
+| VS Code 扩展 | [下载 VSIX 0.3.10](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.3.10.vsix)。macOS、Linux 或 Windows 未检测到编辑器时，单独下载扩展，在 VS Code 1.106 或更新版本中打开「扩展 → … → 从 VSIX 安装」。Windows 双击文件可能打开 Visual Studio 的安装程序 |
+| Python SDK | 下载 [Windows x64](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.4.0-cp310-abi3-win_amd64.whl) 或 [Linux x86_64](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.4.0-cp310-abi3-manylinux_2_28_x86_64.whl) 的 wheel，按 [SDK 安装说明](../sdk/python/README.md#安装)用运行脚本的 Python 安装 |
+| AI 助手 | [下载 Skills](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Skills.zip)，解压后按[接入说明](../skills/README.md#接入)选择要用的目录，另行[配置 MCP](EMULATOR-MCP.md#连接客户端) |
 
-以上下载对应 [VelaLab 0.3.2 预发布版](https://github.com/cciccicu/VelaLab/releases/tag/v0.3.2)，配套扩展版本为 0.3.7。其他版本见 [Releases](https://github.com/cciccicu/VelaLab/releases)。
+[VelaLab 0.4.0 Alpha](https://github.com/cciccicu/VelaLab/releases/tag/v0.4.0) 供开发与测试使用。请在升级前备份重要数据，核心和扩展使用本页列出的配套版本。各文件的 SHA-256 见[校验清单](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/SHA256SUMS)。
+
+### macOS
+
+在「关于本机」中查看芯片类型。M 系列芯片选择 Apple Silicon，Intel 处理器选择 Intel。QEMU 需要 Homebrew 提供的运行库，先在终端执行以下命令。
+
+```sh
+brew install glib pixman
+```
+
+将压缩包解压到固定目录，保留 `VelaLab Emulator UI.app`、`bin/` 和 `libexec/` 的相对位置。打开应用即可使用桌面端。要让终端和编辑器也能找到核心，请将该目录下的 `bin/` 加入 `PATH`。应用使用本地签名，未经 Apple 公证。
 
 ### 只安装核心组件
 
@@ -30,7 +41,7 @@
 irm https://velalab.ccicc.icu/install.ps1 | iex
 ```
 
-**Linux x86_64**　[安装脚本](../site/install.sh)需要 curl、tar 和 sha256sum。预编译包以 Debian 12 为基准，运行 QEMU 需要 GLib、Pixman、zlib 和 libatomic。
+**Linux x86_64 与 macOS**　[安装脚本](../site/install.sh)自动选择平台和架构，下载并校验预编译包。Linux 以 Debian 12 为基准，需要 curl、tar、sha256sum 以及 GLib、Pixman、zlib 和 libatomic。Mac 用户请先安装上面列出的运行库。
 
 ```sh
 curl -fsSL https://velalab.ccicc.icu/install.sh | sh
@@ -41,7 +52,7 @@ curl -fsSL https://velalab.ccicc.icu/install.sh | sh
 重新打开终端，执行 `velalab --version`。如果找不到命令，检查下面的目录是否在 `PATH` 里。
 
 - Windows 默认安装在 `%LOCALAPPDATA%\Programs\VelaLab`，命令在其 `bin` 目录。
-- Linux 脚本将程序放在 `~/.local/opt/velalab`，把命令链接到 `~/.local/bin`。需要时把 `export PATH="$HOME/.local/bin:$PATH"` 加到 shell 启动文件中。
+- Linux 和 macOS 脚本将程序放在 `~/.local/opt/velalab`，把命令链接到 `~/.local/bin`。需要时把 `export PATH="$HOME/.local/bin:$PATH"` 加到 shell 启动文件中。
 
 若要从源码构建，请看[构建说明](BUILD.md)。使用 AI 助手时，先[配置 MCP](EMULATOR-MCP.md#连接客户端)，再按工程类型选择 [Skills](../skills/README.md)。
 

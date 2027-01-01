@@ -11,6 +11,8 @@
 
 ## 接入
 
+[下载 VelaLab 0.4.0 的四个 Skills](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Skills.zip) 并解压，也可以直接使用本目录中的源码。
+
 Codex 用户把所需的 `velalab*` 目录复制到 `$CODEX_HOME/skills/`，未自定义时在 `~/.codex/skills/` 下。保留目录内的 `SKILL.md`、`references/` 和 `agents/`。重新加载 Skills 或开启新会话核对可用列表。
 
 其他支持工具调用的模型也能使用这些文件。让宿主把各 `SKILL.md` 头部的 name 和 description 用作目录，选中后读取正文，需要时按相对路径读取专题。若客户端没有文件读取能力，直接附上相关正文和示例。给开发模型提供工程读写、终端命令和[模拟器 MCP](../docs/EMULATOR-MCP.md)。Skill 本身不注册 MCP，也不提供工具链或设备。CLI 与 MCP 需要看到同一份产物和实例。

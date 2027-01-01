@@ -5,10 +5,13 @@
         throw 'VelaLab requires 64-bit Windows.'
     }
 
-    $version = '0.3.2'
+    $version = '0.4.0'
     $asset = "VelaLab-$version-Windows-x64-Setup.exe"
-    $url = "https://github.com/cciccicu/VelaLab/releases/download/v$version/$asset"
-    $sha256 = 'b85f197068524a0869951555f2d4eeac2dc49c3e9af8f88bf5ec927ba85b1e1f'
+    $release = "https://github.com/cciccicu/VelaLab/releases/download/v$version"
+    $url = "$release/$asset"
+    $checksums = Invoke-RestMethod -Uri "$release/SHA256SUMS"
+    $sha256 = ($checksums -split "\n" | Where-Object { $_.TrimEnd().EndsWith("  $asset") }) -split '\s+' | Select-Object -First 1
+    if ($sha256 -notmatch '^[0-9a-f]{64}$') { throw "Missing SHA-256 for $asset." }
     $setup = Join-Path ([IO.Path]::GetTempPath()) ("VelaLab-" + [Guid]::NewGuid() + '.exe')
     $key = 'HKCU:\Software\VelaLab'
     try {

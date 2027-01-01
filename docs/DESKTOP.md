@@ -2,7 +2,7 @@
 
 # VelaLab Emulator UI
 
-在 [Windows 安装程序](GETTING-STARTED.md#安装)中勾选图形界面后，从开始菜单打开 **VelaLab Emulator UI**。[Linux](BUILD.md#linux) 运行 `./bin/velalab-emulator-ui`，[macOS](BUILD.md#macos) 打开 `VelaLab Emulator UI.app`。选一台设备开机，或者接手命令行里已启动的设备。按 `Ctrl+6` 打开「硬件模拟」，可以在设备运行时直接[调整电量](#模拟电池)。
+在 [Windows 安装程序](GETTING-STARTED.md#安装)中勾选图形界面后，从开始菜单打开 **VelaLab Emulator UI**。[Linux](BUILD.md#linux) 运行 `./bin/velalab-emulator-ui`，[macOS](GETTING-STARTED.md#macos) 打开 `VelaLab Emulator UI.app`。选一台设备开机，或者接手命令行里已启动的设备。按 `Ctrl+6` 打开「硬件模拟」，可以在设备运行时直接[调整电量](#模拟电池)。
 
 [![小米手环 10 Pro 的原厂表盘和电量模拟面板](screens/desktop-band10pro.png)](screens/desktop-band10pro.png?raw=true)
 

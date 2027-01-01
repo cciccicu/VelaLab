@@ -429,16 +429,24 @@ velalab device stable screenshot stable.png</code></pre>
 </section>
 <section id="download" class="wrap content">
   <div class="sectionHead">
-    <div><div class="eyebrow"><i data-i="vela"></i> 安装与配置</div><h2>开始使用 VelaLab</h2></div>
-    <a class="textLink" target="_blank" rel="noopener" href="https://github.com/cciccicu/VelaLab/releases">GitHub 全部版本</a>
+    <div><div class="eyebrow"><i data-i="vela"></i> VelaLab 0.4.0 Alpha</div><h2>下载与安装</h2>
+      <p class="lead">本版供开发和测试使用，功能和接口仍可能调整。升级前请备份重要数据。</p>
+    </div>
+    <a id="releaseNotes" class="textLink" target="_blank" rel="noopener" href="https://github.com/cciccicu/VelaLab/releases/tag/v0.4.0">版本说明</a>
   </div>
   <div class="downloadList">
-    <article><i data-i="win"></i><div><h3>Windows x64 · v0.3.2 预发布</h3><p>推荐安装，含核心和桌面应用。可在安装时勾选 VS Code 扩展。</p></div><a class="btn primary" data-binary="VelaLab-0.3.2-Windows-x64-Setup.exe"><i data-i="download"></i>下载安装程序</a></article>
-    <article><i data-i="term"></i><div><h3>Linux x86_64 · v0.3.2 预发布</h3><p>核心包含模拟器、命令行、MCP 和表盘编译器。桌面应用需<a data-doc="docs/BUILD.md#linux">从源码构建</a>。</p></div><a class="btn" data-binary="VelaLab-0.3.2-Linux-x86_64.tar.gz"><i data-i="download"></i>下载核心包</a></article>
-    <article id="vsix"><i data-i="vs"></i><div><h3>VS Code 扩展 · v0.3.7</h3><p>适用于 VS Code 1.106 及以上版本，需同时安装 VelaLab 核心。</p></div><a class="btn" data-binary="velalab-0.3.7.vsix"><i data-i="download"></i>下载 VSIX</a></article>
-    <article><i data-i="apple"></i><div><h3>macOS</h3><p>提供 Apple Silicon 和 Intel 源码构建说明，尚未在 Mac 上实测。</p></div><a class="btn" data-doc="docs/BUILD.md#macos"><i data-i="book"></i>构建指南</a></article>
+    <article><i data-i="win"></i><div><h3>Windows x64</h3><p>包含核心，可选装桌面应用和 VS Code 扩展。</p></div><a class="btn primary" href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Windows-x64-Setup.exe"><i data-i="download"></i>下载安装程序</a></article>
+    <article><i data-i="apple"></i><div><h3>macOS</h3><p>含核心和桌面应用。请按 Mac 的芯片类型下载，并查看<a data-doc="docs/GETTING-STARTED.md#macos">运行依赖</a>。</p></div>
+      <div class="packageLinks"><a class="btn" href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-macOS-arm64.tar.gz">Apple Silicon</a><a class="btn" href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-macOS-x86_64.tar.gz">Intel</a></div>
+    </article>
+    <article><i data-i="term"></i><div><h3>Linux x86_64</h3><p>包含模拟器、命令行、MCP 和表盘编译器。桌面应用需<a data-doc="docs/BUILD.md#linux">从源码构建</a>。</p></div><a class="btn" href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Linux-x86_64.tar.gz"><i data-i="download"></i>下载核心包</a></article>
+    <article id="vsix"><i data-i="vs"></i><div><h3>VS Code 扩展 · 0.3.10</h3><p>适用于 VS Code 1.106 及以上版本，需安装 VelaLab 0.4.0 核心。</p></div><a class="btn" href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.3.10.vsix"><i data-i="download"></i>下载 VSIX</a></article>
+    <article><i data-i="plug"></i><div><h3>AI 开发 Skills</h3><p>包含模拟器操作、快应用、表盘和 Canopus 开发指南。<button class="textLink" data-guide="ai">让助手自动配置</button></p></div><a class="btn" id="skillsZip" href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Skills.zip"><i data-i="download"></i>下载 Skills</a></article>
+    <article><i data-i="code"></i><div><h3>Python SDK</h3><p>使用 Python 3.10 及以上版本，通过 pip <a data-doc="sdk/python/README.md#快速开始">安装对应的 wheel</a>。</p></div>
+      <div class="packageLinks"><a class="btn" href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.4.0-cp310-abi3-win_amd64.whl">Windows x64</a><a class="btn" href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.4.0-cp310-abi3-manylinux_2_28_x86_64.whl">Linux x86_64</a></div>
+    </article>
   </div>
-  <div class="endActions"><button data-guide="start" class="textLink">命令行安装与快速开始</button><button data-guide="ai" class="textLink">配置 MCP 与 Skills</button><a class="textLink" data-doc="docs/README.md">完整开发文档</a></div>
+  <div class="endActions"><a class="textLink" href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/SHA256SUMS">SHA-256 校验清单</a><a class="textLink" href="https://github.com/cciccicu/VelaLab/releases">全部版本</a><button data-guide="start" class="textLink">命令行安装与快速开始</button><button data-guide="ai" class="textLink">配置 MCP 与 Skills</button><a class="textLink" data-doc="docs/README.md">完整开发文档</a></div>
 </section>
 </main>
 <footer>
@@ -462,9 +470,9 @@ velalab device stable screenshot stable.png</code></pre>
   <p>核心包含模拟器、命令行、MCP 和表盘编译器。想用桌面窗口或 VS Code 扩展，可以到 <a href="#download">下载中心</a> 下载安装包。</p>
   <p>Windows x64 · PowerShell</p>
   <pre class="copyable"><code>irm https://velalab.ccicc.icu/install.ps1 | iex</code></pre>
-  <p>Linux x86_64 · 终端</p>
+  <p>Linux x86_64 与 macOS · 终端</p>
   <pre class="copyable"><code>curl -fsSL https://velalab.ccicc.icu/install.sh | sh</code></pre>
-  <p>Linux 的命令安装在 <code>~/.local/bin</code>。macOS 使用同一脚本从源码构建，请先查看<a href="https://github.com/cciccicu/VelaLab/blob/main/docs/BUILD.md#macos">构建依赖和验证情况</a>。</p>
+  <p>脚本将命令安装到 <code>~/.local/bin</code>。macOS 请先按<a data-doc="docs/GETTING-STARTED.md#macos">安装说明</a>准备运行依赖。</p>
   <h3>1. 创建一台小米手环 10</h3>
   <p>首次创建会下载固件。启动后自动配对并设置中文。已有同版本的开发实例可以直接使用，把后面的 <code>lab</code> 换成它的标识。</p>
   <pre class="copyable"><code>velalab emulator create o66@3.1.33 lab --debug-service enabled --setup zh_CN
@@ -496,11 +504,11 @@ velalab build</code></pre>
 velalab init canopus --template c-ui --id lab_taps --target xiaomi-band-10-3.1.33
 velalab build</code></pre>
     <h3>3. 部署并打开新模块</h3>
-    <p>在上面新建的开发实例执行。首次部署会准备开发版 Manager 并切换当前表盘。</p>
-    <pre class="copyable"><code>velalab device lab canopus dev develop . --prepare-tools
+    <p>在上面新建的开发实例执行。首次自动初始化时会预装开发版 Manager。</p>
+    <pre class="copyable"><code>velalab device lab canopus dev develop .
 velalab device lab canopus dev open lab_taps</code></pre>
   </div>
-  <div class="platforms"><b>桌面平台</b>Windows x64 和 Linux x86_64。macOS 已提供 Apple Silicon 和 Intel 构建入口，尚待在 Mac 上实测。</div>
+  <div class="platforms"><b>桌面平台</b>Windows x64、Linux x86_64 和 macOS（Apple Silicon、Intel）。</div>
 </template>
 <template id="tpl-ai">
   <h3>让助手自动安装</h3>
@@ -519,7 +527,7 @@ velalab device lab canopus dev open lab_taps</code></pre>
     <pre class="copyable"><code>codex mcp add velalab -- velalab-mcp</code></pre>
     <p><a data-doc="docs/EMULATOR-MCP.md">查看 MCP 工具与连接说明</a></p>
     <h3>安装开发 Skills</h3>
-    <p>从项目的 <a data-doc="skills/README.md">skills/</a> 目录复制 <code>velalab</code> 和所需的开发 Skill 到客户端的技能目录，保留各自的子目录。Codex 默认使用 <code>~/.codex/skills/</code>。</p>
+    <p><a href="https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Skills.zip">下载并解压 Skills</a>，复制 <code>velalab</code> 和所需的开发 Skill 到客户端的技能目录，保留各自的子目录。Codex 默认使用 <code>~/.codex/skills/</code>。</p>
     <p><code>velalab-quickapp</code> 快应用<br><code>velalab-watchface</code> 表盘<br><code>velalab-canopus</code> 原生模块</p>
   </details>
   <h3>给助手一个任务</h3>

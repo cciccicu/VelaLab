@@ -47,7 +47,7 @@ VelaLab 让开发者和 AI 使用同一份工程和同一台模拟器。你可�
 
 ## 平台选择
 
-Windows x64 和 Linux x86_64 提供预编译核心。[macOS](BUILD.md#macos) 面向 Apple Silicon 和 Intel，已提供源码构建方式，尚未在 Mac 上实测。宿主和模拟器管理使用 Rust，直接从 OTA 创建开发设备。运行模拟器无需 Python、WSL2 或 Docker。自行编译 QEMU 时才需 Python，Windows 使用 MSYS2。
+Windows x64、Linux x86_64 和 macOS（Apple Silicon、Intel）提供[预编译包](GETTING-STARTED.md#安装)。宿主和模拟器管理使用 Rust，直接从 OTA 创建开发设备。运行模拟器无需 Python、WSL2 或 Docker。自行编译 QEMU 时才需 Python，Windows 使用 MSYS2。
 
 [Canopus](CANOPUS.md) 直接复用上游的清单、ELF 与打包库，由 [Canopus 编译器](../compilers/canopus/)调用本机工具。Windows 使用原生程序，无需 WSL2。模块运行还需匹配固件的 Manager 和 Supervisor。
 

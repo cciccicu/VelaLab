@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-SDK 作为独立的 pip 包分发。先用 `velalab --version` 确定核心版本，使用运行脚本的同一个 Python 安装对应 wheel。可以在 [GitHub Releases](https://github.com/cciccicu/VelaLab/releases) 查找与系统和版本匹配的 wheel。若尚未提供对应文件，按[源码构建说明](#从源码构建与验证)生成，输出在 `sdk/python/dist/`。安装核心或编辑器插件不会向任何 Python 环境写入包。
+先安装 [VelaLab 0.4.0 核心](https://velalab.ccicc.icu/#download)，再下载 [Windows x64](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.4.0-cp310-abi3-win_amd64.whl) 或 [Linux x86_64](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.4.0-cp310-abi3-manylinux_2_28_x86_64.whl) 的 wheel。请使用运行脚本的 Python 安装。安装核心和编辑器扩展不会改动 Python 环境。其他平台可尝试[从源码构建](#从源码构建与验证)。
 
 ```powershell
 python -m pip install .\velalab-0.4.0-cp310-abi3-win_amd64.whl
