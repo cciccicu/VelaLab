@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="docs/assets/velalab.svg" width="38" align="absmiddle" alt="">
+  <img src="site/assets/mark.svg" width="38" height="38" align="absmiddle" alt="">
   VelaLab
 </h1>
 
@@ -24,17 +24,17 @@
   <a href="https://velalab.ccicc.icu/">官网</a>
 </p>
 
-VelaLab 基于 QEMU 模拟穿戴设备的硬件，用虚拟蓝牙伴侣连接设备。开发者可以在桌面端或 VS Code 中调试，AI 助手可以通过 [MCP](docs/EMULATOR-MCP.md) 操作同一台设备。整个过程无需连接实体手表或手机。
-
-[![VelaLab Emulator UI 运行小米手环 10 Pro 原厂表盘，右侧打开电量模拟面板](docs/screens/desktop-band10pro.png)](docs/screens/desktop-band10pro.png?raw=true)
+VelaLab 的核心工具链可以独立完成工程构建、安装和调试。[命令行](docs/CLI.md)、[MCP](docs/EMULATOR-MCP.md) 和 [Python SDK](sdk/python/README.md) 都能直接控制模拟器。[VS Code 扩展](#在-vs-code-中开发)和[独立桌面窗口](#velalab-emulator-ui)可按需安装，各端共享运行中的设备和存档。
 
 ## 原厂固件模拟器
 
-目前支持 **[14 款设备、55 个板型](docs/DEVICES.md)**，覆盖小米手环、小米 Watch 和 REDMI Watch。可以为同一机型创建不同地区或版本的实例，比较相同应用在不同固件上的表现。固件按需下载，也支持导入[本地全量 OTA](docs/FIRMWARE_CACHE.md#离线存档)。
+VelaLab 基于 QEMU 模拟穿戴设备的硬件，通过虚拟蓝牙伴侣连接原厂系统，无需实体手表或手机。目前支持 **[14 款设备、55 个板型](docs/DEVICES.md)**，覆盖小米手环、小米 Watch 和 REDMI Watch。
+
+可以为同一机型创建多个实例，分别选择固件地区和版本，比较应用在不同系统上的表现。固件按需下载，也支持导入[本地全量 OTA](docs/FIRMWARE_CACHE.md#离线存档)。
 
 - **设备与外设**　模拟触摸、按键和表冠，手动设置时间、亮屏或灭屏。可按机型[调整电量、GPS 坐标和加速度](docs/SENSORS.md)，或[将 WAV 送入麦克风并捕获播放音频](docs/SENSORS.md#麦克风和音频输出)。
 - **蓝牙与手机通信**　内置[虚拟伴侣](docs/COMPANION_DEBUG.md)负责配对、安装和消息收发，支持通知与天气同步。可以用 [Python 模拟手机端](docs/DESKTOP.md#调试-interconnect-消息)，也可以让 [AstroBox 接管连接](docs/CLI.md#调试-interconnect)。
-- **运行时调试**　[独立桌面端](docs/DESKTOP.md)提供实时画面、应用日志、控件树、设备文件和任务列表。通过 [Guest Tools](docs/GUEST_TOOLS.md) 打开交互式 NSH 终端，或使用[串口和 GDB 调试固件](docs/CLI.md#调试固件)。
+- **运行时调试**　读取实时画面、应用日志、控件树、设备文件和任务列表。通过 [Guest Tools](docs/GUEST_TOOLS.md) 打开交互式 NSH 终端，或使用[串口和 GDB 调试固件](docs/CLI.md#调试固件)。
 - **实例管理**　支持[暂停与继续](docs/PAUSE.md)、[关机克隆和离线文件访问](docs/OFFLINE.md)。复制一台已完成配置的设备，可以在副本上复现问题，保留原来的应用数据。
 
 [固件实测记录](docs/FIRMWARE_COVERAGE.md)覆盖 Linux 上启动过的 155 种板型与固件组合。其中 145 种通过了快应用安装、启动、交互、重启、停止和卸载验证。其余 10 种的限制已[逐项列出](docs/FIRMWARE_COVERAGE.md#已启动的受限组合)。
@@ -50,11 +50,19 @@ VelaLab 基于 QEMU 模拟穿戴设备的硬件，用虚拟蓝牙伴侣连接设
 | [MCP 服务](docs/EMULATOR-MCP.md#连接客户端) | 让助手直接操作设备、设置硬件输入、查看安装回执、等待页面变化并截图。支持 stdio 和 Streamable HTTP |
 | [Python SDK](sdk/python/README.md) | 直接调用 Rust 模拟器库，支持同步调用、异步任务和事件订阅，适合自动化测试与手机端联调 |
 
-## 在 VS Code 中开发
+## 图形界面
 
-[VS Code 扩展](apps/vscode/README.md)通过独立的 Rust 后端连接模拟器。编辑源码后可以直接构建、安装并运行，设备预览和调试面板可拖到侧栏或底部。扩展与[桌面端](docs/DESKTOP.md)都依赖 VelaLab 核心，可以分别安装。
+### 在 VS Code 中开发
+
+[VS Code 扩展](apps/vscode/README.md)通过独立的 Rust 后端连接模拟器。编辑源码后可以直接构建、安装并运行，设备预览和调试面板可拖到侧栏或底部。
 
 [![VS Code 中开发专注钟，左侧为运行中的设备与控件树，右侧为 REDMI Watch 5 eSIM 实时预览](docs/screens/vscode-focus.png)](docs/screens/vscode-focus.png?raw=true)
+
+### VelaLab Emulator UI
+
+[独立桌面窗口](docs/DESKTOP.md)可以管理多台设备，也可以直接连接由命令行、VS Code 或 AI 助手启动的实例。将安装包拖到设备画面上即可安装，调试时可在同一窗口调整硬件输入、查看日志和追踪手机通信。
+
+[![VelaLab Emulator UI 运行小米手环 10 Pro 原厂表盘，右侧打开电量模拟面板](docs/screens/desktop-band10pro.png)](docs/screens/desktop-band10pro.png?raw=true)
 
 ## 快应用、表盘与原生模块
 
@@ -90,7 +98,7 @@ VelaLab 基于 QEMU 模拟穿戴设备的硬件，用虚拟蓝牙伴侣连接设
 
 Windows 安装程序可选装桌面端和 VS Code 扩展。Linux 预编译包包含核心组件，桌面端需[从源码构建](docs/BUILD.md#linux)。[macOS](docs/BUILD.md#macos) 提供 Apple Silicon 和 Intel 构建步骤，尚未在 Mac 上实测。Python SDK [单独安装](sdk/python/README.md#从源码构建与验证)。
 
-核心组件包含模拟器、CLI、MCP 服务、编辑器后端和表盘编译器。使用 VS Code 扩展时只需安装核心，无需另外安装桌面端。
+核心组件包含模拟器、CLI、MCP 服务、编辑器后端和表盘编译器。
 
 [安装与第一次开机](docs/GETTING-STARTED.md) · [构建 VelaLab](docs/BUILD.md) · [常见问题](docs/README.md#常见问题)
 
