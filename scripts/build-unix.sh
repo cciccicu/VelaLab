@@ -4,10 +4,11 @@ set -euo pipefail
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'HELP'
-用法：bash scripts/build-unix.sh [--release] [--guest | --emulator-ui] 来源
+用法：bash scripts/build-unix.sh [--release] [--guest | --emulator-ui | --qemu-only] 来源
   --qemu-archives 目录  校验并解包固定的五份归档，使用已准备的 AstroBox 模块
   --qemu-source 目录    使用本地 QEMU 源码，获取缺少的 AstroBox 模块
   --fetch              从上游获取缺少的固定源码，不重置现有工作树
+  --qemu-only          只构建 QEMU，跳过 AstroBox、宿主和设备程序
   --modules-only       仅准备 Cargo 工作区所需的 AstroBox 模块
   --rust-only          复用已准备的 AstroBox 模块和 QEMU
   --release            使用 Cargo 的 release 配置（默认 dev）
@@ -22,10 +23,12 @@ profile=debug
 profile_args=(--profile dev)
 guest=false
 ui=false
+qemu_only=false
 while (( $# )); do
     case $1 in
         --release) profile=release; profile_args=(--release) ;;
         --guest) guest=true ;;
+        --qemu-only) qemu_only=true ;;
         --emulator-ui) ui=true; guest=true ;;
         *) break ;;
     esac
@@ -46,6 +49,9 @@ case ${1:-} in
     *) usage >&2; exit 1 ;;
 esac
 mode=$1
+if "$qemu_only" && { "$guest" || [[ $mode == --modules-only || $mode == --rust-only ]]; }; then
+    fail '--qemu-only 只可配合 --fetch、--qemu-source 或 --qemu-archives 使用'
+fi
 cd "$(dirname "$0")/.."
 root=$PWD
 modules=$root/.local/upstream/astrobox
@@ -53,7 +59,6 @@ mkdir -p .local
 jobs=${JOBS:-$cpus}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || fail 'JOBS 需要正整数'
 if [[ -z ${JOBS:-} && $jobs -gt 16 ]]; then jobs=16; fi
-command -v cargo >/dev/null || fail '缺少 Cargo，请先准备 Rust 1.95 或更新版本'
 command -v git >/dev/null || fail '缺少 Git'
 
 # A CLI can be polled during an incremental build. Direct installation can
@@ -85,30 +90,34 @@ checkout() (
     [[ $actual == "$rev" ]] || fail "$dir 当前版本 $actual，要求 $rev"
 )
 
-astrobox=$root/third_party/astrobox
-fetch_modules=false
-if [[ $mode == --fetch || $mode == --qemu-source || $mode == --modules-only ]]; then
-    fetch_modules=true
-    export GIT_TERMINAL_PROMPT=0
-fi
-while read -r -a spec; do
-    repo=${spec[0]}
-    rev=${spec[1]}
-    module=$(printf '%s' "$repo" | tr 'A-Z' 'a-z')
-    dir=$modules/${module//-/_}
-    if "$fetch_modules"; then
-        checkout "https://github.com/AstralSightStudios/AstroBox-NG-Module-$repo.git" "$rev" "$dir"
-    elif [[ -e $dir/.git && $(git -C "$dir" rev-parse HEAD) != "$rev" ]]; then
-        fail "$dir 不是指定版本 $rev"
+export GIT_TERMINAL_PROMPT=0
+prepare_modules() {
+    local astrobox fetch_modules spec repo rev module dir file
+    astrobox=$root/third_party/astrobox
+    fetch_modules=false
+    if [[ $mode == --fetch || $mode == --qemu-source || $mode == --modules-only ]]; then
+        fetch_modules=true
     fi
-    [[ -f $dir/Cargo.toml ]] || fail "缺少 $module 源码，请准备 .local/upstream/astrobox 或用 --fetch"
-    # The archive and Rust-only modes also accept prepared trees without .git.
-    for file in "${spec[@]:2}"; do
-        if ! GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change --reverse --check "$astrobox/$file" 2>/dev/null; then
-            GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change "$astrobox/$file"
+    while read -r -a spec; do
+        repo=${spec[0]}
+        rev=${spec[1]}
+        module=$(printf '%s' "$repo" | tr 'A-Z' 'a-z')
+        dir=$modules/${module//-/_}
+        if "$fetch_modules"; then
+            checkout "https://github.com/AstralSightStudios/AstroBox-NG-Module-$repo.git" "$rev" "$dir"
+        elif [[ -e $dir/.git && $(git -C "$dir" rev-parse HEAD) != "$rev" ]]; then
+            fail "$dir 不是指定版本 $rev"
         fi
-    done
-done < "$astrobox/revisions.txt"
+        [[ -f $dir/Cargo.toml ]] || fail "缺少 $module 源码，请准备 .local/upstream/astrobox 或用 --fetch"
+        # The archive and Rust-only modes also accept prepared trees without .git.
+        for file in "${spec[@]:2}"; do
+            if ! GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change --reverse --check "$astrobox/$file" 2>/dev/null; then
+                GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change "$astrobox/$file"
+            fi
+        done
+    done < "$astrobox/revisions.txt"
+}
+if ! "$qemu_only"; then prepare_modules; fi
 if [[ $mode == --modules-only ]]; then exit 0; fi
 
 # These archives come from git archive, with a directory prefix per repository.
@@ -190,7 +199,7 @@ if [[ $mode != --rust-only ]]; then
         prepare_pinned_qemu
         configure_args+=(--disable-download)
     fi
-    mkdir -p "$src/build" libexec/qemu/keymaps
+    mkdir -p "$src/build" libexec/qemu/keymaps libexec/qemu/licenses
     (
         cd "$src/build"
         if [[ ! -f build.ninja ]]; then
@@ -201,10 +210,15 @@ if [[ $mode != --rust-only ]]; then
         ninja -j"$jobs" qemu-system-arm
     )
     publish_file 644 "$src/pc-bios/keymaps/en-us" libexec/qemu/keymaps/en-us
+    for file in COPYING COPYING.LIB LICENSE; do
+        publish_file 644 "$src/$file" "libexec/qemu/licenses/$file"
+    done
     publish_file 755 "$src/build/qemu-system-arm" libexec/qemu/qemu-system-arm
     libexec/qemu/qemu-system-arm -L libexec/qemu --version
 fi
 
+if "$qemu_only"; then exit 0; fi
+command -v cargo >/dev/null || fail '缺少 Cargo，请先准备 Rust 1.95 或更新版本'
 target=${CARGO_TARGET_DIR:-$root/target}
 packages=(-p velalab-cli -p velalab-mcp -p velalab-emulator -p velalab-vscode)
 if "$ui"; then

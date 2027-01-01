@@ -4,7 +4,7 @@ VelaLab 的[项目许可](../LICENSE)适用于自有代码。第三方代码、�
 
 ## 从源码构建 VelaLab
 
-Windows 和 Linux 共用以下版本文件。构建脚本把源码检出到 `.local/upstream/`，不把上游仓库提交进 VelaLab。只开发 Rust 部分时，[先准备 AstroBox 模块](../CONTRIBUTING.md#从源码开始)即可。
+Windows、Linux 和 macOS 共用以下版本文件。构建脚本把源码检出到 `.local/upstream/`，不把上游仓库提交进 VelaLab。只开发 Rust 部分时，[先准备 AstroBox 模块](../CONTRIBUTING.md#从源码开始)即可。
 
 | 组件 | 用途 | 版本和本地改动 |
 | --- | --- | --- |

@@ -4,6 +4,21 @@
 
 从源码运行模拟器需要两部分。Windows 分别构建 [VelaLab 程序](#windows-宿主)和 [QEMU](#windows-qemu)，[Linux](#linux) 和 [macOS](#macos) 可一次构建两者。只编译快应用或表盘时无需启动模拟器。
 
+## GitHub Actions
+
+在仓库的 **Actions** 页面选择工作流，再点 **Run workflow**。
+
+| 工作流 | 运行内容 |
+| --- | --- |
+| [跨平台构建](../.github/workflows/ci.yml) | 推送到 `main`、向 `main` 提交 PR 或手动运行时，原生构建 Windows 和 Linux，并在 Linux 上对 Apple Silicon 和 Intel 执行 `cargo check`。这一步不链接或运行 Mac 应用。 |
+| [单平台原生构建](../.github/workflows/native.yml) | 手动选一个平台构建。需要在 Mac 上验证应用包时，选 `macos-15`（Apple Silicon）或 `macos-15-intel`（Intel）。 |
+
+发布正式版时，跨平台工作流会为四个目标分别做原生构建。原生任务检查命令行、设备预设和 QEMU 机型，Mac 上还会验证本地签名并请求打开应用。任务不下载设备固件，也不验证固件开机。
+
+在运行记录的 **Artifacts** 中下载构建产物。Windows 产物可直接解压，Linux 和 macOS 还需解开其中的 `VelaLab.tar.gz` 以保留可执行权限和符号链接。这些是测试用程序目录，不会自动上传到 Releases。Windows 安装程序仍按下节单独制作。
+
+QEMU 按运行环境、架构和[固定版本文件](../third_party/qemu/source.sh)单独缓存。首次构建、缓存过期或版本变化时才重新编译。要在本地只构建 QEMU，Windows 用 MSYS2 UCRT64 执行 `bash scripts/build-qemu.sh`，Linux 和 macOS 执行 `bash scripts/build-unix.sh --qemu-only --fetch`。
+
 ## Windows 安装程序
 
 运行 `VelaLab-版本-Windows-x64-Setup.exe`，默认安装到 `%LOCALAPPDATA%\Programs\VelaLab`，无需管理员权限。
