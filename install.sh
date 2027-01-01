@@ -3,7 +3,6 @@
 set -eu
 
 install_velalab() {
-    version=0.4.0
     repo=https://github.com/cciccicu/VelaLab
     prefix="$HOME/.local"
     root="$prefix/opt/velalab"
@@ -33,9 +32,9 @@ install_velalab() {
             exit 1
             ;;
     esac
-    release="$repo/releases/download/v$version"
-    asset="VelaLab-$version-$platform-$arch.tar.gz"
-    echo "VelaLab $version  |  $asset"
+    release="$repo/releases/latest/download"
+    asset="VelaLab-$platform-$arch.tar.gz"
+    echo "VelaLab  |  $asset"
     curl -fsSL "$release/SHA256SUMS" -o "$tmp/SHA256SUMS"
     curl -fSL "$release/$asset" -o "$tmp/$asset"
     (cd "$tmp" && awk -v name="$asset" '$2 == name' SHA256SUMS | "$@" -c -)
