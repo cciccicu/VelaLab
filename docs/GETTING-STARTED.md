@@ -6,6 +6,12 @@
 
 ## 安装
 
+[一行命令安装](../README.md#从哪里开始)适合使用 CLI 或 AI 助手的开发者。新装时只安装核心组件，完成后执行 `velalab --version`。
+
+**Linux x86_64**　脚本需要 curl、tar 和 sha256sum。预编译包以 Debian 12 为基准，运行 QEMU 需要 GLib、Pixman、zlib 和 libatomic。程序安装到 `~/.local/opt/velalab`，命令链接在 `~/.local/bin`。如果这个目录不在 PATH 中，将 `export PATH="$HOME/.local/bin:$PATH"` 写入当前 shell 的启动文件并重新打开终端。
+
+**macOS**　同一个 [Shell 脚本](../site/install.sh)会下载对应版本的源码，在本地构建核心组件。请先按 [macOS 构建说明](BUILD.md#macos)安装依赖和 Guest Tools 编译目标。这个流程尚未在 Mac 上实测。
+
 **Windows x64**　从 [Releases](https://github.com/cciccicu/VelaLab/releases) 查看可用版本。拿到 `VelaLab-版本-Windows-x64-Setup.exe` 后运行安装程序，保留「将 VelaLab 加入当前用户的命令搜索路径」。想跟着图形界面操作，选择「推荐安装」。
 
 | 组件 | 什么时候需要 |

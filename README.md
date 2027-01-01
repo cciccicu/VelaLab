@@ -8,6 +8,8 @@
 </p>
 
 <p align="center">
+  <a href="https://velalab.ccicc.icu/">官网</a> ·
+  <a href="https://github.com/cciccicu/VelaLab/releases">下载</a> ·
   <a href="docs/GETTING-STARTED.md"><strong>快速开始</strong></a> ·
   <a href="docs/DEVICES.md">支持的设备</a> ·
   <a href="examples/README.md">示例工程</a> ·
@@ -38,7 +40,21 @@ VelaLab 是一套面向小米 Vela 的开发工具。选一款手环或手表，
 
 ## 从哪里开始
 
-**Windows x64** 用户可以从 [Releases](https://github.com/cciccicu/VelaLab/releases) 查看可用安装包。核心组件已包含模拟器、命令行和 MCP 服务。想用鼠标操作设备，安装时勾选 **VelaLab Emulator UI**。
+从 [Releases](https://github.com/cciccicu/VelaLab/releases) 下载安装包。Windows 用户想用鼠标操作设备，安装时勾选 **VelaLab Emulator UI**。只需要模拟器、命令行和 MCP 服务，可以直接安装核心组件。
+
+**Windows x64 · PowerShell**
+
+```powershell
+irm https://raw.githubusercontent.com/cciccicu/VelaLab/main/site/install.ps1 | iex
+```
+
+**Linux x86_64 · 终端**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cciccicu/VelaLab/main/site/install.sh | sh
+```
+
+查看[安装目录和运行依赖](docs/GETTING-STARTED.md#安装)，或先阅读 [PowerShell 脚本](site/install.ps1)和 [Shell 脚本](site/install.sh)。
 
 **从源码构建** 支持 [Windows x64](docs/BUILD.md#windows-宿主) 和 [Linux x86_64](docs/BUILD.md#linux)，两端都能运行图形界面。[macOS](docs/BUILD.md#macos) 已提供 Apple Silicon 和 Intel 构建入口，尚待在 Mac 上实测。
 

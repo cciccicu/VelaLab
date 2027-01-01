@@ -516,7 +516,13 @@ velalab device stable screenshot stable.png</code></pre>
     <button aria-pressed="false" data-project="vwf"><svg class="icon" aria-hidden="true"><use href="#watch"/></svg> 表盘</button>
     <button aria-pressed="false" data-project="native"><svg class="icon" aria-hidden="true"><use href="#puzzle"/></svg> Canopus 模块</button>
   </div>
-  <p>安装 VelaLab 核心后，终端里就有了 <code>velalab</code> 和 <code>velalab-mcp</code>。需要图形界面时加装 VelaLab Emulator UI。</p>
+  <h3>安装 VelaLab 核心</h3>
+  <p>核心包含模拟器、命令行、MCP 和表盘编译器。想用桌面窗口或 VS Code 扩展，可以到 <a href="https://github.com/cciccicu/VelaLab/releases">GitHub Releases</a> 下载安装包。</p>
+  <p>Windows x64 · PowerShell</p>
+  <pre class="copyable"><code>irm https://velalab.ccicc.icu/install.ps1 | iex</code></pre>
+  <p>Linux x86_64 · 终端</p>
+  <pre class="copyable"><code>curl -fsSL https://velalab.ccicc.icu/install.sh | sh</code></pre>
+  <p>Linux 的命令安装在 <code>~/.local/bin</code>。macOS 使用同一脚本从源码构建，请先查看<a href="https://github.com/cciccicu/VelaLab/blob/main/docs/BUILD.md#macos">构建依赖和验证情况</a>。</p>
   <h3>1. 创建一台小米手环 10</h3>
   <p>首次创建会下载固件。启动后自动配对并设置中文。已有同版本的开发实例可以直接使用，把后面的 <code>lab</code> 换成它的标识。</p>
   <pre class="copyable"><code>velalab emulator create o66@3.1.33 lab --debug-service enabled --setup zh_CN
