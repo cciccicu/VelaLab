@@ -107,7 +107,11 @@ function TabBar({ panel, controls, start }: { panel: Panel; controls: Controls; 
         className="tab-strip"
         ref={strip}
         onWheel={(e) => {
-          if (e.deltaY && e.currentTarget.scrollWidth > e.currentTarget.clientWidth) {
+          if (
+            e.deltaY &&
+            Math.abs(e.deltaY) > Math.abs(e.deltaX) &&
+            e.currentTarget.scrollWidth > e.currentTarget.clientWidth
+          ) {
             e.currentTarget.scrollLeft += e.deltaY
             e.stopPropagation()
           }

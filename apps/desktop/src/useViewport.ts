@@ -38,14 +38,44 @@ export function useViewport(instance: string, width: number, height: number) {
   useLayoutEffect(() => {
     const el = view.current!
     const wheel = (e: WheelEvent) => {
-      if (!modified(e)) return
+      if (modified(e) || e.ctrlKey) {
+        e.preventDefault()
+        if (!e.deltaY) return
+        const r = el.getBoundingClientRect()
+        // Smooth exponential zoom for macOS/Windows trackpad pinch and fine scroll;
+        // keep crisp 1.2x steps for discrete mouse wheel detents.
+        const discrete =
+          e.deltaMode !== 0 ||
+          (e.deltaX === 0 && Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 40)
+        const factor = discrete
+          ? 1.2 ** -Math.sign(e.deltaY)
+          : Math.exp(-clamp(e.deltaY, 80) * 0.01)
+        adjust(factor, e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2)
+        return
+      }
+      // Two-finger pan in the empty stage area when zoomed beyond the viewport.
+      if (e.defaultPrevented || e.deltaMode !== 0) return
+      const limitX = Math.max(0, (width * scale - size.w) / 2)
+      const limitY = Math.max(0, (height * scale - size.h) / 2)
+      if (!limitX && !limitY) return
       e.preventDefault()
-      const r = el.getBoundingClientRect()
-      adjust(1.2 ** -Math.sign(e.deltaY), e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2)
+      setCamera({
+        zoom: scale,
+        x: clamp(x - e.deltaX, limitX) / scale,
+        y: clamp(y - e.deltaY, limitY) / scale,
+      })
     }
+    // Prevent macOS WKWebView from zooming the whole page during trackpad pinch.
+    const blockGesture = (e: Event) => e.preventDefault()
     el.addEventListener('wheel', wheel, { passive: false })
-    return () => el.removeEventListener('wheel', wheel)
-  }, [scale, x, y])
+    el.addEventListener('gesturestart', blockGesture, { passive: false })
+    el.addEventListener('gesturechange', blockGesture, { passive: false })
+    return () => {
+      el.removeEventListener('wheel', wheel)
+      el.removeEventListener('gesturestart', blockGesture)
+      el.removeEventListener('gesturechange', blockGesture)
+    }
+  }, [scale, x, y, width, height, size.w, size.h])
 
   return {
     scale,

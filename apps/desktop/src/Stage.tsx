@@ -112,7 +112,6 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
       if (!gesture) return
       clearTimeout(gesture.timer)
       gesture = null
-      endScroll.current = () => {}
       if (tokenRef.current === token) send({ kind: 'up' })
     }
     endScroll.current = finish
@@ -121,9 +120,15 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
         finish()
         return
       }
+      if (!e.deltaX && !e.deltaY) return
+      // Keep an in-progress pixel-mode trackpad gesture intact even when a
+      // fast vertical flick spikes past 40 px with integer deltaY.
       const precise =
         e.deltaMode === 0 &&
-        (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40)
+        (gesture !== null ||
+          e.deltaX !== 0 ||
+          !Number.isInteger(e.deltaY) ||
+          Math.abs(e.deltaY) < 40)
       if (!precise) {
         finish()
         if (online && model!.crown && e.deltaY) {
@@ -143,8 +148,8 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
         gesture = { x, y, last: p, timer: 0 }
         send({ kind: 'down', xy: p, raw: prefs.raw })
       }
-      gesture.x -= e.deltaX
-      gesture.y -= e.deltaY
+      gesture.x = Math.max(0, Math.min(r.width, gesture.x - e.deltaX))
+      gesture.y = Math.max(0, Math.min(r.height, gesture.y - e.deltaY))
       const p = localPoint(gesture.x, gesture.y, r)
       if (p[0] !== gesture.last[0] || p[1] !== gesture.last[1]) {
         gesture.last = p
@@ -157,6 +162,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
     return () => {
       el.removeEventListener('wheel', wheel)
       finish()
+      endScroll.current = () => {}
     }
   }, [online, token, frameError, ready, picking, prefs.raw, w, h, model!.crown])
   // Keep just the newest frame. Painting stays independent of React renders.
