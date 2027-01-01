@@ -2,9 +2,9 @@
 
 # VelaLab Emulator UI
 
-在 [Windows 安装程序](GETTING-STARTED.md#安装)中勾选图形界面后，从开始菜单打开 **VelaLab Emulator UI**。[Linux](BUILD.md#linux) 运行 `./bin/velalab-emulator-ui`，[macOS](BUILD.md#macos) 打开 `VelaLab Emulator UI.app`。选一台设备开机，或者接手命令行里已启动的设备。可以先运行[专注钟](QUICKAPP.md#在-vs-code-中运行示例)，再打开控件树和日志。
+在 [Windows 安装程序](GETTING-STARTED.md#安装)中勾选图形界面后，从开始菜单打开 **VelaLab Emulator UI**。[Linux](BUILD.md#linux) 运行 `./bin/velalab-emulator-ui`，[macOS](BUILD.md#macos) 打开 `VelaLab Emulator UI.app`。选一台设备开机，或者接手命令行里已启动的设备。按 `Ctrl+6` 打开「硬件模拟」，可以在设备运行时直接[调整电量](#模拟电池)。
 
-![VelaLab Emulator UI 运行专注钟，右侧是控件树，下方是快应用日志](screens/desktop-focus.jpg)
+[![小米手环 10 Pro 的原厂表盘和电量模拟面板](screens/desktop-band10pro.png)](screens/desktop-band10pro.png?raw=true)
 
 macOS 上，窗口快捷键、画面缩放和日志多选使用 `⌘` 代替 `Ctrl`。终端中断命令仍用 `Ctrl+C`。
 
@@ -104,6 +104,14 @@ NSH、UART 和 GDB 是独立标签，可以并排显示。切换、拖动和收�
 - UART 可连接调试串口，接收输出、发送命令或中断。
 - 通过各标签工具条的代码图标，NSH 和 UART 可执行单次命令，GDB 可查看和复制脚本。真机固件的 NSH 和 UART 执行单次命令前，需先断开对应的交互连接。
 - 选中文字后按 `Ctrl+C` 复制。工具栏的复制按钮和 `Ctrl+Shift+C` 优先复制选区，未选中时复制终端缓冲区的全部内容。
+
+### 调试 Interconnect 消息
+
+用[「传个信」和配套的 Python 脚本](../examples/quickapp/README.md#传个信)测试手机与手环的双向通信。在设备上打开快应用，运行手机端脚本，按 `Ctrl+7` 打开「手机伴侣」。保持内置伴侣连接，选择 Interconnect。
+
+点击手环上的「发给手机」，按包名 `org.velalab.ping` 筛选消息。手环发出的 `ping` 和手机返回的 `pong` 使用相同的 `seq`。收到第六次回复时，页面显示「收到第 6 次回复」，消息列表最后一组的序号为 `6`。
+
+[![小米手环 10 Pro 上的传个信收到第六次回复，右侧显示设备与手机的双向消息](screens/desktop-interconnect.png)](screens/desktop-interconnect.png?raw=true)
 
 ### 模拟电池
 
