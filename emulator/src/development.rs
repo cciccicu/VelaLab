@@ -36,7 +36,7 @@ impl Host {
         mut report: impl FnMut(CreateProgress) + Send + 'static,
     ) -> Result<InstanceIdentity> {
         report(CreateProgress::Preparing);
-        let selected = Model::select(board, version)?;
+        let selected = Model::select(Model::resolve(board)?.board, version)?;
         let (display_name, guest) = config.apply(None)?;
         let dest = self.path(name)?;
         if let Some(s) = &guest {

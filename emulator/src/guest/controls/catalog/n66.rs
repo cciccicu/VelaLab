@@ -47,7 +47,6 @@ pub(in crate::guest) static N66_35: Bindings = bind(BandServices {
     dnd: Some((0x2009ca85, 0xc46d9f4)),
 }, (0xc38a698, 0xc38e438));
 
-#[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static N66GL_2_3_98: Bindings = bind(BandServices {
     base: Bindings::new(0x200ac628, 0x2009f200, Display::new(0xc451558, 0xc44ea70, 0xc44dc98, 0xc44eadc, 0xc44e8dc, 0xc44ebc8), 0xc38a6c0, 0xc14140c, 0xc3e1b00),

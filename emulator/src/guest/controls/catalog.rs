@@ -604,5 +604,4 @@ pub(in crate::guest) static O65M_029: Bindings =
         .with(QuickGesture, Boolean, Scalar(0x60b4b2f8, 0x60b4b1e4))
         .quiet(0x61bb872e, 0x60ea5610, None, 0x61a6e7b0, None);
 
-#[cfg(velalab_device_lab)]
 pub(in crate::guest) mod q65;

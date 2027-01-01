@@ -21,7 +21,7 @@
 
 ```jsonl
 {"name":"emulator_instances","arguments":{"action":"list"}}
-{"name":"emulator_models","arguments":{"query":"手环 9 Pro"}}
+{"name":"emulator_models","arguments":{"model":"n67"}}
 {"name":"emulator_instances","arguments":{"action":"create","model":"n67","instance":"lab9","config":{"debug_service":"enabled","development_setup":{"language":"zh_CN"}}}}
 {"name":"device_lifecycle","arguments":{"instance":"lab9","action":"start"}}
 {"name":"device_status","arguments":{"instance":"lab9"}}
@@ -44,9 +44,9 @@
 
 | 工具 | 参数与效果 |
 |---|---|
-| `emulator_models` | 按 `query` 查找机型，省略时列出全部。`models` 默认返回代号 `model`、名称 `model_name`、默认固件、屏幕和表盘目标 `watchface_target`。传 `query` 或 `details:true` 查看可选固件、按键和表冠。传 `include_hardware:true` 附加硬件输入规格 |
+| `emulator_models` | 默认列出主要设备的标准板型、默认固件、屏幕、`astrobox_id` 和板型数量。传 `model`（板型代号或 AstroBox 资源 ID）查看选定板型的固件、按键、表冠和同系列 `variants`。省略 `model` 并传 `details:true` 展开全部板型。`include_hardware:true` 附加硬件输入规格 |
 | `emulator_firmware` | `list` 按包统计缓存，可指定 `model`。`remove` 需要 `model`、`version`，仅清理已核验的托管下载。 |
-| `emulator_instances` | `clone` 传关机实例和 `destination`。`reset` 需要 `confirm:true`，清除关机实例数据，使用已记录的全量包或显式 `ota`。 `list` 可按 `query` 查找，返回 `instances`，无法读取的实例列在 `issues`。`create` 传 `instance` 和 `model`，可指定 `version`、本地原厂全量固件 `ota`、初始 `config`，创建后保持关机。`delete` 永久删除已停机实例及全部存档 |
+| `emulator_instances` | `clone` 传关机实例和 `destination`。`reset` 需要 `confirm:true`，清除关机实例数据，使用已记录的全量包或显式 `ota`。 `list` 可按 `model` 精确筛选，返回 `instances`，无法读取的实例列在 `issues`。`create` 传 `instance` 和 `model`（板型代号或 [AstroBox 资源 ID](DEVICES.md#astrobox-资源-id)），可指定 `version`、本地原厂全量固件 `ota`、初始 `config`，创建后保持关机。`delete` 永久删除已停机实例及全部存档 |
 | `emulator_config` | 关机时直接传需要更改的 `display_name`、`debug_service`、`development_setup`，未传项保持原值，返回保存后的 `config` |
 
 `instance` 是用于定位设备的 ASCII 标识，`display_name` 是可修改的显示名称。`query` 忽略空白和英文大小写。完整机型代号或表盘目标精确匹配，机型名称按子串查找。实例列表也可按标识和显示名称查找，无法读取的实例只按标识筛选。`screen` 是像素宽高，`shape` 为 `pill`、`rounded_rect` 或 `round`，`corner_radius` 是以像素为单位的[圆角半径](DEVICES.md#屏幕形状与遮罩)。
@@ -109,7 +109,7 @@ stdio 收到取消通知时会停止等待和后续动作，已经发出的手�
 
 `results` 按顺序列出完成的动作。`sent` 只统计确认已发出的操作，等待和已亮屏时无需发送的唤醒均不计入。失败即停止，`failed_index` 是原数组中从零开始的位置。`failed_delivery:not_sent` 表示失败步骤未发送，`unknown` 表示该步骤可能已生效，即使 `sent` 为 0 也应先观察再决定是否重发。等待期间设备重启或复位会中止序列。
 
-开机前向 `emulator_models` 传 `{"query":"n67","include_hardware":true}` 可查看该机型的 `hardware` 数组，按 `type` 获取与运行时相同的 `input`。例如加速度的 `input` 为 `{"kind":"integer","min":-16000,"max":16000,"unit":"mg","count":3}`，写入三轴整数，每轴独立检查范围。复合输入按 `fields` 提供所有字段，详见[传感器](SENSORS.md#rust-与模拟器-mcp)。
+开机前向 `emulator_models` 传 `{"model":"n67","include_hardware":true}` 可查看该机型的 `hardware` 数组，按 `type` 获取与运行时相同的 `input`。例如加速度的 `input` 为 `{"kind":"integer","min":-16000,"max":16000,"unit":"mg","count":3}`，写入三轴整数，每轴独立检查范围。复合输入按 `fields` 提供所有字段，详见[传感器](SENSORS.md#rust-与模拟器-mcp)。
 
 GNSS 只读回 `{"signal":true}` 或 `{"signal":false}`。写入定位信息时给出经纬度、高度、速度和航向。显式传 `"type":"gnss","value":null` 撤去信号，遗漏 `value` 会被拒绝。
 

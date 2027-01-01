@@ -133,7 +133,9 @@ class Host:
         debug_service: DebugService | None = None,
         setup: str | None = None,
     ) -> Request[Device]:
-        """Create a stopped instance. Omit ota to use the cache or download the full OTA.
+        """Create a stopped instance by board code or AstroBox ID. Shared IDs select the standard board.
+
+        Omit ota to use the cache or download the full OTA.
 
         setup='zh_CN' authorizes initial virtual pairing and development setup when
         debug_service='enabled'. The default keeps confirmation manual.

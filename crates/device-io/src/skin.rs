@@ -21,9 +21,9 @@ pub fn load(model: &Model) -> Result<Option<Skin>> {
         [212, 520] => "xiaomi_band_10",
         [336, 480] => "xiaomi_band_pro",
         [432, 514] => "redmi_watch",
-        [466, 466] | [480, 480] => match model.astrobox_id {
-            "xmws3" => "xiaomi_watch",
-            "xmws441" | "xmws541" => "xiaomi_s4_41",
+        [466, 466] | [480, 480] => match model.variant().primary {
+            "n62" => "xiaomi_watch",
+            "o63" | "q63" => "xiaomi_s4_41",
             _ => "xiaomi_s4",
         },
         _ => return Ok(None),

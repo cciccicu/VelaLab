@@ -55,7 +55,7 @@ pub use interaction::{InputAction, InputDelivery, InputStep, InteractionError};
 pub use lifecycle::{
     DebugPorts, DeviceInfo, Exit, Logs, Probe, ScreenState, StartOptions, Started, Status, Stopped,
 };
-pub use model::{Button, MODELS, Model, Platform, ScreenShape, Storage};
+pub use model::{Button, MODELS, Model, Platform, ScreenShape, Storage, Variant};
 pub use overview::{HostResources, Overview, OverviewOptions};
 pub use protocol::BootState;
 pub use radio::HourCycle;

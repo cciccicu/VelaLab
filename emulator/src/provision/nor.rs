@@ -367,7 +367,6 @@ pub(crate) fn retain_record(model: &Model, mac: &str, old: &[u8], new: &mut [u8]
 mod tests {
     use super::*;
 
-    #[cfg(velalab_device_lab)]
     #[test]
     fn shared_board_rejects_the_other_factory_variant() -> Result<()> {
         let first = Model::find("o66glt")?;

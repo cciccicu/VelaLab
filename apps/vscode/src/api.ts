@@ -29,7 +29,14 @@ export type Device = {
   version: string
   running: boolean
 }
-export type Preset = { board: string; name: string; versions: string[]; experimental: boolean; quickAppNotes: Record<string, string> }
+export type Preset = {
+  board: string
+  name: string
+  variant: { primary: string; label: string; advanced: boolean }
+  versions: string[]
+  experimental: boolean
+  quickAppNotes: Record<string, string>
+}
 type Instance = { id: string }
 export type CreateDevice = Instance & { name: string; board: string; version: string; ota?: string; runtime?: string; screen?: Record<string, string | number> }
 export type CreateProgress = { message: string; live: boolean }

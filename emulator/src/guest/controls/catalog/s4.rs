@@ -192,7 +192,6 @@ fn s4_notification_indices_and_quiet_controls_follow_the_service() {
     }
 }
 
-#[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static O63W_76: Bindings = Services {
     base: Bindings::new(0x3c2c9990, 0x3c2c3aa0, Display::new(0x2c5b13d4, 0x2c5b1530, 0x2c5aff74, 0x2c5b09e8, 0x2c5b0d3c, 0x2c5b0ad4), 0x2c4eae28, 0x2c1ed654, 0x2c5db458),

@@ -80,7 +80,7 @@ class HardwareCapability:
 class Firmware:
     version: str
     url: str
-    quick_app_note: Literal["no_service", "launch_crash"] | None
+    quick_app_note: Literal["no_service", "launch_crash", "limited_launcher"] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +101,11 @@ class Model:
     board: str
     name: str
     model_number: str
-    astrobox_id: str
+    astrobox_id: str | None
+    alias: str | None
+    primary: str
+    variant: str
+    advanced: bool
     product: str
     experimental: bool
     platform: Literal["bes", "xring"]
@@ -119,6 +123,11 @@ class Model:
     uart: int
     boot_seconds: int
     firmware_files: tuple[str, ...]
+
+    @property
+    def variants(self) -> tuple[Model, ...]:
+        """All boards of this product, including its standard board."""
+        return tuple(m for m in _catalog() if m.primary == self.primary)
 
     def visible_span(self, y: int) -> range:
         """Return the half-open range of visible x coordinates on row y."""
@@ -159,15 +168,19 @@ class Model:
 
 def _model(row: dict[str, Any]) -> Model:
     kind, storage = next(iter(row.pop("storage").items()))
+    variant = row.pop("variant")
+    row["astrobox_id"] = row["astrobox_id"] or None
     return Model(
+        primary=variant["primary"],
+        variant=variant["label"],
+        advanced=variant["advanced"],
         **row,
         storage=Storage(kind, **storage),
     )
 
 
 @lru_cache(maxsize=1)
-def models() -> tuple[Model, ...]:
-    """List presets, including experimental boards. No installation or OTA is required."""
+def _catalog() -> tuple[Model, ...]:
     result = []
     for row in _native.models():
         row["hardware"] = tuple(
@@ -180,9 +193,16 @@ def models() -> tuple[Model, ...]:
     return tuple(result)
 
 
+def models(*, details: bool = False) -> tuple[Model, ...]:
+    """List one standard board per product, or every board with details=True."""
+    if details:
+        return _catalog()
+    return tuple(m for m in _catalog() if m.board == m.primary)
+
+
 def model(board: str) -> Model:
-    """Look up a Xiaomi board code, for example 'n66'."""
-    for preset in models():
-        if preset.board == board:
+    """Resolve an exact board code or AstroBox resource ID, e.g. o66 or xmb10."""
+    for preset in _catalog():
+        if preset.board == board or (preset.alias is not None and preset.alias == board):
             return preset
-    raise VelaError(OperationError(ErrorCode.INVALID_ARGUMENT, f"Unknown board {board!r}"))
+    raise VelaError(OperationError(ErrorCode.INVALID_ARGUMENT, f"Unknown board or AstroBox ID {board!r}"))

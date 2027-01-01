@@ -57,15 +57,22 @@ fn model() -> Value {
             ("model_name", string()),
             ("model", string()),
             ("default_version", string()),
+            ("variant_count", integer()),
             ("screen", dimensions(2)),
             (
                 "shape",
                 json!({"type":"string", "enum":["pill", "rounded_rect", "round"]}),
             ),
-            ("watchface_target", string()),
+            ("astrobox_id", nullable(string())),
             ("experimental", boolean()),
         ],
         &[
+            ("primary", string()),
+            ("alias", nullable(string())),
+            (
+                "variants",
+                array(object(&[("model", string()), ("variant", string())], &[])),
+            ),
             ("versions", array(string())),
             ("corner_radius", integer()),
             ("buttons", array(string())),
@@ -87,7 +94,7 @@ fn instance_fields() -> Vec<(&'static str, Value)> {
         ("model", string()),
         ("version", string()),
         ("screen", dimensions(2)),
-        ("watchface_target", string()),
+        ("astrobox_id", nullable(string())),
         ("running", boolean()),
     ]
 }

@@ -218,7 +218,6 @@ mod tests {
     fn export_ota_selections() -> Result<()> {
         let mut entries = Vec::new();
         for model in crate::model::registered() {
-            let public = crate::MODELS.iter().any(|m| m.board == model.board);
             for fw in model.versions {
                 let profile = profile(model.board, fw.version)?;
                 entries.push(serde_json::json!({
@@ -227,7 +226,7 @@ mod tests {
                     "model_number": model.model_number,
                     "default": fw.version == model.versions[0].version,
                     "product": model.product,
-                    "public": public,
+                    "primary": model.variant().primary,
                     "url": fw.url,
                     "bytes": fw.bytes,
                     "sha256": fw.sha256,

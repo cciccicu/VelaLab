@@ -6,7 +6,7 @@ VelaLab 让开发者和 AI 使用同一份工程和同一台模拟器。你可�
 
 | 能力 | 已实现 | 实测范围 |
 |---|---|---|
-| 模拟器 | [27 个独立预设](DEVICES.md)，按需选择固件。虚拟蓝牙、屏幕、输入、只读控件树、[日志与调试](CLI.md#从快应用日志定位错误)和[传感器](SENSORS.md) | 两款玄戒 T1 手表和手环 9 Pro 国际版为实验性支持。[国际版快应用限制](DEVICE-STABILITY.md)按机型与固件版本生效 |
+| 模拟器 | [14 款设备、55 个板型](DEVICES.md)，按需选择固件。虚拟蓝牙、屏幕、输入、只读控件树、[日志与调试](CLI.md#从快应用日志定位错误)和[传感器](SENSORS.md) | 部分板型仍标注实验性支持，可直接创建。[国际版快应用限制](DEVICE-STABILITY.md)按机型与固件版本生效 |
 | 调试 | 从固件日志读取快应用 Console 和 JS 异常，按次启动 GDB 与 NSH 串口 | 手环 9 Pro 与手环 10 读回 JS 异常栈，手环 9 Pro 在启动早期执行 NSH，并通过 GDB 读寄存器 |
 | 工程与构建 | 在当前目录初始化三类工程，识别工程，检查和显式安装环境，独立构建，检查产物 | Windows 已构建 AIoT 快应用、Canopus C、Rust 与 C 混合模块、Lua 与 [GMF 表盘](../compilers/watchface/AUTHORING.md#gmf-wfdefjson)。Linux 已构建 AIoT 快应用和 Canopus 模块 |
 | 部署 | 单台或多台安装、列表读回和状态确认 | BES 与玄戒均已运行自研表盘。四款手环通过公开 Manager 完成 Canopus 部署及激活，Windows 手环 10 验证了[喝水记录模块](CANOPUS.md#手环-10-的实测结果) |

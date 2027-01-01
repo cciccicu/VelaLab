@@ -53,7 +53,7 @@ impl Host {
 
     /// Remove only a verified managed download. The version must be explicit.
     pub fn remove_cached_firmware(&self, board: &str, version: &str) -> Result<managed::Cleanup> {
-        let selected = Model::select(board, Some(version))?;
+        let selected = Model::select(Model::resolve(board)?.board, Some(version))?;
         managed::remove(&velalab_paths::firmware_cache()?, selected.firmware)
     }
 }

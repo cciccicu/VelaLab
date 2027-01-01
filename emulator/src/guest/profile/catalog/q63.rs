@@ -84,7 +84,6 @@ pub(super) static IMAGES: &[Binding] = &[
             },
         ),
     ),
-    #[cfg(velalab_device_lab)]
     bind(
         &[ota::Q63GL_4_201_050],
         release(

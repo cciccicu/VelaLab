@@ -126,7 +126,6 @@ pub(in crate::guest) static Q66_230: Bindings = Services {
     slide: 0xc6ccd28, dnd_state: 0x200c2bed, set_dnd: 0xc6d766c,
 }.bind();
 
-#[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static Q66GL_4_200_086: Bindings = Services {
     base: Bindings::new(0x200c242c, 0x200c1860, Display::new(0xc684898, 0xc68220c, 0xc681380, 0xc681a60, 0xc6818a8, 0xc681b48), 0xc325794, 0xc33fa08, 0xc49954c),

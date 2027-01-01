@@ -4,7 +4,17 @@
 
 选设备时，先按产品名称找到下面的表格。开发快应用时还要注意[国际版固件的限制](DEVICE-STABILITY.md)。如果没找到自己的型号，可以查[完整 OTA 覆盖与实测](FIRMWARE_COVERAGE.md)，了解是否缺少可用固件或硬件支持。
 
-`velalab emulator presets` 列出 27 个预设，共 88 种机型与固件组合。每个预设以小米代号 `board` 标识。固件列的第一项是创建时的默认版本。用 `velalab emulator list` 查看已创建的实例。
+原厂固件模拟器提供 **14 款设备、55 个板型、155 种板型与固件组合**。一个产品可以有标准版、NFC 版、国际版等多个板型。每个板型有自己的可选固件，第一项为默认版本。
+
+| 想做什么 | 命令 |
+|---|---|
+| 看主要设备和标准版代号 | `velalab emulator presets` |
+| 查手环 10 的固件和同系列板型 | `velalab emulator presets o66` |
+| 查国际版的固件 | `velalab emulator presets o66gl` |
+| 看所有板型、固件和下载地址 | `velalab emulator presets --details` |
+| 查看已有实例 | `velalab emulator list` |
+
+图形界面先选型号，再选设备版本和固件。桌面端在「高级选项」打开「显示特殊版本」，VS Code 在「设备版本」选择「更多地区版和限定版」。在命令行和自动化脚本中，用板型代号或已登记的 AstroBox 资源 ID。显示名称可以带空格，也可以自己改名。
 
 - 创建默认版手环 11 实例用 `velalab emulator create q66 dev`。指定版本用 `velalab emulator create q66@4.100.211 dev211`。实例名由你决定，后续启动用 `velalab device dev211 start`。固件缓存、本地 OTA 及首次配对见[构建与创建实例](BUILD.md#新建开发设备)。
 - 表盘编译目标采用 AstroBox 资源 ID。小米手环 8 Pro（`xmb8p`）和 REDMI Watch 4（`xmrw4`）仅提供表盘编译，尚无模拟器预设。格式与验证范围见[表盘编译目标](../compilers/watchface/PROFILES.md)。Canopus 模块需通过 `velalab device <实例名> canopus status` 另行核对 Supervisor 返回的完整固件目标。
@@ -13,11 +23,11 @@
 
 [机型定义](../emulator/src/model/)维护硬件参数和可选版本的顺序。[固件清单](../emulator/src/firmware/catalog.rs)按版本指定下载地址、快应用限制和[固件布局](../emulator/src/firmware/layout.rs)。多个机型可以使用同一版本的固件，仍各自指定默认版本。
 
-## CLI 预设别名
+## AstroBox 资源 ID
 
-仅 CLI 的 `emulator create` 预设参数接受 16 个 AstroBox ID 作为小米设备代号的别名。一个 ID 对应多款设备时按下表选定标准款，其余 ID 直接对应各自的唯一预设。指定版本仍在选定预设内查找。例如 `xmb9@3.1.35` 选中 `n66`，要创建 NFC 版请用 `n66nfc`。
+AstroBox ID 标识通用资源的适用机型。多个板型共用同一个 ID 时，VelaLab 选择下表中的标准版。专属 ID 直接选定对应板型。例如 `xmb9` 选择 `n66`，手环 9 NFC 版要传 `n66nfc`。`xmb10nfc` 则直接选择 `o66nfc`。没有登记 ID 的设备可用板型代号创建。
 
-[模拟器 MCP](EMULATOR-MCP.md) 的 `emulator_instances` 创建时用 `model` 传入小米代号，Rust 的 `Host::create` 用 `board` 传入同一代号。两者都用 `version` 单独指定固件。`emulator_models` 和 `emulator_instances` 还会返回 `watchface_target`，用于选择表盘编译目标。
+CLI、MCP、Python 和 Rust 创建实例时采用同一规则。CLI 可加 `@版本`，其他接口用 `version` 单独传入。固件只在选定板型中查找。查询结果中的 `astrobox_id` 表示资源归属，`alias` 表示可以直接选中该板型的资源 ID。实例始终记录实际板型代号。
 
 | AstroBox ID | xmb9 | xmb9p | xmws3 | xmws4 | xmws5 | xmrw6 |
 |---|---|---|---|---|---|---|
@@ -52,7 +62,7 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 | `xiaomi_s4` | 466×466 | (2,2)–(464,464) | 463×463 |
 | `xiaomi_s4_41` | 466×466 | (0,0)–(465,465) | 466×466 |
 
-用 `velalab emulator presets` 或模拟器 MCP 的 `emulator_models` 查看各机型的宽高、形状和半径。Rust 的 `model.visible_span(y)` 按像素中心返回该行可见的横坐标范围，右端不含。截图默认将这个范围以外的像素设为透明，触点也必须在该范围内。需要完整画布时可使用 [CLI 的 `--raw`](CLI.md#截图与触控范围) 或模拟器 MCP 的 `raw: true`。控件树和表盘构建仍使用原来的矩形画布坐标。无需安装 SDK，也未随程序分发皮肤图片。
+用 `velalab emulator presets o66` 或给模拟器 MCP 的 `emulator_models` 传 `{"model":"o66"}` 查看各机型的宽高、形状和半径。Rust 的 `model.visible_span(y)` 按像素中心返回该行可见的横坐标范围，右端不含。截图默认将这个范围以外的像素设为透明，触点也必须在该范围内。需要完整画布时可使用 [CLI 的 `--raw`](CLI.md#截图与触控范围) 或模拟器 MCP 的 `raw: true`。控件树和表盘构建仍使用原来的矩形画布坐标。无需安装 SDK，也未随程序分发皮肤图片。
 
 ## 设备预设
 
@@ -102,9 +112,9 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 
 `o62m` 和 `o65m` 使用玄戒 T1，支持仍处于实验阶段。`o65m` 的 3.110.075 和 3.110.029 也有快应用运行记录。[新实例](BUILD.md#新实例的快应用)不预装快应用。模拟器不提供运营商网络或真实 eSIM 服务。
 
-## 仅供实验构建的设备
+## 尚无 AstroBox ID 的板型
 
-在[实验构建](BUILD.md#未公开的实验板型)中显式指定板型与版本。下表不计入普通构建的预设数。表盘工具仍需对应的 AstroBox 资源 ID。硬件证据和接线见 [QEMU 板型说明](../third_party/qemu/README.md)。
+以下板型均可直接创建，尚无已确认的 AstroBox 资源 ID。部分原厂固件对快应用有限制，详见[国际版设备实测](DEVICE-STABILITY.md)。硬件接线见 [QEMU 板型说明](../third_party/qemu/README.md)。
 
 | 产品 | 板型 | 型号 | 固件 | 验证范围 |
 |---|---|---|---|---|
@@ -142,7 +152,7 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 
 ## 已有硬件定义但缺少完整固件
 
-在包含本分支 0018 及之前补丁的 Linux 构建上执行 `libexec/qemu/qemu-system-arm -M miwear,profile=help -display none`。55 个 BES 硬件项中有 53 项能在实验构建中选到完整包。另有两项仅核实到 QEMU 登记，当前[公开来源核对](../scripts/firmware/README.md)没有得到对应的完整 OTA。两款使用 `xring-t1` 的设备不在这份 BES 输出中。
+在包含本分支 0018 及之前补丁的 Linux 构建上执行 `libexec/qemu/qemu-system-arm -M miwear,profile=help -display none`。55 个 BES 硬件项中有 53 项能选到完整包。另有两项仅核实到 QEMU 登记，当前[公开来源核对](../scripts/firmware/README.md)没有得到对应的完整 OTA。两款使用 `xring-t1` 的设备不在这份 BES 输出中。
 
 | 设备 | 本机核实 | 上游证据 | 本轮缺口 |
 |---|---|---|---|

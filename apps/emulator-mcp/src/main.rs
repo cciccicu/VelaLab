@@ -164,7 +164,7 @@ impl ServerHandler for Server {
                 Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
                     .with_title("VelaLab 模拟器 MCP"),
             )
-            .with_instructions("优先使用真机固件模拟器，用 emulator_instances 的 list 查找实例，按 instance 操作单台设备。用 emulator_models 查询机型代号，emulator_config 保存关机配置，device_lifecycle 开关机，device_status 查状态。device_settings 读写固件设置，device_hardware 管理传感器和外设，device_audio 控制音频，device_companion 模拟手机，device_interconnect 与快应用通信。用 CLI 构建后，把服务端可读路径传给 device_quickapp、device_watchface 或 device_canopus 的 install。启动应用和激活模块需单独执行。固件通常会自动选中新表盘，请看安装回执的 watchface.current，已选中时无需再调用 select。用 device_screenshot、device_widget_tree 观察，device_interact 操作。官方模拟器（不建议使用）的通用镜像与真机固件有差异。需要官方 SDK 环境时用 official_emulator，先用 presets 或 list。")
+            .with_instructions("优先使用真机固件模拟器，用 emulator_instances 的 list 查找实例，按 instance 操作单台设备。用 emulator_models 列出主要设备或传 model 查看固件与变体，emulator_config 保存关机配置，device_lifecycle 开关机，device_status 查状态。device_settings 读写固件设置，device_hardware 管理传感器和外设，device_audio 控制音频，device_companion 模拟手机，device_interconnect 与快应用通信。用 CLI 构建后，把服务端可读路径传给 device_quickapp、device_watchface 或 device_canopus 的 install。启动应用和激活模块需单独执行。固件通常会自动选中新表盘，请看安装回执的 watchface.current，已选中时无需再调用 select。用 device_screenshot、device_widget_tree 观察，device_interact 操作。官方模拟器（不建议使用）的通用镜像与真机固件有差异。需要官方 SDK 环境时用 official_emulator，先用 presets 或 list。")
     }
 }
 

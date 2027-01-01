@@ -54,6 +54,3 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # XRING notification and relay examples use the same SDK as the companion.
 corelib.workspace = true
-
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(velalab_device_lab)'] }

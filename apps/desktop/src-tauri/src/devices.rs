@@ -21,7 +21,7 @@ pub async fn catalogue() -> Result<Value, String> {
         .iter()
         .map(|m| {
             json!({
-                "id":m.board, "name":m.name, "experimental":m.experimental, "buttons":m.buttons,
+                "id":m.board, "name":m.name, "variant":m.variant(), "experimental":m.experimental, "buttons":m.buttons,
                 "crown":m.crown, "xring":m.platform==Platform::Xring,
                 "radius":m.corner_radius, "screen":m.screen,
                 "quickAppNotes":m.quick_app_notes(),

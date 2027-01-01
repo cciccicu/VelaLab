@@ -131,15 +131,12 @@ bash scripts/test-guest-rom.sh
 
 最后一条命令分别按两个 ROM 窗口链接同一份源码，比较可执行字节。设备程序只依赖 Rust `core`，采用 Thumb 小端、位置无关的只读代码和数据。链接脚本拒绝静态可写段。构建不需要 Vela SDK、Canopus 或额外的 ARM 链接器。安装与运行时都检查接口版本，改动共用的 ABI 或协议后请一起重编宿主和设备程序。
 
-### 未公开的实验板型
+### 指定板型验证固件
 
-有完整固件的板型仍可能缺少对应的 AstroBox 表盘目标，或尚未完成应用验证。它们只供内部测试使用。普通构建无法创建这些板型，公开的 `MODELS` 保持原有清单。不要借用其他产品的表盘目标。使用不同的构建目录和独立 `VELALAB_HOME`，测试程序与后台进程都要启用同一编译条件。运行前按上文准备匹配的 QEMU、Guest Tools 与 AstroBox 源码。
+所有板型使用同一构建。用 `velalab emulator presets --details` 查板型和版本。运行固件验证示例前，准备匹配的 QEMU、Guest Tools 与 AstroBox 源码。
 
 ```bash
-export CARGO_TARGET_DIR="$PWD/.local/device-lab"
-export RUSTFLAGS="--cfg velalab_device_lab"
 cargo build --locked -p velalab-emulator --release --bin velalab-emulator --example guest_matrix
-cargo test --locked -p velalab-emulator --release --lib public_and_lab_boards_have_unique_names
 ```
 
 把编译出的 `release/velalab-emulator` 用作**独立测试目录**中 `libexec/velalab-emulator`，与配套的 `libexec/qemu` 和 `libexec/velalab-guest.elf` 一同使用。在该目录运行 `release/examples/guest_matrix`，显式指定板型与版本。按固件查看[已知限制](FIRMWARE_COVERAGE.md#已启动的受限组合)。
@@ -176,7 +173,7 @@ bash scripts/build-linux.sh --release --guest --qemu-source ../qemu-miwear
 
 ### 选择固件
 
-`emulator create <预设[@版本]> <实例标识>` 省略版本时，使用 `emulator presets` 中该预设列出的第一个固件。CLI 也接受 [AstroBox 资源 ID](DEVICES.md#cli-预设别名) 作为预设别名。例如，以下两条命令分别用手环 11 的标准版和 NFC 版创建不同实例，固件都指定为 4.100.211。
+`emulator create <预设[@版本]> <实例标识>` 省略版本时，使用 `emulator presets` 中该板型的默认固件。CLI 也接受 [AstroBox 资源 ID](DEVICES.md#astrobox-资源-id) 作为预设别名。例如，以下两条命令分别用手环 11 的标准版和 NFC 版创建不同实例，固件都指定为 4.100.211。
 
 ```powershell
 .\bin\velalab.exe emulator create xmb11@4.100.211 band11

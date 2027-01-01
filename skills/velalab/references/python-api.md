@@ -24,7 +24,8 @@
 
 | 调用 | 结果与边界 |
 |---|---|
-| `models()`、`model(board)` | 全部预设或一个 `Model`。检查 `experimental`、`default_version`、`firmware` 中每个版本的 `quick_app_note` 和[实测记录](https://github.com/cciccicu/VelaLab/blob/main/sdk/python/../../docs/RESULTS.md)。预设存在不保证固件可启动 |
+| `models()`、`models(details=True)` | 默认列出每款设备的标准版，传 `details=True` 展开全部板型。|
+| `model("o66")`、`model("xmb10")` | 通过板型代号或 AstroBox 资源 ID 查找设备。共享 ID 选择标准版。`.variants` 列出同系列板型，`.primary` 是标准版代号。查看 `default_version`、`firmware` 中各版本的 `quick_app_note` 及[已知限制](https://github.com/cciccicu/VelaLab/blob/main/docs/FIRMWARE_COVERAGE.md)。创建时也可传这两种标识。|
 | `Host(root=None)` | 使用指定的安装根目录。省略时沿 PATH 查找 `bin/velalab`，不会执行该程序。实例使用 [`VELALAB_HOME` 或默认用户目录](https://github.com/cciccicu/VelaLab/blob/main/sdk/python/../../docs/BUILD.md#程序与数据目录)下的 `instances/` |
 | `Host.from_paths(worker=..., qemu=..., instances=...)` | 显式指定管理程序、QEMU 和实例根目录。使用 Guest Tools 时，设备端程序应与管理程序在同一目录 |
 | `h.devices()` | 每项为 `DeviceInfo` 或含 `error` 的 `DeviceIssue`，单个异常实例不会丢掉其他结果 |

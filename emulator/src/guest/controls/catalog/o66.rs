@@ -71,7 +71,6 @@ pub(in crate::guest) static O66_33: Bindings = bind(BandServices {
     dnd: Some((0x200a67f5, 0xc4585ac)),
 });
 
-#[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static O66GL_3_2_7: Bindings = bind(BandServices {
     base: Bindings::new(0x200ae850, 0x200a7220, Display::new(0xc4570ac, 0xc4552b8, 0xc4547d4, 0xc454844, 0xc454e74, 0xc454930), 0xc3733b8, 0xc0ea118, 0xc4baf6c),

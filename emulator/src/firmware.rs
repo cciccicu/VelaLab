@@ -33,6 +33,8 @@ pub struct Firmware {
 pub enum QuickAppNote {
     NoService,
     LaunchCrash,
+    /// Third-party apps appear in the install list but not in the stock launcher.
+    LimitedLauncher,
 }
 
 impl std::fmt::Display for QuickAppNote {
@@ -41,6 +43,10 @@ impl std::fmt::Display for QuickAppNote {
             Self::NoService => write!(
                 f,
                 "固件未提供可用的快应用服务，无法查询、安装、卸载或启动快应用"
+            ),
+            Self::LimitedLauncher => write!(
+                f,
+                "第三方快应用可写入安装清单，但无法从原厂界面启动，卸载结果尚未确认"
             ),
             Self::LaunchCrash => write!(
                 f,

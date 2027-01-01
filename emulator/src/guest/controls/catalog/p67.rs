@@ -117,7 +117,6 @@ pub(in crate::guest) static P67_4_103_060: Bindings = AdaptiveScreen {
     automatic: 0xc8dc0a8, slide: 0xc8dc748, aod_hours: 0xc8dc254, wrist_hours: 0xc8dc4a0,
 }.bind(0x9c0);
 
-#[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static P67GL_3_201_026: Bindings = Services {
     base: Bindings::new(0x20100b30, 0x200ff900, Display::new(0xc7b4aac, 0xc7b4b00, 0xc7b42c4, 0xc7b43dc, 0xc7b45d4, 0xc7b433c), 0xc195d50, 0xc1cae40, 0xc36eaf8),
@@ -131,7 +130,6 @@ pub(in crate::guest) static P67GL_3_201_026: Bindings = Services {
     dnd: (0x20100805, 0xc7e1734),
 }.bind();
 
-#[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static P67GLN_3_201_016: Bindings = Services {
     base: Bindings::new(0x200fed08, 0x200fdad8, Display::new(0xc7a9ffc, 0xc7aa050, 0xc7a9814, 0xc7a992c, 0xc7a9b24, 0xc7a988c), 0xc195ca0, 0xc1cad58, 0xc36eab0),

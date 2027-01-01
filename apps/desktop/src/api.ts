@@ -11,6 +11,7 @@ export type Device = {
   pid: number | null
 }
 export type Model = {
+  variant?: { primary: string; label: string; advanced: boolean }
   official?: boolean
   id: string
   name: string

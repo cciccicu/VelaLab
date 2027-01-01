@@ -186,13 +186,11 @@ pub(super) const P67_4_NO_BL2: Layout = Layout {
     ..P67_4
 };
 
-#[cfg(velalab_device_lab)]
 pub(super) const Q63GL: Layout = Layout {
     display: DisplayService::gated(0x3b4),
     ..Q63
 };
 
-#[cfg(velalab_device_lab)]
 pub(super) const Q65: Layout = Layout {
     gnss_program: None,
     display: DisplayService::Applied { state: 0x549 },

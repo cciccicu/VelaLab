@@ -154,23 +154,41 @@ export class Devices {
       return this.finishCreate({ ...args, id: 'official/sdk-' + n })
     }
     const models = await this.client.call('device/presets', {})
-    const { model } = await choose(
+    const { product } = await choose(
       vscode.window.showQuickPick(
-        models.map((m) => ({
-          label: label(m),
-          description: m.experimental ? '实验性' : '',
-          detail: m.versions.length === 1 ? m.quickAppNotes[m.versions[0]] : undefined,
-          model: m,
+        models.filter((m) => m.board === m.variant.primary).map((product) => ({
+          label: label(product),
+          description: product.experimental ? '实验性支持' : undefined,
+          product,
         })),
         { title: '新建设备 · 选择型号' },
       ),
     )
+    const variants = models.filter((m) => m.variant.primary === product.board)
+    let model = product
+    if (variants.length > 1) {
+      const option = (m: Preset) => ({
+        label: m.variant.label,
+        description: m.experimental ? '实验性支持' : undefined,
+        detail: m.versions.length === 1 ? m.quickAppNotes[m.versions[0]] : undefined,
+        model: m,
+      })
+      const extra = variants.filter((m) => m.variant.advanced).map(option)
+      const common = variants.filter((m) => !m.variant.advanced).map(option)
+      const selected = await choose(vscode.window.showQuickPick(
+        [...common, ...(extra.length ? [{ label: '更多地区版和限定版…', model: undefined }] : [])],
+        { title: label(product) + ' · 选择设备版本' },
+      ))
+      model = selected.model ?? (await choose(vscode.window.showQuickPick(extra, {
+        title: label(product) + ' · 特殊版本',
+      }))).model
+    }
     const version =
       model.versions.length === 1
         ? model.versions[0]
         : (await choose(vscode.window.showQuickPick(
             model.versions.map(label => ({ label, detail: model.quickAppNotes[label] })),
-            { title: '选择固件版本' },
+            { title: label(model) + ' · 选择固件版本' },
           ))).label
     const name =
       (

@@ -110,7 +110,6 @@ pub(in crate::guest) static Q63_4_101_038: Bindings = Services {
     gnss: 0x10bee8b8, dnd: (0x1892a4e5, 0x110bd08c),
 }.bind(0x8f8);
 
-#[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static Q63GL_4_201_050: Bindings = Services {
     base: Bindings::new(0x186ded8c, 0x186de270, Display::new(0x10e6ce10, 0x10e6cc84, 0x10e6bfd0, 0x10e6c03c, 0x10e6c2e0, 0x10e6c110), 0x105fcf2c, 0x1062dd0a, 0x1095c5e0),

@@ -36,7 +36,7 @@ impl Session {
     pub(crate) fn check_app_support(&self, launching: bool) -> Result<()> {
         let firmware = self.device.firmware();
         match firmware.quick_app_note {
-            None => Ok(()),
+            None | Some(QuickAppNote::LimitedLauncher) => Ok(()),
             Some(QuickAppNote::LaunchCrash) if !launching => Ok(()),
             Some(note) => {
                 Err(

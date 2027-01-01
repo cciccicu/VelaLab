@@ -4,7 +4,7 @@
 
 | 工具 | 何时调用 | 动作或重点参数 |
 |---|---|---|
-| `emulator_models` | 查预设和能力 | `query`、`details`、`include_hardware` |
+| `emulator_models` | 查机型、变体和能力 | `model`、`details`、`include_hardware` |
 | `emulator_firmware` | 管理本地固件缓存 | `list / remove`，移除按 model 和 version |
 | `emulator_instances` | 查或建原厂实例 | `list / create / clone / reset / delete`，有存档的实例不要用重置代替开机 |
 | `emulator_config` | 关机配置 | 直接传 `display_name / debug_service / development_setup`，只给要改的字段 |

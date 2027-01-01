@@ -242,28 +242,33 @@ async fn main() -> ExitCode {
 mod tests {
     use super::*;
     use clap::CommandFactory;
-    use emulator::MODELS;
-    use instances::{Emulator, parse_preset, resolve_board};
+    use emulator::{MODELS, Model};
+    use instances::{Emulator, parse_preset};
 
     #[test]
     fn only_the_preset_expands_aliases_and_versions() {
         use emulator::Platform;
         use velalab_watchface::catalog::{Platform as FacePlatform, by_id};
         for model in MODELS {
+            assert_eq!(Model::resolve(model.board).unwrap().board, model.board);
+            if model.astrobox_id.is_empty() {
+                assert!(model.alias().is_none());
+                continue;
+            }
             let target = by_id(model.astrobox_id).unwrap();
             assert!(target.model_numbers.contains(&model.model_number));
             assert!(matches!(
                 (model.platform, target.platform),
                 (Platform::Bes, FacePlatform::Bes) | (Platform::Xring, FacePlatform::Xring)
             ));
-            assert_eq!(resolve_board(model.board), Some(model.board));
-            let board = resolve_board(model.astrobox_id).unwrap();
-            assert!(
-                MODELS
-                    .iter()
-                    .any(|m| m.board == board && m.astrobox_id == model.astrobox_id)
+            assert_eq!(
+                Model::resolve(model.astrobox_id).unwrap().astrobox_id,
+                model.astrobox_id
             );
         }
+        assert!(Model::resolve("").is_err());
+        assert!(Model::resolve("小米手环 10").is_err());
+        assert_eq!(Model::resolve("xmb10nfc").unwrap().board, "o66nfc");
         let Action::Emulator(Emulator::Create {
             preset, instance, ..
         }) = Cli::try_parse_from(["velalab", "emulator", "create", "xmws4@3.201.79", "xmb9"])

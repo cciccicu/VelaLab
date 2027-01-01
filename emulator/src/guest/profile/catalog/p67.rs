@@ -53,11 +53,7 @@ pub(super) static IMAGES: &[Binding] = &[
         ),
     ),
     bind(
-        &[
-            ota::P67_3_101_028,
-            #[cfg(velalab_device_lab)]
-            ota::P67TC_3_101_028,
-        ],
+        &[ota::P67_3_101_028, ota::P67TC_3_101_028],
         release(
             "bd222f3da1aadc6e510870c24039c2b1802cdc3f65fc8027e276163801eb8cf2",
             &preferences::p67::P67_028, (0xca810b4, 0xc5c0374), STAT32, Mask(0xc1e11c8),
@@ -141,7 +137,6 @@ pub(super) static IMAGES: &[Binding] = &[
             },
         ),
     ),
-    #[cfg(velalab_device_lab)]
     bind(
         &[ota::P67GL_3_201_026],
         release(
@@ -159,7 +154,6 @@ pub(super) static IMAGES: &[Binding] = &[
             },
         ),
     ),
-    #[cfg(velalab_device_lab)]
     bind(
         &[ota::P67GLN_3_201_016],
         release(

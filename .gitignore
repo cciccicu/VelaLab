@@ -5,6 +5,7 @@ target/
 /libexec/
 /dist/
 instances/
+!apps/cli/src/instances/
 /TODO.md
 .ruff_cache/
 __pycache__/

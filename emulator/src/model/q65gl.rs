@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) const PRESET: Model = Model {
     board: "q65gl",
-    name: "REDMI Watch 7 Global",
+    name: "REDMI Watch 7 国际版",
     model_number: "M2612W1",
     product: "miwear.watch.q65gl",
     versions: q65::SHARED_4_100,

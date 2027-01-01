@@ -227,7 +227,7 @@ velalab build examples/watchface/pulse/Pulse.fprj --compiler easyface --id 00123
 
 | 命令 | 用途 |
 |---|---|
-| `emulator presets` | 列出预设、常用别名、[屏幕宽高、形状与圆角半径](DEVICES.md#屏幕形状与遮罩)及固件。R 的单位是像素，首个固件为默认版本 |
+| `emulator presets [板型]` | 默认列主要设备和标准版。传 `o66` 或 `xmb10` 看该板型的固件、[屏幕参数](DEVICES.md#屏幕形状与遮罩)和同系列板型。`--details` 展开全部板型和下载地址，已指定板型时只列它的下载地址。`--json` 仅改变格式 |
 | `emulator list` | 列出实例标识、显示名称、设备、固件与运行状态 |
 | `emulator create 预设 标识` | 从原厂全量 OTA 创建独立实例，不预装快应用。可指定 `n67@3.1.190`，或用 `xmb9p` 选标准版。可加 `--ota 文件` 使用本地原厂全量固件 |
 | `emulator config 标识` | 查看名称、调试服务与开发初始化设置。关机时可修改 |
@@ -235,7 +235,7 @@ velalab build examples/watchface/pulse/Pulse.fprj --compiler easyface --id 00123
 
 `emulator create` 将固件来源、下载进度、镜像生成、初始化和保存阶段写到标准错误流。下载时在终端原地刷新，重定向后定期输出一行。百分比和预计剩余时间只针对已知总大小的固件下载。标准输出保留创建结果。
 
-仅创建时的预设参数接受 AstroBox 别名。设备操作始终指定实例标识。标识用作目录名，长度为 1 到 48 个字符，首字符为英文字母或数字，其余还可用下划线和短横线。创建或配置时可用 `--display-name "小米手环 9"` 指定显示名称，未指定时沿用标识。改名不改变命令或存档位置。更多创建选项见[构建说明](BUILD.md)。
+查预设、创建实例和指定缓存板型时，既可用代号，也可用 [AstroBox 资源 ID](DEVICES.md#astrobox-资源-id)。共用 ID 选择标准版。设备操作始终指定实例标识。标识用作目录名，长度为 1 到 48 个字符，首字符为英文字母或数字，其余还可用下划线和短横线。创建或配置时可用 `--display-name "小米手环 9"` 指定显示名称，未指定时沿用标识。改名不改变命令或存档位置。更多创建选项见[构建说明](BUILD.md)。
 
 创建或配置实例时，用 `--debug-service enabled` 启用[设备调试服务](GUEST_TOOLS.md)。可另加 `--setup zh_CN` 授权首次虚拟配对自动确认、跳过教程并同步语言。已有配对保留原语言。只传 `--setup` 不会启用服务。停用保留设置，重新启用时无需再传语言。用 `--clear-setup` 取消开发初始化授权，用 `--debug-service removed` 移除服务及其设置。
 

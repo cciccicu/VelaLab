@@ -102,7 +102,12 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
   const [loaded, setLoaded] = useState(!config)
   const { items } = ctl.catalogue
   const models = ctl.catalogue.models.filter((m) => !m.official)
-  const [model, setModel] = useState(ctl.model && (!create || !ctl.model.official) ? ctl.model : models[0])
+  const choices = models.filter((m) => m.id === m.variant?.primary)
+  const [model, setModel] = useState(() => {
+    if (!create && ctl.model) return ctl.model
+    return choices.find((m) => m.id === ctl.model?.variant?.primary) ?? choices[0]
+  })
+  const [showExtra, setShowExtra] = useState(false)
   const [version, setVersion] = useState(model.versions[0])
   const [editedName, setEditedName] = useState<string>()
   const [ota, setOta] = useState('')
@@ -125,9 +130,15 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
           (n) => (n === 1 ? model.name : model.name + '（' + n + '）'),
         )
       : (ctl.current?.display_name ?? ''))
-  // Some firmware variants share a retail model name.
-  const variants = models.filter((m) => m.name === model.name)
-  const choices = models.filter((m, i) => models.findIndex((other) => other.name === m.name) === i)
+  const variants = models.filter((m) => m.variant?.primary === model.variant?.primary)
+  const visibleVariants = variants.filter((m) => showExtra || !m.variant?.advanced)
+  function selectBoard(id: string) {
+    const next = models.find((m) => m.id === id)!
+    setModel(next)
+    setVersion(next.versions[0])
+    setOta('')
+    if (!editedName?.trim()) setEditedName(undefined)
+  }
   useEffect(() => {
     const modal = ref.current!
     modal.showModal()
@@ -399,34 +410,59 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
             form(
               <>
                 {create ? (
-                  <div className="field">
-                    <span>设备型号</span>
-                    <Picker
-                      label="设备型号"
-                      search="搜索设备型号"
-                      value={model.name}
-                      options={choices.map((m) => {
-                        const [w, h] = m.screen
-                        return {
-                          value: m.name,
-                          label: m.name + (m.experimental ? '（实验）' : ''),
-                          detail: w + ' × ' + h,
-                          icon: (
-                            <span
-                              aria-hidden
-                              className={'glyph ' + (w === h ? 'round' : h > w * 2 ? 'band' : 'rect')}
-                            />
-                          ),
-                        }
-                      })}
-                      onChange={(name) => {
-                        const next = choices.find((m) => m.name === name)!
-                        setModel(next)
-                        setVersion(next.versions[0])
-                        if (!editedName?.trim()) setEditedName(undefined)
-                      }}
-                    />
-                  </div>
+                  <>
+                    <div className="field">
+                      <span>设备型号</span>
+                      <Picker
+                        label="设备型号"
+                        search="搜索设备型号"
+                        value={model.variant?.primary}
+                        options={choices.map((m) => {
+                          const [w, h] = m.screen
+                          return {
+                            value: m.id,
+                            label: m.name + (m.experimental ? '（实验）' : ''),
+                            detail: w + ' × ' + h,
+                            icon: (
+                              <span
+                                aria-hidden
+                                className={'glyph ' + (w === h ? 'round' : h > w * 2 ? 'band' : 'rect')}
+                              />
+                            ),
+                          }
+                        })}
+                        onChange={selectBoard}
+                      />
+                    </div>
+                    {visibleVariants.length > 1 && (
+                      <div className="field inline">
+                        <span>设备版本</span>
+                        <Picker
+                          label="设备版本"
+                          value={model.id}
+                          options={visibleVariants.map((m) => ({
+                            value: m.id,
+                            label: m.variant!.label,
+                            detail: m.experimental ? '实验性支持' : undefined,
+                          }))}
+                          onChange={selectBoard}
+                        />
+                      </div>
+                    )}
+                    <div className="field inline">
+                      <span>固件版本</span>
+                      <Picker
+                        label="固件版本"
+                        value={version}
+                        options={model.versions.map((v) => ({ value: v, label: v }))}
+                        disabled={model.versions.length === 1}
+                        onChange={(v) => {
+                          setVersion(v)
+                          setOta('')
+                        }}
+                      />
+                    </div>
+                  </>
                 ) : (
                   <div className="device-info">
                     {model.name} · {ctl.current?.version}
@@ -461,21 +497,17 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                   </summary>
                   {create && (
                     <>
-                      <div className="field inline">
-                        <span>固件版本</span>
-                        <Picker
-                          label="固件版本"
-                          value={model.id + '@' + version}
-                          options={variants.flatMap((m) =>
-                            m.versions.map((v) => ({ value: m.id + '@' + v, label: v })),
-                          )}
-                          onChange={(key) => {
-                            const [id, version] = key.split('@')
-                            setModel(variants.find((m) => m.id === id)!)
-                            setVersion(version)
+                      {variants.some((m) => m.variant?.advanced) && (
+                        <Switch
+                          label="显示特殊版本"
+                          detail="在设备版本中显示更多地区版和限定版。"
+                          value={showExtra}
+                          onChange={(show) => {
+                            setShowExtra(show)
+                            if (!show && model.variant?.advanced) selectBoard(model.variant.primary)
                           }}
                         />
-                      </div>
+                      )}
                       {firmwareFile}
                     </>
                   )}

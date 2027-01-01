@@ -10,6 +10,8 @@ use std::path::{PathBuf, absolute};
 struct Preset {
     #[serde(flatten)]
     model: &'static Model,
+    alias: Option<&'static str>,
+    variant: emulator::Variant,
     firmware: &'static [emulator::Firmware],
     hardware: Vec<emulator::HardwareCapability>,
 }
@@ -20,6 +22,8 @@ pub(crate) fn models(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
         .iter()
         .map(|model| Preset {
             model,
+            alias: model.alias(),
+            variant: model.variant(),
             firmware: model.versions,
             hardware: model.hardware(),
         })

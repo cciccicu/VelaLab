@@ -109,8 +109,7 @@ impl Tcg {
     const SINGLE: Self = Self::single(4);
 
     // Timed VGLite completion uses the same 125 MIPS instruction budget
-    // on every host. Only the experimental boards use it so far.
-    #[cfg(any(velalab_device_lab, test))]
+    // on every host.
     pub(crate) const VGLITE: Self = Self::Single {
         shift: 3,
         timed_graphics: true,
@@ -266,57 +265,120 @@ const fn boot_limit(seconds: u64) -> u64 {
     }
 }
 
-// One module per device. Registration never supplies hardware defaults.
+/// A product is identified by its standard board. Product names are display text only.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Variant {
+    pub primary: &'static str,
+    pub label: &'static str,
+    pub advanced: bool,
+}
+
+// Each row registers a standard board, common variants, and optional regional
+// variants. The board list and grouping come from the same declaration.
 macro_rules! boards {
-    ($($board:ident),+ $(,)?) => {
-        $(mod $board;)+
-        pub static MODELS: &[Model] = &[$($board::PRESET),+];
+    ($($primary:ident { $($common:ident: $label:literal),* } [ $($extra:ident: $detail:literal),* ])+) => {
+        $(mod $primary; $(mod $common;)* $(mod $extra;)*)+
+        pub static MODELS: &[Model] = &[
+            $($primary::PRESET, $($common::PRESET,)* $($extra::PRESET,)*)+
+        ];
+
+        impl Model {
+            pub fn variant(&self) -> Variant {
+                match self.board {
+                    $(
+                        stringify!($primary) => Variant {
+                            primary: stringify!($primary), label: "标准版", advanced: false,
+                        },
+                        $(stringify!($common) => Variant {
+                            primary: stringify!($primary), label: $label, advanced: false,
+                        },)*
+                        $(stringify!($extra) => Variant {
+                            primary: stringify!($primary), label: $detail, advanced: true,
+                        },)*
+                    )+
+                    _ => unreachable!("unregistered board"),
+                }
+            }
+        }
     };
 }
 
-boards!(
-    n66, n66nfc, n67, n67gl, o66, o66nfc, p67, q66, q66nfc, n62, n62lte, n62w, n62car, n62cg, o62,
-    o62lte, o62gl, n62s, o63, o62m, p62, p62lte, q63, o65, o65m, p65, p65gl,
-);
-
-// A verified test board may still lack a published watchface target.
-// Do not publish it in MODELS or reuse another device's AstroBox ID.
-// The worker and test driver must be built with the same private cfg.
-macro_rules! lab_boards {
-    ($($board:ident),* $(,)?) => {
-        $(#[cfg(velalab_device_lab)] mod $board;)*
-        static LAB_MODELS: &[Model] = &[$(#[cfg(velalab_device_lab)] $board::PRESET),*];
-    };
+boards! {
+    n66 { n66nfc: "NFC 版", n66gl: "国际版" } [n66gln: "国际版 GLN", n66tc: "TC"]
+    n67 { n67gl: "国际版" } []
+    o66 { o66nfc: "NFC 版", o66gl: "国际版" }
+        [o66gln: "国际版 GLN", o66glt: "国际版 GLT", o66glp: "国际版 GLP", o66tc: "TC", o66lj: "LJ", o6610: "O6610"]
+    p67 { p67gl: "国际版" } [p67gln: "国际版 GLN", p67glt: "国际版 GLT", p67tc: "TC"]
+    q66 { q66nfc: "NFC 版", q66gl: "国际版" }
+        [q66gln: "国际版 GLN", q66glt: "国际版 GLT", q66glu: "国际版 GLU", q66tc: "TC", q66ys: "YS", q66u: "U"]
+    n62 { n62lte: "eSIM 版", n62w: "国际版" } [n62car: "SU7 限定版（CAR）", n62cg: "SU7 限定版（CG）"]
+    o62 { o62lte: "eSIM 版", o62gl: "国际版", o62m: "15 周年版" } []
+    o63 { o63w: "国际版" } []
+    n62s {} []
+    p62 { p62lte: "eSIM 版", p62g: "国际版" } []
+    q63 { q63gl: "国际版" } []
+    o65 { o65m: "eSIM 版", o65w: "国际版" } []
+    p65 { p65gl: "国际版" } [p65gln: "国际版 GLN"]
+    q65 { q65gl: "国际版" } []
 }
-
-lab_boards!(
-    o63w, q63gl, p62g, q66gl, o65w, q66gln, q66glt, q66glu, n66gl, o66gl, o66glt, o66glp, n66gln,
-    o66gln, n66tc, p67tc, p67gl, p67gln, p67glt, o66tc, q66ys, q66tc, q66u, q65, p65gln, o66lj,
-    o6610, q65gl
-);
 
 pub(crate) fn registered() -> impl Iterator<Item = &'static Model> {
-    MODELS.iter().chain(LAB_MODELS)
+    MODELS.iter()
 }
 
-#[cfg(test)]
 #[test]
-fn public_and_lab_boards_have_unique_names() {
-    let mut boards = std::collections::BTreeSet::new();
-    for model in registered() {
-        assert!(
-            boards.insert(model.board),
-            "duplicate board {}",
-            model.board
-        );
-        assert!(std::ptr::eq(Model::find(model.board).unwrap(), model));
-    }
-    for model in LAB_MODELS {
-        assert!(model.experimental);
+fn board_identifiers_and_aliases_are_unique() {
+    let mut identifiers = std::collections::BTreeSet::new();
+    for m in MODELS {
+        assert!(identifiers.insert(m.board));
+        assert!(std::ptr::eq(Model::find(m.board).unwrap(), m));
+        assert_eq!(m.variants().next().unwrap().board, m.variant().primary);
+        if let Some(alias) = m.alias() {
+            assert!(identifiers.insert(alias));
+            assert_eq!(Model::resolve(alias).unwrap().board, m.board);
+        }
     }
 }
 
 impl Model {
+    /// Standard boards by default. Details include every registered variant.
+    pub fn presets(details: bool) -> impl Iterator<Item = &'static Model> {
+        MODELS
+            .iter()
+            .filter(move |m| details || m.variant().primary == m.board)
+    }
+
+    pub fn variants(&self) -> impl Iterator<Item = &'static Model> {
+        let primary = self.variant().primary;
+        MODELS
+            .iter()
+            .filter(move |m| m.variant().primary == primary)
+    }
+
+    /// Shared AstroBox resource IDs explicitly select a standard board.
+    /// An unmapped board has no alias, even if its siblings do.
+    pub fn alias(&self) -> Option<&'static str> {
+        let board = match self.astrobox_id {
+            "" => return None,
+            "xmb9" => "n66",
+            "xmb9p" => "n67",
+            "xmws3" => "n62",
+            "xmws4" => "o62",
+            "xmws5" => "p62",
+            "xmrw6" => "p65",
+            _ => self.board,
+        };
+        (board == self.board).then_some(self.astrobox_id)
+    }
+
+    /// Resolve a user-supplied board or AstroBox resource ID. Persist only the board.
+    pub fn resolve(id: &str) -> Result<&'static Self> {
+        MODELS
+            .iter()
+            .find(|m| m.board == id || m.alias() == Some(id))
+            .with_context(|| format!("未知板型或 AstroBox 资源 ID「{id}」"))
+    }
+
     /// Known quick-app restrictions by firmware version, for device pickers.
     pub fn quick_app_notes(&self) -> std::collections::BTreeMap<&'static str, String> {
         self.versions

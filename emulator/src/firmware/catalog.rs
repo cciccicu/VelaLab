@@ -587,7 +587,6 @@ pub(crate) const P62LTE_4_113_084: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const O63W_3_2_76: Firmware = Firmware {
     version: "3.2.76",
     url: "https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware/releases/download/miwear.watch.o63w-3.2.76/18943ca1b0850e641cdbb410352ec2b9_upd_miwear.watch.o63w.bin",
@@ -597,14 +596,13 @@ pub(crate) const O63W_3_2_76: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const Q63GL_4_201_050: Firmware = Firmware {
     version: "4.201.050",
     url: "https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware/releases/download/miwear.watch.q63gl-4.201.050/0b50ad53c2d389608acd407c1e521848_upd_miwear.watch.q63gl.bin",
     bytes: 384_465_709,
     sha256: "521f0c96b3fa6858d33152c5864c81a28377230d985eab5a080bbeb84679f25c",
     layout: &layout::Q63GL,
-    quick_app_note: None,
+    quick_app_note: Some(QuickAppNote::LimitedLauncher),
 };
 
 pub(crate) const P62_3_101_044: Firmware = Firmware {
@@ -625,7 +623,6 @@ pub(crate) const P62_3_101_038: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const P62G_3_222_007: Firmware = Firmware {
     version: "3.222.007",
     url: "https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware/releases/download/miwear.watch.p62g-3.222.007/7f4cdb2bcc3462af203a2dee2e2381f5_upd_miwear.watch.p62g.bin",
@@ -653,7 +650,6 @@ pub(crate) const P62LTE_3_111_038: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const Q66GL_4_200_086: Firmware = Firmware {
     version: "4.200.086",
     url: "https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware/releases/download/miwear.watch.q66gl-4.200.086/6bc06240f5dea0b04c7c2815d7954e7f_upd_miwear.watch.q66gl.bin",
@@ -663,7 +659,6 @@ pub(crate) const Q66GL_4_200_086: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const O65W_2_2_111: Firmware = Firmware {
     version: "2.2.111",
     url: "https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware/releases/download/miwear.watch.o65w-2.2.111/bf83e3c8b4ee4519c7e3889e1bb59d0a_upd_miwear.watch.o65w.bin",
@@ -673,7 +668,6 @@ pub(crate) const O65W_2_2_111: Firmware = Firmware {
     quick_app_note: Some(QuickAppNote::NoService),
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const N66GL_2_3_98: Firmware = Firmware {
     version: "2.3.98",
     url: "https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.n66gl-v2.3.98-c294afb6/miwear.watch.n66gl_v2.3.98_full_08dc7929.bin",
@@ -683,7 +677,6 @@ pub(crate) const N66GL_2_3_98: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const O66GL_3_2_7: Firmware = Firmware {
     version: "3.2.7",
     url: "https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware/releases/download/miwear.watch.o66gl-3.2.7/9ad0c977acd5c3e057846d82ac599126_upd_miwear.watch.o66gl.bin",
@@ -711,7 +704,6 @@ pub(crate) const P62LTE_3_112_035: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const P67TC_3_101_028: Firmware = Firmware {
     version: "3.101.028",
     url: "https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.p67tc-v3.101.028-23bacffb/miwear.watch.p67tc_v3.101.028_full_a1d6e3e0.bin",
@@ -721,7 +713,6 @@ pub(crate) const P67TC_3_101_028: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const P67GL_3_201_026: Firmware = Firmware {
     version: "3.201.026",
     url: "https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware/releases/download/miwear.watch.p67gl-3.201.026/e34148c0806208d86071600eb725887b_upd_miwear.watch.p67gl.bin",
@@ -731,7 +722,6 @@ pub(crate) const P67GL_3_201_026: Firmware = Firmware {
     quick_app_note: Some(QuickAppNote::NoService),
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const P67GLN_3_201_016: Firmware = Firmware {
     version: "3.201.016",
     url: "https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.p67gln-v3.201.016-24c14545/miwear.watch.p67gln_v3.201.016_full_a5a99272.bin",
@@ -759,7 +749,6 @@ pub(crate) const P62_3_102_035: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const Q65_4_100_121: Firmware = Firmware {
     version: "4.100.121",
     url: "https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.q65-v4.100.121-f9a7de67/miwear.watch.q65_v4.100.121_full_bb1b593b.bin",
@@ -769,7 +758,6 @@ pub(crate) const Q65_4_100_121: Firmware = Firmware {
     quick_app_note: None,
 };
 
-#[cfg(velalab_device_lab)]
 pub(crate) const Q65_4_100_133: Firmware = Firmware {
     version: "4.100.133",
     url: "https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.q65-v4.100.133-c040cb4a/miwear.watch.q65_v4.100.133_full_d3e0a75a.bin",

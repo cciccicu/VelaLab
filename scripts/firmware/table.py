@@ -8,8 +8,6 @@ from urllib.parse import quote
 from audit import TARGET
 from report import INTERACTIVE
 
-GROUPS = ((True, "公开预设"), (False, "实验板型"))
-
 
 def representative(runs):
     """Keep one whole observation. For a tie prefer the first supplied run."""
@@ -109,8 +107,10 @@ def render(data, gaps=None):
         yield f"还有 {len(data['unresolved'])} 个文件缺完整摘要，未参与按包匹配。"
         yield ""
     yield from unregistered(data.get("packages", []))
-    groups = [(title, [t for t in data["targets"] if t["public"] is public])
-              for public, title in GROUPS]
+    products = {}
+    for target in data["targets"]:
+        products.setdefault(target["primary"], []).append(target)
+    groups = list(products.items())
     yield "## 组合覆盖"
     yield ""
     yield "| 范围 | 板型 | 不同完整包 | 组合 | 有记录 | 完整通过 | 仅系统项通过 | 系统项未全通过 | 未测 |"

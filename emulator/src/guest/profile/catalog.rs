@@ -24,7 +24,6 @@ mod p62;
 mod p65;
 mod p67;
 mod q63;
-#[cfg(velalab_device_lab)]
 mod q65;
 mod q66;
 mod s4;
@@ -108,7 +107,6 @@ fn bindings() -> impl Iterator<Item = &'static Binding> {
         p65::IMAGES,
         p67::IMAGES,
         q63::IMAGES,
-        #[cfg(velalab_device_lab)]
         q65::IMAGES,
         q66::IMAGES,
         s4::IMAGES,

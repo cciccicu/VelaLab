@@ -30,7 +30,7 @@ description: 使用 VelaLab 构建小米 Vela 工程，在原厂固件模拟器�
 
 在命令行里，依次运行 `velalab emulator list` 和 `velalab device lab10 status`。实例标识与显示名称是两个字段。若 CLI 和 MCP 列出的实例不同，检查两边的 `VELALAB_HOME` 是否一致。
 
-创建新设备时，用 `emulator_models` 按机型查固件。已有设备关机时，用 `device_lifecycle` 的 `start` 操作启动。`running` 表示模拟器进程在运行。等 `boot.state` 变为 `ready`、蓝牙已连接后再安装资源。
+`emulator_models` 默认列标准版。传 `{"model":"o66"}` 查固件和同系列板型。创建时用板型代号或 AstroBox 资源 ID，共用 ID 选标准版。已有设备关机时，用 `device_lifecycle` 的 `start` 操作启动。`running` 表示模拟器进程在运行。等 `boot.state` 变为 `ready`、蓝牙已连接后再安装资源。
 
 **日常调试优先使用目标机型的原厂固件，不建议使用[官方模拟器](references/official.md)。** 官方模拟器只支持快应用，通用 SDK 镜像的系统接口和外设行为可能与目标设备不同。
 

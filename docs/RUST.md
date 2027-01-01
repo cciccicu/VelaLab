@@ -118,7 +118,7 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 
 | 需求 | 调用 |
 |---|---|
-| 机型能力 | `velalab_emulator::MODELS` 每款设备一条。`Model::find(board)` 查找预设，`Model::from_identity(identity)` 核对代号、产品和固件版本。`device.model()` 返回预设，`device.firmware()` 返回实例选定的版本、下载地址和该版本的 `quick_app_note` |
+| 机型能力 | `MODELS` 包含每个板型。`Model::presets(false)` 只列标准版，传 `true` 展开全部。`Model::resolve(id)` 接受板型代号或 AstroBox 资源 ID。`model.variant()` 返回标准板型、版本名称和是否放入高级选项，`model.variants()` 枚举同系列板型。`Model::find(board)` 只查确切板型，`Model::from_identity(identity)` 核对代号、产品和固件版本。`device.model()` 返回预设，`device.firmware()` 返回实例选定的版本、下载地址和该版本的 `quick_app_note` |
 | 实例管理 | `host.devices()` 列出实例，`host.device(name)` 打开指定实例。`host.create(board, version, name, ota, Default::default()).await` 从原厂全量 OTA 创建实例 |
 | 电源与诊断 | `device.start(options)`、`stop(force)`、`restart(force, options)`、`status()` 均为异步。启动和重启返回 `Started`，从 `started.status` 读取当次状态。普通启动传 `StartOptions { wait: true, wait_timeout: None, debug: false }`。调试启动可从 `Status.debug` 取得端口，用 `session.serial_shell(command).await` 读取 NSH 回显。停机后 `delete()` 删除实例及其存档 |
 | 日志 | 同步调用 `logs(lines)` 读串口和宿主日志，`Logs.session` 和 `Logs.running` 标明日志所属的运行及其是否仍在运行。`read_log(LogSource::Quickapp, lines, false, None).await` 读快应用输出和 JS 调用栈，`LogSource::System` 读系统日志。第三个参数为 `true` 时先筛选错误，再取最近 `lines` 条 |
@@ -135,7 +135,7 @@ fn open_band(root: &Path) -> anyhow::Result<Device> {
 
 需要报告创建进度时，调用 `host.create_with_progress(board, version, name, ota, config, report).await`。`report` 接收 `CreateProgress`，可能在下载任务或镜像工作线程上被调用。`Download` 提供接收字节数、可选的总字节数和每秒字节数。`finished` 表示下载结束，此次速度为平均值。只有创建调用成功返回才表示设备已保存。
 
-创建时用小米代号 `board` 指定[预设](DEVICES.md)。AstroBox 别名和 `@版本` 写法仅用于 CLI。Rust 的 `version: Option<&str>` 传 `None` 选择默认固件。`ota: Option<&Path>` 传 `None` 时使用本地缓存，缺少对应文件时下载。可用 `Some(path)` 显式指定本地全量包。新实例不预装快应用。玄戒输入有[传感器、表冠、显示等 Rust 示例](../emulator/examples/)。
+创建时用 `board` 指定板型代号或 [AstroBox 资源 ID](DEVICES.md#astrobox-资源-id)。共用 ID 选择标准版。Rust 的 `version: Option<&str>` 传 `None` 选择默认固件。`ota: Option<&Path>` 传 `None` 时使用本地缓存，缺少对应文件时下载。可用 `Some(path)` 显式指定本地全量包。新实例不预装快应用。玄戒输入有[传感器、表冠、显示等 Rust 示例](../emulator/examples/)。
 
 ```rust
 use velalab_emulator::{InstanceIdentity, Host};

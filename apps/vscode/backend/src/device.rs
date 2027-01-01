@@ -87,7 +87,7 @@ async fn list(host: &Host) -> Result<Value> {
 fn presets() -> Value {
     let models = MODELS.iter().map(|m| {
         json!({
-            "board":m.board, "name":m.name, "experimental":m.experimental,
+            "board":m.board, "name":m.name, "variant":m.variant(), "experimental":m.experimental,
             "quickAppNotes":m.quick_app_notes(),
             "versions":m.versions.iter().map(|v| v.version).collect::<Vec<_>>()
         })

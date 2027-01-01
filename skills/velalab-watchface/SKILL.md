@@ -11,7 +11,7 @@ VelaLab 用 `.vwf` 文件描述一款表盘的布局、样式和动态数据，�
 
 选择编译目标时要考虑屏幕尺寸、形状和可用控件。分辨率相同的两款设备也可能支持不同的数据源和交互方式。
 
-用 `velalab targets watchface` 或 MCP 的 `emulator_models` 查询表盘目标。以小米手环 10 为例，编译表盘用 `xmb10`，创建模拟器用 `o66`，安装时用实例标识，如 `lab10`。
+用 `velalab targets watchface` 查询表盘编译目标。MCP 的 `emulator_models` 返回通用资源 ID `astrobox_id`，共用 ID 创建设备时会选标准版。以小米手环 10 为例，编译表盘用 `xmb10`，创建模拟器用 `o66`，安装时用实例标识，如 `lab10`。
 
 ## 创建表盘
 

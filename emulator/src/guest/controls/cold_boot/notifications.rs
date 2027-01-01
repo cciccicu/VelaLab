@@ -102,7 +102,6 @@ async fn s4_o63() -> Result<()> {
     trial("o63", "3.100.006", "VELALAB_TEST_O63_OTA").await
 }
 
-#[cfg(velalab_device_lab)]
 #[tokio::test]
 #[ignore = "needs o63w@3.2.76, built lab worker, guest and QEMU"]
 async fn s4_o63w() -> Result<()> {

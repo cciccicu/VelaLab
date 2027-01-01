@@ -84,13 +84,11 @@ mod tests {
                 "shift=3,align=on,sleep=on,exact-io=off",
             ]
         );
-        #[cfg(velalab_device_lab)]
         for board in ["q65", "q65gl", "p67gl", "p67gln", "p67glt"] {
             let selected = crate::Model::find(board).unwrap();
             assert!(selected.uses_bes_instruction_clock(), "{board}");
             assert_eq!(args(selected.tcg, false), args(mode, false), "{board}");
         }
-        #[cfg(velalab_device_lab)]
         for board in ["p67", "p67tc"] {
             let selected = crate::Model::find(board).unwrap();
             assert!(args(selected.tcg, false).is_empty(), "{board}");

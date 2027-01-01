@@ -16,10 +16,10 @@
 
 ## 新建或启动
 
-先查 `emulator_instances/list`。有合适实例则复用其标识。新建才需要查询预设、选固件并准备 OTA。以下是用户需要中文自动初始化的独立开发实例示例。新建标识为 1–48 位 ASCII 字母、数字、短横或下划线，首位字母或数字，显示名另传。
+先查 `emulator_instances/list`。有合适实例则复用其标识。新建时用 `emulator_models` 查标准版，传 `model` 查具体板型、固件和同系列 `variants`。创建时用代号。共享 AstroBox 资源 ID 选中标准版，显示名称不参与匹配。以下是用户需要中文自动初始化的独立开发实例示例。新建标识为 1–48 位 ASCII 字母、数字、短横或下划线，首位字母或数字，显示名另传。
 
 ```jsonl
-{"name":"emulator_models","arguments":{"query":"手环 9 Pro","include_hardware":true}}
+{"name":"emulator_models","arguments":{"model":"n67","include_hardware":true}}
 {"name":"emulator_instances","arguments":{"action":"create","instance":"lab9","model":"n67","version":"3.1.190","config":{"display_name":"手环 9 Pro 调试","debug_service":"enabled","development_setup":{"language":"zh_CN"}}}}
 {"name":"device_lifecycle","arguments":{"instance":"lab9","action":"start","debug":true}}
 {"name":"device_status","arguments":{"instance":"lab9"}}
@@ -28,8 +28,8 @@
 `debug_service` 是保存的 Guest Tools 配置。`development_setup` 是开发初始化授权，控制初次虚拟配对、引导和语言。`debug:true` 是本次启动的调试端口。三者相互独立。读取设备设置或执行 NSH 需要服务和本次调试启动。普通实例按屏幕完成初始流程。不要为截图或普通构建重配已有设备。
 
 ```sh
-velalab emulator presets
 velalab emulator list
+velalab emulator presets n67
 velalab emulator create n67@3.1.190 lab9 --debug-service enabled --setup zh_CN
 velalab device lab9 start --debug
 velalab device lab9 status --details

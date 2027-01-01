@@ -86,7 +86,6 @@ pub(in crate::guest) static O65_3_100_105: Bindings = Services {
     dnd: Some((0x3c2686c5, 0xc6375a8)),
 }.bind();
 
-#[cfg(velalab_device_lab)]
 pub(in crate::guest) static O65W_2_2_111: Bindings =
     Bindings::new(0x3c26fde4, 0x3c268f48, Display::new(0xc5226f0, 0xc52084c, 0xc51ee2c, 0xc51f83c, 0xc520174, 0xc51f928), 0xc4a3f28, 0xc57d15e, 0xc539378)
         .boot_session(0x8c0)

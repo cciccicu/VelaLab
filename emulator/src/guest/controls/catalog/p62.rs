@@ -120,7 +120,6 @@ pub(in crate::guest) static P62_3_101_038: Bindings = early(
     },
 );
 
-#[cfg(velalab_device_lab)]
 #[rustfmt::skip]
 pub(in crate::guest) static P62G_3_222_007: Bindings = early(
     Bindings::new(0x18769f58, 0x18768bb0, Display::new(0x10b9c19c, 0x10b9c2bc, 0x10b9ada8, 0x10b9b448, 0x10b9b5ac, 0x10b9b51c), 0x10506fb0, 0x10537e2c, 0),

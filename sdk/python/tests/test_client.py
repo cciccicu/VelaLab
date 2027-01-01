@@ -40,8 +40,12 @@ def host(tmp_path: Path) -> vela.Host:
 
 
 def test_model_catalog() -> None:
-    presets = vela.models()
-    assert len({m.board for m in presets}) == len(presets) >= 27
+    presets = vela.models(details=True)
+    assert {m.board for m in vela.models()} == {m.primary for m in presets}
+    assert len({m.board for m in presets}) == len(presets)
+    assert vela.model("xmb9").board == "n66"
+    assert vela.model("xmb10nfc").board == "o66nfc"
+    assert vela.model("o66gl") in vela.model("o66").variants
     for m in presets:
         assert m.default_version == m.versions[0]
         assert m.versions == tuple(f.version for f in m.firmware)

@@ -39,10 +39,10 @@ class TableTests(unittest.TestCase):
     def test_no_join_across_attempts_or_boards(self):
         a = dict(passed=["setup", "guest"], system=False, interactive=False, errors=["nodes"], pid=17)
         b = dict(passed=["restart"], system=False, interactive=False, errors=[], restart_pid=19)
-        row = dict(target="n66@3.1.32", public=True, sha256="a" * 64, ap_sha256="b" * 64,
+        row = dict(target="n66@3.1.32", primary="n66", sha256="a" * 64, ap_sha256="b" * 64,
                    url="https://example.org/one.bin", product="one", published_as=["one"],
                    runs=[a, b], source_listed=True)
-        other = dict(row, target="n66nfc@3.1.32", public=False, product="two",
+        other = dict(row, target="n66nfc@3.1.32", product="two",
                      source_listed=False, runs=[])
         lines = list(render({"targets": [other, row]}))
         first, second = [line for line in lines if line.startswith("| [")]

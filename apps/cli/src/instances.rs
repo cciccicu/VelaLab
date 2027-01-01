@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use emulator::{
-    ConfigUpdate, CreateProgress, DebugService, DevelopmentSetup, DeviceConfig, SetupChange,
+    ConfigUpdate, CreateProgress, DebugService, DevelopmentSetup, DeviceConfig, Model, SetupChange,
+    local_host,
 };
-use emulator::{MODELS, QuickAppNote, ScreenShape, local_host};
 use std::{
     io::{self, IsTerminal, Write},
     path::PathBuf,
@@ -11,11 +11,15 @@ use std::{
 };
 use unicode_width::UnicodeWidthStr;
 
+mod presets;
+
 #[derive(Subcommand)]
 pub enum Emulator {
-    /// 查看设备代号、AstroBox 别名和可选固件
+    /// 列出主要设备。指定板型代号或 AstroBox 资源 ID 查看固件和同系列变体
     Presets {
-        /// 显示每个固件版本的下载地址
+        /// 如 o66、o66gl 或 xmb10
+        model: Option<String>,
+        /// 展开所有板型和固件下载地址。指定型号时只展开该板型
         #[arg(long)]
         details: bool,
         /// 输出 JSON
@@ -156,26 +160,6 @@ pub fn print_setup(config: DeviceConfig) {
     }
 }
 
-pub(super) fn resolve_board(preset: &str) -> Option<&'static str> {
-    let mut models = MODELS
-        .iter()
-        .filter(|m| m.board == preset || m.astrobox_id == preset);
-    let first = models.next()?;
-    if models.next().is_none() {
-        return Some(first.board);
-    }
-    // Never use catalog order to pick the standard variant of a shared resource.
-    Some(match preset {
-        "xmb9" => "n66",
-        "xmb9p" => "n67",
-        "xmws3" => "n62",
-        "xmws4" => "o62",
-        "xmws5" => "p62",
-        "xmrw6" => "p65",
-        _ => return None,
-    })
-}
-
 pub(super) fn parse_preset(input: &str) -> Result<(&'static str, Option<&str>)> {
     let (preset, version) = match input.split_once('@') {
         Some((p, v)) => {
@@ -187,9 +171,9 @@ pub(super) fn parse_preset(input: &str) -> Result<(&'static str, Option<&str>)> 
         }
         None => (input, None),
     };
-    let board = resolve_board(preset)
+    let board = Model::resolve(preset)
         .with_context(|| format!("无法确定预设 {preset}，请查看 velalab emulator presets"))?;
-    Ok((board, version))
+    Ok((board.board, version))
 }
 
 async fn creation_cancelled() -> io::Result<()> {
@@ -243,86 +227,12 @@ fn creation_progress() -> impl FnMut(CreateProgress) {
 impl Emulator {
     pub async fn run(self) -> Result<()> {
         match self {
-            Self::Presets { json, details } => {
-                let presets = MODELS.iter().map(|m| {
-                    let alias =
-                        (resolve_board(m.astrobox_id) == Some(m.board)).then_some(m.astrobox_id);
-                    (m, alias)
-                });
-                if json {
-                    let rows = presets.map(|(m, alias)| {
-                        let versions = m.versions.iter().map(|f| f.version).collect::<Vec<_>>();
-                        let notes = m.versions.iter()
-                            .filter_map(|f| f.quick_app_note.map(|note| (f.version,note)))
-                            .collect::<std::collections::BTreeMap<_,_>>();
-                        let mut item = serde_json::json!({
-                            "board": m.board, "name": m.name, "astrobox_id": m.astrobox_id, "alias": alias,
-                            "experimental": m.experimental, "screen": m.screen, "shape": m.shape,
-                            "corner_radius": m.corner_radius, "default_version": versions[0],
-                            "versions": versions, "quick_app_notes": notes,
-                        });
-                        if details {
-                            item["firmware"] = serde_json::to_value(m.versions)?;
-                        }
-                        Ok(item)
-                    }).collect::<Result<Vec<_>>>()?;
-                    return crate::json(&rows);
-                }
-                crate::table(
-                    &[
-                        "预设",
-                        "设备",
-                        "资源目标",
-                        "别名",
-                        "屏幕",
-                        "固件（首项为默认）",
-                    ],
-                    presets
-                        .map(|(m, alias)| {
-                            vec![
-                                m.board.into(),
-                                format!(
-                                    "{}{}",
-                                    m.name,
-                                    if m.experimental { "（实验）" } else { "" }
-                                ),
-                                m.astrobox_id.into(),
-                                alias.unwrap_or("-").into(),
-                                format!(
-                                    "{}×{} {} R{}",
-                                    m.screen[0],
-                                    m.screen[1],
-                                    match m.shape {
-                                        ScreenShape::Pill => "胶囊",
-                                        ScreenShape::RoundedRect => "圆角矩形",
-                                        ScreenShape::Round => "圆形",
-                                    },
-                                    m.corner_radius
-                                ),
-                                m.versions
-                                    .iter()
-                                    .map(|v| match v.quick_app_note {
-                                        Some(QuickAppNote::NoService) => {
-                                            format!("{}（无快应用服务）", v.version)
-                                        }
-                                        Some(QuickAppNote::LaunchCrash) => {
-                                            format!("{}（快应用无法启动）", v.version)
-                                        }
-                                        None => v.version.to_owned(),
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join(", "),
-                            ]
-                        })
-                        .collect(),
-                )?;
-                if details {
-                    for m in MODELS {
-                        for f in m.versions {
-                            println!("{}@{}  {}", m.board, f.version, f.url);
-                        }
-                    }
-                }
+            Self::Presets {
+                model,
+                json,
+                details,
+            } => {
+                return presets::show(model.as_deref(), details, json);
             }
             Self::List(output) => {
                 let host = local_host()?;
