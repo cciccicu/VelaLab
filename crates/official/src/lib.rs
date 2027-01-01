@@ -13,6 +13,11 @@ use tokio::{
     process::Command,
 };
 
+/// Hosts with a matching Xiaomi emulator runtime in emulator/official/host.mjs.
+pub const SUPPORTED_HOST: bool = cfg!(all(
+    target_arch = "x86_64",
+    any(windows, target_os = "linux")
+));
 pub const PREFIX: &str = "official/";
 pub fn is_official(id: &str) -> bool {
     id.starts_with(PREFIX)
@@ -151,11 +156,7 @@ impl Backend {
     }
     pub fn local() -> Result<Self> {
         let exe = std::env::current_exe()?;
-        Ok(Self::at_root(
-            exe.parent()
-                .and_then(|v| v.parent())
-                .context("无法定位核心组件")?,
-        ))
+        Ok(Self::at_root(velalab_paths::installation_root(&exe)?))
     }
     async fn run(&self, request: Value, mut progress: impl FnMut(Value) + Send) -> Result<Value> {
         ensure!(self.0.is_file(), "找不到官方 SDK 后端 {}", self.0.display());

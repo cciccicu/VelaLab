@@ -33,6 +33,7 @@ Windows 和 Linux 共用以下版本文件。构建脚本把源码检出到 `.lo
 | [sync](astrobox/sync.patch) | 校时可省略小时制，向调用方返回校时和语言请求的入队错误。 |
 | [interconnect](astrobox/interconnect.patch) | 按连接和应用包名维护模拟的手机端状态。 |
 | [watchface](astrobox/watchface.patch) | 使用 VelaLab 解析的表盘 ID、版本和运行文件。MWZ 由 VelaLab 先解包。 |
+| [codegen](astrobox/codegen.patch) | Pb 在 Cargo 各自的构建目录生成协议代码，避免同时编译多个架构时互相覆盖。 |
 | [time](astrobox/time.patch) | 修正 Pb 的时区偏移编码，使用以 15 分钟为单位的 `sint32`。对照 [Gadgetbridge 的 TimeZone 定义](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/branch/master/GBProtobufGenerator/src/main/proto/xiaomi/wear_common.proto)，在两款设备上验证了东八区慢四小时的问题已修复。 |
 
 ## QEMU

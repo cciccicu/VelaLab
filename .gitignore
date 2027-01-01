@@ -3,6 +3,7 @@ target/
 /bin/
 /screenshots/
 /libexec/
+/VelaLab Emulator UI.app/
 /dist/
 instances/
 !apps/cli/src/instances/

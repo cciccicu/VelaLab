@@ -29,14 +29,19 @@ pub async fn catalogue() -> Result<Value, String> {
             })
         })
         .collect();
-    if let Err(error) = crate::sdk::append(&mut items, &mut models, &mut issues).await {
+    if official::SUPPORTED_HOST
+        && let Err(error) = crate::sdk::append(&mut items, &mut models, &mut issues).await
+    {
         issues.push(crate::message(error));
     }
     let mut args = std::env::args().skip(1);
     let initial = args
         .any(|arg| arg == "--instance")
         .then(|| args.next().unwrap_or_default());
-    Ok(json!({"items":items,"models":models,"issues":issues,"initial":initial}))
+    Ok(json!({
+        "items": items, "models": models, "issues": issues, "initial": initial,
+        "officialSupported": official::SUPPORTED_HOST,
+    }))
 }
 
 #[derive(Deserialize)]

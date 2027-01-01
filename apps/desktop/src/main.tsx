@@ -33,6 +33,7 @@ import { defaultLayout, ids, openTab, supportsTool, toggleArea, visible, type La
 import { ToolMenu } from './DockFrame'
 import { Dialogs, type DialogName } from './Dialogs'
 import { Tooltips } from './Tooltips'
+import { modified, modifier } from './platform'
 import './main.css'
 import './dialogs.css'
 import './controls.css'
@@ -317,7 +318,7 @@ function App() {
   useEffect(() => {
     if (!prefs.shortcuts || page) return
     function onKey(e: KeyboardEvent) {
-      if (e.defaultPrevented || document.querySelector('dialog[open]') || !e.ctrlKey || e.altKey || e.repeat || e.isComposing) return
+      if (e.defaultPrevented || document.querySelector('dialog[open]') || !modified(e) || e.altKey || e.repeat || e.isComposing) return
       if (!e.shiftKey && current && /^Digit[0-9]$/.test(e.code) && !(e.target as Element).closest('.popup')) {
         const tab = ids[(Number(e.code.slice(-1)) + 9) % 10]
         if (!supportsTool(tab, official)) return
@@ -409,7 +410,7 @@ function App() {
         <button className="settings-btn" onClick={() => open('settings')} disabled={!catalogue.models.length}>
           <Settings />
           设置
-          {prefs.shortcuts && <kbd>Ctrl + ,</kbd>}
+          {prefs.shortcuts && <kbd>{modifier} + ,</kbd>}
         </button>
       </aside>
       <div className="workspace">

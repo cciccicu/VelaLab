@@ -95,7 +95,7 @@ impl SensorSet {
     };
 }
 
-/// Single-threaded boards use an instruction clock on Linux and on XRING.
+/// Single-threaded boards use an instruction clock on Unix and on XRING.
 /// Modelling VGLite completion also requires that clock on every host.
 /// The shift is log2 nanoseconds per instruction across all virtual CPUs.
 /// Wall timers and the firmware's RTC are independent of this budget.
@@ -118,9 +118,7 @@ impl Tcg {
     pub(crate) fn uses_instruction_clock(self, xring: bool) -> bool {
         match self {
             Self::Parallel => false,
-            Self::Single { timed_graphics, .. } => {
-                timed_graphics || xring || cfg!(target_os = "linux")
-            }
+            Self::Single { timed_graphics, .. } => timed_graphics || xring || cfg!(unix),
         }
     }
 
@@ -255,14 +253,10 @@ pub struct Model {
 }
 
 // Cold flash formatting and the first app database import can take minutes
-// under Linux TCG. These are ceilings, never sleeps. The guest's own signals
+// under Unix TCG. These are ceilings, never sleeps. The guest's own signals
 // still decide readiness. Keep the existing Windows limits.
 const fn boot_limit(seconds: u64) -> u64 {
-    if cfg!(target_os = "linux") {
-        4 * seconds
-    } else {
-        seconds
-    }
+    if cfg!(unix) { 4 * seconds } else { seconds }
 }
 
 /// A product is identified by its standard board. Product names are display text only.

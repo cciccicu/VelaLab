@@ -21,14 +21,19 @@ pub(super) async fn open(port: u16, addr: &str, key: &str) -> Result<()> {
     {
         use anyhow::Context;
         use std::process::Stdio;
-        let status = tokio::process::Command::new("xdg-open")
+        let opener = if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        let status = tokio::process::Command::new(opener)
             .arg(url)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .status()
             .await
-            .context("无法启动 xdg-open")?;
+            .with_context(|| format!("无法启动 {opener}"))?;
         ensure!(status.success(), "无法打开 AstroBox，请检查 URL 协议注册");
         Ok(())
     }

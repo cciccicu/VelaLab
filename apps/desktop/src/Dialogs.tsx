@@ -8,6 +8,7 @@ import { DeviceSystem } from './DeviceSystem'
 import { useOfficialCreate } from './OfficialCreate'
 import { CreationView, useCreation } from './CreationView'
 import { FirmwareCache } from './Maintenance'
+import { modifier } from './platform'
 
 export type DialogName = 'new' | 'official' | 'settings' | 'config' | 'system' | 'delete' | 'force' | 'restart' | 'clone' | 'reset'
 type Service = 'enabled' | 'disabled' | 'removed'
@@ -274,7 +275,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
             <X />
           </button>
         </header>
-        {(create || sdk) && (
+        {(create || sdk) && ctl.catalogue.officialSupported && (
           <nav className="pref-tabs">
             <button type="button" aria-pressed={create} disabled={busy} onClick={() => onPage('new')}>真机固件模拟器</button>
             <button type="button" aria-pressed={sdk} disabled={busy} onClick={() => onPage('official')}>官方模拟器（不建议使用）</button>
@@ -371,12 +372,12 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                 onChange={(shortcuts) => change({ shortcuts })}
               />
               {[
-                ['截取屏幕', 'Ctrl', 'Shift', 'S'],
-                ['显示或隐藏设备栏', 'Ctrl', 'B'],
-                ['打开设置', 'Ctrl', ','],
-                ['显示或隐藏底栏', 'Ctrl', 'J'],
-                ['打开对应的调试工具', 'Ctrl', '1 – 9、0'],
-                ['定位当前工具的搜索框或文件路径', 'Ctrl', 'F'],
+                ['截取屏幕', modifier, 'Shift', 'S'],
+                ['显示或隐藏设备栏', modifier, 'B'],
+                ['打开设置', modifier, ','],
+                ['显示或隐藏底栏', modifier, 'J'],
+                ['打开对应的调试工具', modifier, '1 – 9、0'],
+                ['定位当前工具的搜索框或文件路径', modifier, 'F'],
               ].map(([action, ...keys]) => (
                 <div className="switch-row" key={action}>
                   {action}

@@ -38,7 +38,9 @@ VelaLab 是一套面向小米 Vela 的开发工具。选一款手环或手表，
 
 ## 从哪里开始
 
-**Windows x64** 用户可以从 [Releases](https://github.com/cciccicu/VelaLab/releases) 查看可用安装包。核心组件已包含模拟器、命令行和 MCP 服务。想用鼠标操作设备，安装时勾选 **VelaLab Emulator UI**。也可以按[构建说明](docs/BUILD.md)从源码构建 Windows 或 Linux x86_64 版本。
+**Windows x64** 用户可以从 [Releases](https://github.com/cciccicu/VelaLab/releases) 查看可用安装包。核心组件已包含模拟器、命令行和 MCP 服务。想用鼠标操作设备，安装时勾选 **VelaLab Emulator UI**。
+
+**从源码构建** 支持 [Windows x64](docs/BUILD.md#windows-宿主) 和 [Linux x86_64](docs/BUILD.md#linux)，两端都能运行图形界面。[macOS](docs/BUILD.md#macos) 已提供 Apple Silicon 和 Intel 构建入口，尚待在 Mac 上实测。
 
 第一次用，建议先试试内置表盘编译器。在空目录打开终端，执行下面两条命令，无需下载固件。
 

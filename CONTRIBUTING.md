@@ -19,8 +19,8 @@
 ```
 
 ```sh
-# Linux
-bash scripts/build-linux.sh --modules-only
+# Linux 和 macOS
+bash scripts/build-unix.sh --modules-only
 ```
 
 随后可以单独检查正在改的包，例如 `cargo check --locked -p velalab-watchface`。要运行设备还需要[构建 QEMU](docs/BUILD.md#windows-qemu)。开发时可将 `VELALAB_HOME` 设成一个独立目录的**绝对路径**，把测试设备和日常使用的实例分开。

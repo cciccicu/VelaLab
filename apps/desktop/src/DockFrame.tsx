@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import { ActionMenu } from './ActionMenu'
+import { modifier } from './platform'
 import {
   closeTab,
   groups,
@@ -63,7 +64,7 @@ type Controls = {
   shortcuts: boolean
   connections: Partial<Record<Tab, boolean>>
 }
-const shortcut = (tab: Tab) => (ids.indexOf(tab) < 10 ? 'Ctrl+' + ((ids.indexOf(tab) + 1) % 10) : '')
+const shortcut = (tab: Tab) => (ids.indexOf(tab) < 10 ? modifier + '+' + ((ids.indexOf(tab) + 1) % 10) : '')
 
 export function ToolMenu({ layout, arrange, shortcuts, connections, panel, official }: Controls & { panel?: Panel }) {
   return (

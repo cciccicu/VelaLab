@@ -42,12 +42,10 @@ fn local_executable() -> Result<PathBuf> {
     Ok(env::current_exe()?)
 }
 
-/// Resolve the installation from bin/, and the user's data independently.
+/// Resolve the installation from the executable, and the user's data independently.
 pub fn local_host() -> Result<Host> {
     let exe = local_executable()?;
-    let bin = exe.parent().context("无法确定程序目录")?;
-    let root = bin.parent().context("无法确定 VelaLab 根目录")?;
-    Host::at_root(root)
+    Host::at_root(velalab_paths::installation_root(&exe)?)
 }
 
 impl Host {

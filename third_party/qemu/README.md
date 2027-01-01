@@ -1,6 +1,6 @@
 # QEMU 硬件实现
 
-硬件实现已合入公开 Fork，对应 [BEST1700 早期传感器 ROM](https://github.com/cciccicu/qemu-miwear/commit/aa3b444) 和 [BES 板型与接线](https://github.com/cciccicu/qemu-miwear/commit/ca4debe70dd412390f30f546b7fee9d4d98ea786)。Windows 和 Linux 默认使用[固定提交](source.sh)，无需单独应用补丁。
+硬件实现已合入公开 Fork，对应 [BEST1700 早期传感器 ROM](https://github.com/cciccicu/qemu-miwear/commit/aa3b444) 和 [BES 板型与接线](https://github.com/cciccicu/qemu-miwear/commit/ca4debe70dd412390f30f546b7fee9d4d98ea786)。Windows、Linux 和 macOS 默认使用[固定提交](source.sh)，无需单独应用补丁。
 
 ## 调试增强
 

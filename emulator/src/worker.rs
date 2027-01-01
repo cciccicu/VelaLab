@@ -329,11 +329,11 @@ pub(super) async fn start(
         "driver=bes.btss,property=chardev,value=bt",
     ]);
     clock::configure(&mut cmd, d.model.tcg, d.model.is_xring());
-    // Match bes_btss.c's two timing constraints on Linux TCG. AppBringUp
+    // Match bes_btss.c's two timing constraints on Unix TCG. AppBringUp
     // closes the temporary RX mailbox immediately after taking TX-done:
     // a late vendor response asserts in hal_intersys_rx_irq_handler.
     // HCI_Reset, conversely, must leave time to consume TX-done.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if d.model.chip == "best1503" {
         cmd.args([
             "-global",

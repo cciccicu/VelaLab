@@ -65,7 +65,7 @@ mod tests {
                 &format!("shift={shift}"),
             ];
             assert_eq!(args(mode, true), expected);
-            let n = if cfg!(target_os = "linux") { 4 } else { 2 };
+            let n = if cfg!(unix) { 4 } else { 2 };
             assert_eq!(args(mode, false), &expected[..n]);
         }
     }

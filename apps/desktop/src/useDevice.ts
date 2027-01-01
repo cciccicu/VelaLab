@@ -9,7 +9,9 @@ export type Binding = { device: Device; key: string }
 export type FrameSink = { last?: ArrayBuffer; draw?: (data: ArrayBuffer) => void }
 
 export function useDevice(hardwareVisible: boolean) {
-  const [catalogue, setCatalogue] = useState<Catalogue>({ items: [], models: [], issues: [], initial: null })
+  const [catalogue, setCatalogue] = useState<Catalogue>({
+    items: [], models: [], issues: [], initial: null, officialSupported: false,
+  })
   const [selection, setSelection] = useState<Binding>()
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState('')

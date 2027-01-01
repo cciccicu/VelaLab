@@ -12,9 +12,9 @@ fn zone_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"/+_-".contains(&b))
 }
 
-// On Linux chrono::Local honors TZ, while iana_time_zone reads the system
+// On Unix chrono::Local honors TZ, while iana_time_zone reads the system
 // default. Firmware can prefer the persisted name over the numeric offset.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn named_zone(tz: &str) -> Option<&str> {
     let tz = tz.strip_prefix(':').unwrap_or(tz);
     let name = tz.strip_prefix("/usr/share/zoneinfo/").unwrap_or(tz);
@@ -29,7 +29,7 @@ fn named_zone(tz: &str) -> Option<&str> {
 
 /// Use the same installed zone for initial preferences and the paired clock.
 pub fn host_zone() -> Result<String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if let Some(tz) = std::env::var_os("TZ") {
         let tz = tz.to_str().context("TZ 不是有效的时区名称")?;
         if matches!(tz, "" | "UTC0" | "GMT0") {
@@ -44,7 +44,7 @@ pub fn host_zone() -> Result<String> {
     Ok(name)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 #[test]
 fn tz_must_name_an_installed_zone() {
     for tz in ["../etc/hosts", "/etc/passwd", "GMT-8:00", "", "foo//bar"] {

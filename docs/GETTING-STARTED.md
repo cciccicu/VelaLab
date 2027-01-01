@@ -15,7 +15,7 @@
 | 编辑器扩展 | 想在 [VS Code](../apps/vscode/README.md) 中构建和运行。它可以独立于图形界面安装 |
 | [Python SDK](../sdk/python/README.md) | 想写自动化脚本或模拟手机通信。用运行脚本的 Python 单独安装 |
 
-**从源码构建**　见 [Windows](BUILD.md#windows-宿主) 或 [Linux x86_64](BUILD.md#linux)。本页的命令行示例会用到 QEMU 和 Guest Tools，构建时在 Windows 加 `-Guest` 或 `-EmulatorUI`，在 Linux 加 `--guest`。把构建目录下的 `bin` 加入 PATH。
+**从源码构建**　见 [Windows](BUILD.md#windows-宿主)、[Linux x86_64](BUILD.md#linux) 或 [macOS](BUILD.md#macos)。本页的命令行示例会用到 QEMU 和 Guest Tools，构建时在 Windows 加 `-Guest` 或 `-EmulatorUI`，在 Linux 和 macOS 加 `--guest` 或 `--emulator-ui`。把构建目录下的 `bin` 加入 PATH。
 
 重新打开终端，运行 `velalab --version`。如果找不到命令，先检查当前终端是否能找到安装目录下的 `bin`。Windows 默认安装位置是 `%LOCALAPPDATA%\Programs\VelaLab`。
 

@@ -24,7 +24,13 @@ export type Model = {
   xring: boolean
   experimental: boolean
 }
-export type Catalogue = { items: Device[]; models: Model[]; issues: string[]; initial: string | null }
+export type Catalogue = {
+  items: Device[]
+  models: Model[]
+  issues: string[]
+  initial: string | null
+  officialSupported: boolean
+}
 export function modelLabel(name: string, board: string) {
   const suffix = ' (' + board.toUpperCase() + ')'
   return name.endsWith(suffix) ? name.slice(0, -suffix.length) : name

@@ -1,6 +1,20 @@
 //! User data is independent of the installation directory and Cargo profile.
 use anyhow::{Context, Result, ensure};
-use std::{env, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
+
+/// The macOS app bundle sits beside bin/ and libexec/ in the installation.
+pub fn installation_root(executable: &Path) -> Result<&Path> {
+    let dir = executable.parent().context("无法确定程序目录")?;
+    if cfg!(target_os = "macos") && dir.ends_with("Contents/MacOS") {
+        dir.ancestors().nth(3)
+    } else {
+        dir.parent()
+    }
+    .context("无法确定 VelaLab 根目录")
+}
 
 pub fn home() -> Result<PathBuf> {
     if let Some(value) = env::var_os("VELALAB_HOME") {
@@ -18,7 +32,9 @@ pub fn home() -> Result<PathBuf> {
                 .is_some_and(|s| s.to_string_lossy().starts_with("#!sandbox."))
         })
         .or_else(|| env::home_dir().map(|path| path.join("AppData/Local")));
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    let base = env::home_dir().map(|path| path.join("Library/Application Support"));
+    #[cfg(not(any(windows, target_os = "macos")))]
     let base = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())

@@ -44,7 +44,12 @@ pub(super) async fn run(
         format!("target remote 127.0.0.1:{port}")
     };
 
-    let mut cmd = tokio::process::Command::new("gdb-multiarch");
+    let debugger = if cfg!(target_os = "macos") {
+        "arm-none-eabi-gdb"
+    } else {
+        "gdb-multiarch"
+    };
+    let mut cmd = tokio::process::Command::new(debugger);
     cmd.args(["-nx", "-q", "--interpreter=mi2"]);
     for init in [
         "set confirm off",
@@ -62,7 +67,7 @@ pub(super) async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("无法启动 gdb-multiarch，请将其所在目录加入 PATH")?;
+        .with_context(|| format!("无法启动 {debugger}，请将其所在目录加入 PATH"))?;
     let mut input = child.stdin.take().unwrap();
     let mut records = BufReader::new(child.stdout.take().unwrap()).lines();
     let mut errors = BufReader::new(child.stderr.take().unwrap()).lines();

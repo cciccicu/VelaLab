@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { modified, modifier } from './platform'
 import { Check, Code2, Copy, Eraser, Keyboard, Play, Unplug, X } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
@@ -184,7 +185,7 @@ export function Terminal({
       cursorBlink: true,
       cursorStyle: 'bar',
       fontSize: 13,
-      fontFamily: 'Consolas, "Microsoft YaHei UI", monospace',
+      fontFamily: 'Consolas, "Microsoft YaHei UI", Menlo, "DejaVu Sans Mono", monospace',
       lineHeight: 1.25,
       disableStdin: true,
     })
@@ -198,7 +199,7 @@ export function Terminal({
     })
     resize.observe(element)
     term.attachCustomKeyEventHandler((event) => {
-      if (event.ctrlKey && event.key.toLowerCase() === 'c' && (term.hasSelection() || event.shiftKey)) {
+      if (modified(event) && event.key.toLowerCase() === 'c' && (term.hasSelection() || event.shiftKey)) {
         if (event.type === 'keydown') {
           event.preventDefault()
           void copyTerminal()
@@ -392,7 +393,7 @@ export function Terminal({
           className="icon"
           hidden={showCommand}
           aria-label={copied ? '已复制' : '复制终端内容'}
-          data-hint={copied ? '已复制' : '复制选区，未选中时复制全部输出（Ctrl+Shift+C）'}
+          data-hint={copied ? '已复制' : '复制选区，未选中时复制全部输出（' + modifier + '+Shift+C）'}
           onClick={copyTerminal}
         >
           {copied ? <Check /> : <Copy />}

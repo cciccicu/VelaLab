@@ -71,7 +71,7 @@ python3 compilers/watchface/fixtures/projects.py bin/velalab "${CARGO_TARGET_DIR
 
 ## 从仓库根目录开始
 
-新 Linux 环境先按[构建说明](../../../docs/BUILD.md#linux)执行 `bash scripts/build-linux.sh --release --fetch`。已有对应依赖和 QEMU 时，更新 Rust 程序可用 `bash scripts/build-linux.sh --release --rust-only`。
+新 Linux 环境先按[构建说明](../../../docs/BUILD.md#linux)执行 `bash scripts/build-unix.sh --release --fetch`。已有对应依赖和 QEMU 时，更新 Rust 程序可用 `bash scripts/build-unix.sh --release --rust-only`。
 
 ```bash
 v=bin/velalab

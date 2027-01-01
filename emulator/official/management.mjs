@@ -4,11 +4,14 @@ import { catalog, release, host, installPart, loadToolkit, VvdStore } from './in
 import { profile, screenFor, dpi } from './profile.mjs'
 import { validateName } from './vvd.mjs'
 
+function dataDirectory() {
+  if (process.platform === 'win32') return process.env.LOCALAPPDATA || join(homedir(), 'AppData/Local')
+  if (process.platform === 'darwin') return join(homedir(), 'Library/Application Support')
+  return process.env.XDG_DATA_HOME || join(homedir(), '.local/share')
+}
+
 export function environment(values = {}) {
-  const base = process.platform === 'win32'
-    ? process.env.LOCALAPPDATA || join(homedir(), 'AppData/Local')
-    : process.env.XDG_DATA_HOME || join(homedir(), '.local/share')
-  const home = process.env.VELALAB_HOME || join(base, 'velalab')
+  const home = process.env.VELALAB_HOME || join(dataDirectory(), 'velalab')
   const root = resolve(values.root || join(home, 'official'))
   const toolkit = values.toolkit || join(home, 'toolchains/quickapp/2.0.5/node_modules/aiot-toolkit')
   const store = () => new VvdStore(loadToolkit(toolkit), root)

@@ -51,7 +51,7 @@ pub(super) fn prepare(dest: &Path) -> Result<tempfile::TempDir> {
 pub(super) fn publish(tmp: tempfile::TempDir, dest: &Path) -> Result<()> {
     // Publishing must not replace another creator's directory, even if
     // that creator appeared while we were populating the image.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
         crate::writing(
@@ -60,7 +60,7 @@ pub(super) fn publish(tmp: tempfile::TempDir, dest: &Path) -> Result<()> {
             renameat_with(CWD, tmp.path(), CWD, dest, RenameFlags::NOREPLACE).map_err(Into::into),
         )?;
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     crate::writing(dest, "保存实例", fs::rename(tmp.path(), dest))?;
     Ok(())
 }

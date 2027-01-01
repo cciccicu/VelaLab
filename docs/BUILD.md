@@ -2,7 +2,7 @@
 
 拿到安装包后，按[快速开始](GETTING-STARTED.md)操作即可。下面列出安装位置、源码构建和固件管理的细节。
 
-从源码运行模拟器需要两部分。Windows 分别构建 [VelaLab 程序](#windows-宿主)和 [QEMU](#windows-qemu)，Linux 可[一次构建两者](#linux)。只编译快应用或表盘时无需启动模拟器。
+从源码运行模拟器需要两部分。Windows 分别构建 [VelaLab 程序](#windows-宿主)和 [QEMU](#windows-qemu)，[Linux](#linux) 和 [macOS](#macos) 可一次构建两者。只编译快应用或表盘时无需启动模拟器。
 
 ## Windows 安装程序
 
@@ -43,11 +43,11 @@ rustup target add thumbv7m-none-eabi
 
 ## VS Code 插件
 
-Windows 与 Linux 构建脚本均会生成扩展所需的 Rust 后端。准备 VSIX、配置安装根目录与开发调试方法见 [VS Code 插件](../apps/vscode/README.md)。使用设备端实时日志和 NSH 需要 Guest Tools。插件在 VS Code 1.106 及以上版本的辅助侧边栏内显示模拟器。Windows 下用 `-Guest` 即可准备插件所需的设备端工具，模拟器图形界面可单独选装。
+各平台构建脚本都会生成扩展所需的 Rust 后端。准备 VSIX、配置安装根目录与开发调试方法见 [VS Code 插件](../apps/vscode/README.md)。使用设备端实时日志和 NSH 需要 Guest Tools。插件在 VS Code 1.106 及以上版本的辅助侧边栏内显示模拟器。Windows 下用 `-Guest` 即可准备插件所需的设备端工具，模拟器图形界面可单独选装。
 
 ## 程序与数据目录
 
-从源码构建时，仓库根目录就是程序根目录。分发时保留 `bin/` 和 `libexec/` 的相对位置，只把 `bin/` 加入 PATH。Linux 程序名去掉 `.exe`。
+从源码构建时，仓库根目录就是程序根目录。分发时保留 `bin/` 和 `libexec/` 的相对位置，只把 `bin/` 加入 PATH。Linux 和 macOS 程序名去掉 `.exe`。
 
 | 程序相对路径 | 用途 |
 |---|---|
@@ -60,7 +60,7 @@ Windows 与 Linux 构建脚本均会生成扩展所需的 Rust 后端。准备 V
 | `libexec/qemu/` | QEMU、动态库与键盘映射，由管理进程启动 |
 | `libexec/velalab-guest.elf` | 可选的[原生服务](../emulator/guest/main.rs)，跨机型共用 |
 
-Windows 的用户数据根目录默认为 `%LOCALAPPDATA%\velalab`。Linux 使用 `$XDG_DATA_HOME/velalab`，通常为 `~/.local/share/velalab`。设置 `VELALAB_HOME` 可用**绝对路径**指定整个数据根目录。CLI、模拟器图形界面、VS Code、MCP 和 Python SDK 使用同一个规则。
+Windows 的用户数据根目录默认为 `%LOCALAPPDATA%\velalab`。Linux 使用 `$XDG_DATA_HOME/velalab`，通常为 `~/.local/share/velalab`。macOS 使用 `~/Library/Application Support/velalab`。设置 `VELALAB_HOME` 可用**绝对路径**指定整个数据根目录。CLI、模拟器图形界面、VS Code、MCP 和 Python SDK 使用同一个规则。
 
 | 数据相对路径 | 内容 |
 |---|---|
@@ -90,7 +90,7 @@ export PATH="$PWD/bin:$PATH"
 - BES Watch S3、S4 系列、Watch S5 41mm、REDMI Watch 6 国内版与国际版、手环 10 Pro 从完整 OTA 提取独立的 `bes-gnss.bin`。手环 10 Pro 和 Watch S5 41mm 还会写入定位芯片的工厂信息。
 - REDMI Watch 6 的两版固件还需要在 NOR 中写入音频处理器镜像。详见[硬件输入与实测](SENSORS.md)。
 
-Windows 和 Linux 的构建脚本默认与 Cargo 共用工作区根目录下的 `target/`。可用 `CARGO_TARGET_DIR` 统一指定其他位置。首次准备好 `.local/upstream/astrobox` 后，可以在 [Cargo 工作区](../Cargo.toml) 单独检查[模拟器库](../emulator/Cargo.toml)。
+各平台的构建脚本默认与 Cargo 共用工作区根目录下的 `target/`。可用 `CARGO_TARGET_DIR` 统一指定其他位置。首次准备好 `.local/upstream/astrobox` 后，可以在 [Cargo 工作区](../Cargo.toml) 单独检查[模拟器库](../emulator/Cargo.toml)。
 
 ```powershell
 cargo check --locked -p velalab-emulator --lib
@@ -110,26 +110,55 @@ bash scripts/build-qemu.sh
 
 ## Linux
 
-在 Linux x86_64 上准备 Rust 1.95 或更高版本。Debian 需要 `build-essential git ninja-build pkg-config python3-venv libglib2.0-dev libpixman-1-dev zlib1g-dev`。首次获取指定版本的上游源码并构建宿主与 QEMU，执行以下命令。
+Linux x86_64 可构建核心和 VelaLab Emulator UI。准备 Rust 1.95 或更高版本。以 Debian 为例，在仓库根目录执行以下命令。
 
 ```bash
-bash scripts/build-linux.sh --release --fetch
-./bin/velalab emulator presets
-```
-
-只需使用 Cargo 检查离线库时，先执行 `bash scripts/build-linux.sh --modules-only` 准备工作区依赖。此命令不下载或构建 QEMU。
-
-后续只改 Rust 代码时执行 `bash scripts/build-linux.sh --release --rust-only`。省略 `--release` 使用开发配置。`JOBS` 控制并行度。Linux 版程序与 Windows 版的目录布局和命令参数一致，文件名没有 `.exe` 后缀。两端只在构建 QEMU 时需要 Python。
-
-Linux 下使用 Guest Tools 时执行以下命令。若已有同一版本的 QEMU，可把构建命令中的 `--fetch` 换成 `--rust-only`。
-
-```bash
+sudo apt install build-essential git ninja-build pkg-config python3-venv \
+    libglib2.0-dev libpixman-1-dev zlib1g-dev libssl-dev
+# 图形界面还需要 Node.js 和 npm（本地使用 Node.js 24）
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev
 rustup target add thumbv7m-none-eabi
-bash scripts/build-linux.sh --release --guest --fetch
-bash scripts/test-guest-rom.sh
+bash scripts/build-unix.sh --release --emulator-ui --fetch
+./bin/velalab-emulator-ui
 ```
 
-最后一条命令分别按两个 ROM 窗口链接同一份源码，比较可执行字节。设备程序只依赖 Rust `core`，采用 Thumb 小端、位置无关的只读代码和数据。链接脚本拒绝静态可写段。构建不需要 Vela SDK、Canopus 或额外的 ARM 链接器。安装与运行时都检查接口版本，改动共用的 ABI 或协议后请一起重编宿主和设备程序。
+请在图形会话里启动窗口。文件选择和截图另存为需要桌面环境的 XDG Desktop Portal 后端，例如 `xdg-desktop-portal-gtk`。如果系统缺少中文字体，可安装 `fonts-noto-cjk`。无桌面的服务器可[只构建核心](#命令行与增量构建)。
+
+## macOS
+
+目标为 Apple Silicon 和 Intel Mac，使用当前机器的原生架构构建。两个目标均通过 Rust 交叉检查，尚未在 Mac 上验证链接、应用包和开机。先安装 Xcode Command Line Tools、Rust 1.95 或更高版本及 Homebrew，再执行以下命令。
+
+```bash
+brew install git make ninja pkgconf python glib pixman node
+rustup target add thumbv7m-none-eabi
+bash scripts/build-unix.sh --release --emulator-ui --fetch
+open "VelaLab Emulator UI.app"
+```
+
+生成的 `.app` 使用本地签名，和 `bin/`、`libexec/` 放在同一目录。移动时请保留这三个条目的相对位置。也可以在终端运行 `./bin/velalab-emulator-ui`，让窗口继承当前终端的 PATH，方便调用外部调试器。
+
+macOS 使用原厂固件和 QEMU。小米官方 SDK 镜像目前没有对应的宿主程序，窗口不会显示这个选项。快应用工具链里的 `darwin_aiotjsc` 是 Intel 程序，Apple Silicon 上使用它编译 JSC 需要 Rosetta 2。
+
+## 命令行与增量构建
+
+Linux 和 macOS 共用 [build-unix.sh](../scripts/build-unix.sh)。`--emulator-ui` 包含 Guest Tools。只需核心时可以省略图形界面的依赖。
+
+```bash
+# 只准备 Cargo 工作区依赖，不构建 QEMU
+bash scripts/build-unix.sh --modules-only
+
+# 命令行、MCP、模拟器、VS Code 后端和 Guest Tools
+rustup target add thumbv7m-none-eabi
+bash scripts/build-unix.sh --release --guest --fetch
+./bin/velalab emulator presets
+
+# 复用已有的 QEMU，更新图形界面和核心
+bash scripts/build-unix.sh --release --emulator-ui --rust-only
+```
+
+不需要 Guest Tools 时可省略 `--guest` 和 ARM 目标安装步骤。省略 `--release` 使用开发配置。`JOBS` 控制并行度。切换到使用不同 QEMU 提交的分支后，重新执行带 `--fetch` 的构建命令。
+
+如需检查 Guest Tools 的位置无关性，运行 `bash scripts/test-guest-rom.sh`。脚本分别按两个 ROM 窗口链接同一份源码，比较可执行字节。设备程序只依赖 Rust `core`，无需 Vela SDK、Canopus 或额外的 ARM 链接器。改动共用的 ABI 或协议后请一起重编宿主和设备程序。
 
 ### 指定板型验证固件
 
@@ -152,13 +181,13 @@ git -c core.autocrlf=false clone -b velalab https://github.com/cciccicu/qemu-miw
 # Windows，MSYS2 UCRT64
 bash scripts/build-qemu.sh --qemu-source ../qemu-miwear
 
-# Linux
-bash scripts/build-linux.sh --release --guest --qemu-source ../qemu-miwear
+# Linux 和 macOS
+bash scripts/build-unix.sh --release --guest --qemu-source ../qemu-miwear
 ```
 
-这两条构建命令都使用指定工作树的 `build/` 做增量编译，不切换提交。Linux 首次配置本地源码时由 QEMU 准备所需子项目。只想试用已编译的程序时，设置 `VELALAB_QEMU` 指向可执行文件即可。
+这两条构建命令都使用指定工作树的 `build/` 做增量编译，不切换提交。Linux 和 macOS 首次配置本地源码时由 QEMU 准备所需子项目。只想试用已编译的程序时，设置 `VELALAB_QEMU` 指向可执行文件即可。
 
-联调通过后先把硬件改动推到 Fork，再更新 VelaLab 中的 `qemu_rev`。Linux 的 `--qemu-archives` 使用同一提交生成的 `qemu-miwear.tar.gz` 和四份子项目归档。在 Fork 根目录按[版本文件](../third_party/qemu/source.sh)中的命令生成对应的 `qemu_archive_sha256`。
+联调通过后先把硬件改动推到 Fork，再更新 VelaLab 中的 `qemu_rev`。Unix 构建脚本的 `--qemu-archives` 使用同一提交生成的 `qemu-miwear.tar.gz` 和四份子项目归档。在 Fork 根目录按[版本文件](../third_party/qemu/source.sh)中的命令生成对应的 `qemu_archive_sha256`。
 
 ## 新建开发设备
 
@@ -230,7 +259,7 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 ## 源码与改动
 
-[上游依赖说明](../third_party/README.md)列出了固定版本、源码仓库、补丁用途和许可信息。更新依赖时，Windows 和 Linux 共用两份文件。
+[上游依赖说明](../third_party/README.md)列出了固定版本、源码仓库、补丁用途和许可信息。更新依赖时，各平台共用两份文件。
 
 - [AstroBox 模块清单](../third_party/astrobox/revisions.txt)指定 Core、Bluetooth、Pb 的提交和补丁顺序。切换版本或替换已有补丁时，先移走对应的 `.local/upstream/astrobox/<模块>` 目录，再运行准备命令。脚本会保留已有工作树，遇到版本不符会直接报错。
 - [QEMU 版本文件](../third_party/qemu/source.sh)指定 Fork、提交和源码归档校验值。硬件改动先在[本地联调](#本地联调-qemu)，确认后提交到 Fork，再更新这里的版本。

@@ -187,7 +187,7 @@ asyncio.run(main())
 
 ## 从源码构建与验证
 
-先按[构建说明](../../docs/BUILD.md)准备 Rust 工作区和固定版本的 `.local/upstream/astrobox`。Linux 完整入口为 `bash scripts/build-linux.sh --release --guest --fetch`，Windows 参考同一文档的 PowerShell 和 QEMU 步骤。安装绑定本身无需启动或构建 QEMU。进入 `sdk/python`，在虚拟环境内执行以下命令。
+先按[构建说明](../../docs/BUILD.md)准备 Rust 工作区和固定版本的 `.local/upstream/astrobox`。Linux 完整入口为 `bash scripts/build-unix.sh --release --guest --fetch`，Windows 参考同一文档的 PowerShell 和 QEMU 步骤。安装绑定本身无需启动或构建 QEMU。进入 `sdk/python`，在虚拟环境内执行以下命令。
 
 ```bash
 python -m pip install "maturin>=1.10,<2" pytest pytest-asyncio mypy ruff

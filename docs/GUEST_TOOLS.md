@@ -8,11 +8,11 @@
 
 ## 先启动一台
 
-按[构建说明](BUILD.md)同时构建 QEMU、宿主和设备程序。Linux x86_64 可从仓库根目录执行以下命令。没有本地固件缓存时，创建实例会读取预设指定的原厂全量 OTA，也可用 `--ota 路径` 指定本地文件。
+按[构建说明](BUILD.md)同时构建 QEMU、宿主和设备程序。Linux 和 macOS 可从仓库根目录执行以下命令。没有本地固件缓存时，创建实例会读取预设指定的原厂全量 OTA，也可用 `--ota 路径` 指定本地文件。
 
 ```bash
 rustup target add thumbv7m-none-eabi
-bash scripts/build-linux.sh --release --guest --fetch
+bash scripts/build-unix.sh --release --guest --fetch
 v=./bin/velalab
 "$v" emulator create n66@3.1.32 lab9 --debug-service enabled --setup zh_CN
 "$v" device lab9 start --debug

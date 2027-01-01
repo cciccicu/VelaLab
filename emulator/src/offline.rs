@@ -105,7 +105,7 @@ fn copy_image(mut source: File, dest: &mut File) -> Result<u64> {
             }
             // On hosts that expose holes skip the rest of the extent.
             // Filesystems without SEEK_DATA retain the zero-buffer path.
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             if pos < size {
                 use rustix::{
                     fs::{SeekFrom::Data, seek},

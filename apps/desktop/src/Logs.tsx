@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
 } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { modified, modifier } from './platform'
 import {
   ArrowDownToLine,
   Copy,
@@ -27,6 +28,8 @@ import { Picker } from './Picker'
 import { ActionMenu } from './ActionMenu'
 import { guest, options, useLogFeed, type Entry, type Row, type Source } from './useLogFeed'
 import './logs.css'
+
+const selectionHint = modifier + ' 点选多条，Shift 连选，' + modifier + '+C 复制'
 
 export type LogFilter = { source: 'quickapp' | 'system'; task: string }
 type Props = {
@@ -282,11 +285,11 @@ function LogStream({
   function keyDown(e: KeyboardEvent) {
     if (e.target !== view.current) return
     if (e.key === 'Escape') unselect()
-    if (['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) && !e.ctrlKey) {
+    if (['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key) && !modified(e)) {
       e.preventDefault()
       move(e.key, e.shiftKey)
     }
-    if (!e.ctrlKey && !e.metaKey) return
+    if (!modified(e)) return
     if (e.key.toLowerCase() === 'c' && picked.length && window.getSelection()?.isCollapsed) {
       e.preventDefault()
       void copy(textOf(picked))
@@ -504,14 +507,14 @@ function LogStream({
         className="log-body"
         ref={view}
         tabIndex={0}
-        aria-label="日志列表，Ctrl 点选多条，Shift 连选，Ctrl+C 复制"
+        aria-label={'日志列表，' + selectionHint}
         onScroll={({ currentTarget: el }) => {
           if (!active) return
           const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 6
           setBookmark((old) => (atEnd ? null : (old ?? lastId)))
         }}
         onMouseDown={(e) => {
-          if (e.shiftKey || e.ctrlKey || e.metaKey) {
+          if (e.shiftKey || modified(e)) {
             e.preventDefault()
             window.getSelection()?.removeAllRanges()
             view.current?.focus({ preventScroll: true })
@@ -523,7 +526,7 @@ function LogStream({
           const row = target.closest<HTMLElement>('[data-line]')
           if (row) {
             view.current?.focus({ preventScroll: true })
-            selectRow(Number(row.dataset.line), e.ctrlKey || e.metaKey, e.shiftKey)
+            selectRow(Number(row.dataset.line), modified(e), e.shiftKey)
           } else unselect()
         }}
         onCopy={(e) => {
@@ -570,7 +573,7 @@ function LogStream({
         </span>
         {picked.length > 0 ? (
           <>
-            <button onClick={() => copy(textOf(picked))} data-hint="Ctrl 点选多条，Shift 连选，Ctrl+C 复制">
+            <button onClick={() => copy(textOf(picked))} data-hint={selectionHint}>
               <Copy />
               复制 {picked.length} 条
             </button>

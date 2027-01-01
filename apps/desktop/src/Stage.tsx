@@ -29,6 +29,7 @@ import {
 import type { DialogName } from './Dialogs'
 import { useResourceDrop, type Installer } from './Installer'
 import { useViewport } from './useViewport'
+import { modified, modifier } from './platform'
 import { ActionMenu } from './ActionMenu'
 import { sendInput, type Box, type Point, type Preferences, type Skin } from './api'
 import type { Controller } from './useDevice'
@@ -190,7 +191,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
                 onLostPointerCapture={up}
                 onContextMenu={(e) => e.preventDefault()}
                 onWheel={(e) => {
-                  if (online && !e.ctrlKey && model!.crown && e.deltaY)
+                  if (online && !modified(e) && model!.crown && e.deltaY)
                     send({ kind: 'wheel', steps: Math.sign(e.deltaY) })
                 }}
               />
@@ -317,7 +318,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
           </button>
           <button
             className="icon"
-            aria-label={prefs.shortcuts ? '截取屏幕 · Ctrl+Shift+S' : '截取屏幕'}
+            aria-label={prefs.shortcuts ? '截取屏幕 · ' + modifier + '+Shift+S' : '截取屏幕'}
             disabled={!token || !!busy}
             onClick={() => operate('capture', prefs.raw, prefs.screenshotDir)}
           >
@@ -367,7 +368,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
         </button>
         <button
           className="zoom-text"
-          data-hint="恢复 100% · Ctrl + 滚轮缩放，中键拖动平移"
+          data-hint={'恢复 100% · 按住 ' + modifier + ' 滚动缩放、拖动平移'}
           onClick={() => reset(1)}
         >
           {Math.round(scale * 100)}%

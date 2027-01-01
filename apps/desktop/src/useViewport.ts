@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { modified } from './platform'
 
 type Camera = { zoom: number | null; x: number; y: number }
 const center: Camera = { zoom: null, x: 0, y: 0 }
@@ -37,7 +38,7 @@ export function useViewport(instance: string, width: number, height: number) {
   useLayoutEffect(() => {
     const el = view.current!
     const wheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return
+      if (!modified(e)) return
       e.preventDefault()
       const r = el.getBoundingClientRect()
       adjust(1.2 ** -Math.sign(e.deltaY), e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2)
@@ -55,9 +56,10 @@ export function useViewport(instance: string, width: number, height: number) {
     frame: {
       ref: view,
       className: 'stage-frame' + (pan ? ' panning' : ''),
-      onPointerDown(e: PointerEvent) {
-        if (e.button !== 1) return
+      onPointerDownCapture(e: PointerEvent) {
+        if (e.button !== 1 && !(e.button === 0 && modified(e))) return
         e.preventDefault()
+        e.stopPropagation()
         e.currentTarget.setPointerCapture(e.pointerId)
         setPan({ pointer: e.pointerId, x: e.clientX - x, y: e.clientY - y })
       },
