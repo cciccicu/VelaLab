@@ -1,41 +1,47 @@
 name: 发布 GitHub Release
 
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       build_run:
-        description: main 分支「正式出包」的运行 ID（包含 macOS 双架构）
+        description: main 分支「正式出包」的运行 ID（包含 macOS 双架构，未完成时自动等待）
         required: true
         type: string
-
-permissions:
-  actions: read
-  contents: write
 
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      checks: read
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      BUILD_RUN: ${{ inputs.build_run }}
+      BUILD_RUN: ${{ inputs.build_run || github.run_id }}
+      BUILD_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: 下载指定构建的发行文件
+      - name: 等待指定构建完成
+        if: inputs.build_run
         run: |
           [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
           commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" \
-            --jq 'select(.path == ".github/workflows/release.yml" and .head_branch == "main" and .conclusion == "success") | .head_sha')
+            --jq 'select(.path == ".github/workflows/release.yml" and .head_branch == "main") | .head_sha')
           if [[ -z "$commit" ]]; then
-            echo "::error::请指定 main 分支已成功完成的「正式出包」运行 ID"
+            echo "::error::请指定 main 分支的「正式出包」运行 ID"
             exit 1
           fi
+          gh run watch "$BUILD_RUN" --interval 30 --compact --exit-status
+          echo "BUILD_COMMIT=$commit" >> "$GITHUB_ENV"
+      - name: 下载发行文件
+        run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
           gh run download "$BUILD_RUN" --name "VelaLab-$version-release" --dir dist
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "BUILD_COMMIT=$commit" >> "$GITHUB_ENV"
       - name: 校验构建产物并准备 Latest 下载文件
         working-directory: dist
         run: |
@@ -53,3 +59,16 @@ jobs:
           title=$(sed -n '1s/^# //p' "$notes")
           tail -n +2 "$notes" | gh release create "v$VERSION" dist/* \
             --target "$BUILD_COMMIT" --title "$title" --notes-file - --latest
+      - name: 核对 Latest 和公开附件
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/latest.json"
+          jq -e --arg tag "v$VERSION" '.tag_name == $tag and (.draft or .prerelease | not)' "$RUNNER_TEMP/latest.json"
+          diff -u <(ls -1 dist | sort) <(jq -r '.assets[] | select(.state == "uploaded") | .name' "$RUNNER_TEMP/latest.json" | sort)
+
+  website:
+    needs: publish
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

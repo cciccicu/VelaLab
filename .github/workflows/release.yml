@@ -3,8 +3,12 @@ name: 正式出包
 on:
   workflow_dispatch:
     inputs:
+      publish:
+        description: 出包成功后发布为 Latest 并更新官网（自动包含两种 macOS 架构）
+        type: boolean
+        default: false
       macos:
-        description: 同时构建 macOS 版本（Apple Silicon 和 Intel）
+        description: 仅出包时也构建 macOS 版本（Apple Silicon 和 Intel）
         type: boolean
         default: false
 
@@ -16,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(inputs.macos && '["windows-2025","macos-15","macos-15-intel"]' || '["windows-2025"]') }}
+        runner: ${{ fromJSON((inputs.macos || inputs.publish) && '["windows-2025","macos-15","macos-15-intel"]' || '["windows-2025"]') }}
     uses: ./.github/workflows/native.yml
     with:
       runner: ${{ matrix.runner }}
@@ -123,3 +127,14 @@ jobs:
           path: dist/
           compression-level: 0
           if-no-files-found: error
+
+  publish:
+    needs: bundle
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      actions: read
+      checks: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/publish.yml

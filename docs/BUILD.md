@@ -266,19 +266,25 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 ### 制作发行包
 
-在 **Actions → [正式出包](https://github.com/cciccicu/VelaLab/actions/workflows/release.yml) → Run workflow** 中选择要发布的分支或标签。需要 macOS 应用时，勾选同时构建 Apple Silicon 和 Intel 版本。
+在 [Actions → 正式出包](https://github.com/cciccicu/VelaLab/actions/workflows/release.yml) 选择 **Run workflow**。默认只构建候选包，不会公开发布。仅构建时可以单独勾选 macOS。
 
-构建通过后，从本次运行的 **Artifacts** 下载 `VelaLab-<版本>-release`。解压后可直接取得以下文件。
+要一次完成正式发布，请选择 `main`，勾选「出包成功后发布为 Latest 并更新官网」。工作流会自动包含两种 macOS 架构。
 
-- Windows x64 安装程序，包含可选的模拟器图形界面和编辑器扩展。
-- Linux x86_64 核心包，在 Debian 12 上构建，包含 CLI、MCP、模拟器和 VS Code 后端，不含图形界面。
-- 独立的 VSIX，版本号取自扩展自己的 `package.json`。
-- Windows x64 和 Linux x86_64 的 Python wheel，以及包含四个 Skills 的 ZIP。
-- 可选的两份 macOS 归档，以及所有发行文件的 `SHA256SUMS`。
+发布前请在同一次提交中准备好版本号和 [版本说明](releases/)。文件名为 `docs/releases/<版本>.md`，一级标题用作 GitHub Release 标题，正文作为发布说明。官网和文档使用 `releases/latest/download/` 下的固定附件名。Python wheel 需要保留版本号和平台标记，升级版本时一并更新文件名。
 
-运行摘要列出源码提交和每个文件的 SHA-256。发布时，先在 `main` 的 `docs/releases/<版本>.md` 写好版本说明，首行使用一级标题。打开 [发布 GitHub Release](https://github.com/cciccicu/VelaLab/actions/workflows/publish.yml)，手动输入包含两个 macOS 包的「正式出包」运行 ID，即运行页面地址中 `/runs/` 后的数字。工作流会校验附件，把标签指向实际构建的提交，公开发布并设为 Latest。安装程序、核心包、macOS 归档、扩展和 Skills 使用固定文件名。Python wheel 保留版本和平台标记，发版时同步更新官网与文档中的 wheel 文件名。安装脚本从同一 Release 读取 `SHA256SUMS`。
+构建成功后，工作流会自动校验文件，将 Git 标签指向构建提交，上传附件并将此次发布设为 Latest。待 GitHub 返回的最新版本和附件清单与构建结果一致后，从同一提交的 `site/` 部署 GitHub Pages。整个过程不会向 PyPI 上传文件。
 
-[出包工作流](../.github/workflows/release.yml)只接受手动触发，不创建标签，不发布到 GitHub Releases 或 PyPI。发布 Release 也不会触发第二次构建。
+| 发行文件 | 内容 |
+| --- | --- |
+| Windows x64 安装程序 | 核心、可选的桌面应用和编辑器扩展 |
+| Linux x86_64 核心包 | 在 Debian 12 上构建，包含 CLI、MCP、模拟器和 VS Code 后端 |
+| macOS 归档 | Apple Silicon 和 Intel 各一份，含核心和桌面应用 |
+| 独立 VSIX | 版本号取自扩展的 `package.json` |
+| Python wheel | Windows x64 和 Linux x86_64 各一份 |
+| Skills 压缩包 | 模拟器、快应用、表盘和 Canopus 开发指南 |
+| SHA256SUMS | 所有发行附件的 SHA-256 校验值，供安装脚本读取 |
+
+在 **Artifacts** 下载 `VelaLab-<版本>-release` 可取得带版本号的候选包。要发布已经开始或完成的全平台构建，单独运行 [发布 GitHub Release](../.github/workflows/publish.yml)，填入「正式出包」运行页面地址中 `/runs/` 后的数字。它会等待该次构建成功并复用原有产物。单独更新官网时可以运行 [部署官网](../.github/workflows/pages.yml)。
 
 ### 日常构建
 

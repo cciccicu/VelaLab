@@ -23,7 +23,7 @@
 
 ### macOS
 
-在「关于本机」中查看芯片类型。M 系列芯片选择 Apple Silicon，Intel 处理器选择 Intel。QEMU 需要 Homebrew 提供的运行库，先在终端执行以下命令。
+在「关于本机」中查看芯片类型。M 系列芯片选择 Apple Silicon，Intel 处理器选择 Intel。Apple Silicon 预编译包中的模拟器要求 macOS 15 或更高版本。QEMU 需要 Homebrew 提供的运行库，先在终端执行以下命令。
 
 ```sh
 brew install glib pixman
