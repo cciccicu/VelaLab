@@ -8,7 +8,7 @@
 python -c "import sys, velalab as v; print(sys.executable, v.__version__); print(v.Host().devices())"
 ```
 
-- 已能导入就直接写脚本。若提示 `ModuleNotFoundError`，用 `velalab --version` 确定核心版本。在同一解释器中 `python -m pip install .\velalab-0.3.2-cp310-abi3-win_amd64.whl`，换成[对应版本](https://github.com/cciccicu/VelaLab/releases)的实际路径。Windows 使用带 GIL 的 x64 CPython 3.10+。发行包名和导入名都为 `velalab`。核心安装程序不安装 Python 包。
+- 已能导入就直接写脚本。若提示 `ModuleNotFoundError`，用 `velalab --version` 确定核心版本。在同一解释器中 `python -m pip install .\velalab-0.4.0-cp310-abi3-win_amd64.whl`，换成[对应版本](https://github.com/cciccicu/VelaLab/releases)的实际路径。Windows 使用带 GIL 的 x64 CPython 3.10+。发行包名和导入名都为 `velalab`。核心安装程序不安装 Python 包。
 - `Host()` 定位本机核心。若只知道手动安装位置，传 `Host(r"C:\Tools\VelaLab")`，其中应有 `bin` 和 `libexec`。实例数据目录另由 `VELALAB_HOME` 控制。权限或目录问题查[访问说明](devices.md)。
 - 输入使用实例标识，如 `lab10`。用 `velalab emulator list` 查看实例标识。设备已运行就取 `device.session()`，关机且需要启动时先 `device.start(debug=True)`。重启后重新取会话和消息游标。
 

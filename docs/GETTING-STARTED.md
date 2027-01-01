@@ -2,9 +2,9 @@
 
 # 第一次使用 VelaLab
 
-先安装 VelaLab，再创建一台小米手环 10。下面会在手环上运行一个显示 **Hello Vela** 的快应用，改掉首页文字，最后换一张表盘。整个过程都在电脑上完成。
+先安装 VelaLab，再创建一台小米手环 10。有了模拟器，就可以运行和修改快应用、安装表盘，或为指定固件开发 Canopus 模块。下面三个例子可以分开做。
 
-[下载安装](#安装) · [创建设备](#创建小米手环-10) · [运行快应用](#运行第一个快应用) · [安装表盘](#给手环换张表盘) · [排查问题](#调试和关机)
+[下载安装](#安装) · [创建设备](#创建小米手环-10) · [运行快应用](#运行第一个快应用) · [安装表盘](#给手环换张表盘) · [构建原生模块](#构建一个-canopus-模块) · [排查问题](#调试和关机)
 
 ## 安装
 
@@ -129,7 +129,32 @@ velalab device band10 watchface install dist/main.face
 
 `xmb10` 是手环 10 的[表盘编译目标](../compilers/watchface/PROFILES.md)。打开 `main.vwf`，可以分别修改亮屏和息屏时钟。重新构建并安装即可更新同一张表盘。固件一般会自动切换，若仍显示旧表盘，执行 `velalab device band10 watchface list` 检查当前选中项。
 
-想支持其他屏幕，可以看[同一份 VWF 如何编译出三种布局](WATCHFACE-SOURCE.md#一份表盘适配三种屏幕)和[表盘示例](../examples/watchface/README.md)。想写原生模块，先看 [Canopus 开发指南](CANOPUS.md)，它需要匹配具体固件版本。
+想支持其他屏幕，可以看[同一份 VWF 如何编译出三种布局](WATCHFACE-SOURCE.md#一份表盘适配三种屏幕)和[表盘示例](../examples/watchface/README.md)。
+
+## 构建一个 Canopus 模块
+
+Canopus 模块使用设备的原生接口，构建时需要指定机型和固件版本。下面以小米手环 10 的 3.1.33 固件为例。构建模块不必先启动模拟器。
+
+先执行 `velalab toolchain check canopus --language c`。如果还没装 C 开发工具，执行 `velalab toolchain install canopus --language c`。
+
+在存放工程的目录执行以下命令。
+
+```sh
+mkdir taps
+cd taps
+velalab init canopus --template c-ui --id lab_taps --target xiaomi-band-10-3.1.33
+velalab build
+velalab inspect dist/lab_taps-0.1.0-xiaomi-band-10-3.1.33.canopus
+```
+
+在手环 10 的 3.1.33 开发实例上，首次自动初始化会预装开发版 Manager。在刚才的工程目录里执行以下命令，打开计分器，点「点击」查看次数变化。
+
+```sh
+velalab device band10 canopus dev develop .
+velalab device band10 canopus dev open lab_taps
+```
+
+其他设备和固件见[首次部署和激活](CANOPUS-DEVELOPMENT.md#首次运行一个新模块)。
 
 ## 调试和关机
 

@@ -45,7 +45,7 @@ install_velalab() {
     "$tmp/core/bin/velalab" --version
     "$tmp/core/libexec/qemu/qemu-system-arm" -L "$tmp/core/libexec/qemu" --version
     mkdir -p "$root" "$bin"
-    cp -R "$tmp/core/." "$root/"
+    cp -Rf "$tmp/core/." "$root/"
     for program in velalab velalab-mcp; do
         ln -sfn "$root/bin/$program" "$bin/$program"
     done

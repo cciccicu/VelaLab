@@ -9,7 +9,7 @@
 SDK 作为独立的 pip 包分发。先用 `velalab --version` 确定核心版本，使用运行脚本的同一个 Python 安装对应 wheel。可以在 [GitHub Releases](https://github.com/cciccicu/VelaLab/releases) 查找与系统和版本匹配的 wheel。若尚未提供对应文件，按[源码构建说明](#从源码构建与验证)生成，输出在 `sdk/python/dist/`。安装核心或编辑器插件不会向任何 Python 环境写入包。
 
 ```powershell
-python -m pip install .\velalab-0.3.2-cp310-abi3-win_amd64.whl
+python -m pip install .\velalab-0.4.0-cp310-abi3-win_amd64.whl
 python -c "import sys, velalab as v; print(sys.executable, v.__version__); print(v.Host().devices())"
 ```
 
@@ -35,18 +35,18 @@ for message in batch.messages:
 
 ## 安装
 
-使用带 GIL 的 64 位 CPython 3.10 及以上版本。从当前工作区[构建并安装](#从源码构建与验证)，或在虚拟环境中安装同一版本的 wheel。文件名中的 `cp310-abi3` 表示从 CPython 3.10 开始的稳定 ABI。下面以 0.3.2 为例。
+使用带 GIL 的 64 位 CPython 3.10 及以上版本。从当前工作区[构建并安装](#从源码构建与验证)，或在虚拟环境中安装同一版本的 wheel。文件名中的 `cp310-abi3` 表示从 CPython 3.10 开始的稳定 ABI。下面以 0.4.0 为例。
 
 ```powershell
 # Windows x64
 py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .\velalab-0.3.2-cp310-abi3-win_amd64.whl
+.\.venv\Scripts\python.exe -m pip install .\velalab-0.4.0-cp310-abi3-win_amd64.whl
 ```
 
 ```bash
 # Linux x86_64，glibc 2.28 或更高
 python3 -m venv .venv
-.venv/bin/python -m pip install ./velalab-0.3.2-cp310-abi3-manylinux_2_28_x86_64.whl
+.venv/bin/python -m pip install ./velalab-0.4.0-cp310-abi3-manylinux_2_28_x86_64.whl
 ```
 
 以下示例中的 `python` 指已安装 SDK 的解释器。安装 wheel 无需 Rust 或额外 Python 依赖。可先用 `python -c "import velalab as v; print(v.__version__, len(v.models()))"` 检查本地机型表。Windows 终端输出中文遇到编码问题时可使用 `python -X utf8`。
@@ -200,7 +200,7 @@ cargo clippy -p velalab-python --locked --no-deps -- -D warnings
 
 如已安装 Pyright，也可以在同一虚拟环境运行 `pyright --pythonversion 3.10 velalab tests examples` 和 `pyright --verifytypes velalab`。前者检查调用和示例，后者检查已安装包的类型完整度。
 
-Windows x64 在仓库根目录使用 PowerShell 7.3+ 和装好 maturin 的 Python 环境，执行 `.\scripts\build-python.ps1`。脚本准备固定版本的伴侣依赖，仅构建 SDK。发布时可加 `-GitHubRelease v0.3.2` 将本次 wheel 附到已创建的同版本 Release，或加 `-PyPI` 上传 PyPI。两个目标独立选择，需要各自已配置发布凭据。版本发布到 PyPI 后可执行 `python -m pip install velalab==0.3.2`。
+Windows x64 在仓库根目录使用 PowerShell 7.3+ 和装好 maturin 的 Python 环境，执行 `.\scripts\build-python.ps1`。脚本准备固定版本的伴侣依赖，仅构建 SDK。发布时可加 `-GitHubRelease v0.4.0` 将本次 wheel 附到已创建的同版本 Release，或加 `-PyPI` 上传 PyPI。两个目标独立选择，需要各自已配置发布凭据。版本发布到 PyPI 后可执行 `python -m pip install velalab==0.4.0`。
 
 直接使用 maturin 时，在 `sdk/python` 运行 `maturin build --release --locked --out dist`。要在较新的 Linux 上生成上述 glibc 基线的包，可安装 `ziglang==0.14.1` 并运行 `maturin build --release --zig --compatibility manylinux_2_28 --target x86_64-unknown-linux-gnu --out dist`。Windows x64 可在 Windows 上用 MSVC Rust 和 64 位 CPython 原生构建。
 

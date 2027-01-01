@@ -61,7 +61,7 @@ velalab device lab9 status --details
 ```
 
 - 原厂固件启用调试服务后默认调试常亮。`device_interact` 用 `{"type":"screen_off"}` 测试熄屏或 AOD，用 `{"type":"wake"}` 唤醒。`{"type":"keep_awake","enabled":false}` 恢复自动熄屏，重启后恢复默认。不会模拟按键。控件树报 `screen_off` 时先判断测试是否允许亮屏。
-- 机型查询用 `query` 指定目标。控件树默认每页 40 个节点，优先用 `text` 筛选，需核对裁剪再加 `details:true`。一般日志先读 10–20 条，`contains` 筛消息，`tag` 精确匹配标签，在最近 500 条内筛选。`details:true` 附带任务、处理器和路径。
+- 控件树默认每页 40 个节点，优先用 `text` 筛选，需核对裁剪再加 `details:true`。一般日志先读 10–20 条，`contains` 筛消息，`tag` 精确匹配标签，在最近 500 条内筛选。`details:true` 附带任务、处理器和路径。
 - 日志 `source` 可选 `quickapp/navigation/system`。省略取宿主机、伴侣与串口。按 `task` 和出现顺序关联，JS 栈在 `message` 中，INFO 也可能有异常。需要页面事件且开发初始化已授权时可用 `device_enable_app_events`。它会改变本次固件日志级别。
 - 每次 1–500 条。`live:true` 才按相同来源用 `cursor` 续读。`gap` 表示衔接不确定，`truncated` 表示截断。`live:false` 是保存的日志，可能延迟。CLI 可用 `velalab device lab9 logs --source quickapp -n 60`。
 - `instance_replaced`、`session_changed` 或 `boot_generation` 变化时重新读状态，弃用旧 PID、坐标和游标。启动失败先读 `boot.error` 和无来源日志。程序未响应时仍能读取宿主状态和故障，按需要停止指定实例，保留现场。

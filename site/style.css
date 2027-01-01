@@ -320,7 +320,6 @@ h1{font-size:clamp(40px,4.25vw,69px);font-weight:680;line-height:1.23;letter-spa
 .downloadList article{display:grid;grid-template-columns:36px 1fr auto;gap:24px;align-items:center;padding:26px 0;border-bottom:1px solid var(--line)}
 .downloadList article>.icon{width:32px;height:32px}
 .downloadList h3{font-size:21px;letter-spacing:-.02em;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.downloadList small{font-size:13px;font-family:var(--mono);font-weight:400;letter-spacing:0;color:var(--muted)}
 .downloadList p{color:var(--muted);margin-top:7px}
 .downloadList p a{color:var(--ink)}
 .downloadList .btn{min-width:162px;min-height:43px;font-size:15px}

@@ -275,7 +275,7 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 在运行记录的 **Artifacts** 中下载构建产物。Windows 产物可直接解压，Linux 和 macOS 还需解开其中的 `VelaLab.tar.gz` 以保留可执行权限和符号链接。这些是测试用程序目录，不会自动上传到 Releases。[Windows 安装程序](#windows-安装程序)需单独制作。
 
-QEMU 按运行环境、架构和[固定版本文件](../third_party/qemu/source.sh)单独缓存。首次构建、缓存过期或版本变化时才重新编译。要在本地只构建 QEMU，Windows 用 MSYS2 UCRT64 执行 `bash scripts/build-qemu.sh`，Linux 和 macOS 执行 `bash scripts/build-unix.sh --qemu-only --fetch`。
+QEMU 按运行环境、架构、[固定版本文件](../third_party/qemu/source.sh)和对应平台的构建脚本缓存。缓存未命中时会重新编译，确认产物提供 `miwear` 机型后才写入缓存。要在本地只构建 QEMU，Windows 用 MSYS2 UCRT64 执行 `bash scripts/build-qemu.sh`，Linux 和 macOS 执行 `bash scripts/build-unix.sh --qemu-only --fetch`。
 
 ## 源码与改动
 
