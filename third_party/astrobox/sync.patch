@@ -1,11 +1,19 @@
 diff --git a/src/device/sync.rs b/src/device/sync.rs
-index a6ae70a..63dd0e2 100644
 --- a/src/device/sync.rs
 +++ b/src/device/sync.rs
-@@ -9,13 +9,7 @@ use crate::{
- 
+@@ -1,46 +1,14 @@
+ use crate::{
+-    anyhow_site,
+-    device::{
+-        Device, DeviceKind, vivo::components::sync::SyncSystem as VivoSyncSystem,
+-        xiaomi::components::sync::SyncSystem as XiaomiSyncSystem,
+-    },
++    anyhow_site, device::xiaomi::components::sync::SyncSystem as XiaomiSyncSystem,
+     models::sync::TimeSyncProps,
+ };
+
  pub async fn sync_time(addr: String, props: TimeSyncProps) -> anyhow::Result<()> {
-     match device_kind(&addr).await? {
+-    match device_kind(&addr).await? {
 -        DeviceKind::Xiaomi => {
 -            with_xiaomi_sync_system(addr, move |sys| {
 -                sys.sync_time(props);
@@ -13,54 +21,57 @@ index a6ae70a..63dd0e2 100644
 -            })
 -            .await
 -        }
-+        DeviceKind::Xiaomi => with_xiaomi_sync_system(addr, move |sys| sys.sync_time(props)).await,
-         DeviceKind::Vivo => with_vivo_sync_system(addr, move |sys| sys.sync_time(props)).await,
-     }
+-        DeviceKind::Vivo => with_vivo_sync_system(addr, move |sys| sys.sync_time(props)).await,
+-    }
++    with_xiaomi_sync_system(addr, move |sys| sys.sync_time(props)).await
  }
-@@ -23,11 +17,7 @@ pub async fn sync_time(addr: String, props: TimeSyncProps) -> anyhow::Result<()>
+
  pub async fn set_language(addr: String, locale: String) -> anyhow::Result<()> {
-     match device_kind(&addr).await? {
-         DeviceKind::Xiaomi => {
+-    match device_kind(&addr).await? {
+-        DeviceKind::Xiaomi => {
 -            with_xiaomi_sync_system(addr, move |sys| {
 -                sys.set_language(locale);
 -                Ok(())
 -            })
 -            .await
-+            with_xiaomi_sync_system(addr, move |sys| sys.set_language(locale)).await
-         }
-         DeviceKind::Vivo => with_vivo_sync_system(addr, move |sys| sys.set_language(locale)).await,
-     }
-diff --git a/src/device/vivo/components/sync.rs b/src/device/vivo/components/sync.rs
-index 46ac69d..524d489 100644
---- a/src/device/vivo/components/sync.rs
-+++ b/src/device/vivo/components/sync.rs
-@@ -48,11 +48,10 @@ impl SyncSystem {
-         .map_err(|err| anyhow_site!("failed to encode vivo time sync request: {err}"))?;
- 
-         log::info!(
--            "[VivoDevice.Sync] syncing time unix={} millis={} tz_offset={} is_24h={}",
-+            "[VivoDevice.Sync] syncing time unix={} millis={} tz_offset={}",
-             time.unix_time_sec,
-             time.millis,
--            time.timezone_offset_sec,
--            !props.is_12_hour_format
-+            time.timezone_offset_sec
-         );
- 
-         self.send_vivo_message(
-@@ -60,8 +59,11 @@ impl SyncSystem {
-             "VivoSyncSystem::sync_time.device_info",
-         )?;
- 
-+        let Some(is_12_hour_format) = props.is_12_hour_format else {
-+            return Ok(());
-+        };
-         let time_format_payload = PhoneTimeForMatRequest {
--            is24_time: !props.is_12_hour_format,
-+            is24_time: !is_12_hour_format,
-         }
-         .payload()
-         .map_err(|err| anyhow_site!("failed to encode vivo time format request: {err}"))?;
+-        }
+-        DeviceKind::Vivo => with_vivo_sync_system(addr, move |sys| sys.set_language(locale)).await,
+-    }
+-}
+-
+-async fn device_kind(addr: &str) -> anyhow::Result<DeviceKind> {
+-    let addr_owned = addr.to_string();
+-    crate::ecs::with_rt_mut(move |rt| {
+-        rt.component_ref::<Device>(&addr_owned)
+-            .map(|device| device.kind())
+-            .ok_or_else(|| anyhow_site!("Device not found"))
+-    })
+-    .await
++    with_xiaomi_sync_system(addr, move |sys| sys.set_language(locale)).await
+ }
+
+ async fn with_xiaomi_sync_system<F, R>(addr: String, f: F) -> anyhow::Result<R>
+@@ -59,20 +27,3 @@
+     })
+     .await
+ }
+-
+-async fn with_vivo_sync_system<F, R>(addr: String, f: F) -> anyhow::Result<R>
+-where
+-    F: FnOnce(&mut VivoSyncSystem) -> anyhow::Result<R> + Send + 'static,
+-    R: Send + 'static,
+-{
+-    crate::ecs::with_rt_mut(move |rt| {
+-        rt.with_device_mut(&addr, |world, entity| {
+-            let mut system = world
+-                .get_mut::<VivoSyncSystem>(entity)
+-                .ok_or_else(|| anyhow_site!("Vivo sync system not found"))?;
+-            f(&mut system)
+-        })
+-        .ok_or_else(|| anyhow_site!("Device not found"))?
+-    })
+-    .await
+-}
 diff --git a/src/device/xiaomi/components/sync.rs b/src/device/xiaomi/components/sync.rs
 index 9b814e2..ec3b41a 100644
 --- a/src/device/xiaomi/components/sync.rs

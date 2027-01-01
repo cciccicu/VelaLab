@@ -1,0 +1,573 @@
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -41,7 +41,6 @@
+ web-time = "1"
+ bevy_ecs = "0.14"
+ pb = { path = "../pb" }
+-vivo-msgpack = { path = "../vivo_msgpack" }
+ prost = "0.14.1"
+ nanorand = "0.8"
+ hex = "0.4.3"
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -8,8 +8,6 @@
+ pub mod error;
+ pub mod logger;
+ pub mod models;
+-#[cfg(not(target_arch = "wasm32"))]
+-pub mod rpc;
+ pub mod tools;
+
+ // 默认初始化函数，使用默认配置初始化ECS系统
+diff --git a/src/device.rs b/src/device.rs
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -1,32 +1,3 @@
+-use crate::device::vivo::{
+-    VivoConnectType, VivoDevice, VivoDeviceConfig,
+-    components::auth::{AuthComponent as VivoAuthComponent, AuthSystem as VivoAuthSystem},
+-    components::cloud_bridge::{
+-        CloudBridgeComponent as VivoCloudBridgeComponent,
+-        CloudBridgeSystem as VivoCloudBridgeSystem,
+-    },
+-    components::erpc::{ErpcComponent as VivoErpcComponent, ErpcSystem as VivoErpcSystem},
+-    components::file_v2_transfer::{
+-        FileV2TransferComponent as VivoFileV2TransferComponent,
+-        FileV2TransferSystem as VivoFileV2TransferSystem,
+-    },
+-    components::info::{InfoComponent as VivoInfoComponent, InfoSystem as VivoInfoSystem},
+-    components::install::{
+-        InstallComponent as VivoInstallComponent, InstallSystem as VivoInstallSystem,
+-    },
+-    components::ota::{OtaComponent as VivoOtaComponent, OtaSystem as VivoOtaSystem},
+-    components::resource::{
+-        ResourceComponent as VivoResourceComponent, ResourceSystem as VivoResourceSystem,
+-    },
+-    components::sync::{SyncComponent as VivoSyncComponent, SyncSystem as VivoSyncSystem},
+-    components::thirdparty_app::{
+-        ThirdpartyAppComponent as VivoThirdpartyAppComponent,
+-        ThirdpartyAppSystem as VivoThirdpartyAppSystem,
+-    },
+-    components::watchface::{
+-        WatchfaceComponent as VivoWatchfaceComponent, WatchfaceSystem as VivoWatchfaceSystem,
+-    },
+-};
+ #[cfg(all(not(target_arch = "wasm32"), feature = "xiaomi-network-stack"))]
+ use crate::device::xiaomi::components::network::NetworkComponent;
+ #[cfg(all(not(target_arch = "wasm32"), feature = "xiaomi-network-stack"))]
+@@ -49,29 +20,25 @@
+ use crate::device::xiaomi::r#type::ConnectType;
+ use crate::device::xiaomi::{SendError, XiaomiDevice, cleanup_cached_state};
+ use crate::ecs::Component;
+-use anyhow::{Context, bail};
++use anyhow::Context;
+ use serde::{Deserialize, Serialize};
+ use std::future::Future;
+ use tokio::runtime::Handle;
+
+ mod crpack;
+ pub mod canopus;
+-pub mod data;
+-pub mod install;
+ pub mod notification;
+ #[cfg(not(target_arch = "wasm32"))]
+ pub mod res_pack;
+ pub mod resource;
+ pub mod sync;
+ pub mod thirdparty_app;
+-pub mod vivo;
+ pub mod watchface;
+ pub mod xiaomi;
+
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+ pub enum DeviceKind {
+     Xiaomi,
+-    Vivo,
+ }
+
+ impl Default for DeviceKind {
+@@ -116,7 +83,6 @@
+ pub fn cleanup_device_state(kind: DeviceKind, addr: &str) {
+     match kind {
+         DeviceKind::Xiaomi => cleanup_cached_state(addr),
+-        DeviceKind::Vivo => vivo::cleanup_cached_state(addr),
+     }
+ }
+
+@@ -166,11 +132,6 @@
+ {
+     let binding = options.local_bind.is_some();
+     match device_kind {
+-        DeviceKind::Vivo => {
+-            bail!(
+-                "Vivo devices require create_vivo_device because they do not use Xiaomi authkey/SAR options"
+-            )
+-        }
+         DeviceKind::Xiaomi => {
+             let device_id_for_auth = addr.clone();
+             #[cfg(all(not(target_arch = "wasm32"), feature = "xiaomi-network-stack"))]
+@@ -315,90 +276,3 @@
+         }
+     }
+ }
+-
+-pub async fn create_vivo_device<F, Fut>(
+-    tk_handle: Handle,
+-    name: String,
+-    addr: String,
+-    connect_type: VivoConnectType,
+-    config: VivoDeviceConfig,
+-    sender: F,
+-) -> anyhow::Result<DeviceConnectionInfo>
+-where
+-    F: Fn(Vec<Vec<u8>>) -> Fut + Send + Sync + 'static,
+-    Fut: Future<Output = Result<(), vivo::SendError>> + Send + 'static,
+-{
+-    let device_id_for_auth = addr.clone();
+-    let addr_for_entity = addr.clone();
+-    let name_for_entity = name.clone();
+-    let auth_component = VivoAuthComponent::from_config(&config);
+-    cleanup_device_state(DeviceKind::Vivo, &addr);
+-
+-    crate::ecs::with_rt_mut(move |rt| {
+-        let dev = VivoDevice::new(
+-            name_for_entity.clone(),
+-            addr_for_entity.clone(),
+-            connect_type,
+-            config,
+-            sender,
+-        );
+-        let device_id = addr_for_entity.clone();
+-        let entity = rt.spawn_device(
+-            addr_for_entity.clone(),
+-            (
+-                dev,
+-                Device::new(name_for_entity, addr_for_entity, DeviceKind::Vivo),
+-            ),
+-        );
+-        let mut entity_ref = rt.world_mut().entity_mut(entity);
+-        entity_ref.insert((
+-            auth_component,
+-            VivoAuthSystem::new(device_id.clone(), tk_handle.clone()),
+-            VivoInfoComponent::new(),
+-            VivoInfoSystem::new(device_id.clone(), tk_handle.clone()),
+-            VivoInstallComponent::new(),
+-            VivoInstallSystem::new(device_id.clone(), tk_handle.clone()),
+-            VivoResourceComponent::new(),
+-            VivoResourceSystem::new(device_id.clone(), tk_handle.clone()),
+-        ));
+-        entity_ref.insert((
+-            VivoWatchfaceComponent::new(),
+-            VivoWatchfaceSystem::new(device_id.clone(), tk_handle.clone()),
+-            VivoThirdpartyAppComponent::new(),
+-            VivoThirdpartyAppSystem::new(device_id.clone(), tk_handle.clone()),
+-            VivoCloudBridgeComponent::new(),
+-            VivoCloudBridgeSystem::new(device_id.clone(), tk_handle.clone()),
+-            VivoErpcComponent::new(),
+-            VivoErpcSystem::new(device_id.clone(), tk_handle.clone()),
+-            VivoSyncComponent::new(),
+-            VivoSyncSystem::new(device_id.clone(), tk_handle.clone()),
+-            VivoFileV2TransferComponent::new(),
+-            VivoFileV2TransferSystem::new(device_id.clone(), tk_handle.clone()),
+-            VivoOtaComponent::new(),
+-            VivoOtaSystem::new(device_id, tk_handle.clone()),
+-        ));
+-    })
+-    .await;
+-
+-    let auth_rx = crate::ecs::with_rt_mut(move |rt| {
+-        rt.with_device_mut(&device_id_for_auth, |world, entity| {
+-            let mut auth_system = world
+-                .get_mut::<VivoAuthSystem>(entity)
+-                .expect("VivoAuthSystem missing");
+-            auth_system.prepare_auth().map(Some)
+-        })
+-        .unwrap_or_else(|| Ok(None))
+-    })
+-    .await?;
+-
+-    if let Some(rx) = auth_rx {
+-        let auth_result = rx.await.context("Vivo auth await response not received")?;
+-        auth_result?;
+-    }
+-
+-    Ok(DeviceConnectionInfo {
+-        name,
+-        addr,
+-        kind: DeviceKind::Vivo,
+-    })
+-}
+diff --git a/src/device/resource.rs b/src/device/resource.rs
+--- a/src/device/resource.rs
++++ b/src/device/resource.rs
+@@ -3,63 +3,19 @@
+ use crate::{
+     anyhow_site,
+     asyncrt::{Duration, timeout},
+-    device::{
+-        Device, DeviceKind, vivo::components::resource::ResourceSystem as VivoResourceSystem,
+-        xiaomi::components::resource::ResourceSystem as XiaomiResourceSystem,
+-    },
++    device::xiaomi::components::resource::ResourceSystem as XiaomiResourceSystem,
+ };
+
+ pub async fn request_watchface_list_json(addr: String) -> anyhow::Result<serde_json::Value> {
+-    match device_kind(&addr).await? {
+-        DeviceKind::Xiaomi => {
+-            let rx = with_xiaomi_resource_system(addr, |sys| sys.request_watchface_list()).await?;
+-            let items = await_slot(rx, "Watchface list response not received").await?;
+-            serde_json::to_value(items).map_err(Into::into)
+-        }
+-        DeviceKind::Vivo => {
+-            let rx = with_vivo_resource_system(addr, |sys| sys.request_watchface_list()).await?;
+-            let items = await_slot(rx, "Vivo watchface list response not received").await?;
+-            serde_json::to_value(items).map_err(Into::into)
+-        }
+-    }
++    let rx = with_xiaomi_resource_system(addr, |sys| sys.request_watchface_list()).await?;
++    let items = await_slot(rx, "Watchface list response not received").await?;
++    serde_json::to_value(items).map_err(Into::into)
+ }
+
+ pub async fn request_quick_app_list_json(addr: String) -> anyhow::Result<serde_json::Value> {
+-    match device_kind(&addr).await? {
+-        DeviceKind::Xiaomi => {
+-            let rx = with_xiaomi_resource_system(addr, |sys| sys.request_quick_app_list()).await?;
+-            let items = await_slot(rx, "Quick app list response not received").await?;
+-            serde_json::to_value(items).map_err(Into::into)
+-        }
+-        DeviceKind::Vivo => {
+-            let rx = with_vivo_resource_system(addr, |sys| sys.request_quick_app_list()).await?;
+-            let items = await_slot(rx, "Vivo quick app list response not received").await?;
+-            serde_json::to_value(items).map_err(Into::into)
+-        }
+-    }
+-}
+-
+-pub async fn request_dial_free_storage_json(addr: String) -> anyhow::Result<serde_json::Value> {
+-    match device_kind(&addr).await? {
+-        DeviceKind::Xiaomi => {
+-            anyhow::bail!("Xiaomi dial free storage uses the generic storage endpoint")
+-        }
+-        DeviceKind::Vivo => {
+-            let rx = with_vivo_resource_system(addr, |sys| sys.request_dial_free_storage()).await?;
+-            let free = await_slot(rx, "Vivo dial free storage response not received").await?;
+-            serde_json::to_value(free).map_err(Into::into)
+-        }
+-    }
+-}
+-
+-async fn device_kind(addr: &str) -> anyhow::Result<DeviceKind> {
+-    let addr_owned = addr.to_string();
+-    crate::ecs::with_rt_mut(move |rt| {
+-        rt.component_ref::<Device>(&addr_owned)
+-            .map(|device| device.kind())
+-            .ok_or_else(|| anyhow_site!("Device not found"))
+-    })
+-    .await
++    let rx = with_xiaomi_resource_system(addr, |sys| sys.request_quick_app_list()).await?;
++    let items = await_slot(rx, "Quick app list response not received").await?;
++    serde_json::to_value(items).map_err(Into::into)
+ }
+
+ async fn with_xiaomi_resource_system<F, R>(addr: String, f: F) -> anyhow::Result<R>
+@@ -72,23 +28,6 @@
+             let mut system = world
+                 .get_mut::<XiaomiResourceSystem>(entity)
+                 .ok_or_else(|| anyhow_site!("Xiaomi resource system not found"))?;
+-            Ok(f(&mut system))
+-        })
+-        .ok_or_else(|| anyhow_site!("Device not found"))?
+-    })
+-    .await
+-}
+-
+-async fn with_vivo_resource_system<F, R>(addr: String, f: F) -> anyhow::Result<R>
+-where
+-    F: FnOnce(&mut VivoResourceSystem) -> R + Send + 'static,
+-    R: Send + 'static,
+-{
+-    crate::ecs::with_rt_mut(move |rt| {
+-        rt.with_device_mut(&addr, |world, entity| {
+-            let mut system = world
+-                .get_mut::<VivoResourceSystem>(entity)
+-                .ok_or_else(|| anyhow_site!("Vivo resource system not found"))?;
+             Ok(f(&mut system))
+         })
+         .ok_or_else(|| anyhow_site!("Device not found"))?
+diff --git a/src/device/watchface.rs b/src/device/watchface.rs
+--- a/src/device/watchface.rs
++++ b/src/device/watchface.rs
+@@ -3,17 +3,6 @@
+     asyncrt::{Duration, timeout},
+     bail_site,
+     device::{
+-        Device, DeviceKind,
+-        vivo::{
+-            components::{
+-                file_v2_transfer::{
+-                    FileV2SendParams, FileV2SendProgress, ProgressCb, reader_file_id,
+-                    send_file_reader,
+-                },
+-                watchface::WatchfaceSystem as VivoWatchfaceSystem,
+-            },
+-            dial_manifest::read_vivo_dial_manifest,
+-        },
+         xiaomi::components::{
+             mass::{SendMassCallbackData, send_file_for_owner_with_known_slice_length},
+             watchface::WatchfaceSystem as XiaomiWatchfaceSystem,
+@@ -29,135 +18,22 @@
+ const WATCHFACE_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+ pub async fn set_current(addr: String, watchface_id: String) -> anyhow::Result<()> {
+-    match device_kind(&addr).await? {
+-        DeviceKind::Xiaomi => {
+-            let rx = with_xiaomi_watchface_system(addr, move |sys| {
+-                Ok(sys.request_set_watchface(&watchface_id))
+-            })
+-            .await?;
+-            await_watchface_response(rx, "Xiaomi set-current watchface response not received")
+-                .await?;
+-        }
+-        DeviceKind::Vivo => {
+-            let rx = with_vivo_watchface_system(addr, move |sys| sys.set_watchface(&watchface_id))
+-                .await?;
+-            await_watchface_response(rx, "Vivo set-current dial response not received").await?;
+-        }
+-    }
++    let rx =
++        with_xiaomi_watchface_system(
++            addr,
++            move |sys| Ok(sys.request_set_watchface(&watchface_id)),
++        )
++        .await?;
++    await_watchface_response(rx, "Xiaomi set-current watchface response not received").await?;
+     Ok(())
+ }
+
+ pub async fn uninstall(addr: String, watchface_id: String) -> anyhow::Result<()> {
+-    match device_kind(&addr).await? {
+-        DeviceKind::Xiaomi => {
+-            let rx = with_xiaomi_watchface_system(addr, move |sys| {
+-                Ok(sys.request_uninstall_watchface(&watchface_id))
+-            })
+-            .await?;
+-            await_watchface_response(rx, "Xiaomi uninstall watchface response not received")
+-                .await?;
+-        }
+-        DeviceKind::Vivo => {
+-            let rx =
+-                with_vivo_watchface_system(addr, move |sys| sys.uninstall_watchface(&watchface_id))
+-                    .await?;
+-            await_watchface_response(rx, "Vivo uninstall dial response not received").await?;
+-        }
+-    }
+-    Ok(())
+-}
+-
+-/// 把一个本地表盘 rpk/zip 装到手表上。
+-/// 仅 Vivo 设备调用 — Xiaomi 走 `device_install` 走 MASS。
+-///
+-/// `dial_id_override` 为 `Some` 时使用调用方提供的 dialId；为 `None` 时从 rpk
+-/// `manifest.json` 里抽。Vivo 表盘 install 命令必须带真实 dialId，传 0 会被静默
+-/// 丢弃（无任何回包）。
+-pub async fn install_local_zip_vivo(
+-    addr: String,
+-    zip_data: Vec<u8>,
+-    dial_id_override: Option<i64>,
+-    progress_cb: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
+-) -> anyhow::Result<()> {
+-    install_vivo_dial_reader(
+-        addr,
+-        std::io::Cursor::new(zip_data),
+-        dial_id_override,
+-        progress_cb,
+-    )
+-    .await
+-}
+-
+-pub async fn install_vivo_dial_reader(
+-    addr: String,
+-    mut zip_data: impl std::io::Read + std::io::Seek + Send,
+-    dial_id_override: Option<i64>,
+-    progress_cb: Option<Arc<dyn Fn(u64, u64) + Send + Sync>>,
+-) -> anyhow::Result<()> {
+-    let kind = device_kind(&addr).await?;
+-    if kind != DeviceKind::Vivo {
+-        bail_site!("install_local_zip_vivo can only be used with vivo devices");
+-    }
+-
+-    let manifest = read_vivo_dial_manifest(&mut zip_data).map_err(|err| {
+-        anyhow_site!(
+-            "vivo watchface install: failed to parse rpk manifest.json (need it to extract dialId): {err:#}"
+-        )
+-    })?;
+-    let dial_id = dial_id_override.unwrap_or(manifest.dial_id);
+-    if dial_id == 0 {
+-        bail_site!("vivo watchface install: dial_id resolved to 0; refusing to send");
+-    }
+-    log::info!(
+-        "[VivoDevice.Watchface] resolved dial manifest package={} version={} version_code={} dial_id={}",
+-        manifest.package,
+-        manifest.version_name,
+-        manifest.version_code,
+-        dial_id
+-    );
+-
+-    let file_id = reader_file_id(&mut zip_data)?;
+-    // jadx `DialFileUtils.a(dialInfo)` 把文件名拼成 `{dialId}_{version}.rpk`。
+-    // 我们没有云端 DialInfo.version，这里用 rpk manifest 的 versionCode 兜底。
+-    let dial_version_for_name = if manifest.version_code > 0 {
+-        manifest.version_code as i64
+-    } else {
+-        1
+-    };
+-    let file_name = format!("{dial_id}_{dial_version_for_name}.rpk");
+-
+-    let bridge: Option<ProgressCb> = progress_cb.as_ref().map(|cb| {
+-        let cb = cb.clone();
+-        let mapped: Arc<dyn Fn(FileV2SendProgress) + Send + Sync> =
+-            Arc::new(move |p: FileV2SendProgress| cb(p.bytes_sent, p.bytes_total));
+-        mapped
+-    });
+-
+-    // jadx: WatchPathUtils.getWatchPathByType(2 /* TYPE_DIAL */) → "/sdcard/watch/"
+-    let params = FileV2SendParams {
+-        file_id: file_id.clone(),
+-        file_path: "/sdcard/watch/".to_string(),
+-        file_name,
+-        business_label: "TYPE_DIAL",
+-        extra: None,
+-        setup_timeout_ms: 10_000,
+-    };
+-    send_file_reader(addr.clone(), params, zip_data, bridge).await?;
+-
+-    // 关键：jadx `DialBleModule#lambda$installDialToWatch$0` 在 dialInfo.resId == null 时
+-    // 传 `""`，而不是 file_v2 的 CRC32 fileId。本地安装走这条路。
+-    let install_file_id_field = String::new();
+-    let rx = with_vivo_watchface_system(addr.clone(), move |sys| {
+-        sys.send_install_request(dial_id, install_file_id_field, false, false, String::new())
++    let rx = with_xiaomi_watchface_system(addr, move |sys| {
++        Ok(sys.request_uninstall_watchface(&watchface_id))
+     })
+     .await?;
+-    let install_result =
+-        await_watchface_response(rx, "Vivo dial install response not received").await?;
+-    log::info!(
+-        "[VivoDevice.Watchface] dial install result dial_id={} order={}",
+-        install_result.dial_id,
+-        install_result.order
+-    );
++    await_watchface_response(rx, "Xiaomi uninstall watchface response not received").await?;
+     Ok(())
+ }
+
+@@ -180,16 +56,6 @@
+     }
+ }
+
+-async fn device_kind(addr: &str) -> anyhow::Result<DeviceKind> {
+-    let addr_owned = addr.to_string();
+-    crate::ecs::with_rt_mut(move |rt| {
+-        rt.component_ref::<Device>(&addr_owned)
+-            .map(|device| device.kind())
+-            .ok_or_else(|| anyhow_site!("Device not found"))
+-    })
+-    .await
+-}
+-
+ async fn with_xiaomi_watchface_system<F, R>(addr: String, f: F) -> anyhow::Result<R>
+ where
+     F: FnOnce(&mut XiaomiWatchfaceSystem) -> anyhow::Result<R> + Send + 'static,
+@@ -200,23 +66,6 @@
+             let mut system = world
+                 .get_mut::<XiaomiWatchfaceSystem>(entity)
+                 .ok_or_else(|| anyhow_site!("Xiaomi watchface system not found"))?;
+-            f(&mut system)
+-        })
+-        .ok_or_else(|| anyhow_site!("Device not found"))?
+-    })
+-    .await
+-}
+-
+-async fn with_vivo_watchface_system<F, R>(addr: String, f: F) -> anyhow::Result<R>
+-where
+-    F: FnOnce(&mut VivoWatchfaceSystem) -> anyhow::Result<R> + Send + 'static,
+-    R: Send + 'static,
+-{
+-    crate::ecs::with_rt_mut(move |rt| {
+-        rt.with_device_mut(&addr, |world, entity| {
+-            let mut system = world
+-                .get_mut::<VivoWatchfaceSystem>(entity)
+-                .ok_or_else(|| anyhow_site!("Vivo watchface system not found"))?;
+             f(&mut system)
+         })
+         .ok_or_else(|| anyhow_site!("Device not found"))?
+@@ -432,18 +281,12 @@
+     addr: String,
+     params: WatchfaceEditParams,
+ ) -> anyhow::Result<EditResponseInfo> {
+-    match device_kind(&addr).await? {
+-        DeviceKind::Xiaomi => {
+-            let request = params.into_edit_request();
+-            let rx = with_xiaomi_watchface_system(addr, move |sys| Ok(sys.request_edit(request)))
+-                .await?;
+-            let resp = rx
+-                .await
+-                .map_err(|_| anyhow_site!("Xiaomi watchface edit response not received"))??;
+-            Ok(EditResponseInfo::from(resp))
+-        }
+-        DeviceKind::Vivo => bail_site!("watchface edit is only supported on Xiaomi devices"),
+-    }
++    let request = params.into_edit_request();
++    let rx = with_xiaomi_watchface_system(addr, move |sys| Ok(sys.request_edit(request))).await?;
++    let resp = rx
++        .await
++        .map_err(|_| anyhow_site!("Xiaomi watchface edit response not received"))??;
++    Ok(EditResponseInfo::from(resp))
+ }
+
+ pub async fn transfer_watchface_image(
+@@ -452,9 +295,6 @@
+     slice_len: usize,
+     progress_cb: Option<Arc<dyn Fn(SendMassCallbackData) + Send + Sync>>,
+ ) -> anyhow::Result<BgImageResultInfo> {
+-    if device_kind(&addr).await? != DeviceKind::Xiaomi {
+-        bail_site!("watchface image transfer is only supported on Xiaomi devices");
+-    }
+     if encoded.is_empty() {
+         bail_site!("watchface image transfer: encoded image is empty");
+     }
+@@ -505,9 +345,6 @@
+     slice_len: usize,
+     progress_cb: Option<Arc<dyn Fn(SendMassCallbackData) + Send + Sync>>,
+ ) -> anyhow::Result<FontResultInfo> {
+-    if device_kind(&addr).await? != DeviceKind::Xiaomi {
+-        bail_site!("watchface font transfer is only supported on Xiaomi devices");
+-    }
+     if font_bytes.is_empty() {
+         bail_site!("watchface font transfer: font is empty");
+     }
+@@ -550,17 +387,9 @@
+ }
+
+ pub async fn get_watchface_support_data(addr: String) -> anyhow::Result<Vec<i32>> {
+-    match device_kind(&addr).await? {
+-        DeviceKind::Xiaomi => {
+-            let rx = with_xiaomi_watchface_system(addr, move |sys| Ok(sys.request_support_data()))
+-                .await?;
+-            rx.await
+-                .map_err(|_| anyhow_site!("Xiaomi watchface support data not received"))?
+-        }
+-        DeviceKind::Vivo => {
+-            bail_site!("watchface support data is only supported on Xiaomi devices")
+-        }
+-    }
++    let rx = with_xiaomi_watchface_system(addr, move |sys| Ok(sys.request_support_data())).await?;
++    rx.await
++        .map_err(|_| anyhow_site!("Xiaomi watchface support data not received"))?
+ }
+
+ fn parse_accent_color_bytes(input: &str) -> Option<Vec<u8>> {

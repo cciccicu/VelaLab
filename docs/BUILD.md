@@ -235,5 +235,5 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 [上游依赖说明](../third_party/README.md)列出了固定版本、源码仓库、补丁用途和许可信息。更新依赖时，Windows 和 Linux 共用两份文件。
 
-- [AstroBox 模块清单](../third_party/astrobox/revisions.txt)指定四个模块的提交和各自的补丁顺序。换版本时先移走对应的 `.local/upstream/astrobox/<模块>` 目录，再运行准备命令。脚本会保留已有工作树，遇到版本不符会直接报错。
+- [AstroBox 模块清单](../third_party/astrobox/revisions.txt)指定 Core、Bluetooth、Pb 的提交和补丁顺序。切换版本或替换已有补丁时，先移走对应的 `.local/upstream/astrobox/<模块>` 目录，再运行准备命令。脚本会保留已有工作树，遇到版本不符会直接报错。
 - [QEMU 版本文件](../third_party/qemu/source.sh)指定 Fork、提交和源码归档校验值。硬件改动先在[本地联调](#本地联调-qemu)，确认后提交到 Fork，再更新这里的版本。

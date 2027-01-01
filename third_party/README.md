@@ -15,19 +15,19 @@ Windows 和 Linux 共用以下版本文件。构建脚本把源码检出到 `.lo
 
 ## AstroBox
 
-[伴侣实现](../emulator/companion/src/lib.rs)基于 AstralSight Studios / AstroBox 团队的 [Bluetooth 示例](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/examples/emulator.rs)。只取四个模块，无需构建 AstroBox 桌面应用。
+[伴侣实现](../emulator/companion/src/lib.rs)基于 AstralSight Studios / AstroBox 团队的 [Bluetooth 示例](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/examples/emulator.rs)。构建时只取 Core、Bluetooth 和 Pb。Core 和 Bluetooth 的上游说明还要求保留项目署名。
 
 | 模块 | VelaLab 使用的部分 | 固定版本中的许可声明 |
 | --- | --- | --- |
-| [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core) | 设备协议，启用小米蓝牙联网 | AGPL v3 |
-| [Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth) | [构建脚本](../emulator/companion/build.rs)仅将 `src/emu/` 下的 `codec.rs` 和 `session.rs` 复制到 Cargo 输出目录编译 | AGPL v3 |
+| [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core) | 设备协议，启用小米蓝牙联网 | [AGPL v3 与署名条款](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core/blob/2e47df1f3f553c08c37d440d99748e13ade24d82/README.md) |
+| [Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth) | [构建脚本](../emulator/companion/build.rs)仅将 `src/emu/` 下的 `codec.rs` 和 `session.rs` 复制到 Cargo 输出目录编译 | [AGPL v3 与署名条款](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/README.md) |
 | [Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb) | 协议消息定义及生成代码 | AGPL v3 |
-| [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack) | Core 的依赖 | 未找到独立许可文件或 Cargo 许可字段 |
 
 [清单](astrobox/revisions.txt)每行依次写仓库名后缀、提交和按顺序应用的补丁。修改上游代码时，把改动保存在对应补丁里。更新版本的步骤见[构建说明](../docs/BUILD.md#源码与改动)。
 
 | 补丁 | 作用 |
 | --- | --- |
+| [xiaomi-only](astrobox/xiaomi-only.patch) | 只编译小米设备路径，去掉 Vivo-MsgPack 依赖和未使用的多品牌 RPC 入口。校时和快应用的分发逻辑分别由下方 sync 和 interconnect 补丁调整。 |
 | [network](astrobox/network.patch) | 通过 HTTPS 获取 [ipstack-astrobox](https://github.com/searchstars/ipstack-astrobox)，固定到指定提交。联网仍需固件支持。 |
 | [canopus](astrobox/canopus.patch) | 指定模块安装目标，保留 CPC2 原始回执。 |
 | [sync](astrobox/sync.patch) | 校时可省略小时制，向调用方返回校时和语言请求的入队错误。 |
