@@ -277,7 +277,7 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 | 发行文件 | 内容 |
 | --- | --- |
 | Windows x64 安装程序 | 核心、可选的桌面应用和编辑器扩展 |
-| Linux x86_64 核心包 | 在 Debian 12 上构建，包含 CLI、MCP、模拟器和 VS Code 后端 |
+| Linux x86_64 包 | 在 Debian 12 上构建，提供 `.deb` 安装包与 `.tar.gz` 压缩包，均含核心与桌面应用 |
 | macOS 归档 | Apple Silicon 版本，含核心和桌面应用 |
 | 独立 VSIX | 版本号取自扩展的 `package.json` |
 | Python wheel | Windows x64 和 Linux x86_64 各一份 |

@@ -6345,7 +6345,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "velalab-artifacts"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "dunce",
@@ -6361,7 +6361,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-canopus"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "canopus-core",
@@ -6386,7 +6386,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-canopus-development"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -6407,7 +6407,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6421,6 +6421,7 @@ dependencies = [
  "velalab-device-io",
  "velalab-emulator",
  "velalab-images",
+ "velalab-paths",
  "velalab-project",
  "velalab-toolchain",
  "velalab-watchface",
@@ -6428,7 +6429,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-companion"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6449,7 +6450,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-device-io"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6466,7 +6467,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-emulator"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6502,7 +6503,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-emulator-ui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6518,11 +6519,12 @@ dependencies = [
  "velalab-device-io",
  "velalab-emulator",
  "velalab-official",
+ "velalab-paths",
 ]
 
 [[package]]
 name = "velalab-images"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -6535,7 +6537,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-mcp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -6554,7 +6556,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-official"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6567,14 +6569,17 @@ dependencies = [
 
 [[package]]
 name = "velalab-paths"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
 name = "velalab-project"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "canopus-package",
@@ -6594,7 +6599,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-python"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "pyo3",
@@ -6610,7 +6615,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-quickapp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "node-semver",
@@ -6622,7 +6627,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-toolchain"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "dunce",
@@ -6638,7 +6643,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-vscode"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6656,7 +6661,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-watchface"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -6683,7 +6688,7 @@ dependencies = [
 
 [[package]]
 name = "velalab-watchface-format"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "encoding_rs",

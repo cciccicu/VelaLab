@@ -180,7 +180,7 @@ function setupInstructions() {
 
 先阅读 ${repo} 中的 docs/GETTING-STARTED.md、skills/README.md 和 docs/EMULATOR-MCP.md。检查本机系统、处理器架构、客户端和已安装组件，复用已有安装，保留其他配置和本地改动。
 
-1. 从 ${$('#releaseNotes').href} 安装适合本机的 VelaLab 0.4.0 Alpha 核心，确认 velalab 和 velalab-mcp 可以运行。
+1. 从 ${$('#releaseNotes').href} 安装适合本机的 VelaLab 0.4.1 Alpha 核心，确认 velalab 和 velalab-mcp 可以运行。
 2. 从 ${$('#skillsZip').href} 下载并解压 Skills，将 velalab、velalab-quickapp、velalab-watchface、velalab-canopus 四个目录完整安装到当前助手的 Skills 目录。
 3. 在当前助手中注册名为 velalab 的本地 MCP 服务。使用 stdio，启动命令为 velalab-mcp，参数留空。若客户端找不到命令，改用绝对路径。
 4. 运行 velalab --version，检查四个 Skills 能否加载，再通过 MCP 调用 emulator_instances，参数为 {"action":"list"}。空列表也表示连接成功，无需创建设备。

@@ -1,17 +1,53 @@
+import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, isAbsolute } from 'node:path'
 import { catalog, release, host, installPart, loadToolkit, VvdStore } from './index.mjs'
 import { profile, screenFor, dpi } from './profile.mjs'
 import { validateName } from './vvd.mjs'
 
+function configFile() {
+  if (process.platform === 'win32') {
+    const base = process.env.APPDATA || join(homedir(), 'AppData/Roaming')
+    return join(base, 'velalab', 'config.json')
+  }
+  if (process.platform === 'darwin') return join(homedir(), 'Library/Preferences/velalab/config.json')
+  const base = process.env.XDG_CONFIG_HOME && isAbsolute(process.env.XDG_CONFIG_HOME)
+    ? process.env.XDG_CONFIG_HOME
+    : join(homedir(), '.config')
+  return join(base, 'velalab', 'config.json')
+}
+
+function configuredDataDir() {
+  const file = configFile()
+  let text
+  try {
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null
+    throw new Error(`读取全局配置失败：${file} (${err.message})`)
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch (err) {
+    throw new Error(`解析全局配置失败：${file} (${err.message})`)
+  }
+  if (!parsed || parsed.data_dir == null) return null
+  if (typeof parsed.data_dir !== 'string' || !isAbsolute(parsed.data_dir)) {
+    throw new Error(`全局配置中的 data_dir 必须是绝对路径：${parsed.data_dir}`)
+  }
+  return parsed.data_dir
+}
+
 function dataDirectory() {
   if (process.platform === 'win32') return process.env.LOCALAPPDATA || join(homedir(), 'AppData/Local')
   if (process.platform === 'darwin') return join(homedir(), 'Library/Application Support')
-  return process.env.XDG_DATA_HOME || join(homedir(), '.local/share')
+  if (process.env.XDG_DATA_HOME && isAbsolute(process.env.XDG_DATA_HOME)) return process.env.XDG_DATA_HOME
+  return join(homedir(), '.local/share')
 }
 
 export function environment(values = {}) {
-  const home = process.env.VELALAB_HOME || join(dataDirectory(), 'velalab')
+  const home = process.env.VELALAB_HOME || configuredDataDir() || join(dataDirectory(), 'velalab')
   const root = resolve(values.root || join(home, 'official'))
   const toolkit = values.toolkit || join(home, 'toolchains/quickapp/2.0.5/node_modules/aiot-toolkit')
   const store = () => new VvdStore(loadToolkit(toolkit), root)

@@ -1,4 +1,4 @@
-use crate::{HOST, device, session};
+use crate::{device, host, session};
 use emulator::{
     Button, ConfigUpdate, DebugService, DevelopmentSetup, MODELS, Platform, SetupChange,
     StartOptions,
@@ -11,7 +11,7 @@ use std::path::Path;
 pub async fn catalogue() -> Result<Value, String> {
     let mut issues = Vec::new();
     let mut items = Vec::new();
-    for result in HOST.get().unwrap().devices().map_err(crate::message)? {
+    for result in host().devices().map_err(crate::message)? {
         match result {
             Ok(info) => items.push(json!(info)),
             Err(e) => issues.push(format!("{} · {}", e.instance, e.error)),
@@ -76,8 +76,7 @@ pub async fn create_device(
     settings: Settings,
     progress: tauri::ipc::Channel<emulator::CreateProgress>,
 ) -> Result<(), String> {
-    HOST.get()
-        .unwrap()
+    host()
         .create_with_progress(
             &model,
             Some(&version),

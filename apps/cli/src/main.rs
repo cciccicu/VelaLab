@@ -25,6 +25,7 @@ macro_rules! println {
     ($($arg:tt)*) => { $crate::output(format_args!($($arg)*), true) };
 }
 
+mod config;
 mod device;
 mod help;
 mod instances;
@@ -82,6 +83,9 @@ enum Action {
         after_help = help::TOOLCHAIN
     )]
     Toolchain(toolchain::Toolchain),
+    /// 查看或修改全局配置（如用户数据目录位置）
+    #[command(subcommand)]
+    Config(config::Config),
     /// 官方模拟器（不建议使用），通用镜像与真机固件有差异
     #[command(disable_help_flag = true)]
     Official {
@@ -132,6 +136,7 @@ impl Action {
             Self::Watchface(args) => args.run(),
             Self::Lvgl(args) => args.run(),
             Self::Toolchain(action) => action.run().await,
+            Self::Config(action) => action.run(),
             Self::Official { args } => {
                 let executable = std::env::current_exe()?;
                 let root = executable

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import * as path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -28,8 +28,16 @@ export async function locate(configured?: string): Promise<string | undefined> {
   const [installed, development] = await registeredRoots()
   if (valid(installed)) return installed
   for (const dir of process.env.PATH?.split(path.delimiter) ?? []) {
-    if (path.isAbsolute(dir) && existsSync(path.join(dir, 'velalab' + suffix)) && valid(path.dirname(dir)))
-      return path.dirname(dir)
+    if (!path.isAbsolute(dir)) continue
+    const candidate = path.join(dir, 'velalab' + suffix)
+    if (!existsSync(candidate)) continue
+    let root = path.dirname(dir)
+    try {
+      root = path.dirname(path.dirname(realpathSync(candidate)))
+    } catch {
+      // Fall back to the directory directly on PATH if symlink resolution fails.
+    }
+    if (valid(root)) return root
   }
   return valid(development) ? development : undefined
 }

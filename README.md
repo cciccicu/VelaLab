@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://velalab.ccicc.icu/">官网</a> ·
-  <strong><a href="https://velalab.ccicc.icu/#download">下载 VelaLab 0.4.0 Alpha</a></strong> ·
+  <strong><a href="https://velalab.ccicc.icu/#download">下载 VelaLab 0.4.1 Alpha</a></strong> ·
   <a href="https://github.com/cciccicu/VelaLab/releases/latest">GitHub Release</a> ·
   <a href="docs/README.md">使用文档</a>
 </p>
@@ -26,12 +26,12 @@ VelaLab 是一套开源的小米穿戴设备开发工具，支持 **Vela 快应�
 
 ## 安装
 
-**0.4.0 Alpha** 供开发和测试使用。功能和接口可能调整，升级前请备份重要数据。
+**0.4.1 Alpha** 供开发和测试使用。功能和接口可能调整，升级前请备份重要数据。
 
 VelaLab 核心包含模拟器、命令行、MCP 服务和表盘编译器。桌面端和 [VS Code 扩展](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab.vsix) 均依赖核心，可分别安装。各端共用本机的设备和存档。
 
 - **Windows x64**　运行[安装程序](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Windows-x64-Setup.exe)，选择「推荐安装」即可使用桌面端。可选装 VS Code 扩展。
-- **Linux x86_64**　[预编译包](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Linux-x86_64.tar.gz)包含核心组件，可配合 VS Code 或 AI 助手使用。桌面端需从源码构建。
+- **Linux x86_64**　Debian / Ubuntu 可下载 [deb 安装包](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Linux-x86_64.deb)（含核心、桌面端和桌面图标，用 `sudo apt install ./VelaLab-Linux-x86_64.deb` 自动安装依赖）；其他发行版可下载 [tar.gz 压缩包](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Linux-x86_64.tar.gz)。
 - **macOS**　下载 [Apple Silicon](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-macOS-arm64.tar.gz) 版本（需 macOS 15 或更高版本）。按[安装说明](docs/GETTING-STARTED.md#macos)准备依赖，解压后保留桌面应用和配套目录。
 
 <details>

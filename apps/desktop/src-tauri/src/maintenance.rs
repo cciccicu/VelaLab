@@ -1,5 +1,7 @@
-use crate::{HOST, device, message};
+use crate::{device, host, message, reload_host};
+use anyhow::bail;
 use serde_json::Value;
+use std::path::PathBuf;
 use velalab_device_io::offline::DataRequest;
 
 async fn disk<T: Send + 'static>(
@@ -43,16 +45,14 @@ pub async fn reset_device(
 
 #[tauri::command]
 pub async fn firmware_cache() -> Result<Value, String> {
-    disk(|| Ok(serde_json::to_value(HOST.get().unwrap().firmware_cache()?)?)).await
+    disk(|| Ok(serde_json::to_value(host().firmware_cache()?)?)).await
 }
 
 #[tauri::command]
 pub async fn remove_firmware(board: String, version: String) -> Result<Value, String> {
     disk(move || {
         Ok(serde_json::to_value(
-            HOST.get()
-                .unwrap()
-                .remove_cached_firmware(&board, &version)?,
+            host().remove_cached_firmware(&board, &version)?,
         )?)
     })
     .await
@@ -66,4 +66,41 @@ pub async fn offline_files(
 ) -> Result<Value, String> {
     let source = device(&instance)?;
     disk(move || request.run(&source, &path)).await
+}
+
+#[tauri::command]
+pub async fn data_dir_status() -> Result<Value, String> {
+    disk(|| Ok(serde_json::to_value(velalab_paths::home_status()?)?)).await
+}
+
+#[tauri::command]
+pub async fn move_data_dir(
+    destination: Option<String>,
+    migrate: bool,
+) -> Result<Value, String> {
+    disk(move || {
+        if migrate {
+            let running: Vec<String> = host()
+                .devices()?
+                .into_iter()
+                .filter_map(|item| item.ok())
+                .filter(|info| info.pid.is_some())
+                .map(|info| info.instance)
+                .collect();
+            if !running.is_empty() {
+                bail!(
+                    "请先停止运行中的模拟器实例再迁移数据目录：{}",
+                    running.join(", ")
+                );
+            }
+        }
+        let target = match destination {
+            Some(path) => PathBuf::from(path),
+            None => velalab_paths::default_home()?,
+        };
+        let report = velalab_paths::move_home(&target, migrate)?;
+        reload_host()?;
+        Ok(serde_json::to_value(report)?)
+    })
+    .await
 }

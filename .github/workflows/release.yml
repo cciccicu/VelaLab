@@ -11,6 +11,9 @@ on:
         description: 仅出包时也构建 macOS 版本（Apple Silicon）
         type: boolean
         default: false
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
@@ -20,14 +23,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON((inputs.macos || inputs.publish) && '["windows-2025","macos-15"]' || '["windows-2025"]') }}
+        runner: ${{ fromJSON((github.event_name == 'push' || inputs.macos || inputs.publish) && '["windows-2025","macos-15"]' || '["windows-2025"]') }}
     uses: ./.github/workflows/native.yml
     with:
       runner: ${{ matrix.runner }}
       release_assets: true
 
   linux:
-    name: Linux x86_64 核心包
+    name: Linux x86_64 核心与桌面包
     runs-on: ubuntu-24.04
     container: rust:1-bookworm
     defaults:
@@ -47,13 +50,14 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential git ninja-build pkg-config python3-venv python3-setuptools python3-wheel \
-            libglib2.0-dev libpixman-1-dev zlib1g-dev libssl-dev
+            libglib2.0-dev libpixman-1-dev zlib1g-dev libssl-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev
           rustup target add thumbv7m-none-eabi
-      - name: 构建核心、QEMU 和 Guest Tools
+      - name: 构建核心、桌面端、QEMU 和 Guest Tools
         run: |
-          bash scripts/build-unix.sh --release --guest --fetch
+          bash scripts/build-unix.sh --release --emulator-ui --fetch
           npm ci --prefix libexec/official/inspector --omit=dev --ignore-scripts --no-audit --no-fund
-      - name: 检查机型和命令行并制作安装归档
+      - name: 检查机型和命令行并制作安装归档与 deb 包
         id: package
         run: |
           ./libexec/qemu/qemu-system-arm -L libexec/qemu -machine help | grep '^miwear[[:space:]]'
@@ -61,10 +65,14 @@ jobs:
           version=$(./bin/velalab --version | awk '{print $NF}')
           echo "version=$version" >> "$GITHUB_OUTPUT"
           tar -czf "VelaLab-$version-Linux-x86_64.tar.gz" bin libexec LICENSE third_party docs/CLI.md
+          bash scripts/package-linux-deb.sh "VelaLab-$version-Linux-x86_64.deb"
+          dpkg-deb --info "VelaLab-$version-Linux-x86_64.deb"
       - uses: actions/upload-artifact@v6
         with:
           name: candidate-linux-core
-          path: VelaLab-*-Linux-x86_64.tar.gz
+          path: |
+            VelaLab-*-Linux-x86_64.tar.gz
+            VelaLab-*-Linux-x86_64.deb
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
@@ -130,7 +138,7 @@ jobs:
 
   publish:
     needs: bundle
-    if: inputs.publish && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' || (inputs.publish && github.ref == 'refs/heads/main')
     permissions:
       contents: write
       actions: read

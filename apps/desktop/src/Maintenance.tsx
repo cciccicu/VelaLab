@@ -10,6 +10,94 @@ type Cache = {
 }
 const size = (bytes: number) => (bytes / 1048576).toFixed(1) + ' MiB'
 
+type DataDirStatus = {
+  current: string
+  default: string
+  configured?: string | null
+  env_override?: string | null
+  config_file: string
+}
+
+type MoveHomeReport = {
+  previous: string
+  current: string
+  migrated: boolean
+  method: string
+  config_file: string
+  cleanup_error?: string | null
+}
+
+export function DataDirectory({ ctl, busy, setBusy }: Props) {
+  const [info, setInfo] = useState<DataDirStatus>()
+  const [target, setTarget] = useState('')
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const load = () => invoke<DataDirStatus>('data_dir_status').then((data) => {
+    setInfo(data)
+    setTarget((prev) => prev || data.current)
+  })
+  useEffect(() => { void load().catch((e) => setError(String(e))) }, [])
+
+  async function pick() {
+    const picked = await invoke<string | null>('pick_folder', { title: '选择用户数据目录' }).catch(() => null)
+    if (picked) setTarget(picked)
+  }
+
+  async function apply(destination: string | null, migrate: boolean) {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const report = await invoke<MoveHomeReport>('move_data_dir', { destination, migrate })
+      setTarget(report.current)
+      setNotice(
+        report.migrated
+          ? `已迁移并切换到 ${report.current}（运行中的 MCP 或 VS Code 扩展需重启生效）`
+          : `已切换到 ${report.current}`,
+      )
+      if (report.cleanup_error) setError(report.cleanup_error)
+      await load()
+      await ctl.refresh(undefined, true)
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const locked = busy || Boolean(info?.env_override)
+  return <>
+    <h3>用户数据目录</h3>
+    <p>保存所有模拟器实例、固件缓存和受管工具链。CLI、MCP、桌面端、VS Code 扩展与 Python SDK 共用同一配置。</p>
+    {info?.env_override && (
+      <p className="error-line">当前进程设置了 VELALAB_HOME（{info.env_override}），请先取消该环境变量再修改全局数据目录。</p>
+    )}
+    {error && <p className="error-line">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    {info && <>
+      <p><small>当前位置：{info.current}</small></p>
+      <p><small>全局配置：{info.config_file}</small></p>
+      <div className="row">
+        <input value={target} disabled={locked} onChange={(e) => setTarget(e.target.value)} placeholder="输入或选择目标绝对路径" />
+        <button type="button" className="outline" disabled={locked} onClick={() => void pick()}>选择目录</button>
+      </div>
+      <div className="row" style={{ marginTop: 10 }}>
+        <button type="button" className="primary" disabled={locked || !target.trim()} onClick={() => void apply(target.trim(), true)}>
+          迁移数据并切换
+        </button>
+        <button type="button" className="outline" disabled={locked || !target.trim()} onClick={() => void apply(target.trim(), false)}>
+          仅切换目录
+        </button>
+        {info.configured && (
+          <button type="button" className="outline" disabled={locked} onClick={() => void apply(null, true)}>
+            恢复默认位置
+          </button>
+        )}
+      </div>
+    </>}
+  </>
+}
+
 export function FirmwareCache({ ctl, busy, setBusy }: Props) {
   const [cache, setCache] = useState<Cache>()
   const [notice, setNotice] = useState('')

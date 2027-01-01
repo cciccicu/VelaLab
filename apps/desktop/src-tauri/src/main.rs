@@ -18,30 +18,43 @@ mod terminal;
 
 use emulator::{Device, Host};
 use live::session;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock, RwLock};
 
-static HOST: OnceLock<Host> = OnceLock::new();
+static HOST: OnceLock<RwLock<Arc<Host>>> = OnceLock::new();
+
+fn build_host() -> anyhow::Result<Host> {
+    #[cfg(feature = "custom-protocol")]
+    return emulator::local_host();
+    // During Vite development the executable is in Cargo's target directory.
+    #[cfg(not(feature = "custom-protocol"))]
+    Host::at_root(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .canonicalize()?
+            .as_path(),
+    )
+}
+
+pub(crate) fn host() -> Arc<Host> {
+    HOST.get().unwrap().read().unwrap().clone()
+}
+
+pub(crate) fn reload_host() -> anyhow::Result<()> {
+    let next = Arc::new(build_host()?);
+    *HOST.get().unwrap().write().unwrap() = next;
+    Ok(())
+}
 
 fn message(error: impl std::fmt::Display) -> String {
     format!("{error:#}")
 }
 
 fn device(instance: &str) -> Result<Device, String> {
-    HOST.get().unwrap().device(instance).map_err(message)
+    host().device(instance).map_err(message)
 }
 
 fn main() -> anyhow::Result<()> {
-    #[cfg(feature = "custom-protocol")]
-    let host = emulator::local_host()?;
-    // During Vite development the executable is in Cargo's target directory.
-    #[cfg(not(feature = "custom-protocol"))]
-    let host = Host::at_root(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../..")
-            .canonicalize()?
-            .as_path(),
-    )?;
-    let _ = HOST.set(host);
+    let _ = HOST.set(RwLock::new(Arc::new(build_host()?)));
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             devices::catalogue,
@@ -56,6 +69,8 @@ fn main() -> anyhow::Result<()> {
             maintenance::firmware_cache,
             maintenance::remove_firmware,
             maintenance::offline_files,
+            maintenance::data_dir_status,
+            maintenance::move_data_dir,
             devices::pick_file,
             devices::pick_folder,
             live::bind,
