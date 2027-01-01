@@ -77,6 +77,13 @@ impl Device {
                     twelve_hour: None,
                 }
                 .timeout();
+            let path = self.path.join(crate::canopus_manager::PENDING);
+            if path.is_file() {
+                use companion::Operation;
+                limit += Operation::Watchfaces.timeout()
+                    + Operation::InstallWatchface { path }.timeout()
+                    + Operation::SetWatchface { id: String::new() }.timeout();
+            }
             if self.model.is_xring() {
                 limit += crate::xring::CONTROLLER_TIMEOUT;
             }

@@ -10,7 +10,7 @@ velalab device lab10 canopus status
 
 `resolve` 查已建实例的产品、地区、原厂 AP 与目标映射，不下载或开机。后两条需要运行中的服务。`status` 分开看 `environment`、`supervisor`、`modules`。设备上有 Manager 表盘、出现设备节点、Supervisor 已响应、模块已激活分别是不同状态。`modules:null` 表示未读到列表，不能当成空列表。
 
-**先确定渠道。** 社区 Manager 与本机从源码构建的开发版归属不同。要在开发环境运行自己编译的模块，使用支持该目标的开发版流程。已有社区版的设备不要自动换渠道。仅构建模块用普通 `velalab build`，无需安装 Manager。
+**先确定渠道。** 开发版 Manager 随核心分发，支持的实例会在首次自动初始化时预装。首次部署前 Supervisor 可以尚未启动，无需先跑 `probe` 或下载社区版。已有社区版的设备不要自动换渠道。仅构建模块用普通 `velalab build`，无需安装 Manager。
 
 ## 新模块首次运行
 
@@ -22,8 +22,8 @@ velalab device lab10 canopus status
 velalab device lab10 canopus dev open lab_taps
 ```
 
-- `develop` 针对新 ID。会检查固件、调试服务和 Manager 来源，按需准备并安装开发版 Manager，选择并启动它，按当前目标构建，传输、启用和激活。它可能改变当前表盘，不用于只想检查环境、只编译或覆盖旧模块。
-- 仅准备工程和管理器材料用 `canopus dev prepare-project .`。只按当前运行目标编译用 `canopus dev build .`。单独检查应用、表盘和客户机服务用 `canopus dev check-services`。
+- `develop` 针对新 ID。会检查固件、调试服务和 Manager 来源，对未预装的实例从本地补装开发版 Manager，选择并启动它，按当前目标构建，传输、启用和激活。它可能改变当前表盘，不用于只想检查环境、只编译或覆盖旧模块。
+- 关机时准备工程工具并检查内置 Manager 用 `canopus dev prepare-project . --prepare-tools`。只按当前运行目标编译用 `canopus dev build .`。单独检查应用、表盘和客户机服务用 `canopus dev check-services`。
 - `open` 只适用于已由对应流程启动的开发版，要求开发表盘仍选中，模块已激活且无待更新。无 UI 的模块跳过。打开后用截图或控件树核对界面及交互。
 - 冷启动后，已安装的开发版按需执行 `canopus dev resume developer`，再读状态。开发版来源绑定本次开机记录。用户从设备上手动启用了一个同目标 Supervisor 时，只有目标相同仍不足以证明是本次开发流程的服务。
 

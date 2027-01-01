@@ -52,7 +52,7 @@ velalab build
 
 ## 安装与调试
 
-在原厂固件模拟器上，用 `velalab device lab10 canopus dev probe` 检查管理器和服务。自行编译的模块需要匹配的开发版管理器。首次部署可能切换当前表盘，如果设备使用社区版，请先确认是否切换。
+开发版 Manager 随核心分发，支持的原厂固件模拟器会在首次自动初始化时预装。部署时才会切换表盘并启动 Supervisor，无需提前启动服务。已有社区版时换用独立开发实例。
 
 首次部署新模块时，`velalab device lab10 canopus dev develop .` 会构建、安装、启用并激活模块。设备上已有相同 ID 时，请按[更新流程](references/deploy.md)操作。
 

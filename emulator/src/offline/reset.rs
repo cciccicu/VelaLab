@@ -57,7 +57,7 @@ impl Offline {
             config,
             ..d.clone()
         };
-        staged.stage_guest(guest)?;
+        staged.stage_development(guest)?;
         write_json(&fresh.join("device.json"), &staged.config)?;
 
         let cleanup_error = replace_set(&d.path, stage, owned_files(d.model))?;
@@ -96,6 +96,7 @@ fn owned_files(model: &crate::Model) -> impl Iterator<Item = &'static str> {
     provisioned_files(model).chain([
         "companion/link-keys",
         "guest.json",
+        crate::canopus_manager::PENDING,
         crate::guest::ROM,
         "guest-ap.bin",
     ])

@@ -1,5 +1,5 @@
 //! Cross-version Canopus development for a selected stock-firmware device.
-//! Building, fetching and installing a Manager are separate operations.
+//! The bundled developer Manager and community downloads use separate channels.
 mod activate;
 mod develop;
 mod developer;
@@ -47,7 +47,7 @@ pub enum Action {
     Fetch,
     /// 安装社区版管理器
     InstallCommunity,
-    /// 安装已在本地构建的开发版管理器
+    /// 安装预置的开发版管理器
     InstallDeveloper,
     /// 向开发版管理器部署模块包
     Deploy { path: std::path::PathBuf },
@@ -55,18 +55,12 @@ pub enum Action {
     Open { module: String },
     /// 按当前运行的目标构建模块
     Build(project::Project),
-    /// 准备工程工具和开发版管理器，不安装或启动
+    /// 准备工程工具并检查预置开发版管理器，无需启动设备
     PrepareProject(develop::Develop),
     /// 构建、部署并激活新模块
     Develop(develop::Develop),
     /// 选择并运行已安装的管理器
     Resume { channel: activate::Channel },
-    /// 从源码或已有资源构建开发版管理器
-    PrepareDeveloper {
-        /// 使用本地已编译的资源目录
-        #[arg(long)]
-        resources: Option<std::path::PathBuf>,
-    },
 }
 
 /// An incomplete workflow carries its completed stages and any device acknowledgement.
@@ -113,10 +107,6 @@ pub async fn execute(device: &velalab_emulator::Device, action: Action) -> Resul
         }
         Action::Fetch => {
             let file = release::fetch(&target).await?;
-            json!({"target": target, "bytes": file.bytes.len(), "package": file})
-        }
-        Action::PrepareDeveloper { resources } => {
-            let file = developer::prepare(&target, resources, None).await?;
             json!({"target": target, "bytes": file.bytes.len(), "package": file})
         }
         Action::InstallCommunity => {

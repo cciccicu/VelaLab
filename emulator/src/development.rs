@@ -87,7 +87,7 @@ impl Host {
                     firmware: selected.firmware,
                     config,
                 };
-                d.stage_guest(Some(settings))?;
+                d.stage_development(Some(settings))?;
                 config = d.config;
             }
             report(CreateProgress::Saving);

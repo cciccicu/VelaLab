@@ -242,7 +242,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "installs the selected SDK in the test home, then builds the pinned developer Manager"]
+    #[ignore = "installs the selected SDK in the test home and reads the bundled developer Manager"]
     async fn managed_first_run() -> Result<()> {
         let target = Target::select(Model::find("q66")?, "4.100.211")?;
         let source = sample_copy("hydration")?;
@@ -256,9 +256,8 @@ mod tests {
         project.tools(&target, false).await?.require_ready()?;
         let (_, plan) = project.resolve(&target).await?;
         assert_eq!(plan.target_id, target.target_id);
-        let face = crate::developer::prepare(&target, None, Some(tools)).await?;
-        ensure!(face.source_revision.is_some(), "测试需要源码构建的开发版");
-        assert_eq!(crate::developer::load(&target)?.sha256, face.sha256);
+        let manager = crate::developer::load(&target)?;
+        assert_eq!(manager.face.id, crate::developer::FACE_ID);
         Ok(())
     }
 

@@ -642,8 +642,7 @@ async fn provision(
     let parsed = input.parse()?;
     let snap = snapshot(version)?;
     let base = home()?;
-    fs::create_dir_all(&base)
-        .with_context(|| format!("创建 Canopus 安装目录 {}", base.display()))?;
+    fs::create_dir_all(&base).map_err(|e| install::write_error(&base, e))?;
     let _lock = paths::writer(&paths::absolute(&base)?)?;
     if sdk(version, path)?.is_none() {
         install::sdk(version, snap).await?;

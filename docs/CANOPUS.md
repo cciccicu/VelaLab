@@ -2,27 +2,30 @@
 
 VelaLab 在 Windows x64 和 Linux x86_64 上直接构建模块，用上游 Canopus 的清单、ELF 和打包库校验产物。构建不依赖设备、WSL2 或上游 CLI。只有部署才需要运行相应原厂固件的实例，以及与该固件匹配的 Manager 和 Supervisor。
 
+## 创建第一个模块
+
+安装 VelaLab 后，可以按[快速开始](GETTING-STARTED.md#构建一个-canopus-模块)在任意工作目录创建带界面的 C 模块，用 `velalab build` 编译。无需克隆 VelaLab 仓库。
+
 ## 从示例开始
 
 初次编写模块时，可用[计分器示例](../skills/velalab-canopus/references/score.md)对照 C 和 Rust 模板。新模块的开发版 Manager 准备、部署和激活见[开发流程](CANOPUS-DEVELOPMENT.md#首次运行一个新模块)。
 
-从工作区根目录运行。下面的 PowerShell 示例选用 [Hydration](../examples/canopus/hydration/) 和手环 11。Linux 使用 `./bin/velalab`。环境准备、构建、安装都是独立操作。
+在 VelaLab 源码仓库根目录运行。下面的 PowerShell 示例选用 [Hydration](../examples/canopus/hydration/) 和手环 11。环境准备、构建、安装都是独立操作。
 
 ```powershell
-$v = (Resolve-Path .\bin\velalab.exe).Path
 $app = '.\examples\canopus\hydration'
 $sdk = '0.2.1+cc4eb43'
 $target = 'xiaomi-band-11-4.100.179'
-& $v toolchain check "canopus@$sdk" --project $app
+velalab toolchain check "canopus@$sdk" --project $app
 ```
 
 检查结果会列出缺少的工具。首次缺少 SDK 或工具时显式执行安装，已就绪可跳过。已有 SDK 可用 `--tool-path` 或环境变量 `CANOPUS_ROOT` 指定含 `sdk/sdk.toml`、`sdk/c` 和 `targets` 的源码根目录。`--tool-path` 优先，两者都未指定时仅使用 VelaLab 受管版本。仅有解包后的源码且无提交标记时，可将 `$sdk` 设为 `0.2.1`。
 
 ```powershell
-& $v toolchain install "canopus@$sdk" --project $app
-& $v targets canopus --project $app --tool-version $sdk
-& $v build $app --tool-version $sdk --target $target --output out
-& $v inspect ".\out\lab_water-1.0.0-$target.canopus" --target $target
+velalab toolchain install "canopus@$sdk" --project $app
+velalab targets canopus --project $app --tool-version $sdk
+velalab build $app --tool-version $sdk --target $target --output out
+velalab inspect ".\out\lab_water-1.0.0-$target.canopus" --target $target
 ```
 
 - [Meter](../examples/canopus/meter/) 展示 C 模块如何记录激活次数。[Hydration](../examples/canopus/hydration/) 包含 C 界面、翻译和按目标选择的资源。[Rally](../examples/canopus/rally/) 的主清单是 Rust 工程，显式选择 `Canopus.mixed.toml` 会加入 C 计分逻辑。
@@ -36,7 +39,7 @@ Hydration 清单覆盖手环 9 Pro 3.1.190、手环 10 3.1.28 和 3.1.33、手�
 
 ```powershell
 $pair = 'xiaomi-band-11-4.100.179,xiaomi-band-11-4.100.211'
-& $v build $app --tool-version $sdk --target $pair --output out
+velalab build $app --tool-version $sdk --target $pair --output out
 ```
 
 用 `inspect` 查看构建回执中的产物路径。Hydration 是 `target` 模块，包内每个固件各有一份 ELF 和构建回执。手环 11 读取 `assets/band11/goal.txt`，手环 10 Pro 读取 `assets/pro/goal.txt`。把上面的工程改为 `examples/canopus/meter` 可检查 `portable` 模块，两目标共用 ELF，各自保留回执。工程可构建的范围与 Manager、Supervisor 在设备上的可用性须分别核实。
@@ -47,8 +50,8 @@ $pair = 'xiaomi-band-11-4.100.179,xiaomi-band-11-4.100.211'
 
 ```powershell
 $pro = 'xiaomi-band-10-pro-3.101.036,xiaomi-band-10-pro-3.101.043'
-& $v build .\examples\canopus\counter --tool-version $sdk --target $pro --output out
-& $v build .\examples\canopus\meter\Canopus.pro.toml --tool-version $sdk --target $pro --output out
+velalab build .\examples\canopus\counter --tool-version $sdk --target $pro --output out
+velalab build .\examples\canopus\meter\Canopus.pro.toml --tool-version $sdk --target $pro --output out
 ```
 
 将实际产物路径交给 `inspect --details --json`，检查每个包里的两份 ELF、两份 CMI2 回执和每个目标的空资源列表。部署时只在支持本地模块的开发版上按下文的步骤安装、启用和激活。用 `lab_counter` 操作计数界面。无界面的 `lab_meter` 在每次激活时写入启动次数。
@@ -60,12 +63,12 @@ Meter 两份清单共用[同一份 C 源码](../examples/canopus/meter/src/meter
 先准备 SDK，再进入要写入工程文件的目录。以下示例在 `counter` 目录中初始化带界面的 Rust 模块。
 
 ```powershell
-& $v toolchain check "canopus@$sdk" --language rust
-& $v toolchain install "canopus@$sdk" --language rust
+velalab toolchain check "canopus@$sdk" --language rust
+velalab toolchain install "canopus@$sdk" --language rust
 New-Item -ItemType Directory counter
 Push-Location .\counter
-& $v init canopus --id my_counter --template rust-ui --tool-version $sdk --target $target
-& $v inspect
+velalab init canopus --id my_counter --template rust-ui --tool-version $sdk --target $target
+velalab inspect
 Pop-Location
 ```
 
@@ -82,24 +85,19 @@ Pop-Location
 
 ## 在模拟器上验证
 
-[工作区开发原型与跨固件验证](CANOPUS-DEVELOPMENT.md)记录了独立的公开版与开源开发版流程、模块来源限制、冷启动恢复和手环 10 的 R03 复测。测试本地模块请使用支持本地来源的开发版。
+VelaLab 核心已包含预编译的开发版 Manager。新建受支持的设备并启用自动初始化，首次开机会安装对应的表盘。只在运行模块时切换表盘并启动 Supervisor。[完整流程](CANOPUS-DEVELOPMENT.md)包含设备选择、固件支持、更新和重启后的操作。
 
-已启用 [Guest Tools](GUEST_TOOLS.md) 的实例可先运行 `device band11 canopus status`。该宿主命令通过普通文件接口核对已安装的 Manager 资源、`/data/canopus`、注册表长度、收件箱及 `/dev/canopus`。表盘资源清单同时检查市场表盘顶层及内置编译器生成的 `v<版本码>/` 目录，按文件名汇总并去重。旧版本目录也可能留在设备上，清单不能证明当前加载版本。据此可区分只有安装资源、重启后仍保留模块文件和当前已有设备节点。节点存在仍需用 `canopus status` 确认 Supervisor 有响应。此查询不会安装或激活框架。`canopus status` 返回的最近错误码是 Supervisor 的历史记录，成功读到非零记录时命令仍然成功。Guest Tools 自身启动时不检查 Canopus。
+以下命令从仓库根目录运行 Hydration。已有 `band11` 开发实例时跳过创建。
 
-1. 手环 11 示例使用 `& $v emulator create q66@4.100.179 band11` 创建实例。用 `& $v device band11 start` 开机并[确认配对](BUILD.md#首次连接)。参考[官方指引](https://abox.run/docs/usage/canopus/install)和[已验证的 Manager 2.1.1 资源清单](https://github.com/Searchstars/Canopus-Manager-AstroBox-Release/blob/b954cd0a169214af6dc80c9face59f656e07c22f/manifest_v2.json)选择与设备匹配的版本。
-2. 用 `device band11 watchface install <表盘文件>` 安装对应的 Manager 表盘，核对当前表盘和截图。在设备上选择“安装 Canopus”，等待完成，再打开 Manager。表盘安装成功时，Supervisor 可能还没有运行。
-3. 用 `device band11 canopus status` 核对 Supervisor 返回的编译目标。它应匹配 `xiaomi-band-11-4.100.179`。设备代号 `q66` 和表盘资源 ID `xmb11` 各有用途，均不能代替 Canopus 目标。
-
-```powershell
-& $v device band11 canopus status
-& $v device band11 canopus install ".\out\lab_water-1.0.0-$target.canopus"
-& $v device band11 canopus status
-& $v device band11 canopus enable lab_water
-& $v device band11 canopus activate lab_water
-& $v device band11 canopus status
+```sh
+velalab emulator create q66@4.100.179 band11 --debug-service enabled --setup zh_CN
+velalab device band11 start
+velalab device band11 canopus dev develop examples/canopus/hydration --prepare-tools
+velalab device band11 canopus dev open lab_water
+velalab device band11 canopus status
 ```
 
-检查读回的版本和 `active`。在 Manager 中打开 `lab_water` 的界面再验证交互。停用和移除请求可能需要重启才能生效，按回执确认，不自动重启。完整参数见 [CLI 手册](CLI.md)，设备覆盖见[兼容表](CANOPUS-DEVELOPMENT.md#开发版与公开版的固件支持)。
+确认模块已启用、状态为 `active` 且无待更新。点击「记录一杯」后，计数应增加。只想构建产物时，使用 `velalab build` 即可，无需启动模拟器。
 
 使用 [模拟器 MCP](EMULATOR-MCP.md) 时，调用 `device_canopus`，用 `action="status"` 读取 `supervisor.target_id`，作为 `velalab build` 的 `--target`。构建后按需选择 `install`、`enable` 或 `activate`，再用 `status` 读回模块状态。卸载使用 `uninstall`。
 

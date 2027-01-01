@@ -80,7 +80,7 @@ impl Page<'_> {
             .filter(|s| !s.is_empty());
         let title = subtitles.next().context("未找到界面名称")?;
         ensure!(subtitles.next().is_none(), "界面名称不唯一");
-        self.unique(title)?;
+        // A template may use the module ID both in the page header and in this row.
         Ok(title)
     }
 }

@@ -226,9 +226,8 @@ if "$ui"; then
     packages+=(-p velalab-emulator-ui)
 fi
 cargo build --locked "${packages[@]}" --bins -j "$jobs" "${profile_args[@]}" --target-dir "$target"
-mkdir -p bin libexec
-mkdir -p libexec/official/inspector
-for module in emulator/official/*.mjs emulator/official/inspector/{*.mjs,package*.json}; do
+mkdir -p bin libexec/canopus libexec/official/inspector
+for module in emulator/canopus/*.face emulator/official/*.mjs emulator/official/inspector/{*.mjs,package*.json}; do
     [[ $module == *.test.mjs ]] && continue
     publish_file 644 "$module" "libexec/${module#emulator/}"
 done

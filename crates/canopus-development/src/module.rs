@@ -67,7 +67,6 @@ pub(super) struct Verified {
     pub boot: u64,
     pub supervisor: velalab_emulator::CanopusInfo,
     pub current: Option<bool>,
-    source_revision: Option<String>,
 }
 
 // A running Manager might have been started manually. Check the record
@@ -110,7 +109,6 @@ pub(super) async fn verified(session: &Session, target: &Target) -> Result<Verif
         boot,
         supervisor,
         current: installed.current,
-        source_revision: face.source_revision,
     })
 }
 
@@ -154,13 +152,10 @@ pub(super) async fn deploy(
         );
     }
     let Verified {
-        boot,
-        supervisor,
-        source_revision,
-        ..
+        boot, supervisor, ..
     } = verified(session, target).await?;
     manager::require_boot(boot, fresh.map(|first| first.boot))?;
-    developer::check_resources(target, source_revision.as_deref(), &info)?;
+    developer::check_resources(target, &info)?;
     let receipt =
         manager::install_bytes(session, ResourceKind::Canopus, &bytes, Some(boot)).await?;
     Ok(Sent {

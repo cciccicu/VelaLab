@@ -2,6 +2,12 @@
 
 VelaLab 的[项目许可](../LICENSE)适用于自有代码。第三方代码、字体、文档和设备素材各有来源，使用时请查看相应项目或文件的声明。
 
+## Canopus 开发版 Manager
+
+[预编译表盘](../emulator/canopus/)来自 [AstralSight Studios 的 Canopus 源码 cc4eb43](https://github.com/AstralSightStudios/Canopus/tree/cc4eb43b01703b385cd4be1e2dfe7f34fb1d57f2)。Manager、Supervisor 和安装器使用上游的 [AGPL-3.0-only 许可](https://github.com/AstralSightStudios/Canopus/blob/cc4eb43b01703b385cd4be1e2dfe7f34fb1d57f2/LICENSE)。[上游许可说明](https://github.com/AstralSightStudios/Canopus/blob/cc4eb43b01703b385cd4be1e2dfe7f34fb1d57f2/README.md#license)另列出对独立模块的例外。
+
+维护者按上游说明为每个固件目标独立生成资源，将各目标的 `main.lua` 和 `.bin` 文件分别放入 `<资源目录>/<完整目标名>/`。在 VelaLab 仓库执行 `python scripts/package-canopus-manager.py <velalab-watchface 路径> <资源目录>` 更新表盘。VelaLab 的构建和安装脚本只复制成品。
+
 ## 从源码构建 VelaLab
 
 Windows、Linux 和 macOS 共用以下版本文件。构建脚本把源码检出到 `.local/upstream/`，不把上游仓库提交进 VelaLab。只开发 Rust 部分时，[先准备 AstroBox 模块](../CONTRIBUTING.md#从源码开始)即可。

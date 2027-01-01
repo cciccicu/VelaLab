@@ -3,7 +3,6 @@
 use super::{activate, developer, manager, module, project::Project, target::Target};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use velalab_emulator::{Session, install::InstallStatus};
 use velalab_project::toolchain::CanopusTarget;
 
@@ -13,9 +12,6 @@ pub struct Develop {
     #[command(flatten)]
     #[serde(flatten)]
     pub project: Project,
-    /// 本地开发版管理器资源目录，仅在没有缓存时使用
-    #[arg(long)]
-    pub resources: Option<PathBuf>,
     /// 按工程选择准备缺失的工具和 SDK
     #[arg(long)]
     #[serde(default)]
@@ -23,8 +19,7 @@ pub struct Develop {
 }
 
 impl Develop {
-    // No Session here. A matching instance AP is enough to cache tools
-    // and a Manager, never to establish a running Supervisor or deploy.
+    // The instance AP suffices to select tools and the bundled Manager offline.
     pub(super) async fn prepare_project(self, target: &Target) -> Result<Value, crate::Failure> {
         let mut report = json!({
             "target": target,
@@ -46,6 +41,7 @@ impl Develop {
     ) -> Result<(CanopusTarget, developer::Developer)> {
         // Reject an unsupported project, explicit target or SDK before any
         // watchface installation. Resolve again after the live CPC2 check.
+        let face = developer::load(target)?;
         let tools = self.project.tools(target, self.prepare_tools).await?;
         report["tools"] = json!(tools);
         tools
@@ -54,7 +50,6 @@ impl Develop {
         let (plan, initial) = self.project.resolve(target).await?;
         report["project"] = json!(initial);
         report["module_plan"] = json!({"selection": plan.target, "output_dir": plan.output_dir});
-        let face = developer::prepare(target, self.resources.clone(), Some(tools)).await?;
         report["package"] = json!(face);
         Ok((initial, face))
     }
@@ -76,8 +71,7 @@ impl Develop {
     }
 
     async fn steps(self, session: &Session, target: &Target, report: &mut Value) -> Result<()> {
-        // A first run needs both services. Check them before potentially
-        // downloading a toolchain or spending minutes building a Manager.
+        // Check both services before downloading a module toolchain.
         let boot = manager::boot_generation(session).await?;
         report["boot_generation"] = json!(boot);
         let guest = session

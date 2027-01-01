@@ -1,6 +1,7 @@
 //! VelaLab headless emulator control API.
 //! Open a [Device] through [Host]. Bind a [Session] once per running window.
 
+pub mod canopus_manager;
 mod config;
 mod console;
 mod creation;

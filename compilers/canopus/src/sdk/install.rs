@@ -57,6 +57,20 @@ async fn fetch(root: &Path, name: &str, url: &str, sha: &str) -> Result<PathBuf>
     Ok(file)
 }
 
+pub(super) fn write_error(path: &Path, error: io::Error) -> anyhow::Error {
+    let denied = matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+    );
+    let error = velalab_toolchain::paths::write_error(path, error);
+    if denied {
+        return error.context(
+            "请允许写入 Canopus 工具链目录，或将 VELALAB_HOME 设为可写的绝对路径。更换数据目录也会切换设备列表",
+        );
+    }
+    error
+}
+
 fn stage(dest: &Path) -> Result<tempfile::TempDir> {
     ensure!(
         !dest.try_exists()?,
@@ -64,10 +78,11 @@ fn stage(dest: &Path) -> Result<tempfile::TempDir> {
         dest.display()
     );
     let parent = dest.parent().context("缺少安装父目录")?;
-    fs::create_dir_all(parent)?;
-    Ok(tempfile::Builder::new()
+    fs::create_dir_all(parent).map_err(|e| write_error(parent, e))?;
+    tempfile::Builder::new()
         .prefix(".stage-")
-        .tempdir_in(parent)?)
+        .tempdir_in(parent)
+        .map_err(|e| write_error(parent, e))
 }
 
 pub(super) async fn sdk(version: Option<&str>, snap: &'static Snapshot) -> Result<()> {

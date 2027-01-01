@@ -4,7 +4,7 @@ use crate::{
     BootState, ErrorCode, OperationError,
     protocol::{Channel, Request, Startup},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use companion::{Operation, Outcome};
 use std::path::Path;
 use tokio::io::AsyncBufReadExt;
@@ -85,6 +85,20 @@ impl Service {
         if !self.update(generation, |s| s.boot = BootState::Ready) {
             return;
         }
+        let result = self
+            .sync_device(generation)
+            .await
+            .map_err(|e| OperationError::new(e, ErrorCode::DeviceOperationFailed));
+        match &result {
+            Ok(time) => log::info!("开机校时已入队 {time}"),
+            Err(error) => log::info!("开机初始化失败，{error}"),
+        }
+        self.update(generation, |s| {
+            s.clock = Some(result.map(|time| s.time_sent = Some(time)));
+        });
+    }
+
+    async fn sync_device(&self, generation: u64) -> Result<String> {
         let sync = self.radio(
             Operation::BootSync {
                 locale: self.setup.clone(),
@@ -92,27 +106,60 @@ impl Service {
             },
             generation,
         );
-        let result = if self.setup.is_some() {
+        let outcome = if self.setup.is_some() {
             crate::guest::setup::with_confirmation(&self.session, &self.radio, &self.probe, sync)
                 .await
         } else {
             log::info!("正在连接设备，若出现配对请求请在设备上确认");
             sync.await
+        }?;
+        let Outcome::Time { time_sent } = outcome else {
+            anyhow::bail!("校时响应无效");
+        };
+        if self.setup.is_some() {
+            self.preinstall_manager(generation)
+                .await
+                .context("预装 Canopus 开发版 Manager 失败")?;
         }
-        .and_then(|outcome| {
-            let Outcome::Time { time_sent } = outcome else {
-                anyhow::bail!("校时响应无效");
-            };
-            Ok(time_sent)
-        })
-        .map_err(|e| OperationError::new(e, ErrorCode::DeviceOperationFailed));
-        match &result {
-            Ok(time) => log::info!("开机校时已入队 {time}"),
-            Err(error) => log::info!("开机校时失败，{error}"),
+        Ok(time_sent)
+    }
+
+    async fn preinstall_manager(&self, generation: u64) -> Result<()> {
+        let path = self
+            .session
+            .device()
+            .path
+            .join(crate::canopus_manager::PENDING);
+        if !path.try_exists()? {
+            return Ok(());
         }
-        self.update(generation, |s| {
-            s.clock = Some(result.map(|time| s.time_sent = Some(time)));
-        });
+        log::info!("首次初始化，正在预装 Canopus 开发版 Manager");
+        let pending = tempfile::TempPath::try_from_path(path)?;
+        let Outcome::Watchfaces { watchfaces } =
+            self.radio(Operation::Watchfaces, generation).await?
+        else {
+            anyhow::bail!("表盘列表响应无效");
+        };
+        let previous = watchfaces
+            .into_iter()
+            .find(|f| f.current == Some(true))
+            .context("无法确定当前表盘，未执行预装")?;
+        let op = Operation::InstallWatchface {
+            path: pending.to_owned(),
+        };
+        let Outcome::WatchfaceInstalled {
+            installed_watchface,
+        } = self.radio(op, generation).await?
+        else {
+            anyhow::bail!("表盘安装响应无效");
+        };
+        if installed_watchface.current != Some(false) {
+            self.radio(Operation::SetWatchface { id: previous.id }, generation)
+                .await?;
+        }
+        pending.close()?;
+        log::info!("Canopus 开发版 Manager 已预装");
+        Ok(())
     }
 
     pub(super) async fn request_generation(
