@@ -1,27 +1,54 @@
-# 第三方源码边界
+# 上游依赖与许可
 
-AstroBox 改动以补丁保存在此目录。QEMU 硬件模拟在独立仓库维护。固定提交、上游链接和许可见[构建说明](../docs/BUILD.md#源码与改动)。
+VelaLab 的[项目许可](../LICENSE)适用于自有代码。第三方代码、字体、文档和设备素材各有来源，使用时请查看相应项目或文件的声明。
 
-| 位置 | 维护范围 |
-|---|---|
-| `.local/AstroBox-NG/src-tauri/modules/` | AstroBox 构建工作树。Git 检出的 HEAD 固定在上游提交，构建脚本将补丁应用到工作树 |
-| [astrobox/](astrobox/) | 项目维护的 AstroBox 版本和补丁 |
-| [qemu-miwear](https://github.com/cciccicu/qemu-miwear/tree/velalab) | QEMU 设备、板级支持和通用模拟器改动 |
-| [emulator/companion/](../emulator/companion/) | VelaLab 虚拟伴侣的连接管理、设备操作与回执。上游模块提供蓝牙传输和小米设备协议 |
-| [crates/artifacts/](../crates/artifacts/) | VelaLab 的离线产物解析，不依赖上游蓝牙或设备运行时 |
+## 从源码构建 VelaLab
+
+Windows 和 Linux 共用以下版本文件。构建脚本把源码检出到 `.local/upstream/`，不把上游仓库提交进 VelaLab。只开发 Rust 部分时，[先准备 AstroBox 模块](../CONTRIBUTING.md#从源码开始)即可。
+
+| 组件 | 用途 | 版本和本地改动 |
+| --- | --- | --- |
+| AstroBox | [虚拟蓝牙伴侣](../emulator/companion/)的传输、设备协议和联网 | [模块清单](astrobox/revisions.txt)和[补丁](astrobox/) |
+| qemu-miwear | 模拟 BES、玄戒 T1 芯片及外设 | [固定提交与归档校验值](qemu/source.sh)，硬件改动在 [VelaLab Fork](https://github.com/cciccicu/qemu-miwear/tree/velalab) 维护 |
+| Rust 库 | 宿主、编译器、客户端和 Python 扩展 | [Cargo.lock](../Cargo.lock)，包括 Canopus 的清单、ELF 和打包库 |
+| npm 包 | 图形界面、编辑器插件和官方模拟器调试 | [桌面端](../apps/desktop/package-lock.json) · [VS Code](../apps/vscode/package-lock.json) · [Inspector](../emulator/official/inspector/package-lock.json) |
 
 ## AstroBox
 
-Windows 和 Linux 共用 [revisions.txt](astrobox/revisions.txt)。每行依次列出模块仓库后缀、固定提交和按应用顺序排列的补丁文件名。Core 使用 [network](astrobox/network.patch)（固定小米蓝牙联网所用的 ipstack 版本） 和 [canopus](astrobox/canopus.patch)。[sync](astrobox/sync.patch) 允许省略小时制，向调用方传递校时和语言请求的入队错误。[interconnect](astrobox/interconnect.patch) 按包名维护手机侧状态。[watchface](astrobox/watchface.patch) 将 VelaLab 已解析的表盘 ID 和版本传给安装请求，发送表盘运行文件。MWZ 先由 VelaLab 取出主文件。Pb 使用 [time](astrobox/time.patch)。
+[伴侣实现](../emulator/companion/src/lib.rs)基于 AstralSight Studios / AstroBox 团队的 [Bluetooth 示例](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/examples/emulator.rs)。只取四个模块，无需构建 AstroBox 桌面应用。
 
-Bluetooth 仅使用上游的 `src/emu/codec.rs` 和 `src/emu/session.rs`。[伴侣构建脚本](../emulator/companion/build.rs)将它们原样复制到 Cargo 的 `OUT_DIR` 中编译，让宿主源码格式化与上游检出相互独立。蓝牙桌面界面、系统蓝牙适配器和 Tauri 依赖均不参加构建。
+| 模块 | VelaLab 使用的部分 | 固定版本中的许可声明 |
+| --- | --- | --- |
+| [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core) | 设备协议，启用小米蓝牙联网 | AGPL v3 |
+| [Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth) | [构建脚本](../emulator/companion/build.rs)仅将 `src/emu/` 下的 `codec.rs` 和 `session.rs` 复制到 Cargo 输出目录编译 | AGPL v3 |
+| [Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb) | 协议消息定义及生成代码 | AGPL v3 |
+| [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack) | Core 的依赖 | 未找到独立许可文件或 Cargo 许可字段 |
+
+[清单](astrobox/revisions.txt)每行依次写仓库名后缀、提交和按顺序应用的补丁。修改上游代码时，把改动保存在对应补丁里。更新版本的步骤见[构建说明](../docs/BUILD.md#源码与改动)。
+
+| 补丁 | 作用 |
+| --- | --- |
+| [network](astrobox/network.patch) | 通过 HTTPS 获取 [ipstack-astrobox](https://github.com/searchstars/ipstack-astrobox)，固定到指定提交。联网仍需固件支持。 |
+| [canopus](astrobox/canopus.patch) | 指定模块安装目标，保留 CPC2 原始回执。 |
+| [sync](astrobox/sync.patch) | 校时可省略小时制，向调用方返回校时和语言请求的入队错误。 |
+| [interconnect](astrobox/interconnect.patch) | 按连接和应用包名维护模拟的手机端状态。 |
+| [watchface](astrobox/watchface.patch) | 使用 VelaLab 解析的表盘 ID、版本和运行文件。MWZ 由 VelaLab 先解包。 |
+| [time](astrobox/time.patch) | 修正 Pb 的时区偏移编码，使用以 15 分钟为单位的 `sint32`。对照 [Gadgetbridge 的 TimeZone 定义](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/branch/master/GBProtobufGenerator/src/main/proto/xiaomi/wear_common.proto)，在两款设备上验证了东八区慢四小时的问题已修复。 |
 
 ## QEMU
 
-[公开 Fork](https://github.com/cciccicu/qemu-miwear) 的 `velalab` 分支基于 [AstralSightStudios/qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear)。硬件改动在 Fork 按功能提交。按需从上游合入更新，便于向上游单独贡献通用改动。
+[公开 Fork](https://github.com/cciccicu/qemu-miwear) 的 `velalab` 分支基于 [AstralSightStudios/qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear)。硬件改动在 Fork 按功能提交。源码保留 [COPYING](https://github.com/cciccicu/qemu-miwear/blob/velalab/COPYING) 和各文件的许可。
 
 - BES 和玄戒 T1 的机器及外设见 [hw/arm](https://github.com/cciccicu/qemu-miwear/tree/velalab/hw/arm) 和 [hw/arm/xring](https://github.com/cciccicu/qemu-miwear/tree/velalab/hw/arm/xring)。
 - [Guest Tools 虚拟设备](https://github.com/cciccicu/qemu-miwear/blob/velalab/hw/arm/velalab-tools.c) 提供 ROM、RAM、MMIO 与字符设备。设备任务和协议由 [VelaLab](../emulator/guest/README.md) 维护。
 - TCG 子页取指与 [QMP 分段内存读取](https://github.com/cciccicu/qemu-miwear/blob/velalab/qapi/machine.json) 在 Fork 内实现，宿主通过 QMP 观测设备。
 
-Windows 和 Linux 默认构建 [qemu-source.sh](../scripts/qemu-source.sh) 指定的提交。开发时可[显式指定本地工作树](../docs/BUILD.md#本地联调-qemu)。
+默认构建使用[固定提交](qemu/source.sh)。开发时可[指定本地工作树](../docs/BUILD.md#本地联调-qemu)。机型接线和验证记录见 [QEMU 说明](qemu/README.md)。
+
+## 开发工具和参考资料
+
+- 快应用使用小米 AIoT Toolkit 和 JSC，版本由[工具链管理器](../compilers/quickapp/src/managed.rs)指定。原生模块使用 [Canopus SDK](https://github.com/AstralSightStudios/Canopus)，可用版本见 [SDK 配置](../compilers/canopus/src/sdk.rs)，设备端组件的许可见 [Canopus 开发说明](../docs/CANOPUS-DEVELOPMENT.md)。
+- VelaLab 的 Rust 表盘编译器使用的图像库、格式资料和参考工具见[表盘编译器来源说明](../compilers/watchface/THIRD_PARTY.md)。[示例表盘](../examples/watchface/)附带的字体授权放在各自的 `fonts/LICENSE.txt` 中。
+- 开发实例的配对数据存储参考了 AstralSight Studios 的 [MirageKit](https://github.com/AstralSightStudios/Mirage/tree/fda2da9dd40507590f12f9ffc62b072aca91c244/Packages/MirageKit)（AGPL v3）中的 BindInfo 和 BindSeed 约定。
+- 快应用 Skill 收录小米 Vela JS 中文文档，Markdown 来自 CheongSzesuen/VelaDocs。原文、转换版本和整理范围见[文档索引](../skills/velalab-quickapp/references/manual.md)。
+- [原厂 OTA 固件](../docs/FIRMWARE_CACHE.md)和[官方模拟器镜像](../docs/OFFICIAL.md)在本机单独准备。[桌面端](../docs/DESKTOP.md#操作屏幕)可读取本机小米 SDK 已安装的设备外观素材。

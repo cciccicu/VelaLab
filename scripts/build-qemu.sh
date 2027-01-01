@@ -11,8 +11,8 @@ fi
 cd "$(dirname "$0")/.."
 root=$PWD
 dest=$root/libexec/qemu
-# shellcheck source=scripts/qemu-source.sh
-source "$root/scripts/qemu-source.sh"
+# shellcheck source=third_party/qemu/source.sh
+source "$root/third_party/qemu/source.sh"
 [[ $MSYSTEM == UCRT64 ]] || { echo 'Use MSYS2 UCRT64' >&2; exit 1; }
 export PATH="$PATH:/c/Program Files/Git/cmd"
 deps=$root/.local/deps
@@ -24,7 +24,7 @@ if [[ -d $deps/ucrt64 ]]; then
 fi
 
 if [[ $# == 0 ]]; then
-    src=$root/.local/windows-qemu-${qemu_rev:0:12}
+    src=$root/.local/upstream/windows-qemu-${qemu_rev:0:12}
     if [[ ! -d $src/.git ]]; then
         git init -q "$src"
         git -C "$src" config core.autocrlf false

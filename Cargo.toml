@@ -56,13 +56,16 @@ velalab-canopus = { path = "compilers/canopus" }
 velalab-quickapp = { path = "compilers/quickapp" }
 velalab-watchface-format = { path = "crates/watchface-format" }
 velalab-watchface = { path = "compilers/watchface" }
-corelib = { path = ".local/AstroBox-NG/src-tauri/modules/core", default-features = false, features = ["xiaomi-network-stack"] }
 dunce = "1"
 node-semver = "2"
 tar = { version = "0.4", default-features = false }
 toml = "0.8"
 walkdir = "2"
 zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
+
+# Prepared from third_party/astrobox/revisions.txt by both build scripts.
+corelib = { path = ".local/upstream/astrobox/core", default-features = false, features = ["xiaomi-network-stack"] }
+pb = { path = ".local/upstream/astrobox/pb" }
 
 [profile.dev]
 debug = 0

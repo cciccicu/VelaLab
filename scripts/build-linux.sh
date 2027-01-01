@@ -45,7 +45,7 @@ esac
 mode=$1
 cd "$(dirname "$0")/.."
 root=$PWD
-modules=$root/.local/AstroBox-NG/src-tauri/modules
+modules=$root/.local/upstream/astrobox
 mkdir -p .local
 jobs=${JOBS:-$(nproc)}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || fail 'JOBS 需要正整数'
@@ -98,7 +98,7 @@ while read -r -a spec; do
     elif [[ -e $dir/.git && $(git -C "$dir" rev-parse HEAD) != "$rev" ]]; then
         fail "$dir 不是指定版本 $rev"
     fi
-    [[ -f $dir/Cargo.toml ]] || fail "缺少 $module 源码，请准备 .local/AstroBox-NG 或用 --fetch"
+    [[ -f $dir/Cargo.toml ]] || fail "缺少 $module 源码，请准备 .local/upstream/astrobox 或用 --fetch"
     # The archive and Rust-only modes also accept prepared trees without .git.
     for file in "${spec[@]:2}"; do
         if ! GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change --reverse --check "$astrobox/$file" 2>/dev/null; then
@@ -144,11 +144,11 @@ populate_qemu() {
 
 prepare_pinned_qemu() {
     local parent
-    source "$root/scripts/qemu-source.sh"
+    source "$root/third_party/qemu/source.sh"
     if [[ $mode == --qemu-archives ]]; then verify_archives; fi
     # Upstream configure disallows both whitespace and ':' anywhere in
     # either absolute path. Move only the QEMU build, not the user project.
-    cache=$(realpath -m -- "${VELALAB_QEMU_BUILD_DIR:-$root/.local}")
+    cache=$(realpath -m -- "${VELALAB_QEMU_BUILD_DIR:-$root/.local/upstream}")
     if [[ $cache =~ [[:space:]:] ]]; then
         [[ -z ${VELALAB_QEMU_BUILD_DIR:-} ]] || fail 'VELALAB_QEMU_BUILD_DIR 不能含空白和冒号'
         parent=$(realpath -- "${TMPDIR:-/tmp}")

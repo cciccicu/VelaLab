@@ -3,7 +3,7 @@ param([switch]$Guest, [switch]$EmulatorUI, [switch]$Release, [switch]$PrepareOnl
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path -Parent $PSScriptRoot
-$modules = Join-Path $root '.local/AstroBox-NG/src-tauri/modules'
+$modules = Join-Path $root '.local/upstream/astrobox'
 $astrobox = Join-Path $root 'third_party/astrobox'
 
 function Apply-CompanionPatch($path, $patch) {
