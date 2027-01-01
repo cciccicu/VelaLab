@@ -3,9 +3,6 @@ name: 部署官网
 on:
   workflow_call:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: ['site/**']
 
 permissions:
   contents: read
