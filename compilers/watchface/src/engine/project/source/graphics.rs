@@ -159,11 +159,7 @@ impl Scene<'_> {
         };
         let (w, h) = run.measure(|f| page.dimensions(f, None))?;
         let rect = style.layout.place(parent, (w.into(), h.into()))?;
-        let (width, height) = rect.size()?;
-        ensure!(
-            width >= w && height >= h,
-            "数字需要 {w}×{h} 像素，当前只有 {width}×{height}"
-        );
+        let (width, _) = rect.size()?;
         let placed = Rect {
             x: rect.x + f64::from(run.align.offset(i32::from(width))),
             ..rect

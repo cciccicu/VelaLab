@@ -33,12 +33,12 @@ pub(super) fn parse(
         font,
         interval_ms: 0,
         rgba,
-        size: u8::try_from(px).context("系统文字字号 v:size 应为 12..96")?,
+        size: u8::try_from(px).context("系统文字字号 v:size 应为 1..255")?,
         align: style.align,
         area,
         weight,
         spacing: style.spacing,
-        overflow,
+        overflow: overflow.unwrap_or_default(),
         runs: vec![TextRun::plain(parts)],
     }
     .checked(profile)

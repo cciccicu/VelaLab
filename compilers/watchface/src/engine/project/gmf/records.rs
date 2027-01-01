@@ -153,7 +153,7 @@ impl Reader<'_, '_> {
     pub fn label(&self, data: &[u8]) -> Result<Kind> {
         use crate::{
             engine::model::{SystemFont, SystemText, TextRun, Weight},
-            typography::{Area, Overflow},
+            typography::Area,
         };
         let label = crate::runtime::label::read(data)?;
         let selection = self.res.selection;
@@ -189,7 +189,7 @@ impl Reader<'_, '_> {
             area,
             weight,
             spacing: label.spacing,
-            overflow: (label.overflow != Overflow::Dots).then_some(label.overflow),
+            overflow: label.overflow,
             runs: vec![TextRun::plain(super::super::fields::printf(
                 &label.format,
                 label.sources,

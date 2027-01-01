@@ -3,7 +3,7 @@
 //! retains its initial state and only changes at its own thresholds.
 use super::{FrameMap, Kind, Page, Picture, Shade, files};
 use crate::{engine::model::Binding, scale::Scale, sources::unknown_weather};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::collections::HashSet;
 
 mod bounds;
@@ -165,60 +165,40 @@ impl Sampling {
         shade: Shade,
         draw: impl FnMut(f64) -> Picture,
     ) -> Result<Tiles> {
-        let step = self.step;
-        self.paint_series(
-            page,
-            size,
-            source,
-            shade,
-            |count| {
-                let (min, max) = scale.fixed()?;
-                let span = f64::from(max.abs_diff(min));
-                Ok(scale
-                    .samples(step, count)?
-                    .into_iter()
-                    .map(|v| (v, f64::from(v.abs_diff(min)) / span))
-                    .collect())
-            },
-            draw,
-        )
+        let values = scale.samples(self.step)?;
+        self.paint_series(page, size, source, shade, values, draw)
     }
 
     // The thresholds are in native reading units. The drawing can consume
     // a fraction of a curve or an exact integer number of lit divisions.
-    pub fn paint_series<T: Copy>(
+    pub fn paint_series<T>(
         self,
         page: &mut Page,
         size: (u16, u16),
         source: Binding,
         shade: Shade,
-        samples: impl FnOnce(u16) -> Result<Vec<(i32, T)>>,
+        values: impl ExactSizeIterator<Item = (i32, T)> + Clone,
         mut draw: impl FnMut(T) -> Picture,
     ) -> Result<Tiles> {
-        let limit = match self.grid {
-            Grid::Fixed(cols, rows) => {
-                ensure!(
-                    (1..=8).contains(&(u32::from(cols) * u32::from(rows)))
-                        && cols <= size.0
-                        && rows <= size.1,
-                    "slices 需要 auto 或 1..8 块，每列至少 1 像素宽，每行至少 1 像素高"
-                );
-                cols * rows
-            }
-            Grid::Auto { .. } => 8,
-        };
-        let values = samples(limit)?;
+        let single = matches!(self.grid, Grid::Fixed(1, 1));
+        if single {
+            // An unsplit atlas preserves one frame for every requested threshold.
+            ensure!(
+                values.len() <= 255,
+                "单图集最多 255 个采样值，请增大步长或设置 slices"
+            );
+        }
         let pixels = files::pixels(size.0.into(), size.1.into())?;
         // Bound raster work separately from storage. Sparse movement over
         // a full-screen SVG can fit even with hundreds of sampled poses.
         let mut remaining = files::MAX_FACE / 2;
-        let work = if self.trim || limit > 1 {
+        let work = if self.trim || !single {
             remaining * 8
         } else {
             remaining
         };
         ensure!(
-            !values.is_empty() && pixels <= work / 4 / values.len(),
+            values.len() > 0 && pixels <= work / 4 / values.len(),
             "预绘计算量过大，请减少采样值或缩小布局框"
         );
         let unknown = unknown_weather(source.code);
@@ -226,7 +206,13 @@ impl Sampling {
         let reserved =
             |value| value == i32::MAX || unknown.as_ref().is_some_and(|r| r.contains(&value));
         let grid = match self.grid {
-            Grid::Fixed(cols, rows) => (cols, rows),
+            Grid::Fixed(cols, rows) => {
+                ensure!(
+                    (1..=size.0).contains(&cols) && (1..=size.1).contains(&rows),
+                    "slices 每列至少 1 像素宽，每行至少 1 像素高"
+                );
+                (cols, rows)
+            }
             Grid::Auto { missing } => {
                 // Missing adds one frame. Unknown weather may also need a
                 // hidden interval and the first regular state after it.
@@ -237,13 +223,15 @@ impl Sampling {
                 } else {
                     1
                 };
-                let poses = values.iter().map(|&(v, pose)| (reserved(v), draw(pose)));
+                let poses = values.clone().map(|(v, pose)| (reserved(v), draw(pose)));
                 plan::choose(size, poses, extra)?
             }
         };
-        let auto = matches!(self.grid, Grid::Auto { .. });
-        let trim = self.trim || auto;
-        let count = grid.0 * grid.1;
+        let trim = self.trim || matches!(self.grid, Grid::Auto { .. });
+        let count = grid
+            .0
+            .checked_mul(grid.1)
+            .context("slices 超过单页 65535 条记录")?;
         let mut parts: Vec<_> = (0..count)
             .map(|i| Tile::new(split(size, grid, i)))
             .collect();
@@ -268,7 +256,7 @@ impl Sampling {
             }
             for (index, part) in parts.iter_mut().enumerate() {
                 let tile = part.snapshot(&frame, trim);
-                if (count == 1 && !auto) || reserved(value) || part.frames.last() != Some(&tile) {
+                if single || reserved(value) || part.frames.last() != Some(&tile) {
                     ensure!(
                         part.frames.len() < 255,
                         "第 {} 块的图集超过 255 帧，请增大 step 或调整 slices",

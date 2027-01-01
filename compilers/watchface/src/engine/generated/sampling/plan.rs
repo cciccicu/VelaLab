@@ -4,10 +4,13 @@
 use super::{Bounds, Picture, edge, split};
 use anyhow::{Context, Result};
 
+// Keep the cost of searching all grids bounded. Explicit grids skip this planner.
+const AUTO_TILES: u16 = 8;
+
 /// Cut at every possible grid edge just once. A cell then belongs to
 /// exactly one tile of each candidate, including on odd-sized canvases.
 fn cuts(pixels: u16) -> Vec<u16> {
-    let mut edges: Vec<_> = (1..=8.min(pixels))
+    let mut edges: Vec<_> = (1..=AUTO_TILES.min(pixels))
         .flat_map(|n| (0..=n).map(move |i| edge(pixels, i, n)))
         .collect();
     edges.sort_unstable();
@@ -80,8 +83,8 @@ pub(super) fn choose(
     // The format stores a common width and height for every frame of an
     // atlas. A transition crossing several cells counts once in each tile.
     let mut plans = Vec::new();
-    for cols in 1..=8.min(w) {
-        'grid: for rows in 1..=(8 / cols).min(h) {
+    for cols in 1..=AUTO_TILES.min(w) {
+        'grid: for rows in 1..=(AUTO_TILES / cols).min(h) {
             let mut layers = 0;
             let mut pixels = 0u64;
             for i in 0..cols * rows {
@@ -114,7 +117,7 @@ pub(super) fn choose(
         .iter()
         .map(|p| p.1)
         .min()
-        .context("slices=\"auto\" 找不到每块不超过 255 帧的布局，请增大 step 或减少变化次数")?;
+        .context("slices=\"auto\" 找不到每块不超过 255 帧的布局，请手动指定分块或增大 step")?;
     let best = plans
         .into_iter()
         .filter(|p| p.1 <= smallest + smallest / 10)

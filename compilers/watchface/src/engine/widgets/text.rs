@@ -26,7 +26,7 @@ impl SystemText {
             | u32::from(weight) << 6
             | u32::from(self.spacing as u8) << 10;
         put32(&mut data, 13, style);
-        data[16] = (self.overflow.unwrap_or_default() as u8) << 3 | self.align as u8;
+        data[16] = (self.overflow as u8) << 3 | self.align as u8;
         match self.area {
             Area::Bounds {
                 width,
@@ -60,8 +60,8 @@ impl SystemText {
             run.append_to(&mut format, !args.is_empty());
         }
         ensure!(
-            (1..=255).contains(&format.len()) && args.len() <= 16,
-            "系统文字格式应为 1..255 个 UTF-8 字节，最多 16 个替换位置"
+            (1..=255).contains(&format.len()),
+            "系统文字格式应为 1..255 个 UTF-8 字节"
         );
         data[44] = format.len() as u8;
         data[45] = args.len() as u8;

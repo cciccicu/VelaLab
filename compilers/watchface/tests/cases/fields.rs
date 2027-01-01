@@ -450,7 +450,7 @@ fn variable_readouts_share_a_baseline_and_keep_their_native_bindings() {
 }
 
 #[test]
-fn mixed_line_reserves_only_variable_cells_and_checks_the_longest_reading() {
+fn mixed_line_reserves_only_variable_cells_and_keeps_the_declared_width() {
     let lab = Lab::new();
     lab.write("src/Dial.ttf", FONT);
     lab.set_preview(212, 520);
@@ -471,13 +471,16 @@ fn mixed_line_reserves_only_variable_cells_and_checks_the_longest_reading() {
     assert!(records(&build(&lab, &fixed, "xmb11"), 0, "group").is_empty());
     let single = local_line("{steps} STEPS", r#"cells="5""#);
     assert!(records(&build(&lab, &single, "xmb11"), 0, "group").is_empty());
+    let narrow = count.replace(r#"cells="3 5""#, r#"cells="3 5" style="width:30px""#);
+    let narrow = build(&lab, &narrow, "xmb11");
+    assert_eq!(records(&narrow, 0, "group")[0]["width"], 30);
+    assert_eq!(records(&narrow, 0, "digits"), records(&doc, 0, "digits"));
     for (attrs, reason) in [
         (r#"cells="3""#, "cells"),
         (r#"cells="3 5 4""#, "cells"),
         (r#"cells="3 0""#, "第 2 个"),
         (r#"cells="3 x""#, "cells"),
         (r#"cells=" ""#, "cells"),
-        (r#"cells="3 5" style="width:30px""#, "拒绝截断"),
         (r#"cells="3 5" style="rotate:10deg""#, "不能旋转"),
         (r#"cells="3 5" hide-missing="true""#, "同一个数据源"),
     ] {
@@ -492,7 +495,7 @@ fn mixed_line_reserves_only_variable_cells_and_checks_the_longest_reading() {
         &lab,
         &local_line("R {recovery_hours:F2} H", r#"cells="3""#),
         "xmb11",
-        "4..10",
+        "4..15",
     );
 }
 
@@ -582,6 +585,12 @@ fn abbreviation_templates_check_font_data_source_placement_and_visibility() {
     assert!(records(&one, 0, "digits").is_empty());
     let system = document("<text>{month:abbr}</text>");
     error(&lab, &system, "xmws3", "本地字体");
+    let narrow = local_line("{month:abbr}", r#"style="width:5px;height:2px""#);
+    let narrow = build(&lab, &narrow, "xmws3");
+    let position = records(&narrow, 0, "element")[0];
+    assert!(position["x"].as_i64().unwrap() < 0 && position["y"].as_i64().unwrap() < 45);
+    let sheet = &records(&narrow, 0, "atlas")[0]["image"];
+    assert!(sheet["width"].as_u64().unwrap() > 5 && sheet["height"].as_u64().unwrap() > 2);
     for (field, attr, reason) in [
         ("{steps:abbr}", "", "缩写表"),
         ("{weekday:abbr}", r#"cells="3""#, "cells"),
@@ -590,7 +599,6 @@ fn abbreviation_templates_check_font_data_source_placement_and_visibility() {
             r#"hide-missing="true""#,
             "同一个数据源",
         ),
-        ("{month:abbr}", r#"style="width:5px""#, "拒绝截断"),
         (
             "{weekday:abbr} {steps}",
             r#"cells="5" style="rotate:15deg""#,

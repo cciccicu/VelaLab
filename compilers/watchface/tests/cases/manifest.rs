@@ -112,7 +112,8 @@ fn editor_families_and_requested_text_period_survive_the_native_record() {
         ("misans", 3),
         ("notosans", 5),
     ] {
-        lab.write(ENTRY, source(name, 250));
+        let period = if id == 0 { 1 } else { 2500 };
+        lab.write(ENTRY, source(name, period));
         compile_for_target(&req, target).unwrap();
         let details = lab.details();
         for page in details["pages"].as_array().unwrap() {
@@ -123,14 +124,47 @@ fn editor_families_and_requested_text_period_survive_the_native_record() {
                 .find(|r| r["type"] == "system_text")
                 .unwrap();
             assert_eq!(row["font_id"], id);
-            assert_eq!(row["interval_ms"], 250);
+            assert_eq!(row["interval_ms"], period);
             assert_eq!(row["weight_code"], 8);
         }
     }
-    for (font, period, field) in [("serif", 250, "fontId"), ("misans", 1, "parameter")] {
+    for (font, period, field) in [("serif", 250, "fontId"), ("misans", 65536, "parameter")] {
         lab.write(ENTRY, source(font, period));
         let err = compile_for_target(&req, target).unwrap_err().to_string();
         assert!(err.contains(field) && err.contains("DataItemText"), "{err}");
+    }
+}
+
+#[test]
+fn editor_font_names_select_the_same_families_in_vwf_and_fprj() {
+    let lab = Lab::new();
+    let mut widgets = String::new();
+    let mut labels = String::new();
+    for family in ["misanslatin", "misansw", "misanstc", "misans", "notosans"] {
+        widgets.push_str(&format!(
+            r#"<Widget Shape="33" Format="12" Width="80" Height="40" v:font="{family}" v:size="20" v:overflow="dots"/>"#
+        ));
+        labels.push_str(&format!(r#"<text style="font-family:{family}">12</text>"#));
+    }
+    lab.write(PROJECT, extended_xml(362, "", &widgets));
+    lab.write(
+        "src/main.vwf",
+        format!(r#"<watchface name="Names"><screen preview="images/p.png">{labels}</screen></watchface>"#),
+    );
+    for file in [PROJECT, "src/main.vwf"] {
+        let req = CompileRequest {
+            project: lab.path(file),
+            ..lab.request()
+        };
+        compile_for_target(&req, resolve_target("xmws3").unwrap()).unwrap();
+        let doc = lab.details();
+        let ids: Vec<_> = doc["pages"][0]["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| r["font_id"].as_u64())
+            .collect();
+        assert_eq!(ids, [0, 1, 2, 3, 5], "{file}");
     }
 }
 
@@ -221,7 +255,7 @@ fn precision_is_separate_from_padding_and_unit_visibility() {
     assert_eq!(label["sources"], json!(["4012", "2811", "2021"]));
     for (field, bad) in [
         ("weatherCurrentTemperatureFahrenheit", "systemStatusBattery"),
-        ("parameter=\"33\"", "parameter=\"1\""),
+        ("parameter=\"33\"", "parameter=\"65536\""),
         ("totalDigits=\"6\"", "totalDigits=\"17\""),
     ] {
         lab.write(ENTRY, src.replace(field, bad));

@@ -31,7 +31,7 @@
 
 - Shape 30 读取 `Bitmap`。给静态图命名 `unit_ref[temp]`，可作为同页唯一名为 `temp` 的数字控件的单位图。Shape 44 用 `Width`、`Height`、`Color`、`Alpha` 绘制矩形。
 - Shape 32 用 `Value_Src`、`Digits` 和 `BitmapList`。列表以竖线分隔，按 0..9、负号、小数点排序。气温、体感温度、预报温度、海拔、手腕角度须放负号。非负整数可只放 0..9，独立数字位可按实际范围减帧，例如 `@minute_tens` 只放 0..5。也可直接使用相对工程目录的 TTF 或 OTF。数字总格数为 1..15，小数用 `v:decimals="1"` 或 2，总格数包含小数点。小数源也接受高四位为精度的 Digits。用 `v:trailing-zero="0"` 去掉小数末尾零，`Blanking="1"` 省略整数前导零。Alignment 的 0/1/2 分别为左、中、右，X 为整行最大宽度的左端，固件用数字格宽计算对齐锚点，Spacing 为有符号字距。小数点前可用 `v:point-spacing="-4"` 单独收紧 4 像素。取值 −128..127，位图默认 0，生成的字形默认按小数点周围的空白收紧。
-- Shape 31 用 Index_Src 选择帧。普通列表按 0 递增，带索引的列表需严格递增。Shape 1000 对应天气，1001 对应星期，星期从周日 0 开始。用 `v:missing="unknown.png"` 单设无数据时的帧。零值、天气编号 99 和无数据是不同情形。数字、选择图集、仪表和进度可用 `v:refresh-ms="100"` 请求刷新，范围 16..1000 毫秒，原生仪表可到 65535 毫秒。本地动态文字同样可设刷新间隔。温度可用 `v:match-unit="1"` 按系统单位显示对应的摄氏或华氏控件。
+- Shape 31 用 Index_Src 选择帧。普通列表按 0 递增，带索引的列表需严格递增。Shape 1000 对应天气，1001 对应星期，星期从周日 0 开始。用 `v:missing="unknown.png"` 单设无数据时的帧。零值、天气编号 99 和无数据是不同情形。数字、选择图集、仪表、进度、本地动态文字和系统文字可用 `v:refresh-ms="100"` 请求刷新，范围为 1–65535 毫秒。实际刷新率取决于固件。温度可用 `v:match-unit="1"` 按系统单位显示对应的摄氏或华氏控件。
 - 所有图集最多 255 个等大帧。Shape 41 的 `BitmapList="eye{00,05}.png"` 包含 00..05 六帧。动画可写 `Name="anim_spin[2@80]"`，也可用下例的扩展属性。自动合成 GIF 和 APNG 的局部帧、透明叠加与清屏，按固定间隔展开，时间点不能精确表达时，可以用 `v:tolerance-ms` 限定单轮内累计偏差，或用 `v:interval-ms` 强制统一间隔。`v:repeat="0"` 表示循环，播放顺序为 forward、reverse 或 ping-pong。息屏页不接受帧动画。
 - `Name="icon_angle[450]"` 代表顺时针 45 度。选择图集只支持整数度，旋转中心为图片中心或 `v:pivot="8,16"`。数字角度的单位是十分之一度。
 
@@ -54,7 +54,7 @@
 
 ### 文字与绘制
 
-`Shape="33"` 使用 `v:font="system"` 时由设备排字。字号为 12..96。部分设备可以用 `v:font="system-digits"` 显示等宽数字。可组合 `{0}`、`{1:D2}`、`{2:F1}` 等字段，对应 Data_Src_List 中的文字、整数或小数。普通排版用 Width、Height，弧线用 Radius、StartAngle 和 EndAngle。用 `v:weight` 选 normal、medium、bold，`v:overflow` 支持 wrap、dots、scroll、scroll_circular 和 clip，`v:line-gap` 设置行距，`v:radial` 在弧线上选 top、center、bottom。设备差异见 [PROFILES.md](PROFILES.md)。
+`Shape="33"` 使用 `v:font="system"` 时由设备排字。字号为 1–255px，弧形文字半径为 1–1023px。也可按名称选择 `misans`、`misanslatin`、`misansw`、`misanstc` 或 `notosans`。部分设备可以用 `v:font="system-digits"` 显示等宽数字。可组合 `{0}`、`{1:D2}`、`{2:F1}` 等字段，对应 Data_Src_List 中的文字、整数或小数。每条系统文字最多有 15 个动态字段，重复引用分别计数。普通排版用 Width、Height，弧线用 Radius、StartAngle 和 EndAngle。用 `v:weight` 选 normal、medium、bold，`v:overflow` 支持 wrap、dots、scroll、scroll_circular 和 clip，`v:line-gap` 设置行距，`v:radial` 在弧线上选 top、center、bottom。设备差异见 [PROFILES.md](PROFILES.md)。
 
 本地字体可预绘常量、多字段数字和状态文字。给单个变量加 `v:values="0:关闭|1:连接"` 可将编号替换为指定文字，`v:missing="--"` 指定缺失提示。弧形和旋转时钟的 `D2` 字段可以动态显示，本地字体只要涵盖实际出现的字符。编译时须有对应字形，字体文件无需安装到设备。固定排列用 Shape 39，动态重排用后文的 row 和 column。
 
@@ -189,7 +189,7 @@ Shape 39 横排按旋转后的整组宽度排下一个控件，留白也占位�
 
 允许 1..32 个正常主题，息屏主题可以没有、共用一份或与正常主题按顺序一一对应。需要在系统里编辑配色、位置和候选项时，在 Watchface 上显式指定 `editable="true"`。版本路径和 Lua 图片选项与上文相同。带有未实现的控件、SKU、高级或交互模式声明时不生成猜测的结果。
 
-- `DataItemText` 支持普通与弧形排字、`fontWeight`、`longMode`、`rotation` 等。`fontId="4"` 为数字字体，`3` 或 `misans` 使用普通系统字体。也保留[编辑器字体](https://github.com/YULIANGMAX/VelaWatchFaceEditor/blob/d85509b0bd3daab4bd294e1ada809deef434e4f5/src/app/core/compiler/resources.ts) `misanslatin`、`misansw`、`misanstc`、`notosans`（0、1、2、5）。固件可能给这些编号使用同一种字体。数字、图集、指针和原生进度可用 `parameter` 指定刷新间隔。系统文字也保留 `parameter`（0 或 16–1000 毫秒），实测 q66、p65 上的百分秒文本仍按数据通知更新。图片数字的 `decimalOffsetX` 是小数点前的额外间距。图片数字、进度可用 `renderRule="hideWhenUnitMismatch"`，指针可用 `hideWhenOutRange`。
+- `DataItemText` 支持普通与弧形排字、`fontWeight`、`longMode`、`rotation` 等。`fontId="4"` 为数字字体，`3` 或 `misans` 使用普通系统字体。也保留[编辑器字体](https://github.com/YULIANGMAX/VelaWatchFaceEditor/blob/d85509b0bd3daab4bd294e1ada809deef434e4f5/src/app/core/compiler/resources.ts) `misanslatin`、`misansw`、`misanstc`、`notosans`（0、1、2、5）。固件可能给这些编号使用同一种字体。数字、图集、指针和原生进度可用 `parameter` 指定刷新间隔。系统文字也保留 `parameter`（0–65535 毫秒，0 为默认值），实测 q66、p65 上的百分秒文本仍按数据通知更新。图片数字的 `decimalOffsetX` 是小数点前的额外间距。图片数字、进度可用 `renderRule="hideWhenUnitMismatch"`，指针可用 `hideWhenOutRange`。
 - `Widget` 用 `flex_direction`、`justify_content`、`align_content`、`align_items`、`gap` 排版。未给尺寸且成员可测量时从内容推算。空的 `<Widget name="timer" jumpApp="timer" w="166" h="54"/>` 可作透明触摸区。`Slot type="widget"` 用 `movable="true"` 和 `Position` 选择位置，或在根声明 VelaLab 命名空间并用 `v:link` 联动不同页面。
 - [Trail 测试工程](../../tests/fixtures/watchface/trail/resources/manifest.xml) 用于验证普通分组和透明按钮。`jumpApp="sport" args="walk"` 和 `args="6"` 分别打开步行和骑行，`jumpApp="quickApplication" args="org.velalab.pulsepad"` 打开已安装的快应用。使用固件短名称时，可写 `jumpApp="quickApplication" args="wechat"`，与 `jumpApp="wechat"` 相同。支付入口为 `jumpApp="wxpay"`。`jumpApp="luaApplication"` 的 `args` 引用 `@文件名` 对应的 `File` 资源。尚未确认内嵌 `jsApplication` 和任意参数的调用方式。
 
@@ -206,7 +206,7 @@ Shape 39 横排按旋转后的整组宽度排下一个控件，留白也占位�
 
 - 正常页和可选的 `elementsAod` 分别读 `images/`、`images_aod/`。另一种写法是 `faces` 数组，每项有 `name`、`imageDir`、`elements`，可表示独立样式或亮屏紧跟息屏的成对样式。可用独立 `previewImg` 或共用封面。识别 Mi8WfBinTool 把编辑和息屏标志写进 `faceStyleCount` 的导出格式。两种写法不可混用。图片名可以写完整扩展名。省略时先查找 PNG，找不到时再查找同名的 JPG、JPEG 或 BMP，匹配多个时需要明确指定。强制索引色可用 `forceIndex256`。
 - 支持静态图 `element`、`element_anim`（imageList、animInterval、animRepeat）、`widge_imagelist`（imageIndexList 与帧数相等时，每帧给一个递增阈值。列表更长时，每个位置给出该数值对应的帧号，从 0 算起。例如用两张图给出 24 小时的昼夜变化，编译时只保存发生切换的区间）、`widge_dignum`（数字图集和可选单位图）、`widge_process`（水平进度图和 maximum）。数字的 dataSrc 可以是四位编号加 showCount，也可以用六位编号，末字节高四位是小数精度、低四位为格数。align 的 0/1/2 为右、左、中，spacing 接受有符号字距或存储字节。jumpName 支持系统快捷方式，如同时给出 jumpCode 必须一致。
-- `widge_pointer` 使用 `dataSrc`、`image`、`imageRotateX/Y`、`maxValue` 和 `interval`。旋转中心相对图片左上角，取值从 0 到正整数上限，刷新间隔以毫秒计，非零值最小 16。起始角由 `pointerUnknow25` 和 `pointerUnknow26` 按低字节在前合成有符号整数，缺省为零。`allAngle` 为非零扫角，两种角度的单位均为 0.1°。
+- `widge_pointer` 使用 `dataSrc`、`image`、`imageRotateX/Y`、`maxValue` 和 `interval`。旋转中心相对图片左上角，取值从 0 到正整数上限，可指定 1–65535 毫秒的刷新间隔。起始角由 `pointerUnknow25` 和 `pointerUnknow26` 按低字节在前合成有符号整数，缺省为零。`allAngle` 为非零扫角，两种角度的单位均为 0.1°。
 - 气温的 `imageIndexList` 阈值接受负数及其 16 位无符号表示，例如 65516 对应 −20。逐值映射中的帧号不做温度换算。
 - Mi8WfBinTool 会把 10000 之类的上限只导出一个字节，或者把非零起点的跨度写成上限。保留 `prop7Raw` 时可以从指针原记录恢复范围。修改了结构化上限时优先使用修改值。没有 `maximum` 的 `widge_process` 可从完整记录恢复直线、圆弧、动态上下限、底轨和游标。`dataSrc="0000"` 且无图片和上限的该类导出项还可以承载系统文字。
 - `jumpRaw`、`prop9Raw` 可表示透明点击区和嵌套分组。支持图、动画、数字、选择图集、指针、进度、系统文字及子组，保留自动布局、系统动作、带参数运动和快应用包名。`targetPairs` 和结构化修改优先。引用 `prop7Index`、`prop9Index` 时在所属页查找，支持前向引用。缺失和循环引用会报告成员位置。

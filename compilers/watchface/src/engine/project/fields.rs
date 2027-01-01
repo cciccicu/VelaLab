@@ -4,6 +4,16 @@ use super::{FieldFormat, Segment};
 use crate::ValueType;
 use anyhow::{Context, Result, bail, ensure};
 
+fn padded(width: &str) -> Result<FieldFormat> {
+    ensure!(
+        width.starts_with(|c: char| matches!(c, '1'..='9')),
+        "整数补零位数需要正整数"
+    );
+    Ok(FieldFormat::Padded(
+        width.parse().context("整数补零位数应为 1..255")?,
+    ))
+}
+
 pub(super) fn format(kind: ValueType, spec: Option<&str>) -> Result<FieldFormat> {
     use FieldFormat::*;
     Ok(match (kind, spec) {
@@ -11,16 +21,9 @@ pub(super) fn format(kind: ValueType, spec: Option<&str>) -> Result<FieldFormat>
         (ValueType::Integer, None) => Integer,
         (ValueType::Decimal, None | Some("F1")) => Decimal(1),
         (ValueType::Decimal, Some("F2")) => Decimal(2),
-        (ValueType::Integer, Some(s)) if s.starts_with('D') => {
-            let width = &s[1..];
-            ensure!(
-                matches!(width.as_bytes(), [b'1'..=b'9'] | b"10"),
-                "Format 位数应为 1..10"
-            );
-            Padded(width.parse()?)
-        }
+        (ValueType::Integer, Some(s)) if s.starts_with('D') => padded(&s[1..])?,
         _ => bail!(
-            "此数据源不支持指定的格式 {:?}。D1..D10 用于整数，F1、F2 需要小数数据源，字符串不能指定格式",
+            "此数据源不支持指定的格式 {:?}。D 用于整数补零，F1、F2 需要小数数据源，字符串不能指定格式",
             spec.unwrap_or_default()
         ),
     })
@@ -72,11 +75,7 @@ pub(super) fn printf(mut text: &str, args: Vec<[u8; 2]>) -> Result<Vec<Segment>>
                         .strip_prefix('0')
                         .and_then(|s| s.split_once('d'))
                         .context("整数 Content 需要 %d 或 %02d 等格式")?;
-                    ensure!(
-                        matches!(width.as_bytes(), [b'1'..=b'9'] | b"10"),
-                        "整数补零宽度应为 1..10"
-                    );
-                    (FieldFormat::Padded(width.parse()?), rem)
+                    (padded(width)?, rem)
                 }
             }
         };

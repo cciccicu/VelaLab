@@ -423,7 +423,7 @@ pub struct TargetCapabilities {
     pub system_digits: bool,
     /// Explicit wrapping and inter-line spacing on firmware labels.
     pub system_text_wrap: bool,
-    /// Scrolling, ellipsis and clipping in a fixed-width box.
+    /// Scrolling and clipping in a fixed-width box. Dots is the native default.
     pub system_text_overflow: bool,
     /// Native Rive v7 entry points in the app table.
     pub rive: bool,
@@ -586,6 +586,8 @@ fn renderer(id: &str) -> Result<Renderer> {
         },
         "xmws4" | "xmws4xring" => Renderer {
             animation_clips: id == "xmws4xring",
+            // S4 Sport (M2312W1) uses font 4 for sunrise in stock face 362130105.
+            system_digits: id == "xmws4",
             weights: book,
             long_text: LongText::All,
             ..classic
@@ -905,7 +907,7 @@ impl Selection {
             RotatedText => self.require("系统文字旋转", |r| r.rotation),
             Wrap => self.require("系统文字自动折行", Renderer::system_text_wrap),
             Overflow => self.require(
-                "系统文字的滚动、省略号或硬裁剪，请使用 wrap 或缩短内容",
+                "系统文字的滚动或硬裁剪，请使用 dots 或缩短内容",
                 Renderer::system_text_overflow,
             ),
             Rive => self.require(" Rive 矢量动画", |r| r.rive),

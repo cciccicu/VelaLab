@@ -72,16 +72,6 @@ impl Binding {
         )
     }
 
-    // Check the actual output kind. A prepainted pointer becomes a
-    // selector, which cannot carry a minute hand's long tick.
-    fn check_interval(&self, max: u16) -> Result<()> {
-        ensure!(
-            self.interval == 0 || (16..=max).contains(&self.interval),
-            "刷新间隔应为 16..{max} 毫秒"
-        );
-        Ok(())
-    }
-
     pub(super) fn new(code: [u8; 2], rule: Rule, interval: Option<u16>) -> Result<Self> {
         if matches!(rule, Rule::MatchUnit) {
             ensure!(
@@ -498,10 +488,6 @@ impl RenderSettings {
                 ensure!(format.extended(), "分段动画需要扩展格式");
                 self.version = Version::V903;
             }
-            Kind::Pointer(hand) => hand.source.check_interval(u16::MAX)?,
-            Kind::Digits(DigitRun { source, .. })
-            | Kind::Atlas { source, .. }
-            | Kind::Progress(Progress { source, .. }) => source.check_interval(1000)?,
             Kind::SystemText(label) => {
                 label.check_features(selection)?;
                 if label.weight != Weight::Default && self.weights.is_none() {

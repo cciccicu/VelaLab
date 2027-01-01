@@ -575,7 +575,13 @@ fn slicing_compacts_consecutive_identical_frames_without_moving_the_action_or_ne
     assert_eq!(hit.len(), 1);
     assert_eq!(hit[0]["width"], 40);
     assert_eq!(records(&doc, 0, "element").last().unwrap()["x"], 43);
-    for count in ["0", "9", "0x2", "1x0", "2x", "2x2x1", "3x3", "65535x65535"] {
+    for count in ["9", "3x3", "10x2"] {
+        let grid = xml.replace("slices=\"4\"", &format!("slices=\"{count}\""));
+        let doc = build(&lab, &grid, "xmws3");
+        assert_eq!(records(&doc, 0, "group").len(), 1);
+        assert_eq!(records(&doc, 0, "element").last().unwrap()["x"], 43);
+    }
+    for count in ["0", "41", "0x2", "1x0", "2x", "2x2x1", "3x11", "65535x2"] {
         error(
             &lab,
             &xml.replace("slices=\"4\"", &format!("slices=\"{count}\"")),
@@ -656,7 +662,7 @@ fn four_strips_cover_401_positions_and_share_repeated_pixel_sequences() {
         &lab,
         &xml.replace("step=\"15\"", "step=\"1\""),
         "xmws3",
-        "采样值",
+        "超过 255 帧",
     );
     // Even when two poses render identically, explicit unknown weather
     // codes must remain visible to the availability validator.

@@ -79,5 +79,5 @@
 
 - SVG 在构建时按外框栅格化。默认等比居中。图内 ID、CSS 独立，VWF 选择器不会改图内节点。SVG 文本是静态图形，要明确声明本地 `@font-face` 或转路径。绑定读数放图外。勿依赖脚本、远程资源、宿主字体或 SVG 运行时动画。
 - 路径引用底图时不再写 `d`、`viewBox` 或自己的布局框。单独使用 VWF `path` 才自己写 `d` 和大小。曲线用 `marker="#图名"` 或描边，`direction="reverse"` 反向，固定 `progress` 可用于封面。
-- 曲线预绘近似需要 `ceil((max-min)/step)+1` 个采样。不要按步数每步生成全屏图。优先改用 `step_progress`、缩小变化区域、增大步长，必要时再用 `slices="auto"` 或指定分块。单块最多 255 帧，含缺失帧。压缩编码不减少绘制次数。
+- 曲线预绘需要 `ceil((max-min)/step)+1` 个采样。步数优先用 `step_progress`，或缩小变化区域、增大步长。`slices="auto"` 会比较 1–8 块的网格，更多分块可直接指定，例如 `slices="3x3"`。分块后连续相同的画面共用一帧，每块最多 255 帧，含缺失帧。压缩编码不减少绘制次数。
 - 用户要求设备调色时在 `screen` 声明 `colors="#7EE6C5 #FFB96C"`，`vector` 使用 `color:palette`，SVG 内需变色的部分用 `fill="currentColor"`。封面使用固定颜色。

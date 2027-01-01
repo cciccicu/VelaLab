@@ -355,11 +355,16 @@ fn text_plus_places_outline_labels_on_a_single_baseline() {
     };
     assert!(ink(&small) > 0 && ink(&small) < ink(&large));
     assert_ne!(frame(1).2, small);
+    lab.write(PROJECT, extended_xml(362, "", &labels.replace("96", "2")));
+    let narrow = lab.build();
+    let width = u32_field(&narrow, pos(&narrow, 2, 0) + 4) as u16;
+    let x = u32_field(&narrow, pos(&narrow, 0, 0) + 4) as i16;
+    assert!(width > 2);
+    assert_eq!(i32::from(x) + i32::from(width), 2);
     for (s, v, err) in [
         ("100:99", "50:9", "重复"),
         ("1-{0}", "2-", "占位符"),
         ("10-9", "10X9", "缺少字符"),
-        ("96", "2", "截断"),
         (r#"FontIndex="0""#, r#"FontIndex="7""#, "FontIndex"),
         (r#"MaxLength="4""#, r#"MaxLength="3""#, "MaxLength"),
         ("0841", "0841|2012", "Data_Src_List"),
@@ -731,11 +736,17 @@ fn formatted_fields_use_one_digit_atlas_and_one_layout_cell_across_colors() {
         project.replace("@hour", "0811").replace("@minute", "1011"),
     );
     assert_eq!(b, lab.build());
+    lab.write(PROJECT, project.replace("122", "2"));
+    lab.build();
+    let narrow = lab.details();
+    let elements = narrow["pages"][0]["records"].as_array().unwrap();
+    let item = |id: u32| elements.iter().find(|v| v["id"] == id).unwrap();
+    assert!(item(0)["x"].as_i64().unwrap() < 5);
+    assert_eq!(item(3)["x"], 10);
     for (from, to, reason) in [
         ("@hour", "@wrong", "sources"),
         ("{1:D2}", "{2:D2}", "序号"),
         ("D2", "D0", "位数"),
-        ("122", "2", "截断"),
     ] {
         lab.write(PROJECT, project.replace(from, to));
         lab.rejected(ID, reason);
@@ -840,7 +851,9 @@ fn local_curve_keeps_its_baseline_and_maps_the_reversed_lower_arc() {
         PROJECT,
         project.replace("EndAngle=\"110\"", "EndAngle=\"249\""),
     );
-    lab.rejected(ID, "超出弧形范围");
+    let short_arc = lab.build();
+    let image = pos(&short_arc, 2, 0);
+    assert_eq!(&short_arc[image + 4..image + 8], &[140, 0, 140, 0]);
     lab.write(
         PROJECT,
         project

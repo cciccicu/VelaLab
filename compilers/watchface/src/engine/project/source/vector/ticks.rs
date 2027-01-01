@@ -31,14 +31,10 @@ fn positions(rect: Rect, style: &Style, count: u16) -> Result<Vec<Command>> {
     Ok(commands)
 }
 
-fn levels(scale: Scale, count: u16, tiles: u16) -> Result<Vec<(i32, u16)>> {
+fn levels(scale: Scale, count: u16) -> Result<Vec<(i32, u16)>> {
     let (min, max) = scale.fixed()?;
     let span = u64::from(max.abs_diff(min));
     let total = u64::from(count);
-    ensure!(
-        total.min(span) <= 254 * u64::from(tiles),
-        "刻度图集超过 255 帧，请减小 count 或增加 slices"
-    );
     // Invert floor((value - min) * count / span) at each boundary.
     // For a coarse source, a single increment can light several ticks.
     let mut levels = vec![(min, 0)];
@@ -115,7 +111,7 @@ impl Scene<'_> {
             size,
             binding(n)?,
             drawing.shade,
-            |tiles| levels(scale(n)?, count, tiles),
+            levels(scale(n)?, count)?.into_iter(),
             draw,
         )?;
         self.push_tiles(n, page, rect, tiles)

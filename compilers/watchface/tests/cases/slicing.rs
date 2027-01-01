@@ -112,7 +112,7 @@ fn auto_tiles_handle_empty_poses_missing_and_reserved_readings() {
     let lab = Lab::new();
     lab.frame("p.png", 212, 520, [0; 4]);
     let tiny = document(
-        r##"<path d="M0 5H9" value="{steps}" max="500" slices="auto" hide-missing="true"
+        r##"<path d="M0 5H9" value="{steps}" max="3000" slices="auto" hide-missing="true"
         action="steps" style="width:1px;height:1px;stroke-width:1px;stroke:#cceeff"/>"##,
     );
     let doc = build(&lab, &tiny, "xmb11");
@@ -126,13 +126,15 @@ fn auto_tiles_handle_empty_poses_missing_and_reserved_readings() {
     // missing-value logic needs to diagnose.
     error(
         &lab,
-        &tiny.replace("steps}", "weather_icon}").replace("500", "39"),
+        &tiny
+            .replace("steps}", "weather_icon}")
+            .replace("3000", "39"),
         "xmb11",
         "与隐藏未知天气的要求冲突",
     );
     error(
         &lab,
-        &tiny.replace("max=\"500\"", "min=\"2147483646\" max=\"2147483647\""),
+        &tiny.replace("max=\"3000\"", "min=\"2147483646\" max=\"2147483647\""),
         "xmb11",
         "已保留给 missing",
     );

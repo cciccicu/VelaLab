@@ -9,7 +9,6 @@ use super::{
         Align, Binding, DigitRun, DigitSet, Direction, FieldFormat, Flow, FrameMap, Kind,
         NumberOrigin, Page, Segment, Shade, Visibility,
     },
-    picture::Picture,
     raster_font,
 };
 use ab_glyph::FontVec;
@@ -17,6 +16,9 @@ use anyhow::{Context, Result, bail, ensure};
 pub(super) use curve::Area;
 use indexmap::IndexSet;
 use std::ops::Range;
+
+// Budget the expanded text to be shaped, including each atlas variant.
+const MAX_TEXT_BYTES: usize = 16 * 1024;
 
 /// A list of words is a separate ordinal atlas. It never goes through
 /// the firmware's printf formatter or multiplies the states of a neighbour.
@@ -50,13 +52,18 @@ impl Label {
         let mut live = false;
         for cell in &mut self.cells {
             let source = match &mut cell.kind {
+                Kind::SystemText(label) => {
+                    label.interval_ms = ms;
+                    live = true;
+                    continue;
+                }
                 Kind::Digits(DigitRun { source, .. }) | Kind::Atlas { source, .. } => source,
                 _ => continue,
             };
             *source = Binding::new(source.code, source.rule, Some(ms))?;
             live = true;
         }
-        ensure!(live, "refresh-ms 只适用于本地字体的动态数字或状态图集");
+        ensure!(live, "refresh-ms 需要系统文字、动态数字或状态图集");
         Ok(())
     }
 
@@ -222,11 +229,9 @@ impl LocalFont {
                 !label.is_empty() && !label.chars().any(char::is_control),
                 "文字控件需要单行、非空文字"
             );
-            let len = label.encode_utf16().count();
-            ensure!(len <= 255, "文字长度 {len} 超过 255 字符上限");
         }
         ensure!(
-            labels.iter().map(String::len).sum::<usize>() <= 16384,
+            labels.iter().map(String::len).sum::<usize>() <= MAX_TEXT_BYTES,
             "文字图集内容过长"
         );
         let sprites = raster::render(
@@ -237,9 +242,8 @@ impl LocalFont {
             style,
             std::iter::once(0..labels.len()),
         )?;
-        let width = sprites[0].width;
         let mut paths = Vec::new();
-        for pic in sprites {
+        for pic in sprites.frames {
             paths.push(page.intern(pic, self.shade)?);
         }
         let single = if let Some((source, mapping)) = binding {
@@ -255,7 +259,12 @@ impl LocalFont {
                 button: None,
             }
         };
-        Ok(Label::single(width, single))
+        let (x, y) = sprites.offset;
+        Ok(Label {
+            width: sprites.width,
+            cells: vec![Cell { x, y, kind: single }],
+            flow: None,
+        })
     }
 }
 
@@ -303,15 +312,11 @@ impl Fields {
         let mut strings: Vec<_> = chars.chars().map(|c| c.to_string()).collect();
         let mut slots = cells.iter();
         let mut parts = Vec::new();
-        let mut length = 0;
+        let mut bytes = 0;
         for item in fields {
             match item {
                 Fragment::Words(code, words) => {
-                    length += words
-                        .iter()
-                        .map(|s| s.encode_utf16().count())
-                        .max()
-                        .unwrap_or(0);
+                    bytes += words.iter().map(|s| s.len()).sum::<usize>();
                     let start = strings.len();
                     strings.extend(words.iter().map(|s| (*s).to_owned()));
                     parts.push(Field::Words {
@@ -321,7 +326,10 @@ impl Fields {
                 }
                 Fragment::Plain(Segment::Value(code, format)) => {
                     let digits = match format {
-                        FieldFormat::Padded(n) => n,
+                        FieldFormat::Padded(n) => {
+                            ensure!(n <= 15, "本地数字格数应为 1..15");
+                            n
+                        }
                         FieldFormat::Text => bail!("字符串数据源请用系统字体"),
                         FieldFormat::Integer | FieldFormat::Decimal(_) => {
                             let min = match format {
@@ -332,8 +340,8 @@ impl Fields {
                                 "请按出现顺序为每个变长数字指定 cells，D 位数不占 cells",
                             )?;
                             ensure!(
-                                (min..=10).contains(count),
-                                "第 {} 个变长数字需要 {min}..10 个 cells，单位另算",
+                                (min..=15).contains(count),
+                                "第 {} 个变长数字需要 {min}..15 个 cells，单位另算",
                                 cells.len() - slots.len()
                             );
                             *count as u8
@@ -345,10 +353,10 @@ impl Fields {
                         format,
                         suffix: None,
                     });
-                    length += usize::from(digits);
+                    bytes += usize::from(digits);
                 }
                 Fragment::Plain(Segment::Text(literal)) => {
-                    length += literal.encode_utf16().count();
+                    bytes += literal.len();
                     if let Some(Field::Number {
                         format: FieldFormat::Integer | FieldFormat::Decimal(_),
                         suffix,
@@ -363,7 +371,7 @@ impl Fields {
                 }
             }
             // Check while expanding, before more ordinal tables get copied.
-            ensure!(length <= 255, "格式化文字长度 {length} 超过 255 字符上限");
+            ensure!(bytes <= MAX_TEXT_BYTES, "格式化文字展开后超过 16 KiB");
         }
         ensure!(
             slots.len() == 0,
@@ -380,7 +388,7 @@ impl Fields {
     fn place(
         self,
         page: &mut Page,
-        sprites: Vec<Picture>,
+        sprites: raster::Sheet,
         shade: Shade,
         width: u16,
         style: Typesetting,
@@ -391,8 +399,9 @@ impl Fields {
             angle,
             ..
         } = style;
-        let widths: Vec<_> = sprites.iter().map(|p| p.width).collect();
+        let widths: Vec<_> = sprites.frames.iter().map(|p| p.width).collect();
         let paths = sprites
+            .frames
             .into_iter()
             .map(|p| page.intern(p, shade))
             .collect::<Result<Vec<_>>>()?;
@@ -465,10 +474,6 @@ impl Fields {
             width
         };
         let free = i32::from(width) - x;
-        ensure!(
-            free >= 0,
-            "格式化文字需要 {x} 像素，超过 Width={width}，拒绝截断"
-        );
         // Fixed clocks never move their punctuation. A lone variable
         // uses its native anchor, a mixed line lets LVGL align the ink.
         let flow = reflow.then_some(Flow {
@@ -486,7 +491,7 @@ impl Fields {
                     x: (if reflow { 0 } else { base + x })
                         .try_into()
                         .context("格式化文字位置溢出")?,
-                    y: 0,
+                    y: if reflow { 0 } else { sprites.offset.1 },
                     kind,
                 })
             })

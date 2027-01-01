@@ -13,10 +13,9 @@ fn restartable(w: &Widget) -> bool {
     match &w.kind {
         Kind::Group { children, .. } => children.iter().all(restartable),
         Kind::Animation(_) | Kind::Entry(_) => false,
-        Kind::SystemText(label) => !matches!(
-            label.overflow,
-            Some(Overflow::Scroll | Overflow::ScrollCircular)
-        ),
+        Kind::SystemText(label) => {
+            !matches!(label.overflow, Overflow::Scroll | Overflow::ScrollCircular)
+        }
         _ => true,
     }
 }

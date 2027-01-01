@@ -221,7 +221,7 @@ impl Property {
             "font-family" => Self::Family(name(s)?.to_owned()),
             "font-size" => {
                 let n = viewport.pixels(s)?;
-                ensure!((1..=1024).contains(&n), "字号应为 1..1024 像素");
+                ensure!(n > 0, "字号应大于零");
                 Self::Size(n)
             }
             "letter-spacing" => Self::Spacing(viewport.pixels(s)?),

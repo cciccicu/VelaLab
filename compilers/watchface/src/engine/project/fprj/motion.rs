@@ -55,7 +55,7 @@ pub(super) fn hands(
     let ms = match name.split_once("_smooth") {
         None => 1000,
         Some((_, "")) => 30,
-        Some((_, s)) => parse::<u16>(brackets(s)?, "_smooth")?.clamp(16, 1000),
+        Some((_, s)) => parse::<u16>(brackets(s)?, "_smooth")?,
     };
     let mut parts = vec![];
     if let Some(name) = n

@@ -16,7 +16,6 @@ fn segments(n: Element<'_>, text: &str) -> Result<Vec<Segment>> {
     let mut args = vec![];
     for child in children(n, "Content") {
         validate(child, &["source"], &[])?;
-        ensure!(args.len() < 16, "最多 16 个 Content");
         args.push(code(required(child, "source")?)?);
     }
     super::super::fields::printf(text, args)
@@ -49,13 +48,10 @@ pub(super) fn label(n: Element<'_>, profile: &Profile) -> Result<Kind> {
         fields.extend(["w", "h", "lineSpace", "rotation"]);
     }
     validate(n, &fields, &["Content"])?;
-    let font = match n.attribute("fontId").unwrap_or("misans") {
-        "misanslatin" => SystemFont::MiSansLatin,
-        "misansw" => SystemFont::MiSansW,
-        "misanstc" => SystemFont::MiSansTc,
-        "misans" => SystemFont::Mixed,
-        "notosans" => SystemFont::NotoSans,
-        id => SystemFont::read(parse(id, "fontId")?)?,
+    let id = n.attribute("fontId").unwrap_or("misans");
+    let font = match SystemFont::named(id) {
+        Some(font) => font,
+        None => SystemFont::read(parse(id, "fontId")?)?,
     };
     ensure!(
         n.attribute("renderRule").unwrap_or("alwaysShow") == "alwaysShow",
@@ -89,7 +85,11 @@ pub(super) fn label(n: Element<'_>, profile: &Profile) -> Result<Kind> {
         area,
         spacing: num(n, "letterSpace", 0)?,
         weight: Weight::parse(n.attribute("fontWeight"))?,
-        overflow: n.attribute("longMode").map(Overflow::parse).transpose()?,
+        overflow: n
+            .attribute("longMode")
+            .map(Overflow::parse)
+            .transpose()?
+            .unwrap_or_default(),
         runs: vec![TextRun::plain(segments(n, format)?)],
     };
     Ok(Kind::SystemText(label.checked(profile)?))

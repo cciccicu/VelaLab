@@ -78,7 +78,7 @@ impl tables::Reader<'_, '_> {
                 // a zero header, no foreground, and its own source array.
                 if data_src == "0000" && maximum.is_none() && image.is_none() {
                     let raw = el.prop7_raw.as_deref().context("系统文字缺少 prop7Raw")?;
-                    let data = tables::bytes(raw, el.prop7_length, 48 + 255 + 16 * 2)
+                    let data = tables::bytes(raw, el.prop7_length, 48 + 255 + 255 * 2)
                         .context("系统文字 prop7Raw")?;
                     return self.label(&data);
                 }

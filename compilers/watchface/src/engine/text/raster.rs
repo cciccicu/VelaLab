@@ -81,6 +81,13 @@ struct Line {
     width: i32,
 }
 
+pub(super) struct Sheet {
+    pub frames: Vec<Picture>,
+    /// Layout width and bitmap origin relative to the requested box.
+    pub width: u16,
+    pub offset: (i16, i16),
+}
+
 // Measure all states together, giving them the same baseline and canvas.
 // Use actual glyph bearings as well as advance widths, including spaces.
 pub(super) fn render(
@@ -90,7 +97,7 @@ pub(super) fn render(
     labels: &[String],
     style: Typesetting,
     uniform: impl IntoIterator<Item = std::ops::Range<usize>>,
-) -> Result<Vec<Picture>> {
+) -> Result<Sheet> {
     let Typesetting {
         area,
         align,
@@ -98,10 +105,7 @@ pub(super) fn render(
         spacing,
     } = style;
     let face = font.as_scaled(PxScale::from(f32::from(size)));
-    let (width, height) = match area {
-        Area::Box(w, h) => (w, h),
-        Area::Arc { radius, .. } => ((radius + size) * 2, (radius + size) * 2),
-    };
+    let (width, height) = area.dimensions(size)?;
     let (mut top, mut bottom) = (0, 0);
     let mut lines = Vec::with_capacity(labels.len());
     for text in labels {
@@ -110,7 +114,7 @@ pub(super) fn render(
         let arc = area.baseline(size, pen, (face.ascent() + face.descent()) * 0.5, align)?;
         if let Some(a) = &arc {
             right = (2. * a.center) as i32;
-            bottom = right;
+            bottom = bottom.max(right);
         }
         let mut glyphs = Vec::with_capacity(run.len());
         for (ch, glyph) in run {
@@ -145,37 +149,44 @@ pub(super) fn render(
             width,
         });
     }
+    // Overflow moves the bitmap, not the layout box. Arc frames share
+    // a fixed centre even if just one glyph extends past the circle.
+    let ink = bottom - top;
+    let h = i32::from(height).max(ink);
+    let (layout_width, dx, dy) = if matches!(area, Area::Arc { .. }) {
+        let left = lines.iter().map(|l| l.left).min().unwrap_or(0);
+        let right = lines.iter().map(|l| l.left + l.width).max().unwrap_or(0);
+        for line in &mut lines {
+            line.left = left;
+            line.width = right - left;
+        }
+        (width, left, top)
+    } else {
+        let longest = lines.iter().map(|l| l.width).max().unwrap_or(0);
+        let width = if width == 0 {
+            u16::try_from(longest).context("文字宽度溢出")?
+        } else {
+            width
+        };
+        let dx = align.offset((i32::from(width) - longest).min(0));
+        let dy = if height == 0 {
+            0
+        } else {
+            (i32::from(height) - h) / 2
+        };
+        (width, dx, dy)
+    };
     // Every group shares a native atlas width. Keep separate groups
     // independent, so WWW never widens the digits in an adjacent clock.
     let mut widths: Vec<_> = lines.iter().map(|line| line.width).collect();
     for group in uniform {
         let cells = &mut widths[group];
         let longest = cells.iter().copied().max().unwrap_or(0);
-        cells.fill(if width == 0 {
-            longest
-        } else {
-            i32::from(width)
-        });
+        cells.fill(longest.max(i32::from(width)));
     }
-    let longest = lines.iter().map(|line| line.width).max().unwrap_or(0);
-    let w = if width == 0 {
-        longest
-    } else {
-        i32::from(width)
-    };
-    let h = if height == 0 {
-        bottom - top
-    } else {
-        i32::from(height)
-    };
-    ensure!(
-        w >= longest && h >= bottom - top,
-        "文字至少需要 {longest}×{}，当前为 {w}×{h}，拒绝截断",
-        bottom - top
-    );
     let height = h.try_into().context("文字高度溢出")?;
     let mut allocated = 0;
-    let baseline = (h - (bottom - top)) / 2 - top;
+    let baseline = (h - ink) / 2 - top;
     let mut result = vec![];
     for (line, w) in lines.into_iter().zip(widths) {
         let width = w.try_into().context("文字宽度溢出")?;
@@ -188,5 +199,12 @@ pub(super) fn render(
         let x0 = align.offset(w - line.width) - line.left;
         result.push(paint((width, height), (x0, baseline), color, line.glyphs)?);
     }
-    Ok(result)
+    Ok(Sheet {
+        width: layout_width,
+        frames: result,
+        offset: (
+            dx.try_into().context("文字 X 溢出")?,
+            dy.try_into().context("文字 Y 溢出")?,
+        ),
+    })
 }

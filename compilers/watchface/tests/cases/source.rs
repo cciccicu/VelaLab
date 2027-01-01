@@ -453,10 +453,9 @@ fn variable_cells_and_source_diagnostics_compile_only_whole_values() {
         ("{steps}", "{Steps}", "Steps"),
         ("{steps}", "{steps:F1}", "小数"),
         ("{steps} km", "{steps} 步", "缺少字符"),
-        ("cells=\"5\"", "cells=\"15\"", "cells"),
+        ("cells=\"5\"", "cells=\"16\"", "cells"),
         ("color: #61706B", "colro: #61706B", "colro"),
         ("#dim { top: 50%", "#dim { top: 50", "px"),
-        ("#dim { top: 50%", "#dim { width: 20px; top: 50%", "需要"),
         (
             "<text id=\"steps\"",
             "<text fake=\"1\" id=\"steps\"",
@@ -524,8 +523,14 @@ fn sprites_keep_holds_units_thresholds_fallback_and_data_loss_separate() {
     let hit = records(&info, 0, "group")[0];
     assert_eq!(hit["width"], 91);
     assert_eq!(hit["height"], 41);
+    let narrow = build(
+        &lab,
+        &xml.replace("width:60px", "width:12px;height:3px"),
+        "xmws3",
+    );
+    assert_eq!(records(&narrow, 0, "element")[0]["x"], 26);
+    assert_eq!(records(&narrow, 0, "digits")[0], number);
     for (a, b, reason) in [
-        ("width:60px", "width:12px", "17×7"),
         ("{second}", "{second:D2}", "单个数值"),
         ("{digit}", "{unknown}", "digit"),
         ("leading-zero=\"true\"", "leading-zero=\"1\"", "true"),
@@ -567,15 +572,15 @@ fn decimal_point_moves_the_fraction_once_and_advances_the_next_row_item() {
         for kind in ["digits", "element"] {
             assert_eq!(records(&d, 0, kind), records(&fprj, 0, kind));
         }
-        error(
+        let narrow = build(
             &lab,
             &xml.replace(
                 "letter-spacing:",
                 &format!("width:{}px;letter-spacing:", width - 1),
             ),
             "xmws3",
-            &format!("{width}×21"),
         );
+        assert_eq!(records(&narrow, 0, "element")[1]["x"], width - 1);
         error(
             &lab,
             &xml.replace("decimals=\"2\"", ""),
@@ -1134,7 +1139,7 @@ fn arc_text_places_the_center_by_line_height_and_uses_signed_tenths() {
     assert_eq!(labels[0]["sources"], json!(["1811"]));
     assert_eq!(records(&d, 0, "image")[0]["image"]["width"], 416);
     for (key, replacement, reason) in [
-        ("184px", "600px", "512"),
+        ("184px", "1024px", "1023"),
         ("-100.5deg", "0", "sweep-angle"),
         ("radial-align:center", "radial-align:base", "径向"),
         (
@@ -1688,13 +1693,11 @@ fn weather_loss_preserves_zero_minus_and_sparse_conditions_in_both_inputs() {
     // Three distinct positions of the unit, one gap after each digit.
     assert_eq!(xs, [0, 0, 0, 7, 14, 21, 0]);
 
+    let narrow = xml.replace("letter-spacing:2px", "width:25px;letter-spacing:2px");
+    let small = build(&lab, &narrow, "xmws3");
+    assert_eq!(records(&small, 0, "element"), records(&doc, 0, "element"));
     for (a, b, why) in [
         (r#"minus="images/10.png""#, "", "minus"),
-        (
-            "letter-spacing:2px",
-            "width:25px;letter-spacing:2px",
-            "26×7",
-        ),
         (
             "unavailable=",
             r#"available="{battery}" unavailable="#,
@@ -1933,7 +1936,7 @@ fn system_text_modes_match_their_media_flags_on_every_canvas() {
             );
             let xml = document(&format!(
                 r#"<group media="(supports: {capability})">{label}</group>
-                   <text media="(lacks: {capability})">Brief</text>"#
+                   <text media="(lacks: {capability})" style="text-overflow:dots">Brief</text>"#
             ));
             let d = build(&lab, &xml, t.id);
             let items = records(&d, 0, "system_text");
@@ -1942,6 +1945,7 @@ fn system_text_modes_match_their_media_flags_on_every_canvas() {
                 assert_eq!(items[0]["overflow"], mode, "{}", t.id);
             } else {
                 assert_eq!(items[0]["format"], "Brief");
+                assert_eq!(items[0]["overflow"], "dots");
                 error(&lab, &document(&label), t.id, reason);
             }
         }
@@ -1952,13 +1956,13 @@ fn system_text_modes_match_their_media_flags_on_every_canvas() {
 fn system_digits_is_a_device_font_not_a_unicode_fallback() {
     let lab = Lab::new();
     let xml = document(
-        r#"<text style="font-family:system-digits">{hour:D2}:{minute:D2} {battery}%</text>"#,
+        r#"<text style="font-family:system-digits">{hour:D2}:{minute:D2} ({battery}%) ±1℃</text>"#,
     );
     lab.set_preview(212, 520);
     let doc = build(&lab, &xml, "xmb11");
     let t = records(&doc, 0, "system_text")[0];
     assert_eq!(t["font_id"], 4);
-    assert_eq!(t["format"], "%02d:%02d %d%%");
+    assert_eq!(t["format"], "%02d:%02d (%d%%) ±1℃");
     error(
         &lab,
         &xml.replace("{battery}%", "{steps}步"),
@@ -1973,6 +1977,14 @@ fn system_digits_is_a_device_font_not_a_unicode_fallback() {
     );
     lab.set_preview(192, 490);
     error(&lab, &xml, "xmb9", "system-digits");
+    lab.set_preview(466, 466);
+    let sunrise = document(
+        r#"<text media="(supports: system_digits)" style="font-family:system-digits">{sunrise_hour:D2}:{sunrise_minute:D2}</text>"#,
+    );
+    let doc = build(&lab, &sunrise, "xmws4");
+    let label = records(&doc, 0, "system_text")[0];
+    assert_eq!(label["font_id"], 4);
+    assert_eq!(label["sources"], json!(["B031", "B831"]));
 }
 
 #[test]
@@ -2040,12 +2052,12 @@ fn tilted_local_clock_keeps_lit_columns_and_separator_on_one_baseline() {
     };
     assert!(get(0).0 < get(2).0 && get(2).0 < get(4).0);
     assert!(get(0).1 > get(2).1 && get(2).1 > get(4).1);
-    error(
-        &lab,
-        &sheet.replace("130px", "12px"),
-        "xmb9",
-        "旋转文字至少需要",
-    );
+    let short = build(&lab, &sheet.replace("130px", "12px"), "xmb9");
+    assert_eq!(records(&short, 0, "atlas"), records(&d, 0, "atlas"));
+    for (i, cell) in records(&short, 0, "element").iter().enumerate() {
+        assert_eq!(cell["x"], get(i).0);
+        assert!((cell["y"].as_i64().unwrap() - (get(i).1 - 59)).abs() <= 1);
+    }
     let other = extended_xml(
         366,
         r#"v:format="auto""#,
@@ -2387,7 +2399,7 @@ fn animation_tolerance_bounds_cumulative_drift_and_preserves_all_frames() {
 }
 
 #[test]
-fn smooth_seconds_and_slow_minute_ticks_survive_only_on_compatible_controls() {
+fn refresh_periods_survive_native_and_sampled_controls() {
     let lab = Lab::new();
     lab.set_preview(466, 466);
     let xml = document(
@@ -2399,12 +2411,43 @@ fn smooth_seconds_and_slow_minute_ticks_survive_only_on_compatible_controls() {
     let hands = records(&data, 0, "pointer");
     assert_eq!(hands[0]["interval_ms"], 60000);
     assert_eq!(hands[1]["interval_ms"], 16);
-    error(&lab, &xml.replace("16", "15"), "xmws3", "刷新间隔");
+    let fast = build(&lab, &xml.replace("16", "15"), "xmws3");
+    assert_eq!(records(&fast, 0, "pointer")[1]["interval_ms"], 15);
     let sampled = document(
         r#"<gauge value="{second}" max="2" render="frames"
         src="images/图.png" refresh-ms="60000" style="width:20px;height:20px"/>"#,
     );
-    error(&lab, &sampled, "xmws3", "16..1000");
+    let data = build(&lab, &sampled, "xmws3");
+    assert_eq!(records(&data, 0, "selection")[0]["interval_ms"], 60000);
+}
+
+#[test]
+fn native_text_uses_the_size_and_radius_fields_without_editor_limits() {
+    let lab = Lab::new();
+    lab.set_preview(212, 520);
+    let xml = document(
+        r#"<text refresh-ms="65535" style="font-size:8px">{minute:D15}</text>
+           <arc-text style="font-size:255px;radius:1023px;start-angle:0deg;sweep-angle:20deg">8</arc-text>"#,
+    );
+    let data = build(&lab, &xml, "xmb10");
+    let labels = records(&data, 0, "system_text");
+    assert_eq!(labels[0]["size"], 8);
+    assert_eq!(labels[0]["interval_ms"], 65535);
+    assert_eq!(labels[0]["format"], "%015d");
+    assert_eq!(labels[1]["size"], 255);
+    assert_eq!(labels[1]["arc"]["radius"], 1023);
+    error(&lab, &xml.replace("255px", "256px"), "xmb10", "字号");
+    error(&lab, &xml.replace("1023px", "1024px"), "xmb10", "半径");
+    let repeated = |n| document(&format!("<text>{}</text>", "{second_ones}".repeat(n)));
+    let data = build(&lab, &repeated(15), "xmb10");
+    assert_eq!(
+        records(&data, 0, "system_text")[0]["sources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        15
+    );
+    error(&lab, &repeated(16), "xmb10", "15 个动态字段");
 }
 
 #[test]

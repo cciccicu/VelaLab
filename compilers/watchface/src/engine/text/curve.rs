@@ -14,6 +14,17 @@ pub(in crate::engine) enum Area {
 }
 
 impl Area {
+    pub(super) fn dimensions(self, size: u16) -> Result<(u16, u16)> {
+        match self {
+            Self::Box(w, h) => Ok((w, h)),
+            Self::Arc { radius, .. } => {
+                let side = u16::try_from(2 * (u32::from(radius) + u32::from(size)))
+                    .context("弧形文字直径超出范围")?;
+                Ok((side, side))
+            }
+        }
+    }
+
     pub(super) fn baseline(
         self,
         size: u16,
@@ -37,7 +48,6 @@ impl Area {
         let advance_radius = radius + direction * midline;
         ensure!(advance_radius > 0., "半径太小，弧形文字会挤在圆心");
         let free = sweep.to_radians().abs() - advance / advance_radius;
-        ensure!(free >= 0., "文字过长，超出弧形范围，请增大半径或角度");
         Ok(Some(Baseline {
             radius,
             advance_radius,

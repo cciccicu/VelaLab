@@ -64,18 +64,19 @@ impl Scale {
         Ok((i32::try_from(min / UNIT)?, i32::try_from(max / UNIT)?))
     }
 
-    pub fn samples(self, step: u32, slices: u16) -> Result<Vec<i32>> {
+    /// Defer sampling until the renderer has checked the total pixel count.
+    /// A sample is not necessarily a frame: a tile can stay unchanged.
+    pub fn samples(self, step: u32) -> Result<impl ExactSizeIterator<Item = (i32, f64)> + Clone> {
         let (min, max) = self.fixed()?;
-        let span = max.abs_diff(min);
-        // Each tile needs an initial frame and can encode 254 further
-        // changes. Some samples may change more than one tile.
-        let transitions = 254 * u32::from(slices);
-        ensure!(
-            step != 0 && span.div_ceil(step) <= transitions,
-            "预绘图集需要 2..{} 个采样值，请增大采样步长",
-            transitions + 1
-        );
-        Ok((min..max).step_by(step as usize).chain([max]).collect())
+        ensure!(step != 0, "采样步长不能为 0");
+        let span = u64::from(max.abs_diff(min));
+        let step = u64::from(step);
+        let count = usize::try_from(span.div_ceil(step) + 1).context("预绘采样值过多")?;
+        Ok((0..count).map(move |i| {
+            let delta = (i as u64 * step).min(span);
+            let value = (i64::from(min) + delta as i64) as i32;
+            (value, delta as f64 / span as f64)
+        }))
     }
 
     /// Write the two words and return the source flags. Their position

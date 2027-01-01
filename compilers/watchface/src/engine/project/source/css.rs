@@ -7,7 +7,6 @@ use super::{
     media,
     style::{Property, Style, TextStyle, name},
 };
-use crate::engine::model::SystemFont;
 use anyhow::{Context, Result, bail, ensure};
 use indexmap::IndexMap;
 use std::collections::HashMap;
@@ -266,7 +265,8 @@ impl<'a> Cursor<'a> {
                 "font-family" => {
                     let f = name(value)?;
                     ensure!(
-                        SystemFont::named(f).is_none() && family.replace(f.to_owned()).is_none(),
+                        !matches!(f, "system" | "system-digits")
+                            && family.replace(f.to_owned()).is_none(),
                         "@font-face 字体名重复或为系统保留名 {f}"
                     );
                 }

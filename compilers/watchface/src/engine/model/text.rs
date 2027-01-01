@@ -67,8 +67,12 @@ impl SystemFont {
 
     pub fn named(name: &str) -> Option<Self> {
         match name {
-            "system" => Some(Self::Mixed),
+            "misanslatin" => Some(Self::MiSansLatin),
+            "misansw" => Some(Self::MiSansW),
+            "misanstc" => Some(Self::MiSansTc),
+            "system" | "misans" => Some(Self::Mixed),
             "system-digits" => Some(Self::Digits),
+            "notosans" => Some(Self::NotoSans),
             _ => None,
         }
     }
@@ -98,7 +102,7 @@ pub(in crate::engine) struct SystemText {
     pub area: Area,
     pub weight: Weight,
     pub spacing: i8,
-    pub overflow: Option<Overflow>,
+    pub overflow: Overflow,
     pub runs: Vec<TextRun>,
 }
 
@@ -121,15 +125,22 @@ impl SystemText {
         })
     }
     pub fn checked(self, profile: &profiles::Profile) -> Result<Self> {
-        crate::typography::check_label_interval(self.interval_ms)?;
-        ensure!((12..=96).contains(&self.size), "系统文字字号应为 12..96");
+        ensure!(self.size != 0, "系统文字字号应为 1..255");
+        // o66 and n62s consume only the low four bits of the argument count:
+        // 16 prints the literal format and 17 substitutes just the first field.
+        ensure!(
+            self.sources().count() <= 15,
+            "一条系统文字最多 15 个动态字段，重复引用也计数，请拆成多条文字"
+        );
         if self.font == SystemFont::Digits {
             for part in self.parts() {
                 match part {
                     Segment::Text(text) => {
+                        // MiSansF contains symbols such as ℃, ‰ and ±. Its
+                        // punctuation varies by firmware and font weight.
                         if let Some(ch) = text
                             .chars()
-                            .find(|&c| !c.is_ascii_digit() && !" :./+-,%°".contains(c))
+                            .find(|&c| c.is_ascii_alphabetic() || ('一'..='\u{9fff}').contains(&c))
                         {
                             bail!(
                                 "system-digits 缺少字符 {ch:?}，中英文请改用 system 或单独的单位标签"
@@ -152,11 +163,11 @@ impl SystemText {
             } => {
                 ensure!(width < 1023 && height < 1023, "系统文字宽高应小于 1023");
                 ensure!(
-                    self.overflow.is_none() || width > 0,
+                    self.overflow == Overflow::Dots || width > 0,
                     "指定长文字处理方式需要明确宽度"
                 );
                 ensure!(
-                    line_gap == 0 || self.overflow == Some(Overflow::Wrap),
+                    line_gap == 0 || self.overflow == Overflow::Wrap,
                     "行距需要 wrap 自动折行"
                 );
             }
@@ -170,13 +181,10 @@ impl SystemText {
                     "当前目标不支持可靠的系统弧形文字，请用本地字体或直排文字"
                 );
                 ensure!(
-                    (1..=512).contains(&radius) && sweep_tenths != 0,
-                    "弧形文字半径应为 1..512，角度跨度不能为零"
+                    (1..=1023).contains(&radius) && sweep_tenths != 0,
+                    "系统弧形文字半径应为 1..1023，角度跨度不能为零"
                 );
-                ensure!(
-                    self.overflow.is_none_or(|m| m == Overflow::Dots),
-                    "弧形文字仅支持 dots"
-                );
+                ensure!(self.overflow == Overflow::Dots, "弧形文字仅支持 dots");
             }
         }
         Ok(self)
@@ -191,12 +199,10 @@ impl SystemText {
             if angle_tenths != 0 {
                 selection.check(Feature::RotatedText)?;
             }
-            if let Some(mode) = self.overflow {
-                selection.check(if mode == Overflow::Wrap {
-                    Feature::Wrap
-                } else {
-                    Feature::Overflow
-                })?;
+            match self.overflow {
+                Overflow::Dots => {}
+                Overflow::Wrap => selection.check(Feature::Wrap)?,
+                _ => selection.check(Feature::Overflow)?,
             }
         }
         Ok(())

@@ -19,7 +19,7 @@ pub fn rgba(color: &str) -> Result<[u8; 4]> {
 }
 
 pub fn open(font_path: &Path, size: u16) -> Result<FontVec> {
-    ensure!((1..=1024).contains(&size), "字号应为 1..1024 像素");
+    ensure!(size > 0, "字号应大于零");
     load(font_path)
 }
 

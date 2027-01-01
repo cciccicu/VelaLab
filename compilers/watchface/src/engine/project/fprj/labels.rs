@@ -35,7 +35,7 @@ fn text_area(n: Node<'_, '_>, (w, h): (u16, u16)) -> Result<Area> {
     let radius = parse::<u16>(required(n, "Radius")?, "Radius")?;
     let start = parse::<i16>(required(n, "StartAngle")?, "StartAngle")?;
     let end = parse::<i16>(required(n, "EndAngle")?, "EndAngle")?;
-    ensure!((1..=512).contains(&radius), "Radius 应为 1..512");
+    ensure!(radius > 0, "Radius 应大于零");
     ensure!(
         (-360..=360).contains(&start) && (1..=360).contains(&start.abs_diff(end)),
         "StartAngle 应在 -360..360，角度跨度应为 1..360 度"
@@ -66,7 +66,7 @@ pub(super) fn label(
     );
     let font = ext("font").context("文字控件需要 v:font 字体文件或 system")?;
     let px = parse::<u16>(ext("size").context("缺少 v:size 字号")?, "v:size")?;
-    ensure!((1..=1024).contains(&px), "字号应为 1..1024 像素");
+    ensure!(px > 0, "字号应大于零");
     ensure!(
         !n.has_attribute("Color") || ext("color").is_none(),
         "Color 和 v:color 不能同时出现"
@@ -75,7 +75,6 @@ pub(super) fn label(
     let max = num(n, "MaxLength", 0u16)?;
     let alignment = alignment(n)?;
     let fmt = required(n, "Format")?;
-    ensure!(fmt.len() <= 1024, "Format 长度超过限制");
     let src = n.attribute("Data_Src_List").unwrap_or("0").trim();
     let area = text_area(n, size)?;
     ensure!(
@@ -213,10 +212,7 @@ fn template(src: &str, mut fmt: &str, local: bool) -> Result<Vec<Segment>> {
             .map(|s| super::source_code(s, "Data_Src_List"))
             .collect::<Result<Vec<_>>>()?
     };
-    ensure!(
-        sources.len() <= 16 && !sources.contains(&[0, 0]),
-        "Data_Src_List 最多 16 个非零数据源"
-    );
+    ensure!(!sources.contains(&[0, 0]), "Data_Src_List 需要非零数据源");
     ensure!(!fmt.chars().any(char::is_control), "Format 包含控制字符");
     let mut used = vec![false; sources.len()];
     let mut parts = Vec::new();

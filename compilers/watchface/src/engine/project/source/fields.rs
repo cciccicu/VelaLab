@@ -4,7 +4,7 @@ use super::{
     Node, Scene,
     controls::keys,
     layout::Rect,
-    parse, required,
+    num, parse, required,
     style::{Paint, Style, TextStyle},
 };
 use crate::{
@@ -133,7 +133,7 @@ enum LabelValue {
 
 impl Scene<'_> {
     fn text_runs(&self, n: Node<'_>, parent: &TextStyle) -> Result<Vec<TextRun>> {
-        keys(n, &["hide-missing"])?;
+        keys(n, &["hide-missing", "refresh-ms"])?;
         if self.children(n).next().is_none() {
             return Ok(vec![TextRun::plain(parts(&content(n))?)]);
         }
@@ -251,7 +251,9 @@ impl Scene<'_> {
         page: &mut Page,
     ) -> Result<Rect> {
         let text = style.text;
-        let family = SystemFont::named(&text.family);
+        // An explicit @font-face may supply a local copy of a named family.
+        let family = SystemFont::named(&text.family)
+            .filter(|_| !self.sheet.fonts.contains_key(&text.family));
         let curved = n.has_tag_name("arc-text");
         let height = if curved {
             parent.height
@@ -296,16 +298,16 @@ impl Scene<'_> {
             );
             let label = SystemText {
                 font,
-                interval_ms: 0,
+                interval_ms: num(n, "refresh-ms", 0)?,
                 rgba: color,
                 size: text
                     .size
                     .try_into()
-                    .context("系统文字 font-size 应为 12..96px")?,
+                    .context("系统文字字号 font-size 应为 1..255px")?,
                 align: text.align,
                 spacing: text.spacing,
                 weight: text.weight,
-                overflow: style.overflow,
+                overflow: style.overflow.unwrap_or_default(),
                 area: typesetting
                     .system_area(style.line_gap, style.dial.radial.unwrap_or_default())?,
                 runs,

@@ -47,8 +47,8 @@
 上例依赖本地字体和目标封面。在两个时刻验证 09:59 → 10:00，观察冒号、字距和最大位数。
 
 - `sources` 的 `name` 如 `@hour`，VWF 写 `{hour}`，FPRJ 可用编号 `code`，Vela XML 查 `manifest`，Lua 查 `dataman`。大小写敏感。`{hour24:D2}` 固定 24 小时，`{hour:D2}` 使用对应小时源。字段不能写 JS 算式。
-- `D1` 到 `D10` 为整数补零，`F1/F2` 为小数位。`{battery}%` 是字段和字面单位。整点、跨日、步数过万时检查变化。
-- `system` 文字由固件排版，适合动态字符串，字号 12–96px。`system-digits`、旋转、字重、溢出效果先查目标能力。弧文用 `arc-text` 的 `center/radius/start-angle/sweep-angle`。
+- `D2` 表示整数至少两位，不足补零，本地数字最多 15 格，`F1/F2` 为小数位。`{battery}%` 是字段和字面单位。整点、跨日、步数过万时检查变化。
+- `system` 文字由固件排版，适合动态字符串，字号 1–255px，每条最多 15 个动态字段，重复引用分别计数。`system-digits`、旋转、字重、溢出效果先查目标能力。系统弧文半径为 1–1023px，用 `arc-text` 的 `center/radius/start-angle/sweep-angle`。
 - 本地 TTF/OTF 在构建时生成常量图和数字格。确认数字、冒号、负号、小数点和实际单位字形。变长数给够 `cells`，包括符号和小数点，单位另算。星期、月份可用 `{weekday:abbr}`、`{month:abbr}`。混排多个变长数时看编译提示核对各自格数。不要把任意动态字符串交给静态字形集。
 
 ## 条件编译与运行时

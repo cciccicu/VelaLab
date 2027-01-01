@@ -125,27 +125,13 @@ fn union(a: Rect, b: Rect) -> Rect {
 }
 
 fn place(style: Typesetting, size: u16, bounds: Rect, cells: &mut [Cell]) -> Result<u16> {
-    let (w, h) = match style.area {
-        Area::Box(w, h) => (w, h),
-        Area::Arc { radius, .. } => {
-            let width = 2 * (radius + size);
-            ensure!(
-                bounds.min.x >= 0.
-                    && bounds.min.y >= 0.
-                    && bounds.max.x <= f32::from(width)
-                    && bounds.max.y <= f32::from(width),
-                "弧形文字轮廓超出画布"
-            );
-            return Ok(width);
-        }
-    };
+    let (w, h) = style.area.dimensions(size)?;
+    if matches!(style.area, Area::Arc { .. }) {
+        return Ok(w);
+    }
     let (ink_w, ink_h) = (bounds.width() as i32, bounds.height() as i32);
     let width = if w == 0 { ink_w } else { i32::from(w) };
     let height = if h == 0 { ink_h } else { i32::from(h) };
-    ensure!(
-        width >= ink_w && height >= ink_h,
-        "旋转文字至少需要 {ink_w}×{ink_h}，当前为 {width}×{height}，拒绝截断"
-    );
     let dx = style.align.offset(width - ink_w) - bounds.min.x as i32;
     let dy = (height - ink_h) / 2 - bounds.min.y as i32;
     for cell in cells {
@@ -166,7 +152,10 @@ impl LocalFont {
         let face = font.as_scaled(PxScale::from(f32::from(self.size)));
         let mut pen = 0.;
         let mut spans = Vec::new();
+        let mut bytes = 0;
         for column in columns(fields)? {
+            bytes += column.words.iter().map(String::len).sum::<usize>();
+            ensure!(bytes <= super::MAX_TEXT_BYTES, "分列文字展开后超过 16 KiB");
             if !spans.is_empty() {
                 pen += f32::from(style.spacing);
             }
@@ -230,7 +219,10 @@ impl LocalFont {
     ) -> Result<Cell> {
         let x = i16::try_from(area.min.x as i32).context("文字 X 溢出")?;
         let y = i16::try_from(area.min.y as i32).context("文字 Y 溢出")?;
-        let size = (area.width() as u16, area.height() as u16);
+        let size = (
+            u16::try_from(area.width() as i32).context("文字宽度溢出")?,
+            u16::try_from(area.height() as i32).context("文字高度溢出")?,
+        );
         let mut files = Vec::with_capacity(frames.len());
         for glyphs in frames {
             let pic = raster::paint(size, (-i32::from(x), -i32::from(y)), self.color, glyphs)?;

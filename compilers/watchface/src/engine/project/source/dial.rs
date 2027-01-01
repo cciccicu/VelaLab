@@ -120,9 +120,8 @@ impl Dial {
                 .map_or(side / 2. - f64::from(margin), |r| r.of(side)),
         )
         .context("弧形文字 radius")?;
-        ensure!(radius <= 512, "弧形文字半径不能超过 512px");
         let (x, y) = self.origin(rect)?;
-        let half = f64::from(radius + margin);
+        let half = f64::from(radius) + f64::from(margin);
         let ink = Rect {
             x: f64::from(x) - half,
             y: f64::from(y) - half,

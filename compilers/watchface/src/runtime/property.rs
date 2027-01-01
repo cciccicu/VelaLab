@@ -116,10 +116,8 @@ pub(crate) fn decode(
             1 | 4 | 5 => matches!(rule, 0 | 2),
             3 => matches!(rule, 0 | 4),
             _ => rule == 0,
-        } && (interval_ms == 0 || (16..=1000).contains(&interval_ms)
-                // GMF minute hands can tick just once per minute.
-                || (kind == 0x30 && interval_ms >= 16)),
-        "控件显示规则或刷新间隔异常"
+        },
+        "控件显示规则异常"
     );
     if !extended {
         ensure!(

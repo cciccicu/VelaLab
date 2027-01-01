@@ -41,7 +41,6 @@ pub(crate) fn read(data: &[u8]) -> Result<Label> {
         "系统文字长度与数据源数量不符"
     );
     let interval_ms = u16_at(data, 6);
-    crate::typography::check_label_interval(interval_ms)?;
     ensure!(
         data[..6] == [0; 6]
             && data[12] > 0
