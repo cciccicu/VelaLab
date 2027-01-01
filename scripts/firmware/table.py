@@ -135,7 +135,8 @@ def render(data, gaps=None):
                 name = f"[{name}][ota-{ref}]"
             published = t["published_as"]
             origin = "同名" if t["product"] in published else "共包" if published else "未匹配"
-            if published and not t["source_listed"]:
+            if (published and not t["source_listed"]
+                    and not t["url"].startswith("https://github.com/cciccicu/VelaLab-Firmware/releases/download/")):
                 origin += "（所选地址未匹配）"
             digest = t["sha256"][:12] + " / " + t["ap_sha256"][:12]
             total = f"{sum(r['interactive'] for r in runs)} / {len(runs)}"

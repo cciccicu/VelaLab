@@ -39,7 +39,9 @@ velalab emulator create o66@3.1.33 lab10 --ota ./archive/miwear.watch.o66cn_v3.1
 
 在[固件目录](https://github.com/cciccicu/VelaLab-Firmware/blob/main/CATALOG.md)中按板型和版本查找原包。[Releases](https://github.com/cciccicu/VelaLab-Firmware/releases) 列出已发布的归档。也可以在固件仓库中运行 `python firmware.py fetch o66@3.1.33` 从社区源下载上例文件。
 
-直接创建设备时，VelaLab 仍按[内置清单](../emulator/src/firmware/catalog.rs)中的地址下载，来源包括 [MiWearFirmwareArchives](https://github.com/AstralSightStudios/MiWearFirmwareArchives)、[firmware-archives-public](https://github.com/hrk666666/firmware-archives-public)、[wearables_firmware](https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware) 和 [MiWatchesFirmwareArchive](https://github.com/Aser-Mohamed/MiWatchesFirmwareArchive)。遇到上游链接失效时，可从存档下载对应版本，再用上面的 `--ota` 命令创建设备。
+创建实例时，VelaLab 默认从 [VelaLab 固件存档](https://github.com/cciccicu/VelaLab-Firmware/releases/tag/ota-2027-01-01)下载选中的原厂全量 OTA。已有缓存可直接复用。网络中断时，可用浏览器从[目录](https://github.com/cciccicu/VelaLab-Firmware/blob/main/CATALOG.md)下载对应版本，再用 `--ota` 指向本地文件。
+
+固件目录为每个版本保留了社区来源，感谢 [MiWearFirmwareArchives](https://github.com/AstralSightStudios/MiWearFirmwareArchives)、[firmware-archives-public](https://github.com/hrk666666/firmware-archives-public)、[wearables_firmware](https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware) 和 [MiWatchesFirmwareArchive](https://github.com/Aser-Mohamed/MiWatchesFirmwareArchive)。
 
 ## 由 VelaLab 管理的下载
 

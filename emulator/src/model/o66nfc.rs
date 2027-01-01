@@ -3,7 +3,7 @@ use super::*;
 // Only releases verified for all boards using this list. A new NFC-only
 // release belongs on the NFC preset, not in this shared group.
 pub(super) const SHARED_3_1: &[Firmware] = &[
-    catalog::O66NFC_3_1_33,
+    catalog::O66_3_1_33,
     catalog::O66_3_1_28,
     catalog::O66_3_1_26,
     catalog::O66_3_1_23,

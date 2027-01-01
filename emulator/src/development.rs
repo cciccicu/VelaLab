@@ -54,7 +54,7 @@ impl Host {
             None => {
                 firmware::fetch(
                     &velalab_paths::firmware_cache()?,
-                    selected.firmware.url,
+                    selected.firmware,
                     &mut report,
                 )
                 .await?

@@ -103,7 +103,7 @@ pub(super) static IMAGES: &[Binding] = &[
         ),
     ),
     bind(
-        &[ota::O66NFC_3_1_33],
+        &[ota::O66_3_1_33],
         release(
             "f8d5e314c6297e43d24078c5dc1f3b7205612d9a49f8d29d2ec45a2f959b9df7",
             &preferences::o66::O66_33, 0xc472a28, 0xc34b4a8,

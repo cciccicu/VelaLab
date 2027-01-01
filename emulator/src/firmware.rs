@@ -66,14 +66,10 @@ impl Firmware {
 // until the OTA importer has successfully consumed them.
 pub(super) async fn fetch(
     cache: &Path,
-    url: &str,
+    firmware: &Firmware,
     report: &mut (dyn FnMut(CreateProgress) + Send),
 ) -> Result<(PathBuf, Option<NamedTempFile>)> {
-    let name = url
-        .rsplit_once('/')
-        .map(|(_, name)| name)
-        .filter(|name| !name.is_empty())
-        .context("固件地址缺少文件名")?;
+    let name = firmware.filename();
     let path = cache.join(name);
     if path.try_exists()? {
         ensure!(path.is_file(), "固件缓存不是文件 {}", path.display());
@@ -87,16 +83,22 @@ pub(super) async fn fetch(
     let client = reqwest::Client::builder()
         .https_only(true)
         .connect_timeout(Duration::from_secs(30))
-        .timeout(Duration::from_secs(1800))
+        // A large OTA can take longer than half an hour on a slow link.
+        .read_timeout(Duration::from_secs(120))
         .build()?;
     let mut response = client
-        .get(url)
+        .get(firmware.url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(reqwest::Error::without_url)
-        .with_context(|| format!("下载固件 {name} 失败"))?;
-    let total = response.content_length().filter(|n| *n > 0);
+        .with_context(|| {
+            format!(
+                "无法下载固件 {name}，可手动下载并选择本地 OTA 文件：{}",
+                firmware.url
+            )
+        })?;
+    let total = Some(firmware.bytes);
     let mut file = BufWriter::with_capacity(
         128 * 1024,
         tokio::fs::File::from_std(tmp.as_file().try_clone()?),
@@ -117,7 +119,7 @@ pub(super) async fn fetch(
         tokio::select! {
             chunk = response.chunk() => {
                 let Some(chunk) = chunk.map_err(reqwest::Error::without_url)
-                    .with_context(|| format!("下载固件 {name} 中断"))? else { break };
+                    .with_context(|| format!("固件 {name} 下载中断（已接收 {bytes}/{} 字节），可手动下载并选择本地 OTA 文件：{}", firmware.bytes, firmware.url))? else { break };
                 file.write_all(&chunk).await.context("写入固件缓存")?;
                 bytes += chunk.len() as u64;
             }
