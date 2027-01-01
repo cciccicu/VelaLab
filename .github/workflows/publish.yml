@@ -8,10 +8,13 @@ on:
         description: main 分支「正式出包」的运行 ID（包含 macOS Apple Silicon，未完成时自动等待）
         required: true
         type: string
+  push:
+    tags:
+      - 'v*'
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -25,27 +28,69 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: 等待指定构建完成
-        if: inputs.build_run
-        run: |
-          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" \
-            --jq 'select(.path == ".github/workflows/release.yml" and .head_branch == "main") | .head_sha')
-          if [[ -z "$commit" ]]; then
-            echo "::error::请指定 main 分支的「正式出包」运行 ID"
-            exit 1
-          fi
-          gh run watch "$BUILD_RUN" --interval 30 --compact --exit-status
-          echo "BUILD_COMMIT=$commit" >> "$GITHUB_ENV"
-      - name: 下载发行文件
+      - name: 确定构建运行并等待完成
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
-          gh run download "$BUILD_RUN" --name "VelaLab-$version-release" --dir dist
+          export VERSION="$version"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "::error::标签 $GITHUB_REF_NAME 与 Cargo.toml 版本 v$version 不一致"
+              exit 1
+            fi
+            run_id=$(python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          version = os.environ["VERSION"]
+          required = {
+              "candidate-Windows-X64",
+              "candidate-linux-core",
+              "candidate-linux-python",
+              "candidate-macOS-ARM64",
+          }
+          runs = json.loads(subprocess.check_output([
+              "gh", "api", f"repos/{repo}/actions/workflows/release.yml/runs?branch=main&per_page=10"
+          ]))["workflow_runs"]
+          for run in runs:
+              arts = json.loads(subprocess.check_output([
+                  "gh", "api", f"repos/{repo}/actions/runs/{run['id']}/artifacts"
+              ]))["artifacts"]
+              names = {a["name"] for a in arts if not a["expired"]}
+              if f"VelaLab-{version}-release" in names or required.issubset(names):
+                  print(run["id"])
+                  sys.exit(0)
+          sys.exit("未找到包含可用构建产物的 main 分支「正式出包」运行")
+          PY
+            )
+            echo "BUILD_RUN=$run_id" >> "$GITHUB_ENV"
+          elif [[ -n "${{ inputs.build_run }}" ]]; then
+            [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" \
+              --jq 'select(.path == ".github/workflows/release.yml" and .head_branch == "main") | .head_sha')
+            if [[ -z "$commit" ]]; then
+              echo "::error::请指定 main 分支的「正式出包」运行 ID"
+              exit 1
+            fi
+            gh run watch "$BUILD_RUN" --interval 30 --compact --exit-status
+            echo "BUILD_COMMIT=$commit" >> "$GITHUB_ENV"
+          fi
+      - name: 下载发行文件
+        run: |
+          arts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '[.artifacts[] | select(.expired | not) | .name]')
+          if jq -e --arg name "VelaLab-$VERSION-release" 'index($name) != null' <<<"$arts" >/dev/null; then
+            gh run download "$BUILD_RUN" --name "VelaLab-$VERSION-release" --dir dist
+            (cd dist && sha256sum --check SHA256SUMS)
+          else
+            for name in candidate-Windows-X64 candidate-linux-core candidate-linux-python candidate-macOS-ARM64; do
+              gh run download "$BUILD_RUN" --name "$name" --dir dist
+            done
+            git archive --format=zip --output="dist/VelaLab-$VERSION-Skills.zip" HEAD:skills \
+              velalab velalab-quickapp velalab-watchface velalab-canopus
+          fi
       - name: 校验构建产物并准备 Latest 下载文件
         working-directory: dist
         run: |
-          sha256sum --check SHA256SUMS
           for file in Windows-x64-Setup.exe Linux-x86_64.tar.gz macOS-arm64.tar.gz Skills.zip; do
             mv "VelaLab-$VERSION-$file" "VelaLab-$file"
           done
@@ -57,8 +102,13 @@ jobs:
         run: |
           notes="docs/releases/$VERSION.md"
           title=$(sed -n '1s/^# //p' "$notes")
-          tail -n +2 "$notes" | gh release create "v$VERSION" dist/* \
-            --target "$BUILD_COMMIT" --title "$title" --notes-file - --latest
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            tail -n +2 "$notes" | gh release create "v$VERSION" dist/* \
+              --title "$title" --notes-file - --latest
+          else
+            tail -n +2 "$notes" | gh release create "v$VERSION" dist/* \
+              --target "$BUILD_COMMIT" --title "$title" --notes-file - --latest
+          fi
       - name: 核对 Latest 和公开附件
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/latest.json"
