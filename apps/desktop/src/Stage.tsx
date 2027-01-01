@@ -56,6 +56,8 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
   const [ready, setReady] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
   const pointer = useRef<number | null>(null)
+  const lastPoint = useRef<[number, number] | null>(null)
+  const endScroll = useRef<() => void>(() => {})
   const keyStart = useRef(0)
   const [w, h] = model!.screen
   const official = model!.official
@@ -72,9 +74,14 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
     transform,
     frame: viewport,
   } = useViewport(ctl.instance, body.width, body.height)
+  const tokenRef = useRef(token)
+  tokenRef.current = token
   const send = (event: object) => {
     if (token) void sendInput(token, event).catch(fail)
   }
+  const booting = status?.boot?.state === 'starting'
+  const sleep = status?.panel === 'off'
+  const online = !!token && !busy && !status?.paused && (!official || status?.boot?.state === 'ready')
   useEffect(() => {
     let live = true
     if (official) return
@@ -97,6 +104,61 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
     window.addEventListener('keydown', cancel)
     return () => window.removeEventListener('keydown', cancel)
   }, [picking])
+  useEffect(() => {
+    const el = canvas.current
+    if (!el) return
+    let gesture: { x: number; y: number; last: [number, number]; timer: number } | null = null
+    const finish = () => {
+      if (!gesture) return
+      clearTimeout(gesture.timer)
+      gesture = null
+      endScroll.current = () => {}
+      if (tokenRef.current === token) send({ kind: 'up' })
+    }
+    endScroll.current = finish
+    const wheel = (e: WheelEvent) => {
+      if (modified(e) || e.ctrlKey) {
+        finish()
+        return
+      }
+      const precise =
+        e.deltaMode === 0 &&
+        (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40)
+      if (!precise) {
+        finish()
+        if (online && model!.crown && e.deltaY) {
+          e.preventDefault()
+          send({ kind: 'wheel', steps: Math.sign(e.deltaY) })
+        }
+        return
+      }
+      if (!online || frameError || !ready || picking || pointer.current != null) return
+      e.preventDefault()
+      const r = el.getBoundingClientRect()
+      if (!r.width || !r.height) return
+      if (!gesture) {
+        const x = e.clientX - r.left
+        const y = e.clientY - r.top
+        const p = localPoint(x, y, r)
+        gesture = { x, y, last: p, timer: 0 }
+        send({ kind: 'down', xy: p, raw: prefs.raw })
+      }
+      gesture.x -= e.deltaX
+      gesture.y -= e.deltaY
+      const p = localPoint(gesture.x, gesture.y, r)
+      if (p[0] !== gesture.last[0] || p[1] !== gesture.last[1]) {
+        gesture.last = p
+        send({ kind: 'move', xy: p })
+      }
+      clearTimeout(gesture.timer)
+      gesture.timer = window.setTimeout(finish, 120)
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => {
+      el.removeEventListener('wheel', wheel)
+      finish()
+    }
+  }, [online, token, frameError, ready, picking, prefs.raw, w, h, model!.crown])
   // Keep just the newest frame. Painting stays independent of React renders.
   useLayoutEffect(() => {
     const ctx = canvas.current!.getContext('2d', { alpha: false })!
@@ -128,14 +190,19 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
       delete frame.draw
     }
   }, [w, h, frame])
+  function localPoint(x: number, y: number, r: DOMRect): [number, number] {
+    return [
+      Math.max(0, Math.min(w - 1, Math.floor((x * w) / r.width))),
+      Math.max(0, Math.min(h - 1, Math.floor((y * h) / r.height))),
+    ]
+  }
   function coords(e: PointerEvent<HTMLCanvasElement>) {
     const r = e.currentTarget.getBoundingClientRect()
-    const x = Math.max(0, Math.min(w - 1, Math.floor(((e.clientX - r.left) * w) / r.width)))
-    const y = Math.max(0, Math.min(h - 1, Math.floor(((e.clientY - r.top) * h) / r.height)))
-    return [x, y]
+    return localPoint(e.clientX - r.left, e.clientY - r.top, r)
   }
   function down(e: PointerEvent<HTMLCanvasElement>) {
     if (status?.paused || e.button === 1 || !token || frameError || !ready || pointer.current != null) return
+    endScroll.current()
     const [x, y] = coords(e)
     if (e.button === 2 || picking) {
       if (official || status?.panel !== 'awake') return
@@ -145,18 +212,17 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
     }
     if (e.button !== 0) return
     pointer.current = e.pointerId
+    lastPoint.current = [x, y]
     e.currentTarget.setPointerCapture(e.pointerId)
     send({ kind: 'down', xy: [x, y], raw: prefs.raw })
   }
   function up(e: PointerEvent) {
     if (pointer.current === e.pointerId) {
       pointer.current = null
+      lastPoint.current = null
       send({ kind: 'up' })
     }
   }
-  const booting = status?.boot?.state === 'starting'
-  const sleep = status?.panel === 'off'
-  const online = !!token && !busy && !status?.paused && (!official || status?.boot?.state === 'ready')
   return (
     <main className="stage" {...drop} data-drop={official ? '松开以安装快应用' : '松开以安装资源'}>
       <div className="stage-viewport">
@@ -184,16 +250,16 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
                 style={{ opacity: token && ready && !frameError ? 1 : 0 }}
                 onPointerDown={down}
                 onPointerMove={(e) => {
-                  if (e.pointerId === pointer.current) send({ kind: 'move', xy: coords(e) })
+                  if (e.pointerId !== pointer.current) return
+                  const p = coords(e)
+                  if (lastPoint.current && lastPoint.current[0] === p[0] && lastPoint.current[1] === p[1]) return
+                  lastPoint.current = p
+                  send({ kind: 'move', xy: p })
                 }}
                 onPointerUp={up}
                 onPointerCancel={up}
                 onLostPointerCapture={up}
                 onContextMenu={(e) => e.preventDefault()}
-                onWheel={(e) => {
-                  if (online && !modified(e) && model!.crown && e.deltaY)
-                    send({ kind: 'wheel', steps: Math.sign(e.deltaY) })
-                }}
               />
               {token && !frameError && mark && !sleep && (
                 <div
