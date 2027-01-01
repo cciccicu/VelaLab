@@ -191,6 +191,15 @@ pub(crate) const O66_3_1_33: Firmware = Firmware {
     quick_app_note: None,
 };
 
+pub(crate) const O66_4_105_002: Firmware = Firmware {
+    version: "4.105.002",
+    url: archive!("miwear.watch.o6610_v4.105.002_full_0991069d.bin"),
+    bytes: 54_943_864,
+    sha256: "0991069d217fcccd507d9c7ce1fc20acb834d807189193cc178073fdfcf87ca7",
+    layout: &layout::CLASSIC_V9,
+    quick_app_note: None,
+};
+
 pub(crate) const P62_4_103_055: Firmware = Firmware {
     version: "4.103.055",
     url: archive!("miwear.watch.p62_v4.103.055_full_477156f2.bin"),

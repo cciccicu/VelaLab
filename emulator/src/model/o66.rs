@@ -9,6 +9,7 @@ pub(super) const PRESET: Model = Model {
     product: "miwear.watch.o66cn",
     versions: &[
         catalog::O66_3_1_33,
+        catalog::O66_4_105_002,
         catalog::O66_3_1_28,
         catalog::O66_3_1_26,
         catalog::O66_3_1_23,

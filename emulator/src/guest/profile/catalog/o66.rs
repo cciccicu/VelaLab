@@ -121,6 +121,24 @@ pub(super) static IMAGES: &[Binding] = &[
         ),
     ),
     bind(
+        &[ota::O66_4_105_002],
+        release(
+            "b6dee8f0ad7dd170ea10692905972e27c9099e60d0f1f501ba287b95cd2da4cb",
+            &preferences::o66::O66_4_105_002, 0xc480b24, 0xc34f1cc,
+            STAT24_NAME95,
+            Named { resolve: 0xc454cb6, finish: 0xc457148 },
+            Imports {
+                task: Create(0xc0ed136), usleep: 0xc11edd0, clock_gettime: 0xc0ea200, errno: 0xc113ba8,
+                open: 0xc399fd8, read: 0xc398500, write: 0xc398540, close: 0xc39679c,
+                lseek: 0xc397ea2, stat: 0xc398bf0, statfs: 0xc398f90,
+                opendir: 0xc113bc0, readdir: 0xc113c20, closedir: 0xc113bf8,
+                mkdir: 0xc399270, rename: 0xc39932c, unlink: 0xc399944, rmdir: 0xc39960c,
+                mkfifo: 0xc544cb0, sh: 0xc17fe14, fcntl: Some(0xc39b534),
+                property_get: 0xc4e48c4, property_set: 0xc4db5ec,
+            },
+        ),
+    ),
+    bind(
         &[ota::O66GL_3_2_7],
         release(
             "e6bda6749acc3fbf634c49bf732b6fa720e33a0418ac687ec7dda833e713c9a8",

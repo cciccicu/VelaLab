@@ -45,7 +45,7 @@ fn local_executable() -> Result<PathBuf> {
 /// Resolve the installation from the executable, and the user's data independently.
 pub fn local_host() -> Result<Host> {
     let exe = local_executable()?;
-    Host::at_root(velalab_paths::installation_root(&exe)?)
+    Host::at_root(&velalab_paths::installation_root(&exe)?)
 }
 
 impl Host {

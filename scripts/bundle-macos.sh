@@ -29,5 +29,31 @@ for size in 16 32 128 256; do
         --out "$icons/icon_${size}x${size}.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$contents/Resources/icon.icns"
+rm -rf "$contents/Resources/libexec"
+if [[ -d libexec ]]; then
+    for bin in libexec/velalab-emulator libexec/velalab-vscode libexec/qemu/qemu-system-arm; do
+        if [[ -f "$bin" ]]; then
+            codesign --force --sign - "$bin"
+        fi
+    done
+    # Mirror libexec/ into Contents/Resources/libexec via hardlinks so the .app
+    # stays self-contained under macOS Gatekeeper App Translocation without
+    # doubling the release tarball size.
+    python3 -c '
+import os, sys
+src, dst = sys.argv[1], sys.argv[2]
+for root, dirs, files in os.walk(src):
+    rel = os.path.relpath(root, src)
+    out = os.path.join(dst, rel) if rel != "." else dst
+    os.makedirs(out, exist_ok=True)
+    for name in files:
+        s = os.path.join(root, name)
+        d = os.path.join(out, name)
+        if os.path.islink(s):
+            os.symlink(os.readlink(s), d)
+        else:
+            os.link(s, d)
+' libexec "$contents/Resources/libexec"
+fi
 codesign --force --sign - "$app"
 ln -sf "../$contents/MacOS/$program" "bin/$program"

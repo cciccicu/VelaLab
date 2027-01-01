@@ -72,6 +72,19 @@ pub(in crate::guest) static O66_33: Bindings = bind(BandServices {
 });
 
 #[rustfmt::skip]
+pub(in crate::guest) static O66_4_105_002: Bindings = bind(BandServices {
+    base: Bindings::new(0x200b5edc, 0x200a49f4, Display::new(0xc4812f4, 0xc47fee8, 0xc47e004, 0xc47ff54, 0xc47fd54, 0xc480040), 0xc39af68, 0xc0eb344, 0xc4de3f0),
+    screen: Screen {
+        dimmer: 0xc47e4a4, auto_brightness: 0xc47e594, brightness: 0xc47e5c0,
+        double_tap: 0xc47e4d0, palm: 0xc47e568, always_on: 0xc480880, wrist: 0xc480180,
+    },
+    vibration: (0x200b1534, 0xc4850e0), muted: (0x200a6870, 0xc52fff8),
+    off_body: (0x200b1398, 0xc5301d4), notify: 0xc38bfb0,
+    toggles: (0xc4e497c, 0xc4db5f8, 0xc455ec8), slide: 0xc47e51c,
+    dnd: Some((0x200a7778, 0xc45b280)),
+});
+
+#[rustfmt::skip]
 pub(in crate::guest) static O66GL_3_2_7: Bindings = bind(BandServices {
     base: Bindings::new(0x200ae850, 0x200a7220, Display::new(0xc4570ac, 0xc4552b8, 0xc4547d4, 0xc454844, 0xc454e74, 0xc454930), 0xc3733b8, 0xc0ea118, 0xc4baf6c),
     screen: Screen {

@@ -35,15 +35,38 @@ pub struct MoveHomeReport {
     pub cleanup_error: Option<String>,
 }
 
-/// The macOS app bundle sits beside bin/ and libexec/ in the installation.
-pub fn installation_root(executable: &Path) -> Result<&Path> {
+/// The macOS app bundle may carry libexec/ inside Contents/Resources/ (so it keeps
+/// working under Gatekeeper App Translocation or when dragged to /Applications) or
+/// sit beside bin/ and libexec/ in a workspace build.
+pub fn installation_root(executable: &Path) -> Result<PathBuf> {
     let dir = executable.parent().context("无法确定程序目录")?;
     if cfg!(target_os = "macos") && dir.ends_with("Contents/MacOS") {
-        dir.ancestors().nth(3)
-    } else {
-        dir.parent()
+        let bundled = dir
+            .parent()
+            .map(|contents| contents.join("Resources"))
+            .filter(|resources| resources.join("libexec").is_dir());
+        if let Some(root) = bundled {
+            return Ok(root);
+        }
+        let sibling = dir
+            .ancestors()
+            .nth(3)
+            .context("无法确定 VelaLab 根目录")?;
+        if !sibling.join("libexec").is_dir()
+            && executable
+                .to_string_lossy()
+                .contains("/AppTranslocation/")
+        {
+            bail!(
+                "macOS Gatekeeper 已将应用隔离运行（App Translocation），无法访问同级 libexec 目录。\
+                 请在终端执行 `xattr -dr com.apple.quarantine \"VelaLab Emulator UI.app\"` 后重新打开。"
+            );
+        }
+        return Ok(sibling.to_path_buf());
     }
-    .context("无法确定 VelaLab 根目录")
+    dir.parent()
+        .map(Path::to_path_buf)
+        .context("无法确定 VelaLab 根目录")
 }
 
 /// Platform-standard configuration file path, kept outside `default_home()`.
