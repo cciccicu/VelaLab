@@ -156,8 +156,11 @@ export class VvdStore {
     const home = path.join(this.directory, name)
     if (!(await lstat(home)).isDirectory()) throw new Error('设备目录无效')
     const device = await readJson(path.join(home, stamp))
-    if (device.home !== home || device.name !== name || !device.id) throw new Error('设备身份与目录不一致')
-    return device
+    // An explicit VELALAB_HOME can differ from the default only in case on Windows.
+    if (!path.isAbsolute(device.home) || path.relative(home, device.home) || device.name !== name || !device.id) {
+      throw new Error('设备身份与目录不一致')
+    }
+    return { ...device, home }
   }
 
   async list() {
