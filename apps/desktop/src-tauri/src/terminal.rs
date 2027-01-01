@@ -116,7 +116,7 @@ pub async fn terminal_open(
 async fn run(session: Session, kind: Tool, mut rx: Commands, output: Output) -> Result<()> {
     match kind {
         Tool::Nsh => {
-            let mut term = session.terminal().await?;
+            let mut term = session.terminal_as("桌面端（VelaLab Emulator UI）").await?;
             let result = nsh(&mut term, &mut rx, &output).await;
             let closed = term.close().await;
             result.and(closed)

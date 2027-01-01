@@ -1,9 +1,10 @@
 //! Native NSH I/O on debug boots. A line is never replayed after a
 //! timeout. Never keep a mailbox lock while an IDE processes a frame.
 use super::{
-    Client, Op, Session, protocol,
+    Client, GuestError, Op, Session, protocol,
     wire::{CAPACITY, HEADER},
 };
+use crate::protocol::{self as ipc, Request};
 use anyhow::{Context, Result, ensure};
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
@@ -17,6 +18,7 @@ pub struct GuestTerminal {
     boot: String,
     id: u32,
     closed: bool,
+    _claim: Option<ipc::Channel>,
 }
 
 #[derive(Debug)]
@@ -52,40 +54,69 @@ impl GuestTerminal {
         })
     }
 
-    pub async fn close(self) -> Result<()> {
-        if !self.closed {
+    pub async fn close(mut self) -> Result<()> {
+        let result = if !self.closed {
             self.client()
                 .await?
                 .exchange(Op::ShellClose, self.id, &[])
-                .await?;
-        }
-        Ok(())
+                .await
+                .map(|_| ())
+        } else {
+            Ok(())
+        };
+        drop(self._claim.take());
+        result
     }
 }
 
 impl Session {
-    async fn start_shell(&self, args: &[u8]) -> Result<GuestTerminal> {
+    async fn start_shell(&self, owner: &str, args: &[u8]) -> Result<GuestTerminal> {
         let run = self.active()?;
         ensure!(
             run.endpoints.debug.is_some(),
             crate::OperationError::debug_required()
         );
+        let mut claim = timeout(
+            ipc::REQUEST_TIMEOUT,
+            ipc::open(&run, Request::ClaimShell(owner.to_owned())),
+        )
+        .await
+        .context("连接模拟器管理进程超时")??;
+        timeout(ipc::REQUEST_TIMEOUT, ipc::response::<()>(&mut claim))
+            .await
+            .context("等待模拟器确认 NSH 会话所有权超时")??;
         let mut client = self.guest().await?;
         self.active()?;
         let id = getrandom::u32()?;
-        let reply = client.exchange(Op::ShellOpen, id, args).await?;
+        let reply = client
+            .exchange(Op::ShellOpen, id, args)
+            .await
+            .map_err(|error| {
+                if matches!(error.downcast_ref::<GuestError>(), Some(GuestError(-16))) {
+                    error.context("NSH 终端正被其他会话占用或正在回收上一会话，请断开占用端或稍后重试")
+                } else {
+                    error
+                }
+            })?;
         Ok(GuestTerminal {
             pid: reply.arg,
             session: self.clone(),
             boot: client.boot,
             id,
             closed: false,
+            _claim: Some(claim),
         })
     }
 
     /// The same guest task and working directory survive across lines.
     pub async fn terminal(&self) -> Result<GuestTerminal> {
-        self.start_shell(&[]).await
+        self.terminal_as("交互式 NSH 终端").await
+    }
+
+    /// Open the exclusive interactive NSH terminal with a caller label shown
+    /// when another client attempts to use the shell concurrently.
+    pub async fn terminal_as(&self, owner: &str) -> Result<GuestTerminal> {
+        self.start_shell(owner, &[]).await
     }
 
     /// Capture stdout and stderr from the firmware's sh -c. EOF does not
@@ -113,7 +144,7 @@ impl Session {
     }
 
     async fn capture(&self, args: &[u8], cancelled: impl Fn() -> bool) -> Result<Vec<u8>> {
-        let mut terminal = self.start_shell(args).await?;
+        let mut terminal = self.start_shell("另一条 NSH 命令", args).await?;
         let result = timeout(Duration::from_secs(15), async {
             let mut bytes = vec![];
             loop {

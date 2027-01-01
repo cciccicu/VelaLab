@@ -134,7 +134,6 @@ export function Terminal({
   const screen = useRef<XTerm | null>(null)
   const handle = useRef<number | null>(null)
   const editor = useRef<ReturnType<typeof lineEditor> | null>(null)
-  const attempted = useRef(false)
   const [stage, setStage] = useState<Stage>('idle')
   const [raw, setRaw] = useState(false)
   const [showCommand, setShowCommand] = useState(false)
@@ -252,7 +251,6 @@ export function Terminal({
 
   async function connect() {
     const term = screen.current!
-    attempted.current = true
     editor.current?.reset()
     term.reset()
     setStage('connecting')
@@ -279,14 +277,8 @@ export function Terminal({
     }
   }
 
-  useEffect(() => {
-    if (!active || !idle || attempted.current || showCommand || pending) return
-    const term = screen.current
-    queueMicrotask(() => {
-      if (screen.current !== term || attempted.current) return
-      if (kind === 'nsh' && token && ready && tools) void connect()
-    })
-  }, [active, idle, token, ready, tools, kind, showCommand, pending])
+  // Do not auto-connect NSH on tab visit: Guest Tools owns a single shell per
+  // boot, so leaving it disconnected until requested keeps CLI/MCP device_shell free.
 
   function toggle() {
     const id = handle.current

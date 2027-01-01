@@ -29,6 +29,8 @@ pub(super) struct Service {
     radio: Radio,
     guest: Option<crate::guest::Mailbox>,
     app_writers: Mutex<std::collections::HashSet<String>>,
+    kmsg_reader: Mutex<()>,
+    shell_owner: Mutex<Option<String>>,
     setup: Option<String>,
     signals: Option<crate::lifecycle::SystemSignals>,
     startup: watch::Sender<Startup>,
@@ -134,6 +136,41 @@ impl Service {
         result
     }
 
+    // Serialize /dev/kmsg snapshots across clients so share_slot() can yield
+    // the mailbox to non-log Guest Tools calls without clobbering the guest fd.
+    async fn lock_kmsg(&self, io: &mut Channel) -> Result<()> {
+        let _guard = tokio::select! {
+            biased;
+            _ = io.fill_buf() => anyhow::bail!("等待固件日志的客户端已断开"),
+            guard = self.kmsg_reader.lock() => guard,
+        };
+        send(io, Ok::<_, OperationError>(())).await?;
+        io.fill_buf().await?;
+        Ok(())
+    }
+
+    // Track the single active NSH session owner so competing callers get an
+    // actionable message identifying who holds the shell.
+    async fn claim_shell(&self, io: &mut Channel, owner: String) -> Result<()> {
+        {
+            let mut active = self.shell_owner.lock().await;
+            if let Some(holder) = active.as_deref() {
+                anyhow::bail!(ErrorCode::Busy.with_message(format!(
+                    "NSH 终端正被{holder}占用，请先断开或等待结束后重试 (EBUSY)"
+                )));
+            }
+            *active = Some(owner);
+        }
+        let result = async {
+            send(io, Ok::<_, OperationError>(())).await?;
+            io.fill_buf().await?;
+            Ok(())
+        }
+        .await;
+        *self.shell_owner.lock().await = None;
+        result
+    }
+
     async fn handle(&self, io: &mut Channel) -> Result<()> {
         let (session, req): (String, Request) = timeout(IO_TIMEOUT, receive(io))
             .await
@@ -158,6 +195,8 @@ impl Service {
                 self.until_reset(generation, mailbox.serve(io)).await
             }
             Request::LockApp(package) => self.lock_app(io, package).await,
+            Request::LockKmsg => self.lock_kmsg(io).await,
+            Request::ClaimShell(owner) => self.claim_shell(io, owner).await,
             Request::WaitBoot => send(io, Ok::<_, OperationError>(())).await,
             Request::Interconnect {
                 package,
@@ -418,6 +457,8 @@ pub(super) async fn start(
         radio,
         guest: guest.map(crate::guest::Mailbox::new),
         app_writers: Mutex::default(),
+        kmsg_reader: Mutex::default(),
+        shell_owner: Mutex::default(),
         setup: settings.and_then(|s| s.setup),
         signals,
         startup: watch::channel(Startup::new(0)).0,

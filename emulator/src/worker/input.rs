@@ -128,9 +128,28 @@ impl Service {
         generation: u64,
         event: crate::sensors::Physical,
     ) -> Result<Option<crate::RawHardware>> {
-        let mut endpoint = self.input.try_lock().context("设备正在处理其他输入")?;
-        timeout(
-            IO_TIMEOUT,
+        // Read-only sensor polling uses the probe socket so UI status updates
+        // never collide with touch, button or crown input.
+        if matches!(event, crate::sensors::Physical::Read) {
+            return timeout(
+                IO_TIMEOUT,
+                self.until_reset(generation, async {
+                    self.probe
+                        .lock()
+                        .await
+                        .exchange(async |q| event.submit(self.session.model(), q).await)
+                        .await
+                }),
+            )
+            .await
+            .context("设备传感器请求超时")?;
+        }
+        let deadline = Instant::now() + IO_TIMEOUT;
+        let mut endpoint = timeout_at(deadline, self.input.lock())
+            .await
+            .map_err(|_| crate::ErrorCode::Busy.with_message("设备正在处理其他输入"))?;
+        timeout_at(
+            deadline,
             self.until_reset(
                 generation,
                 endpoint.exchange(async |q| event.submit(self.session.model(), q).await),

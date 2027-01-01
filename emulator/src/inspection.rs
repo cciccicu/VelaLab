@@ -138,7 +138,7 @@ impl Session {
     pub async fn inspect(&self) -> Result<WidgetTree> {
         let run = self.active()?;
         let page: Page = timeout(
-            sample_timeout(self.model()) + Duration::from_secs(2),
+            sample_timeout(self.model()) + Duration::from_secs(4),
             protocol::inspect(&run),
         )
         .await
@@ -180,7 +180,7 @@ impl Session {
                         .is_some_and(|w| w.code == ErrorCode::WidgetPending) => {}
                 Err(e) => return Err(e),
             }
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            tokio::time::sleep(Duration::from_millis(350)).await;
         }
     }
 }
@@ -265,12 +265,12 @@ impl Inspector {
     pub async fn inspect(&self, connected: bool, generation: u64) -> Result<Page> {
         // A caller's wait deadline can expire mid-sample. Let the worker
         // finish using its QMP connection and shared buffer before taking
-        // the next sample. Keep the queue inside the client's 2 s margin.
-        let mut state = timeout(Duration::from_millis(750), self.state.lock())
+        // the next sample. Keep the queue inside the client's 4 s margin.
+        let mut state = timeout(Duration::from_millis(2500), self.state.lock())
             .await
             .map_err(|_| OperationError {
                 code: crate::ErrorCode::Busy,
-                message: "该实例正在读取控件树".into(),
+                message: "该实例正在读取控件树，请稍后重试".into(),
             })?;
         timeout(
             sample_timeout(self.model),

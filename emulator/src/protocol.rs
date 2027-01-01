@@ -58,6 +58,8 @@ pub(crate) enum Request {
     WaitBoot,
     Guest(Option<u64>),
     LockApp(String),
+    LockKmsg,
+    ClaimShell(String),
     Inspect,
     Interconnect {
         package: Option<String>,

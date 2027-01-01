@@ -54,7 +54,7 @@ const WAIT: Duration = Duration::from_secs(3);
 // imports. Bound the whole greeting and dispatch together. Interactive
 // diagnostics and other individual frames retain their shorter budget.
 const UI_WAIT: Duration = Duration::from_secs(16);
-const SLOT_WAIT: Duration = Duration::from_millis(750);
+const SLOT_WAIT: Duration = Duration::from_secs(5);
 const STREAM_WAIT: Duration = Duration::from_secs(15);
 #[derive(Debug)]
 pub(crate) enum LinkError {
@@ -257,7 +257,7 @@ impl Session {
         timeout_at(limit, ipc::response::<()>(&mut io))
             .await
             .map_err(|_| GuestError(-16))
-            .context("此实例的 Guest Tools 正忙")??;
+            .context("此实例的 Guest Tools 通道正被其他操作占用（如日志读取或文件传输），请稍后重试")??;
         let mut client = Client {
             link: Some(io),
             session: self.clone(),

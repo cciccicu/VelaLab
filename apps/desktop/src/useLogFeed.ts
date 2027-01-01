@@ -143,7 +143,10 @@ export function useLogFeed(source: Source, token: string, instance: string, acti
         if (initial || page.length) setRows((prev) => page.apply(initial ? [] : prev))
         setOrigin(page.origin)
         setLoading(false)
-        if (follow && page.cursor !== null) timer = window.setTimeout(read, 500)
+        if (follow && page.cursor !== null) {
+          const delay = document.hidden ? 4000 : page.length ? 1000 : 2000
+          timer = window.setTimeout(read, delay)
+        }
       } catch (e) {
         if (stopped) return
         setLoading(false)

@@ -6,11 +6,13 @@ use super::{Client, GuestError, Op, Session, files::path_bytes, protocol};
 use crate::{
     LogEntry, LogSource,
     console::{self, LogBatch},
+    protocol::{self as ipc, Request},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
+use tokio::time::{Instant, timeout_at};
 
 const ACTIVE: &[&str] = &[
     "/data/log/tmp.log",
@@ -70,6 +72,7 @@ impl Client {
                 break;
             }
             ensure!(!reply.data.is_empty(), protocol("固件日志返回空的中间帧"));
+            self.share_slot().await?;
         }
         Ok(bytes)
     }
@@ -104,6 +107,9 @@ impl Client {
             let block = self.exchange(Op::Read, offset, &path).await?.data;
             ensure!(!block.is_empty(), "读取期间日志被截断");
             data.extend_from_slice(&block[..block.len().min((end - offset) as usize)]);
+            if data.len() < (end - start) as usize {
+                self.share_slot().await?;
+            }
         }
         Ok(data)
     }
@@ -236,6 +242,31 @@ impl Session {
         previous: Option<&GuestLogCursor>,
     ) -> Result<LogBatch> {
         console::validate_lines(lines)?;
+        // Acquire the kmsg snapshot lock before the mailbox so two concurrent
+        // ring-log readers serialize cleanly while non-log Guest Tools calls
+        // can still interleave via share_slot().
+        let _kmsg_lock = if matches!(
+            self.device.guest_profile()?.log.reader,
+            super::profile::LogReader::Ring
+        ) {
+            let run = self.active()?;
+            let wait = if previous.is_some() {
+                super::STREAM_WAIT
+            } else {
+                super::SLOT_WAIT
+            };
+            let limit = Instant::now() + wait;
+            let mut io = timeout_at(limit, ipc::open(&run, Request::LockKmsg))
+                .await
+                .context("连接模拟器管理进程超时")??;
+            timeout_at(limit, ipc::response::<()>(&mut io))
+                .await
+                .map_err(|_| GuestError(-16))
+                .context("另一客户端正在读取固件日志，请稍后重试")??;
+            Some(io)
+        } else {
+            None
+        };
         let mut client = if previous.is_some() {
             self.resume_stream().await?
         } else {
