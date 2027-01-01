@@ -1,373 +1,321 @@
+'use strict';
 const $ = selector => document.querySelector(selector)
 const all = selector => document.querySelectorAll(selector)
-const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-const story = $('.story')
-const stage = $('.stage')
-const device = $('.device')
-const scene = $('.scene')
-const steps = all('[data-step]')
-const tap = $('.tap-mark')
-const models = {
-  redmi: 'REDMI Watch 5', band10: '小米手环 10',
-  band: '小米手环 9', pro: '小米手环 10 Pro', s5: '小米 Watch S5 46mm'
+const $$ = selector => Array.from(all(selector));
+const repo="https://github.com/cciccicu/VelaLab", doc=p=>repo+'/blob/main/'+p;
+const icons={
+plus:'<path d="M12 4v16M4 12h16"/>',
+minus:'<path d="M4 12h16"/>',
+maximize:'<rect x="5" y="5" width="14" height="14" rx="1"/>',
+vela:'<path stroke="none" fill="currentColor" d="M1 4h5.4L13 17.2 11.1 21h-1.6zM9.7 4H23l-8.2 16.4-2.1-4.3L17 7.7h-5.45z"/>',
+vs:'<path stroke="none" fill="currentColor" d="m17.5 1 5 2.35v17.3l-5 2.35L6.6 14.7l-4 3.1L.5 16.65 5 12 .5 7.35 2.6 6.2l4 3.1z"/><path d="M17.2 6.8v10.4L10.3 12Z" stroke="none" fill="#fff"/>',
+github:'<path fill="currentColor" stroke="none" d="M12 1a11.25 11.25 0 0 0-3.56 21.92c.56.11.77-.24.77-.54v-2.1c-3.14.68-3.8-1.33-3.8-1.33-.5-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.73 1.17 1.73 1.17 1 1.71 2.64 1.22 3.28.93.1-.73.39-1.22.71-1.5-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.24 1.16-3.02-.11-.28-.5-1.42.11-2.98 0 0 .95-.3 3.1 1.15a10.75 10.75 0 0 1 5.63 0c2.15-1.45 3.1-1.15 3.1-1.15.61 1.56.22 2.7.11 2.98.73.78 1.16 1.79 1.16 3.02 0 4.32-2.64 5.27-5.15 5.55.41.35.77 1.04.77 2.1v3.08c0 .3.21.65.78.54A11.25 11.25 0 0 0 12 1Z"/>',
+dial:'<rect x="5" y="5" width="14" height="14" rx="5"/><path d="m8.2 5 1-3h5.6l1 3M8 19l1 3h6l1-3M12 8v4l2 1"/>',
+chip:'<rect x="5" y="5" width="14" height="14" rx="2.5"/><path d="M9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m14 0h3M2 15h3m14 0h3M9 9h6v6H9z"/>',
+grid:'<rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/>',
+spark:'<path d="M10 3q.75 9 9 10-8.25 1-9 9-1-8-8-9 7-1 8-10Z" fill="currentColor" stroke-width="1.2"/><path d="M18.5 2v6m-3-3h6"/>',
+plug:'<path d="m13 7 4-4m0 8 4-4m-11-2 9 9M11 6l-4 4a5 5 0 0 0 7 7l4-4M7 17l-5 5"/>',
+win:'<path fill="currentColor" stroke="none" d="M2 2h9v9H2zm11 0h9v9h-9zM2 13h9v9H2zm11 0h9v9h-9z"/>',
+apple:'<path fill="currentColor" stroke="none" d="M17.5 1c.1 2.5-1.8 5.1-4.8 5.1C12.5 3.4 15 1.1 17.5 1Zm3.4 7.5c-4 2.4-3.4 7.5.7 9.1-1.7 3.4-3.4 5.6-5.3 5.2-2.1-.6-3.4-1.7-6.8-.2-3.1 1.4-7.4-6.2-6.7-11.2.6-4.4 4.2-6.1 7.9-4.8 3.5 1.5 5.8-3.2 10.2 1.9Z"/>',
+book:'<path d="M12 6q-4-3-10-1v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/>',
+box:'<path d="m12 2 9 5v10l-9 5-9-5V7l9-5ZM3 7l9 5 9-5m-9 5v10M7 5l9 5"/>',
+files:'<path d="M8 17H3V2h11l3 3"/><path d="M8 7h9l4 4v11H8zM16 7v5h5"/>',
+branch:'<circle cx="6" cy="5" r="3"/><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M6 8v8m12-8q0 6-6 6t-4 3"/>',
+search:'<circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>',
+scan:'<path d="M8 3H3v5m13-5h5v5m0 8v5h-5m-8 0H3v-5"/><circle cx="12" cy="12" r="4"/>',
+copy:'<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/>',
+expand:'<path d="M8 4H4v4m12-4h4v4m0 8v4h-4m-8 0H4v-4"/>', closeup:'<path d="M8 4v4H4m12-4v4h4m0 8h-4v4M8 20v-4H4"/>',
+term:'<path d="m4 5 7 7-7 7m9-1h7"/>',down:'<path d="m6 9 6 6 6-6"/>', x:'<path d="m6 6 12 12M18 6 6 18"/>',play:'<path d="M6.5 4.6q0-2 1.8-1L20 11q1.6 1 0 2L8.3 20.4q-1.8 1-1.8-1z" fill="currentColor" stroke-width=".6"/>',pause:'<path d="M8 5v14M16 5v14" stroke-width="3.5"/>',menu:'<path d="M3 6h18M3 12h18M3 18h18"/>',code:'<path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/>',
+download:'<path d="M12 2v13m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4"/>',
+check:'<path stroke-width="2.3" d="m5 12 4 4L19 6"/>',
+bt:'<path d="M6 6l12 12-6 4V2l6 4L6 18"/>',pulse:'<path d="M2 12h5l3-9 4 18 3-9h5"/>',pointer:'<path d="m4 3 16 7-7 3-3 7zM13 13l7.5 8"/>',
+camera:'<path d="M2 8q0-2 2-2h3l2-3h6l2 3h3q2 0 2 2v10q0 2-2 2H4q-2 0-2-2z"/><circle cx="12" cy="13" r="4"/>',
+band:'<rect x="7" y="1.5" width="10" height="21" rx="5"/>',
+round:'<circle cx="12" cy="12" r="7.5"/><path d="m8 5 1-3h6l1 3M8 19l1 3h6l1-3"/>',
+square:'<rect x="5.5" y="4.5" width="13" height="15" rx="3"/><path d="M8 4.5v-3h8v3M8 19v3h8v-3"/>'
+};
+const icon=k=>'<svg class="icon i-'+k+'" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'+icons[k]+'</svg>';
+$$('[data-i]').forEach(el=>el.outerHTML=icon(el.dataset.i));
+function links(){
+  $$('[data-doc]').forEach(a=>{a.href=doc(a.dataset.doc);a.target='_blank';a.rel='noopener'});
 }
-let details, images, display
+links();
+const put=(el,v)=>$(el).textContent=v;
+const cssMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
-function preview(index) {
-  display = index
-  const selected = images[index]
-  const model = selected.dataset.preview
-  const preset = deviceCatalog.find(item => item.name === models[model])
-  const sameDevice = device.dataset.model === model
-  const name = model === 'redmi' ? preset.name + ' eSIM' : preset.name
-  const caption = model === 'redmi' ? selected.ariaLabel + ' · ' : ''
-  const screen = $('#screen')
-  for (const item of images) {
-    if (images.length > 1) item.ariaPressed = String(item === selected)
+function menus(ignore) {
+  for (const btn of all('.menu > button')) {
+    if (btn === ignore) continue
+    btn.setAttribute('aria-expanded', 'false')
+    btn.nextElementSibling.hidden = true
   }
-  $('#model-name').textContent = name
-  $('#resolution').textContent = caption + preset.screen
-  screen.src = selected.querySelector('img').src
-  screen.alt = name + ' · ' + (model === 'redmi' ? selected.ariaLabel : model === 'band10' ? '喝水记录' : '夜航表盘')
-  device.dataset.model = model
-  if (reduced.matches) return
-  if (sameDevice) screen.animate([{ opacity: .45 }, { opacity: 1 }], { duration: 180 })
-  else device.animate(
-    [{ transform: 'scale(.94)', opacity: .45 }, { transform: 'scale(1)', opacity: 1 }],
-    { duration: 330, easing: 'ease-out' }
-  )
 }
-function chooseImage(index) {
-  if (frame) pause()
-  preview(index)
+function navOpen(open) {
+  const trigger = $('#hamb')
+  trigger.setAttribute('aria-expanded', open)
+  trigger.setAttribute('aria-label', open ? '收起导航' : '展开导航')
+  trigger.innerHTML = icon(open ? 'x' : 'menu')
+  $('#nav').classList.toggle('on', open)
 }
-for (const button of all('[data-direction]')) button.onclick = () => {
-  chooseImage((display + Number(button.dataset.direction) + images.length) % images.length)
+$('#hamb').onclick = event => {
+  event.stopPropagation()
+  menus()
+  navOpen(!$('#nav').classList.contains('on'))
 }
-$('.zoom').onclick = () => {
-  if (frame) pause()
-  $('#original img').src = $('#screen').src
-  $('#original img').alt = $('#screen').alt
-  $('#original p').textContent = $('#model-name').textContent + ' · ' + $('#resolution').textContent
-  $('#original').showModal()
-}
-
-// Keep the example local. The timeline shows the work a connected assistant can do.
-const stepDuration = 3400
-const resultTime = (steps.length - 1) * stepDuration
-let duration, position
-let started
-let frame
-let activeStep
-
-function seek(ms) {
-  position = Math.max(0, Math.min(ms, duration))
-  $('.progress').style.setProperty('--played', position / duration)
-  const selected = Math.min(steps.length - 1, Math.floor(position / stepDuration))
-  if (selected === activeStep) return
-  activeStep = selected
-  steps.forEach((button, index) => {
-    button.ariaPressed = String(index === selected)
-    button.classList.toggle('pending', index > selected)
-  })
-  details.forEach((pane, index) => { pane.hidden = index !== selected })
-  $('#counter').textContent = '0' + (selected + 1) + ' / 0' + steps.length
-}
-
-function playbackButtons(running, finished = false) {
-  tap.style.opacity = 0
-  scene.classList.toggle('playing', running)
-  const label = running ? '暂停' : finished ? '重播' : '播放'
-  const icon = running ? '#pause' : finished ? '#undo' : '#play'
-  for (const button of all('#toggle, #playback')) {
-    button.querySelector('use').setAttribute('href', icon)
-    button.ariaLabel = button.title = label + '演示'
+for (const btn of all('.menu > button')) {
+  btn.onclick = () => {
+    menus(btn)
+    const panel = btn.nextElementSibling
+    panel.hidden = !panel.hidden
+    btn.setAttribute('aria-expanded', !panel.hidden)
   }
-  for (const text of all('#toggle span, #playback span')) text.textContent = label
 }
 
-function pause() {
-  cancelAnimationFrame(frame)
-  frame = null
-  playbackButtons(false, position === duration)
+let toastClock
+function toast(message) {
+  const el = $('#toast')
+  const dialogs = $$('dialog[open]')
+  const owner = dialogs.at(-1) || document.body
+  owner.append(el)
+  el.textContent = message
+  el.classList.add('show')
+  clearTimeout(toastClock)
+  toastClock = setTimeout(() => el.classList.remove('show'), 1800)
 }
 
-function advance(now) {
-  seek(now - started)
-  if (!reduced.matches && activeStep === steps.length - 1) {
-    const progress = (position - resultTime) / (duration - resultTime)
-    const model = Math.min(images.length - 1, Math.floor(progress * images.length))
-    if (model !== display) preview(model)
-    const point = images[model].dataset.tap
-    if (point) {
-      const [x, y] = point.split(' ')
-      const phase = Math.max(0, progress * images.length - model - .58) / .42
-      tap.style.left = x
-      tap.style.top = y
-      tap.style.opacity = Math.sin(phase * Math.PI)
-      tap.style.scale = .55 + phase
-    } else tap.style.opacity = 0
+async function copy(btn) {
+  const target = document.getElementById(btn.dataset.copy)
+  const text = target.textContent
+  let copied = false
+  try {
+    await navigator.clipboard.writeText(text)
+    copied = true
+  } catch {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style = 'position:fixed;top:0;opacity:0'
+    ;(btn.closest('dialog') || document.body).append(textarea)
+    textarea.select()
+    try { copied = document.execCommand('copy') } catch {}
+    textarea.remove()
+    btn.focus({preventScroll:true})
   }
-  if (position === duration) pause()
-  else frame = requestAnimationFrame(advance)
-}
-
-function play() {
-  if (frame) return
-  if (position === duration) {
-    seek(0)
-    if (display !== 0 && images[0].dataset.preview === 'redmi') preview(0)
+  if (copied) {
+    const old = btn.innerHTML
+    btn.innerHTML = icon('check') + (btn.dataset.copied || '')
+    btn.disabled = true
+    setTimeout(() => {
+      btn.innerHTML = old
+      btn.disabled = false
+    }, 1400)
+  } else {
+    if (target.id === 'setupPrompt' && target.hidden) $('#togglePrompt').click()
+    const sel = window.getSelection()
+    const range = document.createRange()
+    range.selectNodeContents(target)
+    sel.removeAllRanges()
+    sel.addRange(range)
+    toast('请手动复制选中的内容')
   }
-  started = performance.now() - position
-  playbackButtons(true)
-  frame = requestAnimationFrame(advance)
 }
 
-function expand() {
-  if (scene.classList.contains('compact')) $('#ai').scrollIntoView()
-}
-
-$('#play-story').onclick = () => { seek(duration); play() }
-$('#toggle').onclick = $('#playback').onclick = () => {
-  expand()
-  if (frame) pause()
-  else play()
-}
-steps.forEach((button, index) => button.onclick = () => {
-  expand()
-  seek(index * stepDuration)
-  pause()
+document.addEventListener('click', event => {
+  const node = event.target
+  if (!node.closest('.menu') || node.closest('a')) menus()
+  if ($('#nav').classList.contains('on') && (!node.closest('nav') || node.closest('a'))) navOpen(false)
+  const button = node.closest('button')
+  if (button?.dataset.copy) copy(button)
+  if (button?.dataset.guide) showGuide(button.dataset.guide)
+  if (button?.dataset.shotFile) {
+    const title = button.dataset.title || button.textContent
+    showPhoto(button.dataset.shotFile, title, button.dataset.shotFile !== 'flight-p67.png')
+  }
+  if (node.closest('.close, dialog a[href^="#"]')) node.closest('dialog').close()
+  if (node.matches('dialog')) {
+    const r = node.getBoundingClientRect()
+    if (event.clientX < r.x || event.clientY < r.y || event.clientX > r.right || event.clientY > r.bottom) node.close()
+  }
 })
-function selectProject(key) {
-  const playing = Boolean(frame)
-  cancelAnimationFrame(frame)
-  frame = null
-  for (const button of all('[data-project]')) button.ariaPressed = String(button.dataset.project === key)
-  for (const panel of all('[data-source]')) panel.hidden = panel.dataset.source !== key
-
-  const demo = $('.activity [data-source]:not([hidden])')
-  $('.assistant .prompt').textContent = demo.dataset.prompt
-  details = demo.querySelectorAll('[data-detail]')
-  steps.forEach((button, i) => {
-    button.querySelector('b').textContent = details[i].dataset.title
-    button.querySelector('small').textContent = details[i].dataset.hint
-  })
-  images = demo.querySelectorAll('[data-preview]')
-  images.forEach((item, i) => item.onclick = () => {
-    if (images.length === 1) $('.zoom').click()
-    else chooseImage(i)
-  })
-  for (const arrow of all('[data-direction]')) arrow.hidden = images.length === 1
-  preview(key === 'vwf' ? 2 : 0)
-  duration = resultTime + Math.max(stepDuration, images.length * 1250)
-  activeStep = null
-  seek(duration)
-  playbackButtons(false)
-  if (playing) play()
-
-  const [source, output] = {ux:['index.ux','.rpk'], vwf:['Flight.vwf','.face'], native:['page.c','.canopus']}[key]
-  $('#file-name').textContent = source
-  $('#file-type').textContent = output
-  $('.editor').dataset.active = key
-}
-for (const button of all('[data-project]')) button.onclick = () => {
-  if (button.ariaPressed !== 'true') selectProject(button.dataset.project)
-}
-selectProject('ux')
-
-function ease(ratio) {
-  const x = Math.max(0, Math.min(1, ratio))
-  return x * x * (3 - 2 * x)
-}
-const header = $('header')
-const navLinks = Array.from(all('#nav a'), link => [link, $(link.hash)])
-const intro = all('.intro, .scroll-cue')
-const extra = all('.activity, .expanded-title, .player')
-let lastMove
-let activeLink
-function arrange() {
-  const offset = header.offsetHeight
-  const progress = (offset - story.getBoundingClientRect().top) / (story.offsetHeight - stage.offsetHeight)
-  const move = reduced.matches ? Number(progress >= .5) : ease(progress / .8)
-  if (lastMove !== move) {
-    lastMove = move
-    scene.style.setProperty('--move', move)
-    scene.style.setProperty('--intro', 1 - ease(move / .34))
-    scene.style.setProperty('--reveal', ease((move - .24) / .44))
-    scene.classList.toggle('compact', move < .92)
-    for (const node of intro) node.inert = move > .35
-    for (const node of extra) node.inert = move < .9
-    if (move === 0 && frame) pause()
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('dialog[open]')) {
+    menus()
+    navOpen(false)
   }
-  const section = navLinks.findLast(([, target]) => target.getBoundingClientRect().top <= offset + innerHeight * .3)
-  if (section?.[0] !== activeLink) {
-    activeLink?.removeAttribute('aria-current')
-    activeLink = section?.[0]
-    activeLink?.setAttribute('aria-current', 'location')
-  }
-}
-window.addEventListener('scroll', arrange, { passive: true })
-window.addEventListener('resize', arrange)
-reduced.addEventListener('change', arrange)
-arrange()
-
-if (!reduced.matches) {
-  const rise = (el, delay) => el.animate(
-    [{ opacity: 0, transform: 'translateY(18px)' }, { opacity: 1, transform: 'none' }],
-    { duration: 600, delay, easing: 'cubic-bezier(.2,.65,.28,1)', fill: 'backwards' }
-  )
-  all('.intro > *').forEach((el, i) => rise(el, 45 + i * 60))
-  const observer = new IntersectionObserver(entries => {
-    for (const entry of entries) if (entry.isIntersecting) {
-      rise(entry.target, entry.target.classList.contains('pane') ? 90 : 0)
-      observer.unobserve(entry.target)
-    }
-  }, { threshold: .08 })
-  for (const el of all('.features article, .description, .center, .pane, .end')) observer.observe(el)
-}
-
-// Each selection determines the next list and the exact firmware used by the command.
-function options(container, items, current, label, choose) {
-  const buttons = items.map(item => {
-    const button = document.createElement('button')
-    button.textContent = label(item)
-    button.ariaPressed = String(item === current)
-    button.onclick = () => {
-      for (const sibling of container.children) sibling.ariaPressed = String(sibling === button)
-      choose(item)
-    }
-    return button
-  })
-  container.replaceChildren(...buttons)
-  choose(current)
-}
-
-function selectModel(model) {
-  $('#product').textContent = model.name
-  $('#dimensions').textContent = model.screen + ' 像素'
-  options($('#variants'), model.boards, model.boards[0], board => board.label, board => {
-    $('#limitation').hidden = !board.note
-    $('#limitation').textContent = board.note || ''
-    options($('#releases'), board.versions, board.versions[0], version => version, version => {
-      $('#creation-title').textContent = model.name + ' · ' + board.label
-      $('#chosen').textContent = '原厂固件 ' + version + '，启用调试工具和中文初始化。'
-      $('#creation code').textContent = 'velalab emulator create ' + board.id + '@' + version +
-        ' lab --debug-service enabled --setup zh_CN\nvelalab device lab start'
-    })
-  })
-}
-
-function selectFamily(selected, name) {
-  for (const family of all('[data-family]')) family.ariaPressed = String(family === selected)
-  const models = deviceCatalog.filter(model => model.name.startsWith(selected.dataset.family))
-  const list = $('#model-list')
-  const initial = name ? models.find(model => model.name === name) : models[0]
-  options(list, models, initial, model => model.name.replace('小米 Watch ', 'Watch '), selectModel)
-  models.forEach((model, i) => {
-    const icon = $('.studio-title .icon').cloneNode(true)
-    icon.querySelector('use').setAttribute('href', '#' + model.shape)
-    list.children[i].prepend(icon)
-  })
-}
-for (const family of all('[data-family]')) family.onclick = () => selectFamily(family)
-selectFamily($('[data-family]'), '小米手环 10')
-$('#create').onclick = () => $('#creation').showModal()
-
-// Match the text in the screen capture with its original pixel coordinates.
-const list = $('.nodes')
-function inspect(index) {
-  const [, , x, y, right, bottom] = captures.redmi[index]
-  $('#node-position').textContent = x + ', ' + y
-  $('#node-size').textContent = (right - x + 1) + ' × ' + (bottom - y + 1)
-  for (const node of all('[data-node]')) node.ariaPressed = String(Number(node.dataset.node) === index)
-  const row = list.children[index]
-  if (row.offsetTop < list.scrollTop || row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
-    list.scrollTop = row.offsetTop - 2 * row.offsetHeight
-  }
-}
-captures.redmi.forEach(([id, label, x, y, right, bottom], index) => {
-  const node = document.createElement('button')
-  const number = document.createElement('span')
-  number.textContent = '#' + id
-  node.append(number, label)
-  node.dataset.node = index
-  const area = document.createElement('button')
-  area.dataset.node = index
-  area.ariaLabel = '查看控件 ' + label
-  area.tabIndex = -1
-  Object.assign(area.style, {
-    left: x / 432 * 100 + '%', top: y / 514 * 100 + '%',
-    width: (right - x + 1) / 432 * 100 + '%', height: (bottom - y + 1) / 514 * 100 + '%'
-  })
-  area.onclick = node.onclick = () => inspect(index)
-  list.append(node)
-  $('.hotspots').append(area)
 })
-inspect(1)
+
+function showPhoto(file, name, wide = false) {
+  const photo = $('#photo')
+  const image = $('#fullShot')
+  photo.classList.toggle('widePhoto', wide)
+  put('#photoLabel', name)
+  image.onload = () => put('#photoLabel', name + ' · ' + image.naturalWidth + ' × ' + image.naturalHeight)
+  image.alt = name
+  image.src = 'assets/' + file
+  $('#originalShot').href = image.src
+  photo.showModal()
+}
+
+function device(kind,img,title=''){
+  const model={round:'s5',redmi:'redmi',square:'pro',band:img.includes('n66')?'band':'band10'}[kind];
+  return '<div class="device" data-model="'+model+'"><div class="round-body"><div class="bezel"></div></div><div class="belt"></div><div class="case"><div class="glass"><img draggable="false" alt="'+title+'" src="assets/'+img+'.png"></div></div></div>'
+}
 
 function switchPanel(controls, panels, onSelect) {
   const buttons = all('[' + controls + ']')
   for (const button of buttons) button.onclick = () => {
     const key = button.getAttribute(controls)
-    for (const item of buttons) item.ariaPressed = String(item === button)
+    for (const item of buttons) item.setAttribute('aria-pressed', item === button)
     for (const panel of all('[' + panels + ']')) panel.hidden = panel.getAttribute(panels) !== key
     onSelect?.(key)
   }
 }
-switchPanel('data-mode', 'data-example')
-function describeTool(key) {
-  $('#tool-title').textContent = { phone:'手机伴侣', hardware:'传感器', app:'应用与资源', system:'终端' }[key]
-  $('.tool-description').textContent = $('[data-tool="' + key + '"] small').textContent
-}
-switchPanel('data-tool', 'data-panel', describeTool)
-describeTool('phone')
-$('.phone-link').onclick = () => $('[data-tool="phone"]').click()
 
-for (const block of all('.copyable')) {
-  const button = $('#copy-template').content.firstElementChild.cloneNode(true)
-  block.append(button)
-  const icon = button.querySelector('use')
-  button.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(block.querySelector('code').textContent)
-      icon.setAttribute('href','#check')
-      button.ariaLabel = '已复制'
-      setTimeout(() => {
-        icon.setAttribute('href','#copy')
-        button.ariaLabel = '复制代码'
-      }, 1600)
-    } catch {
-      getSelection().selectAllChildren(block.querySelector('code'))
-      button.title = '请手动复制所选代码'
-      button.ariaLabel = button.title
+// The MCP server runs on the developer's computer. These examples are not executed by the page.
+function mcpParams(name, args) {
+  return JSON.stringify({name, arguments: args}, null, 2)
+}
+
+function setupInstructions() {
+  return `请直接为当前 AI 编程助手安装并配置 VelaLab，完成后验证是否可用。
+
+先阅读 ${repo} 中的 docs/GETTING-STARTED.md、skills/README.md 和 docs/EMULATOR-MCP.md。检查本机系统、处理器架构、客户端和已安装组件，复用已有安装，保留其他配置和本地改动。
+
+1. 从 ${$('#releaseNotes').href} 安装适合本机的 VelaLab 0.4.0 Alpha 核心，确认 velalab 和 velalab-mcp 可以运行。
+2. 从 ${$('#skillsZip').href} 下载并解压 Skills，将 velalab、velalab-quickapp、velalab-watchface、velalab-canopus 四个目录完整安装到当前助手的 Skills 目录。
+3. 在当前助手中注册名为 velalab 的本地 MCP 服务。使用 stdio，启动命令为 velalab-mcp，参数留空。若客户端找不到命令，改用绝对路径。
+4. 运行 velalab --version，检查四个 Skills 能否加载，再通过 MCP 调用 emulator_instances，参数为 {"action":"list"}。空列表也表示连接成功，无需创建设备。
+
+请报告版本、安装路径和各项验证结果。如需重启客户端或缺少权限，说明尚未完成的步骤。`
+}
+
+function showGuide(key) {
+  const dialog = $('#guide')
+  const content = $('#guideText')
+  put('#guideTitle', {start:'快速开始', ai:'接入 AI 助手', calls:'Codex 与 VelaLab 的调用过程'}[key])
+  content.replaceChildren($('#tpl-' + key).content.cloneNode(true))
+  for (const node of all('#guideText [data-i]')) node.outerHTML = icon(node.dataset.i)
+  links()
+  if (key === 'ai') {
+    const prompt = $('#setupPrompt')
+    const toggle = $('#togglePrompt')
+    prompt.textContent = setupInstructions()
+    toggle.onclick = () => {
+      prompt.hidden = !prompt.hidden
+      toggle.setAttribute('aria-expanded', !prompt.hidden)
+      toggle.textContent = prompt.hidden ? '查看提示词' : '收起提示词'
     }
   }
-}
-for (const button of all('[data-guide]')) button.onclick = () => {
-  if (frame) pause()
-  $('#' + button.dataset.guide).showModal()
-}
-$('#credits').onclick = () => $('#about').showModal()
-$('#about .logo').onclick = () => $('#about').close()
-for (const panel of all('dialog')) panel.addEventListener('click', event => {
-  if (event.target !== panel) return
-  const box = panel.getBoundingClientRect()
-  if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) panel.close()
-})
-
-const menu = $('.menu')
-function setMenu(open) {
-  menu.ariaExpanded = String(open)
-  $('#nav').classList.toggle('open', open)
-  menu.querySelector('use').setAttribute('href', open ? '#close' : '#menu')
-}
-menu.onclick = () => setMenu(menu.ariaExpanded !== 'true')
-document.addEventListener('click', event => {
-  if (!menu.contains(event.target)) setMenu(false)
-})
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && menu.ariaExpanded === 'true') {
-    setMenu(false)
-    menu.focus()
+  if (key === 'calls') {
+    put('#faceCommand', mcpParams('device_watchface', {instance:'band', action:'install', path:'/work/dist/main.face'}))
+    put('#shotCommand', mcpParams('device_screenshot', {instance:'band'}))
+  } else {
+    switchPanel('data-tutorial', 'data-source')
+    $('#guideText [data-tutorial="' + (key === 'start' ? 'ux' : 'vwf') + '"]').click()
   }
+  $$('#guideText .copyable').forEach((el, i) => {
+    el.querySelector('code').id = 'cmd' + i
+    el.insertAdjacentHTML('beforeend', '<button data-copy="cmd'+i+'" class="lite" aria-label="复制代码">'+icon('copy')+'</button>')
+  })
+  dialog.showModal()
+  dialog.scrollTop = 0
+}
+
+const commonDevices = [
+  ['o66', 'band', 'o66-face'],
+  ['p62', 'round', 'flight-p62'],
+  ['p67', 'square', 'p67-face']
+]
+for (const [id, kind, photo] of commonDevices) {
+  const index = deviceCatalog.findIndex(m => m.boards[0].id === id)
+  const name = deviceCatalog[index].name
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.innerHTML = device(kind, photo)
+  btn.setAttribute('aria-label', '选择' + name)
+  btn.dataset.catalogIndex = index
+  btn.title = name
+  btn.onclick = () => {
+    $('#model').value = String(index)
+    selectModel()
+  }
+  $('#lineup').append(btn)
+}
+
+function choices(selector,items,label){
+  $(selector).replaceChildren(...items.map((item,i)=>new Option(label(item),String(i))))
+}
+function model(){return deviceCatalog[+$('#model').value]}
+function board(){return model().boards[+$('#variant').value]}
+function selectModel(){
+  for (const b of all('[data-catalog-index]')) b.setAttribute('aria-pressed', b.dataset.catalogIndex === $('#model').value)
+  put('#resolution',model().screen+' 像素')
+  choices('#variant',model().boards,b=>b.label)
+  selectBoard()
+}
+function selectBoard(){
+  choices('#firm',board().versions,v=>v)
+  selectVersion()
+}
+function selectVersion(){
+  const b=board(),version=b.versions[+$('#firm').value]
+  put('#createCmd','velalab emulator create '+b.id+'@'+version+' lab --debug-service enabled --setup zh_CN\nvelalab device lab start')
+  put('#deviceNote',b.note||'安装核心后，在终端运行以上命令。首次创建会下载固件，后续开机只需运行第二行。')
+  $('#deviceNote').classList.toggle('notice',!!b.note)
+}
+choices('#model',deviceCatalog,m=>m.name)
+$('#model').value=String(deviceCatalog.findIndex(m=>m.name==='小米手环 10'))
+$('#model').onchange=selectModel
+$('#variant').onchange=selectBoard
+$('#firm').onchange=selectVersion
+selectModel()
+
+// The VWF example uses the original sky.svg curve and symbol.
+const curve=$('#flight'), total=curve.getTotalLength()
+let second=24, playing=!cssMotion.matches
+function plot(){
+  const at=total*second/59
+  const a=curve.getPointAtLength(at), b=curve.getPointAtLength(Math.min(at+.1,total)), c=curve.getPointAtLength(Math.max(at-.1,0))
+  const angle=Math.atan2(b.y-c.y,b.x-c.x)*180/Math.PI
+  $('#aircraft').setAttribute('transform','translate('+a.x+' '+a.y+') rotate('+angle+')')
+  $('#flown').setAttribute('stroke-dasharray',at+' '+(total+1))
+  $('#seconds').value=second
+  $('#seconds').setAttribute('aria-valuetext',second+' 秒')
+  put('#secondValue',String(second).padStart(2,'0')+' / 59')
+}
+function motion(on){
+  playing=on
+  $('#motion').innerHTML=icon(on?'pause':'play')
+  $('#motion').title=on?'暂停航行动画':'播放航行动画'
+  $('#motion').setAttribute('aria-label',$('#motion').title)
+}
+$('#motion').onclick=()=>motion(!playing)
+$('#seconds').oninput=e=>{motion(false);second=+e.target.value;plot()}
+motion(playing)
+plot()
+setInterval(()=>{if(playing&&!document.hidden&&!$('#seconds').closest('[hidden]')){ second=(second+1)%60; plot() }},1000)
+
+const displays = {
+  round:['round', 'flight-p62', '小米 Watch S5 46mm'],
+  square:['square', 'flight-p67', '小米手环 10 Pro'],
+  pill:['band', 'flight-n66', '小米手环 9']
+}
+switchPanel('data-vwf', 'data-vwfpanel', key => {
+  if (key === 'path') {
+    $('#vwfNote').innerHTML = '拖动秒值，观察 <code>{second}</code> 怎样控制图形沿 SVG 路径移动。'
+  } else {
+    put('#vwfNote', '根据屏幕形状和宽度选择布局。圆表和方屏横排时分，窄屏手环分两行显示。')
+  }
+})
+for (const button of all('[data-target]')) button.onclick = () => {
+  const target = button.dataset.target
+  for (const item of all('[data-target]')) item.setAttribute('aria-pressed', item === button)
+  const [kind, img, name] = displays[target]
+  $('#targetShot').innerHTML = device(kind, img, name)
+  put('#targetCode', target === 'pill'
+    ? '<text media="(shape:pill)" class="clock">{hour24:D2}</text>\n<text media="(shape:pill)" class="clock minutes">{minute:D2}</text>'
+    : '<text media="(min-width:300px)" class="clock">\n  {hour24:D2}:{minute:D2}\n</text>')
+}
+$('[data-target]').click()
+switchPanel('data-script', 'data-scriptpage', key => {
+  $('#copyScript').dataset.copy = key === 'python' ? 'pythonSample' : 'shellSample'
 })
