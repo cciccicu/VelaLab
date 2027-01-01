@@ -80,15 +80,16 @@ async function serve(session, target, verifyConfig) {
       const message = JSON.parse(packet.payload.toString('utf8'))
       inspector.receive(message)
       if (inspector.lifetime.aborted) activity?.abort()
-      if (message.method === 'App.started' && message.data?.packagename === target) {
+      if (message.method === 'App.started' && message.data?.packagename === inspector.target) {
+        const app = inspector.target
         // The runtime can leave MQTT connected without App.stopped.
         // Observe the specific package's AMS or Miwear exit event too.
         activity?.abort()
         activity = new AbortController()
         const { signal } = activity
         const exited = ({ text }) =>
-          (text.includes(`reportActivityStatus called by ${target}/`) && text.endsWith(' [destroyed]')) ||
-          transition(text, target) === 'stopped'
+          (text.includes(`reportActivityStatus called by ${app}/`) && text.endsWith(' [destroyed]')) ||
+          transition(text, app) === 'stopped'
         waitForGuest(session, exited, { timeout: 0x7fffffff, signal }).then(() => {
           if (!signal.aborted) inspector.detached(new Error('被调试快应用已销毁'), false)
         }, error => {

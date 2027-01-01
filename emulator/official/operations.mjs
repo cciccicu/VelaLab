@@ -12,13 +12,14 @@ export async function openSession(store, name, flags) {
   let control
   const controller = () => control ??= new Controller(session)
   let inspector
+  let launchInspector
   let controls
   let paused = false
   const pointer = async () => controls ??= await input(controller())
-  const state = () => ({ paused, inspecting: !!inspector, canStopApp: image.manager !== 'vapp' })
+  const state = () => ({ paused, inspecting: !!inspector?.ready, canStopApp: image.manager !== 'vapp' })
 
   async function detach() {
-    if (inspector) await inspector.close()
+    if (inspector?.transport === 'websocket') await inspector.close()
     inspector = undefined
   }
   async function execute(command, arg) {
@@ -56,14 +57,15 @@ export async function openSession(store, name, flags) {
         return apps.stop(arg)
       }
       case 'inspect': {
-        if (inspector) throw new Error('请先执行 detach')
-        const { startInspector } = await import('./inspector/index.mjs')
-        const result = await startInspector(session, arg)
+        if (inspector?.ready) throw new Error('请先执行 detach')
+        await detach()
+        launchInspector ??= (await import('./inspector/index.mjs')).inspectorLauncher(session)
+        const result = await launchInspector(arg)
         inspector = result.inspector
         return result.launch
       }
       case 'tree': case 'heap':
-        if (!inspector) throw new Error('请先用 inspect 包名 启动调试')
+        if (!inspector?.ready) throw new Error('请先用 inspect 包名 启动调试')
         if (command === 'heap') return inspector.request('Runtime.getHeapUsage')
         return (await (await import('./inspector/index.mjs')).components(inspector)).elements
       case 'detach': return detach()

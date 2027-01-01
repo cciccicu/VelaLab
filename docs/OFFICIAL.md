@@ -26,9 +26,9 @@ velalab official start lab50 --window
 
 ### 使用交互终端
 
-`velalab official console` 打开独立终端。输入 `list` 或 `start lab50 --window`。默认无独立窗口。官方 SDK 的独立窗口在 Windows 上仍需实机验证。
+`velalab official console` 打开独立终端。输入 `list` 或 `start lab50 --window`。默认无独立窗口。Windows x64 已用 SDK 0.2.0 启动 [5.0 独立窗口](OFFICIAL-MATRIX.md#windows-x64)。
 
-等待设备就绪后，用 `install 完整路径.rpk` 安装，用 `run 包名` 或 `inspect 包名` 启动。调试启动后可用 `tree`、`heap` 和 `detach`。从交互终端启动 4.0 镜像时加 `--debug` 才能调试，图形端和自动化接口会自动开启。`status`、`logs` 和 `kill` 不依赖客户机就绪，正常关机用 `stop`。`help` 显示当前命令。
+等待设备就绪后，用 `install 完整路径.rpk` 安装，用 `run 包名` 或 `inspect 包名` 启动。调试启动后可用 `tree`、`heap` 和 `detach`。5.0 下 `detach` 只退出当前调试，保持快应用和本次开机的 MQTT 通道。对仍在运行的同一应用再次执行 `inspect 包名` 即可继续调试。应用进程结束后，重新启动可能无法再连上 Inspector。从交互终端启动 4.0 镜像时加 `--debug` 才能调试，图形端和自动化接口会自动开启。`status`、`logs` 和 `kill` 不依赖客户机就绪，正常关机用 `stop`。`help` 显示当前命令。
 
 [Node.js 入口](../emulator/official/index.mjs) 导出 SDK 发现、安装、虚拟设备、会话、输入画面、应用和增量构建。调试功能单独从 [Inspector 入口](../emulator/official/inspector/index.mjs) 导入。Windows 安装包包含 Inspector 依赖。从源码构建后使用 CLI 调试时，在仓库根目录执行 `npm ci --prefix libexec/official/inspector --ignore-scripts`。直接运行源码则按下文准备依赖。
 

@@ -41,6 +41,12 @@ export class Inspector {
     this.#session = session
   }
 
+  selectTarget(target) {
+    if (target === this.target) return
+    if (this.ready) throw new Error('请先停止已连接调试通道的快应用 ' + this.target)
+    this.target = target
+  }
+
   attachedTo(session, target) {
     return !!session && this.#session === session && this.target === target && this.ready
   }
