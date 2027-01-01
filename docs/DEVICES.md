@@ -9,7 +9,7 @@
 - 创建默认版手环 11 实例用 `velalab emulator create q66 dev`。指定版本用 `velalab emulator create q66@4.100.211 dev211`。实例名由你决定，后续启动用 `velalab device dev211 start`。固件缓存、本地 OTA 及首次配对见[构建与创建实例](BUILD.md#新建开发设备)。
 - 表盘编译目标采用 AstroBox 资源 ID。小米手环 8 Pro（`xmb8p`）和 REDMI Watch 4（`xmrw4`）仅提供表盘编译，尚无模拟器预设。格式与验证范围见[表盘编译目标](../compilers/watchface/PROFILES.md)。Canopus 模块需通过 `velalab device <实例名> canopus status` 另行核对 Supervisor 返回的完整固件目标。
 
-已登记的原生服务、虚拟配对确认、快应用和日志源按不同能力验证，见[Guest Tools 实测表](GUEST_RESULTS.md)。
+已登记的原生服务、虚拟配对确认、快应用和日志源按不同能力验证，详见 [Guest Tools](GUEST_TOOLS.md)。
 
 [机型定义](../emulator/src/model/)维护硬件参数和可选版本的顺序。[固件清单](../emulator/src/firmware/catalog.rs)按版本指定下载地址、快应用限制和[固件布局](../emulator/src/firmware/layout.rs)。多个机型可以使用同一版本的固件，仍各自指定默认版本。
 
@@ -56,7 +56,7 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 
 ## 设备预设
 
-下表的版本链接指向原厂全量 OTA。设备端记录仅对应默认版本，“快应用”表示已在模拟器上打开第三方应用。分平台的验证结果见[实测记录](RESULTS.md)。同一份固件可以用于多个硬件型号，选择设备时以预设为准。
+下表的版本链接指向原厂全量 OTA。设备端记录仅对应默认版本，“快应用”表示已在模拟器上打开第三方应用。其他版本见[固件覆盖](FIRMWARE_COVERAGE.md)。同一份固件可以用于多个硬件型号，选择设备时以预设为准。
 
 ### 小米手环
 
@@ -118,7 +118,7 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 | 小米手环 10 国际版 | `o66gl` | `M2459B1` | [3.2.7](https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware/releases/download/miwear.watch.o66gl-3.2.7/9ad0c977acd5c3e057846d82ac599126_upd_miwear.watch.o66gl.bin) | 68 节点表盘、8 表盘、伴侣、NSH、文件、日志、快应用交互和停卸 |
 | 小米手环 9 国际版 GLN | `n66gln` | `M2346B1` | 同一份 2.3.98 | 独立板号 4。101.54 秒到「活力多功能」，74 节点。伴侣、10 表盘切换恢复、Guest、PulsePad 统计、重启和卸载通过 |
 | 小米手环 10 国际版 GLN | `o66gln` | `M2458B1` | 同一份 3.2.7 | 独立板号 4。159.37 秒到「镜像数据」，68 节点。伴侣、8 表盘切换恢复、Guest、PulsePad 统计、重启和卸载通过 |
-| 小米手环 10 GLT 与 GLP | `o66glt`、`o66glp` | `M2459B1` | 同一份 3.2.7 | [GL 板号和工厂细分码](../third_party/qemu/README.md#手环-10-国际版的工厂细分码)。两个原厂产品号分别为 24969、26876，均到 68 节点，表盘、PulsePad 二级页、重启和卸载通过 |
+| 小米手环 10 GLT 与 GLP | `o66glt`、`o66glp` | `M2459B1` | 同一份 3.2.7 | 共用 GL 板号，工厂细分码不同。原厂产品号分别为 24969、26876 |
 | 小米手环 9 TC | `n66tc` | `M2346B1` | 3.1.35、3.1.32、3.1.17 | 板号 5。三版均到「白瓷」36 节点，11 表盘、NSH、文件、日志、PulsePad 统计、重启、停止和卸载通过 |
 | 小米手环 10 Pro TC | `p67tc` | `M2553B1` | 4.103.060、4.103.053、3.101.043、3.101.036、[3.101.028](https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.p67tc-v3.101.028-23bacffb/miwear.watch.p67tc_v3.101.028_full_a1d6e3e0.bin)、3.101.021 | 板号 23。六版分别验证 10 或 11 表盘、Guest、PulsePad 点击与统计、按包重启、停止、卸载。3.101.028 独立 OTA 共用 AP，.060 首轮确认失败 |
 | 小米手环 10 Pro 国际版 | `p67gl`、`p67gln`、`p67glt` | `M2552B1`、`M2558B1`、`M2559B1` | [3.201.026](https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware/releases/download/miwear.watch.p67gl-3.201.026/e34148c0806208d86071600eb725887b_upd_miwear.watch.p67gl.bin)、[3.201.016](https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.p67gln-v3.201.016-24c14545/miwear.watch.p67gln_v3.201.016_full_a5a99272.bin) | 板号 21、22、24。三款共用两版全量，默认 .026。[6 个组合](DEVICE-STABILITY.md#小米手环-10-pro-国际版)均到 32 节点表盘、Guest、8 份表盘可切换。未见快应用服务 |
@@ -126,11 +126,11 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 | 小米手环 11 YS | `q66ys` | `M2617B1` | 4.100.230 | 板号 7。87.108 秒到 62 节点，7 份表盘、Guest、文件、NSH、PulsePad 统计和重启停卸通过。没有已确认的独立 AstroBox 目标 |
 | 小米手环 11 TC | `q66tc` | `M2617B1` | 4.100.211、.179、.230、.215、.188、.177、.155、.139 | 板号 5。八版均到 62 节点表盘，.230 有 7 份表盘，其余 6 份。表盘切换、文件、NSH、PulsePad 统计、重启停卸通过。.155 一次点击 3 后等标签超时，另建实例通过 |
 | 小米手环 11 U | `q66u` | `M2617B1` | 4.100.211、.179、.230、.215、.188、.177、.155、.139 | 板号 9。八版均到 62 节点表盘，.230 有 7 份表盘，其余 6 份。表盘切换、文件、NSH、PulsePad 统计、重启停卸通过 |
-| REDMI Watch 7 | `q65` | `M2611W1` | [4.100.121](https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.q65-v4.100.121-f9a7de67/miwear.watch.q65_v4.100.121_full_bb1b593b.bin)、[4.100.133](https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.q65-v4.100.133-c040cb4a/miwear.watch.q65_v4.100.133_full_d3e0a75a.bin) | 432×514。两版均在同一次开机通过配对、设置、文件、表盘切换与快应用交互。见[计时与负载限制](DEVICE-STABILITY.md#watch-7-绘图计时与整轮复核) |
-| REDMI Watch 7 国际产品 | `q65gl` | `M2612W1` | 同 `q65` 的 4.100.121、4.100.133 | [低电平接线](../third_party/qemu/README.md#redmi-watch-7-国际产品)。两版原厂选型、35 节点、9 份表盘、PulsePad 按键与重启停卸均通过。见[计时与负载限制](DEVICE-STABILITY.md#watch-7-绘图计时与整轮复核) |
-| REDMI Watch 6 GLN | `p65gln` | `M2560W1` | 3.200.087、3.200.085（与 GL 共包） | [共用外设与识别脚](../third_party/qemu/README.md#redmi-watch-6-gln)。分别 129.216 秒和 38.352 秒。10 表盘、文件、NSH、PulsePad 统计、重启停卸通过。首次配对提示可能滞留 |
+| REDMI Watch 7 | `q65` | `M2611W1` | [4.100.121](https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.q65-v4.100.121-f9a7de67/miwear.watch.q65_v4.100.121_full_bb1b593b.bin)、[4.100.133](https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.q65-v4.100.133-c040cb4a/miwear.watch.q65_v4.100.133_full_d3e0a75a.bin) | 432×514。两版均在同一次开机通过配对、设置、文件、表盘切换与快应用交互 |
+| REDMI Watch 7 国际产品 | `q65gl` | `M2612W1` | 同 `q65` 的 4.100.121、4.100.133 | GPIO 41 为低电平，原厂固件识别为国际版 |
+| REDMI Watch 6 GLN | `p65gln` | `M2560W1` | 3.200.087、3.200.085（与 GL 共包） | 与 GL 共用外设与识别脚。首次配对提示可能滞留 |
 | 小米手环 10 LJ | `o66lj` | `M2456B1` | 3.1.33、3.1.28、3.1.26、3.1.23、3.1.16 | 板号 7。五版均 71 节点、8 表盘，伴侣、Guest、文件、NSH、PulsePad 统计、重启停卸通过 |
-| 小米手环 10 O6610 | `o6610` | `M2507B1` | 共用 3.1.33、3.1.28、3.1.26、3.1.23、3.1.16 | [板号 6](../third_party/qemu/README.md#手环-10-的-o6610-产品)。五版的系统属性均返回工厂细分码 10、`miwear.watch.o6610` 和产品号 23037，均有 71 节点、8 表盘，伴侣、Guest、文件、NSH、PulsePad 统计、重启停卸通过。未找到以该产品名单独发布的完整包 |
+| 小米手环 10 O6610 | `o6610` | `M2507B1` | 共用 3.1.33、3.1.28、3.1.26、3.1.23、3.1.16 | 板号 6。五版的系统属性均返回工厂细分码 10、`miwear.watch.o6610` 和产品号 23037，均有 71 节点、8 表盘，伴侣、Guest、文件、NSH、PulsePad 统计、重启停卸通过。未找到以该产品名单独发布的完整包 |
 
 ### 手环 11 大陆版本共包
 
@@ -174,7 +174,7 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 
 原厂流程可独立运行后，再按[原生服务适配步骤](../emulator/guest/README.md#加入预设或新版本)确认该版本的 AP、ABI 和配对画面。没有对应条目时普通实例仍可用。
 
-1. 先确认小米设备代号、硬件型号与平台。核对 [AstroBox 表盘资源目标](../compilers/watchface/src/catalog.rs)的对应关系，然后按[项目使用的提交](../scripts/qemu-source.sh)查看 [BES](https://github.com/cciccicu/qemu-miwear/blob/velalab/hw/arm/bes_board.c) 或 [玄戒 T1](https://github.com/cciccicu/qemu-miwear/blob/velalab/hw/arm/xring/t1.c) 的板级定义，核对板名、芯片、屏幕可见区域、触摸控制器和按键。缺少硬件模型时先补 QEMU。
+1. 先确认小米设备代号、硬件型号与平台。核对 [AstroBox 表盘资源目标](../compilers/watchface/src/catalog.rs)的对应关系，然后按[项目使用的提交](../third_party/qemu/source.sh)查看 [BES](https://github.com/cciccicu/qemu-miwear/blob/velalab/hw/arm/bes_board.c) 或 [玄戒 T1](https://github.com/cciccicu/qemu-miwear/blob/velalab/hw/arm/xring/t1.c) 的板级定义，核对板名、芯片、屏幕可见区域、触摸控制器和按键。缺少硬件模型时先补 QEMU。
 2. 在 [`emulator/src/model/`](../emulator/src/model/) 下创建 `<board>.rs`，独立定义该机型的 `PRESET`，并在 [`model.rs`](../emulator/src/model.rs) 的 `boards!` 列表注册。写明产品标识、资源 ID、芯片、屏幕、串口、存储、按键和启动参数，固件列表首项为默认版本。不要继承另一款设备、引用分组模板或按屏幕尺寸套用参数。即使两款设备可以使用同一份 OTA，也要各自列出可用版本。QEMU 的 `profile` 参数直接采用 `board`。表盘的画布、编码和能力需在[编译器](../compilers/watchface/PROFILES.md)单独验证。
-3. 分区名称、容量和外设固件路径写入各自的机型文件。共用 NAND、NOR 和 eMMC 的读写实现。只有分区或包格式不同才扩展[固件解析器](../emulator/src/provision.rs)。三种存储实现见 [NAND](../emulator/src/provision/nand.rs)、[NOR](../emulator/src/provision/nor.rs) 和 [eMMC](../emulator/src/provision/emmc.rs)。板级实现直接提交到 [QEMU Fork](https://github.com/cciccicu/qemu-miwear/tree/velalab)，完成[联合验证](BUILD.md#本地联调-qemu)后更新两端共用的[固定版本](../scripts/qemu-source.sh)。
-4. 按预设和版本新建独立实例。记录首次进入的界面、真实像素尺寸、输入响应和重启后的蓝牙读回。检查 `inspect` 的控件层级与屏幕位置，按固件确认 [LVGL 布局](../emulator/src/inspection/display.rs)。可参考 [实测记录](RESULTS.md) 与 [创建实例](BUILD.md#新建开发设备)。
+3. 分区名称、容量和外设固件路径写入各自的机型文件。共用 NAND、NOR 和 eMMC 的读写实现。只有分区或包格式不同才扩展[固件解析器](../emulator/src/provision.rs)。三种存储实现见 [NAND](../emulator/src/provision/nand.rs)、[NOR](../emulator/src/provision/nor.rs) 和 [eMMC](../emulator/src/provision/emmc.rs)。板级实现直接提交到 [QEMU Fork](https://github.com/cciccicu/qemu-miwear/tree/velalab)，完成[联合验证](BUILD.md#本地联调-qemu)后更新两端共用的[固定版本](../third_party/qemu/source.sh)。
+4. 按预设和版本新建独立实例。记录首次进入的界面、真实像素尺寸、输入响应和重启后的蓝牙读回。检查 `inspect` 的控件层级与屏幕位置，按固件确认 [LVGL 布局](../emulator/src/inspection/display.rs)。可参考[创建实例](BUILD.md#新建开发设备)。

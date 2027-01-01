@@ -53,7 +53,7 @@ $pro = 'xiaomi-band-10-pro-3.101.036,xiaomi-band-10-pro-3.101.043'
 
 将实际产物路径交给 `inspect --details --json`，检查每个包里的两份 ELF、两份 CMI2 回执和每个目标的空资源列表。部署时只在支持本地模块的开发版上按下文的步骤安装、启用和激活。用 `lab_counter` 操作计数界面。无界面的 `lab_meter` 在每次激活时写入启动次数。
 
-Meter 两份清单共用[同一份 C 源码](../examples/canopus/meter/src/meter.c)。选择工程目录仍按默认清单生成 `portable` 模块，手环 10 Pro 的加载器不支持它。显式指定 [Canopus.pro.toml](../examples/canopus/meter/Canopus.pro.toml) 才会为两个 Pro 固件按 `target` 构建。参阅[开发版验证](CANOPUS-DEVELOPMENT.md#手环-10-pro-的-3101036-和-3101043)。
+Meter 两份清单共用[同一份 C 源码](../examples/canopus/meter/src/meter.c)。选择工程目录仍按默认清单生成 `portable` 模块，手环 10 Pro 的加载器不支持它。显式指定 [Canopus.pro.toml](../examples/canopus/meter/Canopus.pro.toml) 才会为两个 Pro 固件按 `target` 构建。参阅[开发版验证](CANOPUS-DEVELOPMENT.md#开发版与公开版的固件支持)。
 
 ## 新建工程
 
@@ -99,7 +99,7 @@ Pop-Location
 & $v device band11 canopus status
 ```
 
-检查读回的版本和 `active`。在 Manager 中打开 `lab_water` 的界面再验证交互。停用和移除请求可能需要重启才能生效，按回执确认，不自动重启。完整参数见 [CLI 手册](CLI.md)，设备覆盖见[实测记录](RESULTS.md)。
+检查读回的版本和 `active`。在 Manager 中打开 `lab_water` 的界面再验证交互。停用和移除请求可能需要重启才能生效，按回执确认，不自动重启。完整参数见 [CLI 手册](CLI.md)，设备覆盖见[兼容表](CANOPUS-DEVELOPMENT.md#开发版与公开版的固件支持)。
 
 使用 [模拟器 MCP](EMULATOR-MCP.md) 时，调用 `device_canopus`，用 `action="status"` 读取 `supervisor.target_id`，作为 `velalab build` 的 `--target`。构建后按需选择 `install`、`enable` 或 `activate`，再用 `status` 读回模块状态。卸载使用 `uninstall`。
 
@@ -156,7 +156,7 @@ cargo test --locked -p velalab-emulator --lib live_inbox_scan -- --ignored --noc
 - 目标包里的 `module_abi = 1` 定义目标接口。公共模块 ABI 的主次版本为 2.0，示例清单写 `canopus_abi = "2"`。每个固件有独立的 CMI2 构建回执。
 - 伴侣通过配对的 CPC2 协议查询运行中的服务。CQD1 的 `framework_revision` 是服务报告值，CQM1 记录模块状态、上一版本和更新等待标记。服务有响应也须核对 `target_id` 与安全模式。
 - 4.100.139 能生成 Supervisor，但[上游开发版文档](https://github.com/AstralSightStudios/Canopus/blob/cc4eb43b01703b385cd4be1e2dfe7f34fb1d57f2/watchfaces/canopus-installer-prod/xiaomi-band-11/docs/README.md)明确缺少这一目标的 L2 通信后端。该版本用 Clang 23.1.0 时还会因未使用的变量触发上游严格编译检查。Linux 使用 Debian Clang、LLD 和 LLVM 19.1.7 后，上游原脚本构建并校验通过。
-- [REDMI Watch 6 3.100.031](CANOPUS-WATCH6.md) 只适配开源开发版。Linux 原厂固件模拟器实测通过上游脚本的 `-Oz` 构建，核对精确目标后激活 Meter 和 Hydration。
+- REDMI Watch 6 3.100.031 只适配开源开发版。Linux 原厂固件模拟器实测通过上游脚本的 `-Oz` 构建，核对精确目标后激活 Meter 和 Hydration。
 - 小米手环 9 3.1.32 和 REDMI Watch 6 3.100.043 的原厂 AP 哈希均与 SDK 匹配。公开 Manager 无对应资源，`cc4eb43` 原版构建脚本明确拒绝这两个目标，报告 `supervisor platform ABI is not production-complete`。保留上游检查，不能由 SDK 列表推断已能运行 Manager。
 
 Linux 的受管目录可并存三个 SDK。用同一 Meter 工程和手环 11 的 4.100.179 逐一显式指定修订，三次均成功，三份包的 SHA-256 不同。使用 `b12b70d` 检查扩展后的完整 Hydration 清单时，上游构建计划报告 `xiaomi-band-10-3.1.33` 未注册。此错误针对所选 SDK 和清单的组合，不能转而无提示使用较新 SDK。

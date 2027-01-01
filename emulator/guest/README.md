@@ -1,6 +1,6 @@
 # 原生服务与固件适配
 
-[操作说明](../../docs/GUEST_TOOLS.md) · [实测范围](../../docs/GUEST_RESULTS.md) · [按机型和固件登记的配置](../src/guest/profile/catalog.rs)
+[操作说明](../../docs/GUEST_TOOLS.md) · [按机型和固件登记的配置](../src/guest/profile/catalog.rs)
 
 ## 启动与撤销
 

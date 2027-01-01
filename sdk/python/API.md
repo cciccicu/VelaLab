@@ -24,7 +24,7 @@
 
 | 调用 | 结果与边界 |
 |---|---|
-| `models()`、`model(board)` | 全部预设或一个 `Model`。检查 `experimental`、`default_version`、`firmware` 中每个版本的 `quick_app_note` 和[实测记录](../../docs/RESULTS.md)。预设存在不保证固件可启动 |
+| `models()`、`model(board)` | 全部预设或一个 `Model`。检查 `experimental`、`default_version`、`firmware` 中每个版本的 `quick_app_note` 和[固件支持](../../docs/FIRMWARE_COVERAGE.md)。预设存在不保证固件可启动 |
 | `Host(root=None)` | 使用指定的安装根目录。省略时沿 PATH 查找 `bin/velalab`，不会执行该程序。实例使用 [`VELALAB_HOME` 或默认用户目录](../../docs/BUILD.md#程序与数据目录)下的 `instances/` |
 | `Host.from_paths(worker=..., qemu=..., instances=...)` | 显式指定管理程序、QEMU 和实例根目录。使用 Guest Tools 时，设备端程序应与管理程序在同一目录 |
 | `h.devices()` | 每项为 `DeviceInfo` 或含 `error` 的 `DeviceIssue`，单个异常实例不会丢掉其他结果 |
@@ -131,7 +131,7 @@ python -m pytest -q sdk/python/tests -k gnss_loss_and_recovery \
   --gnss-rpk /path/to/org.velalab.gnss.debug.1.1.rpk
 ```
 
-第一次启动只验证连接与安装。测试接着显式停机，第二次启动核对会话变更与重连，再通过应用订阅验证两组坐标、速度、信号中断和恢复。早先在 `p65` 首次配对后立即等待应用时遇到过超时，延长等待后屏幕自然熄灭。参见[各版首启现象](../../docs/DEVELOPMENT_SETUP.md#linux-x64-原厂验证)。测试不会操作配对提示。
+第一次启动只验证连接与安装。测试接着显式停机，第二次启动核对会话变更与重连，再通过应用订阅验证两组坐标、速度、信号中断和恢复。早先在 `p65` 首次配对后立即等待应用时遇到过超时，延长等待后屏幕自然熄灭。参见[各版首启现象](../../docs/DEVELOPMENT_SETUP.md#如何确认一次配对)。测试不会操作配对提示。
 
 ## 设备系统设置
 

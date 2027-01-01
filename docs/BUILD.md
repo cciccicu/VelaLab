@@ -25,7 +25,7 @@
 .\scripts\build.ps1
 ```
 
-脚本按照 [AstroBox 模块清单](../third_party/astrobox/revisions.txt)准备源码和补丁，并按根目录的 `Cargo.lock` 构建 Rust 程序。QEMU 单独构建，见下节。上游检出、项目补丁和宿主代码的位置见[第三方源码边界](../third_party/README.md)。
+脚本按照 [AstroBox 模块清单](../third_party/astrobox/revisions.txt)准备源码和补丁，并按根目录的 `Cargo.lock` 构建 Rust 程序。QEMU 单独构建，见下节。上游检出、项目补丁和宿主代码的位置见[上游依赖说明](../third_party/README.md)。
 
 如需[独立 Guest Tools](GUEST_TOOLS.md)，在第一次编译前安装 Rust 官方的 ARM 目标，再加 `-Guest`。QEMU 也要按下文重新构建，不能沿用没有通信设备的旧程序。
 
@@ -90,7 +90,7 @@ export PATH="$PWD/bin:$PATH"
 - BES Watch S3、S4 系列、Watch S5 41mm、REDMI Watch 6 国内版与国际版、手环 10 Pro 从完整 OTA 提取独立的 `bes-gnss.bin`。手环 10 Pro 和 Watch S5 41mm 还会写入定位芯片的工厂信息。
 - REDMI Watch 6 的两版固件还需要在 NOR 中写入音频处理器镜像。详见[硬件输入与实测](SENSORS.md)。
 
-Windows 和 Linux 的构建脚本默认与 Cargo 共用工作区根目录下的 `target/`。可用 `CARGO_TARGET_DIR` 统一指定其他位置。首次准备好 `.local/AstroBox-NG` 后，可以在 [Cargo 工作区](../Cargo.toml) 单独检查[模拟器库](../emulator/Cargo.toml)。
+Windows 和 Linux 的构建脚本默认与 Cargo 共用工作区根目录下的 `target/`。可用 `CARGO_TARGET_DIR` 统一指定其他位置。首次准备好 `.local/upstream/astrobox` 后，可以在 [Cargo 工作区](../Cargo.toml) 单独检查[模拟器库](../emulator/Cargo.toml)。
 
 ```powershell
 cargo check --locked -p velalab-emulator --lib
@@ -106,7 +106,7 @@ cargo check --locked -p velalab-emulator --lib
 bash scripts/build-qemu.sh
 ```
 
-脚本将 [QEMU Fork](https://github.com/cciccicu/qemu-miwear) 的固定提交检出到 `.local/windows-qemu-<提交前缀>/`，构建 ARM 系统模拟器，再将程序和运行依赖放到 `libexec/qemu`。源码检出保持 LF。首次构建用到的 dtc、keycodemapdb、berkeley-softfloat-3 和 berkeley-testfloat-3 按 QEMU 的 `subprojects/*.wrap` 取对应提交。后两者使用同名 `packagefiles` 的构建文件。
+脚本将 [QEMU Fork](https://github.com/cciccicu/qemu-miwear) 的固定提交检出到 `.local/upstream/windows-qemu-<提交前缀>/`，构建 ARM 系统模拟器，再将程序和运行依赖放到 `libexec/qemu`。源码检出保持 LF。首次构建用到的 dtc、keycodemapdb、berkeley-softfloat-3 和 berkeley-testfloat-3 按 QEMU 的 `subprojects/*.wrap` 取对应提交。后两者使用同名 `packagefiles` 的构建文件。
 
 ## Linux
 
@@ -142,11 +142,11 @@ cargo build --locked -p velalab-emulator --release --bin velalab-emulator --exam
 cargo test --locked -p velalab-emulator --release --lib public_and_lab_boards_have_unique_names
 ```
 
-把编译出的 `release/velalab-emulator` 用作**独立测试目录**中 `libexec/velalab-emulator`，与配套的 `libexec/qemu` 和 `libexec/velalab-guest.elf` 一同使用。在该目录运行 `release/examples/guest_matrix`，显式指定板型与版本。每次运行的成功范围以[原厂实测](GUEST_RESULTS.md)为准。
+把编译出的 `release/velalab-emulator` 用作**独立测试目录**中 `libexec/velalab-emulator`，与配套的 `libexec/qemu` 和 `libexec/velalab-guest.elf` 一同使用。在该目录运行 `release/examples/guest_matrix`，显式指定板型与版本。按固件查看[已知限制](FIRMWARE_COVERAGE.md#已启动的受限组合)。
 
 ## 本地联调 QEMU
 
-两个平台共用 [QEMU 版本文件](../scripts/qemu-source.sh)。默认构建按提交缓存源码，Fork 上有新提交时仍使用指定版本。改动硬件模型时可直接编译本地工作树，包括尚未提交的修改。路径相对执行命令时的目录，避免空格和冒号。
+两个平台共用 [QEMU 版本文件](../third_party/qemu/source.sh)。默认构建按提交缓存源码，Fork 上有新提交时仍使用指定版本。改动硬件模型时可直接编译本地工作树，包括尚未提交的修改。路径相对执行命令时的目录，避免空格和冒号。
 
 ```bash
 # 在 VelaLab 根目录执行。已有 Fork 工作树时直接使用它的路径。
@@ -161,7 +161,7 @@ bash scripts/build-linux.sh --release --guest --qemu-source ../qemu-miwear
 
 这两条构建命令都使用指定工作树的 `build/` 做增量编译，不切换提交。Linux 首次配置本地源码时由 QEMU 准备所需子项目。只想试用已编译的程序时，设置 `VELALAB_QEMU` 指向可执行文件即可。
 
-联调通过后先把硬件改动推到 Fork，再更新 VelaLab 中的 `qemu_rev`。Linux 的 `--qemu-archives` 使用同一提交生成的 `qemu-miwear.tar.gz` 和四份子项目归档。在 Fork 根目录按[版本文件](../scripts/qemu-source.sh)中的命令生成对应的 `qemu_archive_sha256`。
+联调通过后先把硬件改动推到 Fork，再更新 VelaLab 中的 `qemu_rev`。Linux 的 `--qemu-archives` 使用同一提交生成的 `qemu-miwear.tar.gz` 和四份子项目归档。在 Fork 根目录按[版本文件](../third_party/qemu/source.sh)中的命令生成对应的 `qemu_archive_sha256`。
 
 ## 新建开发设备
 
@@ -233,9 +233,7 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 ## 源码与改动
 
-- 硬件模拟由 [VelaLab 的 qemu-miwear 分支](https://github.com/cciccicu/qemu-miwear/tree/velalab) 提供，保留 [AstralSight Studios 上游](https://github.com/AstralSightStudios/qemu-miwear) 的提交历史、[COPYING](https://github.com/cciccicu/qemu-miwear/blob/velalab/COPYING) 和各文件的许可。BES 和玄戒 T1 由同一个 `qemu-system-arm` 提供。具体分工见[第三方源码边界](../third_party/README.md#qemu)。
-- AstralSight Studios 的 [MirageKit](https://github.com/AstralSightStudios/Mirage/tree/fda2da9dd40507590f12f9ffc62b072aca91c244/Packages/MirageKit) 使用 AGPL-3.0。Rust 开发实例参考其 BindInfo 和 BindSeed 存储约定。表盘编译器的资料和许可见[第三方说明](../compilers/watchface/THIRD_PARTY.md)。
-- [伴侣代码](../emulator/companion/src/lib.rs) 基于 AstralSight Studios / AstroBox 开发团队的 [Bluetooth 示例](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/blob/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597/examples/emulator.rs)，使用 [AGPL-3.0](../LICENSE)。[构建脚本](../scripts/build.ps1) 固定了 [Core](https://github.com/AstralSightStudios/AstroBox-NG-Module-Core/tree/2e47df1f3f553c08c37d440d99748e13ade24d82)、[Bluetooth](https://github.com/AstralSightStudios/AstroBox-NG-Module-Bluetooth/tree/8c9cc3c1ddb660da18a9e7206ae6f95500ed3597)、[Pb](https://github.com/AstralSightStudios/AstroBox-NG-Module-Pb/tree/03a92010056dd41af114f6f46fd612104b27bd7b) 和 [Vivo-MsgPack](https://github.com/AstralSightStudios/AstroBox-NG-Module-Vivo-MsgPack/tree/baa814b3d90454c127008a85ac307acf92b4914f)。
-- 内置伴侣启用小米蓝牙联网。[Core 补丁](../third_party/astrobox/network.patch) 将 ipstack 源改为 HTTPS 并锁定提交。固件仍需具备对应网络能力。[时区补丁](../third_party/astrobox/time.patch) 将两项偏移改成 protobuf 的 `sint32`，以 15 分钟为单位。对照 [Gadgetbridge 的 TimeZone 定义](https://codeberg.org/Freeyourgadget/Gadgetbridge/src/branch/master/GBProtobufGenerator/src/main/proto/xiaomi/wear_common.proto) 后，在两款设备均实测修复了东八区慢四小时的问题。
-- [Canopus 通信补丁](../third_party/astrobox/canopus.patch) 锁定待安装目标并保留 CPC2 原始回执。模块开发步骤见 [Canopus](CANOPUS.md)。
-- [同步补丁](../third_party/astrobox/sync.patch) 使校时可以省略小时制，并返回校时和语言设置的入队错误。[Interconnect 补丁](../third_party/astrobox/interconnect.patch) 按连接和包名保存模拟的手机端状态。
+[上游依赖说明](../third_party/README.md)列出了固定版本、源码仓库、补丁用途和许可信息。更新依赖时，Windows 和 Linux 共用两份文件。
+
+- [AstroBox 模块清单](../third_party/astrobox/revisions.txt)指定四个模块的提交和各自的补丁顺序。换版本时先移走对应的 `.local/upstream/astrobox/<模块>` 目录，再运行准备命令。脚本会保留已有工作树，遇到版本不符会直接报错。
+- [QEMU 版本文件](../third_party/qemu/source.sh)指定 Fork、提交和源码归档校验值。硬件改动先在[本地联调](#本地联调-qemu)，确认后提交到 Fork，再更新这里的版本。

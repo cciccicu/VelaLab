@@ -22,4 +22,4 @@ velalab build examples/watchface/mint --target xmb10
 - **Vela XML**　[Metro](metro/resources/manifest.xml)
 - **GMF**　[Relay](relay/wfDef.json)
 
-选用不同型号时，先核对[示例支持的编译目标](../../compilers/watchface/README.md#从项目开始)和[固件验证记录](../../docs/WATCHFACE-VALIDATION.md)。按自己的作品修改时，请更换表盘 ID，以免安装时替换原表盘。
+选用不同型号时，先核对[示例支持的编译目标](../../compilers/watchface/README.md#从项目开始)和[机型差异](../../compilers/watchface/PROFILES.md)。按自己的作品修改时，请更换表盘 ID，以免安装时替换原表盘。

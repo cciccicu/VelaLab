@@ -51,4 +51,4 @@ bash scripts/build-linux.sh --modules-only
 
 验证到哪一步就写到哪一步。比如「生成了 .face 文件」「手环 10 模拟器上显示正确」和「在实体手环上运行过」分别说明了不同的事情。设备兼容性记录尤其需要注明固件版本。
 
-更多背景见[设计原则](docs/DESIGN.md)、[项目计划](docs/PLAN.md)、[立项调研](RESEARCH.md)和[上游来源](docs/BUILD.md#源码与改动)。
+更多背景见[设计原则](docs/DESIGN.md)、[项目计划](docs/PLAN.md)和[上游来源](third_party/README.md)。

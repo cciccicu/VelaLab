@@ -126,7 +126,7 @@ velalab device copy10 offline list data /
 - 快应用默认构建调试版，加 `--release` 使用发布配置。表盘和 Canopus 直接构建发布版。
 - 表盘默认使用内置 Rust 编译器。四种入口为 [VWF（`.vwf`）](WATCHFACE-SOURCE.md)、`.fprj`、Vela `manifest.xml` 和 GMF `wfDef.json`。VWF 从根元素读取 `id`，导入工程可在 `velalab.json` 中设置 `id`。默认目标读取 `velalab.json` 的 `target`。`--id` 和 `--target` 可临时覆盖。ID 为 1 至 12 位十进制字符串，保留前导零。只有 `.fprj` 能按 DeviceType 省略目标，涉及同类型设备的能力差异时仍需指定。
 - 使用内置表盘编译器时，输出不能覆盖声明的输入文件，也不能放进会被递归打包的目录，例如 FPRJ 使用的 `app/`、`AOD/app/` 或 VWF 用 `<files src="lua/"/>` 引入的目录。只引用单个脚本时，仍可在同目录生成不同名的产物。
-- `targets watchface` 列出目标、设备、画布和屏幕形状。加 `--details` 查看封面尺寸、原生分支与候选项上限、条件与天气同页、文字旋转、Lua 入口和 Lua 独立页。Lua 入口允许表盘运行脚本，Lua 独立页表示固件能从原生热区打开另一个脚本页。`targets --project 路径` 按主屏 `media`、工程设备或画布声明筛选。构建时再核对控件和素材。资源目标与模拟器预设的对应关系见[设备清单](DEVICES.md)，实测范围见[表盘验证记录](WATCHFACE-VALIDATION.md)。
+- `targets watchface` 列出目标、设备、画布和屏幕形状。加 `--details` 查看封面尺寸、原生分支与候选项上限、条件与天气同页、文字旋转、Lua 入口和 Lua 独立页。Lua 入口允许表盘运行脚本，Lua 独立页表示固件能从原生热区打开另一个脚本页。`targets --project 路径` 按主屏 `media`、工程设备或画布声明筛选。构建时再核对控件和素材。资源目标与模拟器预设的对应关系见[设备清单](DEVICES.md)，功能差异见[表盘编译目标](../compilers/watchface/PROFILES.md)。
 - 默认使用内置 Rust 编译器。Windows 上可为 `.fprj` 显式选择 [EasyFace](#easyface)，构建时加 `--compiler easyface`。临时工程保留同目录的其他样式和 AOD 目录，交由 EasyFace 识别。复制时跳过旧产物、独立子工程和 adb，清除子进程 PATH 后按 `Compiler.exe -b 工程文件 输出目录 输出文件名 ID` 调用。对已知头部布局使用用户给出的 1 到 10 位十进制 ID 并读回验证。工程引用的素材应位于入口目录内。
 
 ### 表盘素材与 LVGL 图片
@@ -416,7 +416,7 @@ velalab device lab9 shell --serial "uname -a"
 
 `start` 和 `status --details` 会列出本次启动的两个本机地址。用支持 ARM 的 GDB 执行输出中的 `target remote 127.0.0.1:端口`、`info registers pc`、`detach`。调试器暂停 CPU 期间设备服务也会暂停。串口同时保存到本次运行日志，可用 TCP 终端直接连接。NSH 的命令输出可能与启动消息交错。未出现提示符时不发送命令。下次普通开机恢复为纯日志串口。
 
-详见[开发实例操作与常见失败](GUEST_TOOLS.md)。在线操作要求该固件具备相应能力，见[实测表](GUEST_RESULTS.md)。
+详见[开发实例操作与常见失败](GUEST_TOOLS.md)。在线操作要求该固件具备相应能力。
 
 ## Canopus
 

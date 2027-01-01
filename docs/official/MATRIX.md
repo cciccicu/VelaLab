@@ -42,69 +42,12 @@ Miwear 20261106 在 320 DPI 的圆屏实测自报 Xiaomi Watch S4，`NuttX 0.0.0
 
 | 镜像与日期 | 安装、启动、停止、卸载 | 联调及完整堆快照 | [差异重载与当前页热更新](WATCH.md) |
 | --- | --- | --- | --- |
-| PRE 4.0 20250225 | 安装、启动成功。应用退出后 vapp 残留，另开会话卸载 | 直连，联调及两页快照通过 | [应用停止后差异部署](WATCH.md#40-的操作边界)已测。无自动重载、热更新 |
-| Miwear 4.0 20250526 | XMS 全流程通过 | 直连，联调及两页快照通过 | 差异重载与[重新直连调试](WATCH.md#miwear-40-差异部署后重新调试)通过，未验证当前页热更新 |
+| PRE 4.0 20250225 | 安装、启动成功。应用退出后 vapp 残留，另开会话卸载 | 直连，联调及两页快照通过 | [应用停止后差异部署](WATCH.md#明确选择部署方式)已测。无自动重载、热更新 |
+| Miwear 4.0 20250526 | XMS 全流程通过 | 直连，联调及两页快照通过 | 差异重载与[重新直连调试](INSPECTOR.md#连接与退出)通过，未验证当前页热更新 |
 | 裸 5.0 20250716 | 单包全流程通过，[同时打开第二包遇到系统断言](APPS.md#切回仍驻留的应用)。另测 [0.2.0 普通冷启动](APPS.md#同一快应用的三种构建) | MQTT，0.1.0、[0.2.0](INSPECTOR.md#先编译联调包再开机) 联调及两页快照通过 | 重载后可热更新，两种页面状态均已验证 |
-| Miwear 5.0 20250716 | XMS 全流程通过，另测[查询时自行退出](APPS.md#查询进程时应用自行退出) | MQTT 联调、堆用量与[独立小页面快照](INSPECTOR.md#20250716-的小页面快照)通过。SDK 0.2.0 取得[原包两页快照](INSPECTOR.md#20250716-的跨页快照复测)，另在[显式请求 GC 的联调](INSPECTOR.md#20250716-联调时显式请求垃圾回收)中取得两页快照。仍有[心跳超时](INSPECTOR.md#20250716-联调时的堆快照传输) | 重载后可热更新，另测应用主动保留状态 |
-| 裸 5.0 20261106 | [调试、发布和 JSC 包](APPS.md#同一快应用的三种构建)显式调试启动通过，普通首次启动均超时。[切回驻留应用](APPS.md#切回仍驻留的应用)通过 | MQTT，联调及两页快照通过 | 重载后 Inspector 未重连。首次启动和[另开会话后](WATCH.md#裸-50-关机后继续调试差异包)热更新通过 |
+| Miwear 5.0 20250716 | XMS 全流程通过，另测[查询时自行退出](APPS.md#查询进程时应用自行退出) | MQTT 联调、堆用量与[独立小页面快照](INSPECTOR.md#堆分析)通过。SDK 0.2.0 取得原包两页快照，另在显式请求 GC 的联调中取得两页快照。仍有心跳超时 | 重载后可热更新，另测应用主动保留状态 |
+| 裸 5.0 20261106 | [调试、发布和 JSC 包](APPS.md#同一快应用的三种构建)显式调试启动通过，普通首次启动均超时。[切回驻留应用](APPS.md#切回仍驻留的应用)通过 | MQTT，联调及两页快照通过 | 重载后 Inspector 未重连。首次启动和另开会话后热更新通过 |
 | Miwear 5.0 20261106 | XMS 全流程通过 | MQTT，联调及两页快照通过 | 重载后可热更新，另测应用主动保留状态 |
 | Miwear 5.0 实验版 20260717 | XMS 全流程通过 | MQTT，联调及两页快照通过 | 重载后可热更新，另测应用主动保留状态 |
 
 从官方开发包观察的组件树是 JS 组件，和[原厂固件中的控件树及部署回执](PORTABILITY.md)分开。当前页热更新会重建页面，普通页面变量重置。状态保留依赖应用显式把测试值存入应用级内存并恢复。
-
-## 复现框架查询
-
-在已建立的[官方会话](../OFFICIAL.md#启停日志和终端)内执行。以下代码用于支持安装、停止、卸载的镜像。`apps` 是[选定镜像的应用管理器](APPS.md)。测试包由本仓库 PulsePad 的临时副本构建，追加 `system.device`。只读取框架及显示相关字段。示例拒绝覆盖已安装的同名应用。
-
-```js
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { buildDeviceProbe, readDeviceInfo } from './emulator/official/verify/device.mjs'
-
-const { target, bytes } = await buildDeviceProbe(session.kit)
-if (await apps.info(target)) throw new Error('请改用空白测试设备')
-const output = await mkdtemp(join(tmpdir(), 'vela-sdkinfo-'))
-try {
-  const file = join(output, 'sdkinfo.rpk')
-  await writeFile(file, bytes)
-  await apps.install(file)
-  try {
-    const after = session.log.cursor
-    await apps.start(target)
-    console.log(await readDeviceInfo(session, { after }))
-  } finally {
-    await apps.stop(target)
-    await apps.uninstall(target)
-  }
-} finally {
-  await rm(output, { recursive: true, force: true })
-}
-```
-
-日志需包含本次应用输出的 `VelaLabSDKInfo` 记录。读不到记录、收到不完整 JSON、设备未返回可验证的宽高时会报错，不能作为 API 不存在的依据。
-
-复现裸 5.0 20261106 的调试启动时，先安装 [Inspector 依赖](INSPECTOR.md#环境)。在上例确认同名包不存在后、调用 `apps.install` 前执行 `const inspector = await prepareInspector(session, target)`。从 `emulator/official/inspector/broker.mjs` 导入该函数，最后在 `finally` 中执行 `await inspector.close()`。
-
-### PRE 4.0 的退出验证
-
-使用 [PRE 管理器](APPS.md#vela-pre-40) 时需要保留完整包，直到确认 vapp 已退出。以下示例的 `file` 为新的本机输出文件，`touch` 是对当前 336×480 设备建立的 [输入控制器](INPUT.md)。只在一次性测试设备上执行。
-
-```js
-const { target, bytes } = await buildDeviceProbe(session.kit, { exitButton: true })
-await writeFile(file, bytes, { flag: 'wx' })
-await apps.install(file)
-const after = session.log.cursor
-await apps.start(target)
-console.log(await readDeviceInfo(session, { after }))
-await touch.tap({ x: 66, y: 164 }, { duration: 300 })
-await session.log.wait(({ text }) => text.includes('VelaLabPressed 1'), { after })
-const result = await apps.requestExit(target,
-  () => touch.tap({ x: 166, y: 365 }, { duration: 350 }))
-console.log(result)
-if (result.status === 'exited') await apps.uninstall(file)
-```
-
-此选项只在测试包副本中增加 `system.app` 和调用 `app.terminate()` 的按钮。实测 `org.velalab.exitprobe` 首页为 ExitProbe / 0、API 2。按 1 后截图显示 ExitProbe / 1、API 21，末位 1 是按键追加的输入，不改变接口等级。按 Exit 后返回 `wrapper-remains`。此时不能继续启动其他 PRE 快应用。实测显式关机后另开会话，`await preApps(session).uninstall(file)` 成功。
-
-另用 Linux 0.2.0、20250225、相同屏幕配置重复上述普通启动，设备仍报告 APILevel 2、platformVersionCode 1200。按 1 后收到 `VelaLabPressed 1`，点击 Exit 后应用线程 111 结束，主任务 110 残留。正常关机后再开同一设备，核对完整包 8 个文件一致，卸载成功。[4.0 直连调试](INSPECTOR.md#复现-40-两页联合验证)下也观察到这一限制。

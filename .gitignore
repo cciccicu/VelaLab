@@ -5,4 +5,6 @@ target/
 /libexec/
 /dist/
 instances/
-/cloud-tasks/
+/TODO.md
+.ruff_cache/
+__pycache__/

@@ -2,7 +2,7 @@
 
 在一个原厂固件实例里启动独立的 NuttX 任务。宿主通过专用虚拟设备提交请求。文件、时钟、任务和终端由运行中的固件提供。**不需要 Canopus、特定表盘、已安装的快应用、桌面或 GDB。**
 
-- [按机型和固件查实测结果](GUEST_RESULTS.md)
+- [按机型和固件选择设备](DEVICES.md)
 - [启动、通信与新固件适配](../emulator/guest/README.md)
 - [Rust 接口](RUST.md) · [模拟器 MCP](EMULATOR-MCP.md) · [命令行](CLI.md)
 

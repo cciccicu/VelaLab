@@ -91,7 +91,7 @@
 |---|---|
 | `device_screenshot` | 直接返回 PNG、采集时间、尺寸和 `raw`，不写入磁盘。屏幕轮廓外默认透明，`raw:true` 返回完整画布。需要保存文件时可用 CLI 的 `screenshot` |
 | `device_widget_tree` | 按 `text` 子串筛选，或用 `at:[x,y]` 查该点上的控件。`offset` 默认 0，`limit` 默认 40，`details:true` 附带属性、裁切前边界和可见性。`next_offset` 为下一页起点。`bounds` 按左、上、右、下排列，节点 ID 仅当次有效。`bounds` 和 `at` 均为页面逻辑坐标，若固件旋转了画面，先对照截图换算触点 |
-| `device_interact` | 顺序执行非空 `actions` 数组。`type` 支持 `wake`、`screen_off`、`keep_awake`、`tap`、`swipe`、`button`、`crown` 和 `delay`。`wake` 通过调试服务调用固件亮屏接口，已亮屏时跳过。`screen_off` 请求固件灭屏，遵循 AOD 设置。启用调试服务后默认常亮，`{"type":"keep_awake","enabled":false}` 恢复本次开机的自动熄屏。测试按键和手势时单独发出相应动作。参数见[连续操作](decisions/MCP-DESIGN.md#连续操作) |
+| `device_interact` | 顺序执行非空 `actions` 数组。`type` 支持 `wake`、`screen_off`、`keep_awake`、`tap`、`swipe`、`button`、`crown` 和 `delay`。`wake` 通过调试服务调用固件亮屏接口，已亮屏时跳过。`screen_off` 请求固件灭屏，遵循 AOD 设置。启用调试服务后默认常亮，`{"type":"keep_awake","enabled":false}` 恢复本次开机的自动熄屏。测试按键和手势时单独发出相应动作。 |
 | `device_hardware` | `get` 返回 `hardware` 数组，每项含 `type`、可写格式 `input`、当前读数 `value` 和采样数 `samples`。`set` 必须传 `type` 和 `value`。`accepted:true` 表示硬件已接受，采样和应用处理要分别观察 |
 | `device_set_time` | `time` 支持 `09:30`、`2026-12-31 23:58:00` 和带偏移的 RFC 3339。使用宿主时区，可传 `hour_cycle` 指定 12 或 24，省略时沿用 Guest Tools 可读取的设备时制。`time_sent` 表示请求已入队，下次开机重新同步宿主时间 |
 

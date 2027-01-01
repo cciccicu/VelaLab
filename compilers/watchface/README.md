@@ -151,7 +151,7 @@ velalab-watchface lvgl decode packed.rle -o check.png
 
 ## 验证与边界
 
-[本轮验证](../../docs/WATCHFACE-VALIDATION.md)列出原厂固件上的真实运行结果和限制。GMF 指针、动态数字组和点击区域的输入说明见[工程格式](AUTHORING.md#gmf-wfdefjson)。[实测记录](../../docs/WATCHFACE.md)包含 Watch S3 和小米手环 11 的工程来源、编译命令及原厂固件上的画面与交互结果。
+GMF 指针、动态数字组和点击区域的写法见[工程格式](AUTHORING.md#gmf-wfdefjson)。不同机型支持的功能见[编译目标](PROFILES.md)。
 
 ```sh
 cargo test --locked -p velalab-watchface

@@ -23,7 +23,7 @@
   <img src="docs/screens/watchface/flight-p62.png" width="33%" alt="小米 Watch S5 46mm 上的 Flight 表盘">
 </p>
 <p align="center">
-  <sub>同一份 <a href="examples/watchface/flight/Flight.vwf">Flight 表盘源码</a>，分别在小米手环 9、手环 10 Pro 和 Watch S5 46mm 的原厂固件模拟器上运行。<a href="docs/WATCHFACE-SVG.md#flight-逐秒核对">查看实测</a></sub>
+  <sub>同一份 <a href="examples/watchface/flight/Flight.vwf">Flight 表盘源码</a>，分别在小米手环 9、手环 10 Pro 和 Watch S5 46mm 的原厂固件模拟器上运行。<a href="examples/watchface/">更多表盘示例</a></sub>
 </p>
 
 ## 项目目标
@@ -75,4 +75,4 @@ VWF 格式、Rust 表盘编译器、Guest Tools 和各端开发工具由 VelaLab
 
 ## 许可证
 
-VelaLab 自有代码采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。上游代码、字体、素材与引用文档的许可见[第三方来源与说明](third_party/README.md)。
+VelaLab 自有代码采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。上游代码、字体、素材与引用文档的出处和许可信息见[第三方来源与说明](third_party/README.md)。

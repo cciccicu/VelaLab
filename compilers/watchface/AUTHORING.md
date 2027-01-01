@@ -139,7 +139,7 @@ Shape 39 横排按旋转后的整组宽度排下一个控件，留白也占位�
 
 [时区选择器](../../docs/WATCHFACE-SOURCE.md#点按选择时区)用 FPRJ 顶层 `<Widget Shape="34" Width="70" Height="44" v:action="timezone"/>`，根节点设 `v:format="auto"`。Vela XML 可用 `jumpApp="timezone"`。城市编号为 `@world_city`（`4014`），Vela XML 用 `dualtimeCity` 或 `1440`。第二时钟还支持 `dualtimeHour`、`dualtimeHour12H`、`dualtimeHour24H`、`dualtimeMinute`、`dualtimeSecond`。需要设备能力 `timezone_picker` 的是城市编号与选择器。
 
-用 `velalab watchface workouts --target xmb11` 查询可直接打开的运动项目。FPRJ 的 `v:action="workout:hiking"`、Vela XML 的 `jumpApp="sport" args="15"` 和 GMF 的 `30f3` 加参数 15 都表示徒步。登山用 `climbing` 或 4，参数 10 指开放水域游泳，和 9 的泳池游泳分开。单写 `workout`（Vela XML 为 `jumpApp="sport"`）进入运动列表。见[实测差异](../../docs/WATCHFACE-FIRMWARE.md#运动项目与原生跳转)。
+用 `velalab watchface workouts --target xmb11` 查询可直接打开的运动项目。FPRJ 的 `v:action="workout:hiking"`、Vela XML 的 `jumpApp="sport" args="15"` 和 GMF 的 `30f3` 加参数 15 都表示徒步。登山用 `climbing` 或 4，参数 10 指开放水域游泳，和 9 的泳池游泳分开。单写 `workout`（Vela XML 为 `jumpApp="sport"`）进入运动列表。
 
 除 `alarm`、`timer` 等系统功能外，`v:action` 还可写 `workout:walk`、`app:com.vela.calculator`、`lua:lua/Stop.lua`。后两项分别需要设备上已有的快应用和表盘自带的独立脚本。`app:` 后也可以写[原厂短名称](../../docs/WATCHFACE-SOURCE.md#按应用选择入口)。S4 41mm 只支持 `app:wechat` 及其对应的微信包名，`wechat` 系统支付动作另算。Lua 点击入口目前仅开放给 `xmb10` 和 `xmb10nfc`，各项能力见 [PROFILES.md](PROFILES.md)。
 
@@ -212,4 +212,4 @@ Shape 39 横排按旋转后的整组宽度排下一个控件，留白也占位�
 - `jumpRaw`、`prop9Raw` 可表示透明点击区和嵌套分组。支持图、动画、数字、选择图集、指针、进度、系统文字及子组，保留自动布局、系统动作、带参数运动和快应用包名。`targetPairs` 和结构化修改优先。引用 `prop7Index`、`prop9Index` 时在所属页查找，支持前向引用。缺失和循环引用会报告成员位置。
 - 时区选择器的 `element_editable` 使用 `prop8Raw` 模式 `0x60` 和一个无缩略图的普通分组。例如 `010060000b000009` 引用 `prop9[11]`。还可用带位置表的 `0x61` 跟随同页普通可移动组件，位置数写在模式高字节。特殊类别和焦点图未开放给此动作。
 - `element_editable` 通过 `prop8Raw` 或 `prop8Refs`、`editableConfigs` 和 `extraProp9` 关联候选项，保留位置、联动和候选自己的动作。单主屏格式的表分别为 `extraProp7Normal`、`extraProp8Normal`、`extraProp9Normal`，息屏用 `Aod` 后缀。采用 `faces` 时只查当前样式下的表。引用位图和图集时保留 `image_0001.png`、`imagelist_0000_0000.png` 等资源编号。
-- 重建时逐项解析并重新编号。暂不接受未知原始模式、含未识别类别或多语言名称引用的分组。可直接构建 [Relay](../../examples/watchface/relay) 检验点击、嵌套和可编辑分组。公开源码见 [GMF 运行记录](../../docs/WATCHFACE.md)。
+- 重建时逐项解析并重新编号。暂不接受未知原始模式、含未识别类别或多语言名称引用的分组。可直接构建 [Relay](../../examples/watchface/relay) 检验点击、嵌套和可编辑分组。

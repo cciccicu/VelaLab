@@ -122,7 +122,7 @@ velalab inspect dist/main.face
 
 在副本目录执行 `velalab targets --project Pocket.vwf` 和 `velalab build Pocket.vwf --target xmb9p`。原工程的默认目标是手环 10，需要显式选择 `xmb9p` 或更改副本的默认目标。项目查询、`media`、`@media` 和最终检查都按同一套能力处理。其他资源目标、未列出的型号与版本组合、通配符都会报错。
 
-声明仅约束这份源码的构建。它不会读取连接的设备，也不能限制成品的安装范围。分发或安装前需单独核对[机型和固件](DEVICES.md)。需要一份成品覆盖两种手环 9 Pro 时请省略该属性，按通用能力提供倒计时或在脚本内切页。见[同一资源目标的跳页对照](WATCHFACE-FIRMWARE.md#手环-9-pro-的两个固件版本)。
+声明仅约束这份源码的构建。它不会读取连接的设备，也不能限制成品的安装范围。分发或安装前需单独核对[机型和固件](DEVICES.md)。需要一份成品覆盖两种手环 9 Pro 时请省略该属性，按通用能力提供倒计时或在脚本内切页。
 
 ### 多个样式共用布局
 
@@ -162,7 +162,7 @@ velalab inspect dist/main.face
 
 - `(theme: Blue)` 按主屏声明的样式名匹配，区分大小写。未命名单主屏使用表盘标题。名称可以含空格，为便于在条件中引用，避开逗号和括号。`(page: screen)` 与 `(page: aod)` 分别选择主屏和息屏。
 - 这两个条件只写在页内元素的 `media` 或 CSS 的 `@media`，可与设备条件组合。外层 `screen` 与 `aod` 的 `media` 先按设备筛选，展开页面后才有当前样式。未选中分支不读取字体和图片。样式名拼错会报错，同一文件为其他机型声明的样式可以引用。
-- `per_theme_aod` 判断是否可以为每个样式输出不同息屏。手环 8 Pro 和 REDMI Watch 4 的多样式共用息屏不匹配任何 `theme`，示例给它们保留 `时:分`。设备端可编辑卡片的跨页联动另查 `linked_options`，见[原厂对照](WATCHFACE-FIRMWARE.md#多样式息屏与编辑联动)。
+- `per_theme_aod` 判断是否可以为每个样式输出不同息屏。手环 8 Pro 和 REDMI Watch 4 的多样式共用息屏不匹配任何 `theme`，示例给它们保留 `时:分`。设备端可编辑卡片的跨页联动另查 `linked_options`。
 
 ## 数据与字体
 
@@ -186,7 +186,7 @@ velalab inspect dist/main.face
 | `uv_exposure` | `uva_today`、`uvb_today` | 当日个人 UVA、UVB 读数。建议用 `available`、`hide-missing` 或缺失帧。天气预报的紫外线指数另用 `uv` |
 | `solar_hours_12` | `sunrise_hour12`、`sunset_hour12` | 日出日落的 12 小时制小时，配合 `sunrise_minute`、`sunset_minute`。24 小时制用 `sunrise_hour`、`sunset_hour` |
 
-训练卡片用 `<panel action="trainingstatus">` 打开原厂页。Watch S5 内置图集的体能状态 0–4 对应占位、下降、保持、提升、过度。训练负荷等级 0–3 对应占位、低于、符合、超出。没有记录时这两个字段仍可能返回有效的 0，`missing` 只处理实际缺失。状态词可以用 `<frame>--</frame>` 为零值单独留位。`recovery_hours` 与 `recovery_time` 是两种不同的原厂字段。建议三个训练读数放在常驻区，按[固件记录](WATCHFACE-FIRMWARE.md#训练状态和恢复时长)核对设备与数据。
+训练卡片用 `<panel action="trainingstatus">` 打开原厂页。Watch S5 内置图集的体能状态 0–4 对应占位、下降、保持、提升、过度。训练负荷等级 0–3 对应占位、低于、符合、超出。没有记录时这两个字段仍可能返回有效的 0，`missing` 只处理实际缺失。状态词可以用 `<frame>--</frame>` 为零值单独留位。`recovery_hours` 与 `recovery_time` 是两种不同的原厂字段。建议三个训练读数放在常驻区，在目标设备上核对读数。
 
 `text` 的内容是一行文字，去掉首尾排版空白，保留中间空格。花括号只包字段和可选格式，字段名取自 `velalab watchface sources` 的别名去掉开头的 `@`。复用[数据源表](../compilers/watchface/src/sources.rs)及其类型，区分大小写。禁止在字段中求值或执行脚本。
 
@@ -215,7 +215,7 @@ velalab inspect dist/main.face
 </text>
 ```
 
-在 `text` 和 `arc-text` 中可以组合缩写、文字常量与定长数字，也可以旋转定长的行。缩写不占 `cells`。如果还要混排步数等变长数字，只能水平排列。例见 [Meridian 的时区与跨年](WATCHFACE-SVG.md#meridian-的时区和跨年)。
+在 `text` 和 `arc-text` 中可以组合缩写、文字常量与定长数字，也可以旋转定长的行。缩写不占 `cells`。如果还要混排步数等变长数字，只能水平排列。例见 [Meridian](../compilers/watchface/fixtures/meridian.xml)。
 
 ### 本地字体的多段读数
 
@@ -282,7 +282,7 @@ velalab inspect dist/main.face
 
 - `background-color` 设填充。`border` 的语法是「宽度 solid 颜色」，也可以用 `none` 去掉边框。不写填充时中央透明。边框向内绘制，宽度可以是短边的百分比，最大为短边的一半。
 - `border-radius` 用一个非负长度。百分比分别按宽、高计算，`50%` 在正方形上画圆，在长方形上画椭圆。相邻圆角相遇时会等比缩小。要做两端半圆的按钮，可写高度的一半或 `999px`。
-- `opacity` 作用于整个图形。填充或边框可用 `palette`，同一个图形混用固定色和可换色时请拆成两个 `rect`。形状按最终尺寸在编译时生成，可参与旋转、显隐和状态图。[点击范围](WATCHFACE-FIRMWARE.md#圆角矩形与触摸范围)仍是矩形，含透明中心和四角。
+- `opacity` 作用于整个图形。填充或边框可用 `palette`，同一个图形混用固定色和可换色时请拆成两个 `rect`。形状按最终尺寸在编译时生成，可参与旋转、显隐和状态图。点击范围仍是矩形，含透明中心和四角。
 
 ### 线性渐变
 
@@ -296,7 +296,7 @@ velalab inspect dist/main.face
 
 - `rect` 的 `background-image` 与 `background-color` 二选一。`line`、`arc` 的 `stroke` 与前景 `src` 二选一，底轨可另设颜色或图片。用 `none` 清除前面的渐变声明。
 - 第一个参数可写方向，`0deg` 向上，`90deg` 向右，默认 `180deg` 向下。至少两项 `#RRGGBB` 或 `#RGB` 固定色，位置用递增或相等的 0% 到 100%。省略首尾位置时取 0% 和 100%，中间连续省略的区间均分。要画分色条，可用 `linear-gradient(90deg,#887AFF 50%,#FF7A55 50%)`。
-- 渐变按整个框的像素中心采样。进度变化时会露出更多颜色，圆弧也按这条直线的方向取色。默认只生成一张前景纹理，仍由固件刷新进度。显式选用 `render="frames"` 时，每帧按同一坐标取色。[两种绘制方式实测](WATCHFACE-FIRMWARE.md#渐变和进度绘制)。
+- 渐变按整个框的像素中心采样。进度变化时会露出更多颜色，圆弧也按这条直线的方向取色。默认只生成一张前景纹理，仍由固件刷新进度。显式选用 `render="frames"` 时，每帧按同一坐标取色。
 
 ### 完整 SVG
 
@@ -361,7 +361,7 @@ velalab inspect dist/main.face
 - 手环 8 Pro 的全局换色要求每个变色图层都是单色蒙版。像上面的白点要拆到另一个固定图层。编译器用黑白两次渲染检查蒙版和透明度。[页内位图](#页内位图)与预览保持固定配色。
 - `vector` 的 `opacity` 在图形合成后生效。指定 `foreground` 时底图和前景各自应用一次。VWF 轨迹仍使用自己的颜色和透明度。
 
-[Deck 的磁带图](../examples/watchface/deck/art/tape.svg)把标签和固定色外壳画在一起，两个卷轴单独用 `symbol`。看[换色后的原厂固件画面和细节](WATCHFACE-SVG.md#deck-的配色和双卷轴)。
+[Deck 的磁带图](../examples/watchface/deck/art/tape.svg)把标签和固定色外壳画在一起，两个卷轴单独用 `symbol`。
 
 ### SVG 图内位图
 
@@ -429,7 +429,7 @@ velalab inspect dist/main.face
 </vector>
 ```
 
-按 SVG 绘制顺序，指定元素及其后面的内容都会盖在所有 VWF 路径上。省略 `foreground` 时整张图都在路径下面。前后两层各自只画一次，透明边缘可以裁去，点击框仍是完整的 `vector`。见 [Transit](../examples/watchface/transit/Transit.vwf) 的 `#rail` 和 `#bridge`，列车沿渐变底轨行驶，[经过桥柱时会被挡住](WATCHFACE-SVG.md#transit-的列车和桥梁)。若所有路径都被 `media` 排除，只生成一张图。
+按 SVG 绘制顺序，指定元素及其后面的内容都会盖在所有 VWF 路径上。省略 `foreground` 时整张图都在路径下面。前后两层各自只画一次，透明边缘可以裁去，点击框仍是完整的 `vector`。见 [Transit](../examples/watchface/transit/Transit.vwf) 的 `#rail` 和 `#bridge`，列车沿渐变底轨行驶，经过桥柱时会被挡住。若所有路径都被 `media` 排除，只生成一张图。
 
 可以在平移、缩放或旋转的组内指定分界。带整组透明度、裁剪、蒙版或滤镜的组需要整体保留。把 ID 放在组上，或直接引用其中第一个绘制的图形，编译器会把整个组连同效果移到前景。若组内还有需要留在底图的内容，会提示重新选择分界。前景不支持依赖底图的混合模式。分界两边的水平线或竖直线也能保留渐变和图案描边。此类线条没有填充面积，建议设置 `gradientUnits="userSpaceOnUse"` 或 `patternUnits="userSpaceOnUse"`。编译器会按需让 usvg 单独渲染这些笔画。若图内样式显式取消了隔离并收到分层提示，可给该线加一层 `<g>`。
 
@@ -449,7 +449,7 @@ velalab inspect dist/main.face
 - `fill`、`stroke` 各取 `#RRGGBB`、`#RGB`、`palette`、`linear-gradient(…)` 或 `none`。默认无填充也无描边，静态路径至少指定一项。同一路径用配色时不能混入固定色。`fill-rule` 默认 `nonzero`，需要按奇偶挖孔可设 `evenodd`。
 - `stroke-width` 按最终外框计算，默认 4px，取整后 1–1024 像素。`stroke-linecap` 取 `round`、`butt` 或 `square`。后两种为平头和方头，方头在端点外再延伸半个线宽。游标位置始终按路径本身的长度计算。`stroke-linejoin` 取 `round`、`bevel` 或 `miter`。端点和连接处默认圆形。先填充再描边，整层共用一次 `opacity`。
 - `stroke-dasharray` 按“线长、间隔”交替指定一组非负长度，用空格或逗号分隔。奇数项重复一遍，全零或 `none` 画实线。`stroke-dashoffset` 指定开始时已走过的长度，默认 0，可为负。只用于 VWF 的 `path`。两者都按最终尺寸计算，纯数字和 `px` 表示像素，也可用视口单位或 `calc()`。百分比以外框对角线长度除以 √2 为基准。每条路径展开后最多 16,384 条绘制指令。
-- 静态图案在编译时生成，可合入 `bitmap`、随组旋转或按条件显隐。单独指定 `action` 时点击区域为整个矩形。固件无需 SVG 解析器。见[实测输入与触摸边界](WATCHFACE-FIRMWARE.md#路径与原生热区)。
+- 静态图案在编译时生成，可合入 `bitmap`、随组旋转或按条件显隐。单独指定 `action` 时点击区域为整个矩形。固件无需 SVG 解析器。
 
 ### 页内位图
 
@@ -484,7 +484,7 @@ velalab inspect dist/main.face
 - 根元素下的位图按每页的 `media` 和 CSS 重新绘制。例如将 `<bitmap id="n0" class="cell">…</bitmap>` 到 `n9` 写在 `watchface` 下。亮屏和息屏分别用 `<digits value="{minute}" cells="2" leading-zero="true" src="#n{digit}"/>`，在 `@media (page:aod)` 下调小 `.cell` 和笔画宽度，即可共用一套路径。只用于一页的大幅图片宜在页内声明，或给它指定 `media="(page:screen)"`，减少构建时的绘制。
 - 内容可以用 `group`、`row`、`column` 布局，绘制无动作、无数据绑定的 `rect`、`path`、`image`、`ticks`、固定角度的 `hand`、固定进度的 `line`、`arc`、`gauge`、完整 SVG 和本地字体静态文字。系统文字、固件面板、配色变量和运行时显隐都不能合入位图。需要更新的读数直接叠在主屏或息屏上。点击动作写在使用处。
 - `#id` 可以代替一张静态图片的路径，包括 `preview`、图片数字的各个字形、图集或动画的 `frame`、指针、进度条素材、编辑缩略图和焦点图。原有的尺寸与帧数要求照常检查。GIF 和 APNG 容器仍使用文件路径。
-- 编译时按绘制顺序合成并复用相同像素的图片，不写中间文件。把多层固定装饰做成一张可以减少控件数，合成范围过大时也会增加解码内存。尽量按内容设定尺寸。[运行记录](WATCHFACE-FIRMWARE.md#页内位图与预览)。
+- 编译时按绘制顺序合成并复用相同像素的图片，不写中间文件。把多层固定装饰做成一张可以减少控件数，合成范围过大时也会增加解码内存。尽量按内容设定尺寸。
 
 ### 按目标选择图层
 
@@ -581,7 +581,7 @@ velalab inspect dist/main.face
 - 先取读数除以 `period` 的余数。默认用 `floor(余数 × 帧数 / period)` 选帧，序号从 0 开始。第一例的秒个位从 0 到 9 显示 A A B B C A A B B C。若自行分段，每帧都写 `at`，从 0 起严格递增，小于周期。第二例每四分钟分别显示 low、mid、mid、high。
 - 使用有明确上限的非负整数源，如 `hour24`、`minute`、`second_ones`、`battery`。常规帧至少 2 张，最多等于周期。周期是整数，最多为该源上限加 1。不能和逐帧 `value`、`default` 或 `labels` 混用。`missing`、`hide-missing` 仍单独处理无读数。
 - 周期从读数 0 开始，读数回零时也回到第一帧。每 2 或 5 分钟重复可用 `minute_ones` 缩小图集，周期为 4 要用 `minute`，否则从 9 到 0 会提前重置。日期从 1 开始，按实际数值取余。
-- 编译器生成一条原生状态图记录，按数据源本身的刷新节奏变化。息屏请选分钟或更慢的读数，实际频率由固件决定。见[完整示例](../compilers/watchface/fixtures/phases.xml)和[固件对照](WATCHFACE-FIRMWARE.md#息屏时钟和帧动画的刷新路径)。
+- 编译器生成一条原生状态图记录，按数据源本身的刷新节奏变化。息屏请选分钟或更慢的读数，实际频率由固件决定。见[完整示例](../compilers/watchface/fixtures/phases.xml)。
 
 ### 点按切换动画片段
 
@@ -605,8 +605,8 @@ velalab inspect dist/main.face
 ```
 
 - `clip` 用 `src` 引入 GIF 或 APNG，也可以放 `frame`。不同段允许不同数量的帧，所有帧的宽高要一致。段上可写 `media`，也可用 `play` 覆盖父级顺序。`clip` 与 `frame` 不能直接并列。
-- 分段时 `repeat` 统一由 `animation` 指定，默认每次播 1 遍，0 为持续循环。每次触发只播放选中的那一段，播放完不会顺序接到下一段。触摸范围由动画图片的矩形决定。亮屏、回到表盘也可能使固件播放或切换片段，不能用来保存用户选择。[实测结果与差异](WATCHFACE-FIRMWARE.md#点按切换动画片段)。
-- `pause-frame` 可选。单段写在 `animation`，多段写在各自 `clip`。用**输入**的帧序号，从 0 起。编译器会处理倒放和补帧后的编号。它指定固件收到暂停事件时可取用的画面。有限循环自然结束时仍停在末帧。观察到暂停帧的场景有限，见固件记录。
+- 分段时 `repeat` 统一由 `animation` 指定，默认每次播 1 遍，0 为持续循环。每次触发只播放选中的那一段，播放完不会顺序接到下一段。触摸范围由动画图片的矩形决定。亮屏、回到表盘也可能使固件播放或切换片段，不能用来保存用户选择。
+- `pause-frame` 可选。单段写在 `animation`，多段写在各自 `clip`。用**输入**的帧序号，从 0 起。编译器会处理倒放和补帧后的编号。它指定固件收到暂停事件时可取用的画面。有限循环自然结束时仍停在末帧。仅在部分暂停场景中观察到该帧。
 - `interval-ms` 与 `tolerance-ms` 在父级设置，每帧仍可指定 `duration-ms`。每段至少两帧，共用 1–65535 毫秒的间隔，每段补帧后最多 255 帧。编译器对各段的换帧时间点一起求解。比如两段各两帧，一段每帧 170 毫秒，一段 173 毫秒。精确表达超过 255 帧，容差 3 毫秒时可用 7 毫秒、每段 49 帧，容差 4 毫秒时可用 171 毫秒、每段 2 帧。
 - 多段或指定暂停帧时，整份表盘使用 `0x903`，其他样式的普通动画也会按这一版写入。`inspect --details` 中每条 `animation` 的 `clips` 依序给出图集 ID 和实际编码的暂停帧。旧版只有一个图集，不含暂停帧。
 
@@ -700,11 +700,11 @@ velalab inspect dist/main.face
 - 不确定运动方向，或同一份作品要适配不同画布时，可先用 `slices="auto"`。编译器多画一遍所有采样值，按实际变动的像素比较 1–8 块的等分网格。排除单块帧数超限的布局，估计每块裁边后的宽 × 高 × 帧数并求和。在面积距最小值 10% 以内的布局中优先选订阅数少的。格式、透明度和内容会影响压缩率，实际包体不保证最小。希望固定订阅数量或减少编译时间时可以自行指定。
 - 复用 SVG 的路径常只占大图的一小部分。编译器按这条路径全部采样帧的不透明及半透明像素，裁去每块始终空白的边缘，跳过整块空白。未分块时也会裁边。选用 `auto` 的其他控件同样裁边。整幅画面都透明时仍保留一份绑定。位置、渐变坐标、点击区和排版仍按原框计算。
 - 单个整数表示沿长边等分，正方形默认分成列。也可指定列数和行数，例如 `slices="2x2"` 将圆环按四个象限存储，`slices="1x4"` 强制分成四行。总数为 1–8 块，每列至少 1 像素宽，每行至少 1 像素高。
-- 优先让常常一起变化的像素落在同一块里。例如圆环按四列拆分时，边缘两列需要频繁换图，容易先到 255 帧。按四象限划分可以平摊变化，再改为四列两行可进一步减小文件，见[布局与体积对照](WATCHFACE-FIRMWARE.md#圆环的二维分块)。
+- 优先让常常一起变化的像素落在同一块里。例如圆环按四列拆分时，边缘两列需要频繁换图，容易先到 255 帧。按四象限划分可以平摊变化，再改为四列两行可进一步减小文件。
 - 对整圈进度，两个圆头可能在达到上限前就相接。若最后几档仍需分得清，可像[8000 步的渐变圆环](../compilers/watchface/fixtures/ring.xml)一样用 `stroke-linecap:butt`。该例预绘的 801 个采样位置相邻画面都不同。
 - 每块一条原生状态图，压缩连续相同的画面，按原来的数值阈值换帧。上限为 `1 + 254 × 块数` 个采样值，每一块最多 255 帧，缺失帧也占一个位置。若大部分变化只集中在某一块，可能先达到单块上限。
 - 编译时逐帧绘制。裁边或分块时，保留的各帧按裁边、分块去重后的 RGBA 数据合计，单控件上限 128 MiB。每块写出前再补齐到共同边界，单页去重后的生成图片合计仍须在 128 MiB 内。计算量另按原框宽 × 高 × 采样值数估计，最多 2²⁸ 像素，既不裁边也不分块时最多 2²⁵ 像素。
-- 增加分块会增加控件和更新成本。小图、整幅都变化的指针通常不值得拆开。请用 `inspect --details` 比较实际文件大小和图集帧数。`images="auto"` 在手环 9 上会保持同一个图案的真彩混色方式。见[四款固件逐秒对照](WATCHFACE-FIRMWARE.md#分块前后的画面与体积)。
+- 增加分块会增加控件和更新成本。小图、整幅都变化的指针通常不值得拆开。请用 `inspect --details` 比较实际文件大小和图集帧数。`images="auto"` 在手环 9 上会保持同一个图案的真彩混色方式。
 
 ### 连续秒针
 
@@ -804,7 +804,7 @@ velalab inspect dist/main.face
 
 - `targets` 的 `quick_app_shortcuts` 表示支持普通包名。`quick_app_routes` 列出固件内的短名称和目标包名。两者均可写在 `app:` 后，区分大小写。
 - `action="app:wechat"` 和 `action="app:com.tencent.wechatrtos"` 写出原厂短名称 `wechat`。S4 41mm 只能按这个名称找到微信客户端。单写 `action="wechat"` 指向系统支付入口。
-- `app:micar` 在不同目标上会解析成不同包名。`app:appsMarket`、`app:watchfaceMarket` 只见于 S5 41mm。三种路由都有解析证据，尚未验证抵达目标页面。[固件实验](WATCHFACE-FIRMWARE.md#从表盘启动应用)记录了已打开的应用和测试条件。
+- `app:micar` 在不同目标上会解析成不同包名。`app:appsMarket`、`app:watchfaceMarket` 只见于 S5 41mm。三种路由都有解析证据，尚未验证抵达目标页面。
 
 ### 点按选择时区
 
@@ -821,7 +821,7 @@ velalab inspect dist/main.face
 ```
 
 - 把点击区放在页面顶层，可写在 `panel`、`image`、`rect`、`path` 或独立的 `tap` 上。无需长按、缩略图或编辑入口。跨设备的日期卡片替代方案见 [Zone](../compilers/watchface/fixtures/zone.xml)。
-- `labels="abbr"` 生成 43 帧状态图集。`sources --target xmb11` 里 `4014` 的 `abbreviations` 数组按同一编号排列。自绘图标可用 `atlas`，需要自定义地名时改用逐帧的 `text`。同一城市可能有多个编号，不能用缩写反推时差。部分固件的列表时差与第二时钟[实际读数有出入](WATCHFACE-FIRMWARE.md#直接在表盘选择第二时区)。
+- `labels="abbr"` 生成 43 帧状态图集。`sources --target xmb11` 里 `4014` 的 `abbreviations` 数组按同一编号排列。自绘图标可用 `atlas`，需要自定义地名时改用逐帧的 `text`。同一城市可能有多个编号，不能用缩写反推时差。部分固件的列表时差与第二时钟实际读数有出入。
 
 ### 按运动项目选择入口
 
@@ -872,9 +872,9 @@ velalab inspect dist/main.face
 
 - 编译器按页面检查文字里的每个字段、数字、图集、进度、指针、量程上下限和其他分支的条件。个位、十位和完整数值共用同一读数。可选组件的每种选择都要成立。
 - 两张卡片可以分别设位置、大小和动作。把两个 `choose` 连续写在同页，共享电量、步数等需要重新采样的读数时，编译器可以把它们放入同一个原生条件组。判断和顺序相同就逐项合并。判断不同也可以共用，例如 [Duet](../compilers/watchface/fixtures/duet.xml) 上卡按秒个位变化，下卡按分钟个位变化。两卡的四种组合都保留各自的动作和绘制顺序。
-- 不同判断的组合要能放进目标的 `max_branches` 和条件表。若都比较同一个有界时钟字段，可以只写可能出现的组合和默认项。中间插入其他控件、使用 `cycle`，或判断不同且有滚动文字、动画或应用控件时，不会合并。常驻的第三处订阅仍会影响读数，见[实际点击和刷新](WATCHFACE-FIRMWARE.md#不同条件的相邻卡片)。
+- 不同判断的组合要能放进目标的 `max_branches` 和条件表。若都比较同一个有界时钟字段，可以只写可能出现的组合和默认项。中间插入其他控件、使用 `cycle`，或判断不同且有滚动文字、动画或应用控件时，不会合并。常驻的第三处订阅仍会影响读数。
 - 唯一的条件源是电量时，同页面还可有常驻电量。若条件同时依赖电量和秒数，秒数的变化也可能重建控件，此时不能依赖电量通知。
-- 活动数据（步数、距离、热量、站立、运动分钟）与活动目标（步数、热量、站立、运动时长）使用两份缓存。只显示目标不能让步数持续更新，反过来也一样。四种活动进度都能保持两份缓存更新。见[步数增长](WATCHFACE-FIRMWARE.md#轮换期间步数增长)与[目标首次取值](WATCHFACE-FIRMWARE.md#活动目标首次取值)。
+- 活动数据（步数、距离、热量、站立、运动分钟）与活动目标（步数、热量、站立、运动时长）使用两份缓存。只显示目标不能让步数持续更新，反过来也一样。四种活动进度都能保持两份缓存更新。
 - 若某类读数只在分支里短暂出现，编译器会从这一类中挑选未占用的字段，生成一张 1×1 透明的单帧状态图维持订阅。两类都需要时优先共用一条进度记录。常驻控件或条件已经保持相应缓存时，不重复生成。没有空闲字段时，请将一个读数或进度放在条件组外。
 - 时钟可以反复使用。蓝牙状态、闹钟等读数缺少可靠的切换初值，请放在分支外。各分支相同位置、样式、顺序的读数可以保持常驻，前后图层仍按原顺序绘制。自动排版的容器会整体处理。参见 [Shift](../examples/watchface/shift/Shift.vwf)。
 - 当前天气与条件组同页时查 `conditional_weather`。Watch S3 和 REDMI Watch 5 eSIM 的部分固件在换组时把 23°C 读成 5888，即使条件只看时间。编译器对含当前天气的这类页面改用下文的状态图。需要动态切换文字或动作时，按 `media="(supports: conditional_weather)"` 选择布局。单独的预报、日出日落及其他页面不受这项限制。
@@ -900,7 +900,7 @@ velalab inspect dist/main.face
 
 编译器按每个字形可能出现的位置生成状态图。数字和单位直接复用原图，保留对齐、前导零、字距、刷新间隔和缺失值显示。位图单位需与数字等高，数字间距需让下一个字形向右前进。此方式不支持旋转数字、小数、负数或任意步数总值。保持读数不变、只变背景可减少记录数。系统字体不允许在这类分支里变色，可用 `media="(supports: conditional_groups)"` 选择完整条件组，另给其余设备指定本地字体。
 
-同源图集可以改位置、旋转角度和帧表。例如判断湿度小于 20，低湿时把图标放左边并在 7 处换帧，其余时候放右边，只给湿度 55 一幅特殊图。没有湿度时进入 `otherwise` 的 `missing`。每个图集的序号、`at` 阈值或 `value` 精确匹配、`default` 和 `hide-missing` 保留各自的含义。编译器会合并相邻的相同图片，每个位置最多 254 个数值区间，另留一帧给无数据。见[原厂对照](WATCHFACE-FIRMWARE.md#单源图集的分支与阈值)。
+同源图集可以改位置、旋转角度和帧表。例如判断湿度小于 20，低湿时把图标放左边并在 7 处换帧，其余时候放右边，只给湿度 55 一幅特殊图。没有湿度时进入 `otherwise` 的 `missing`。每个图集的序号、`at` 阈值或 `value` 精确匹配、`default` 和 `hide-missing` 保留各自的含义。编译器会合并相邻的相同图片，每个位置最多 254 个数值区间，另留一帧给无数据。
 
 ```xml
 <choose style="top:140px;height:44px">
@@ -1006,6 +1006,6 @@ velalab inspect dist/main.face
 2. [main.lua](../examples/watchface/pocket/lua/main.lua) 按 `lv.HOR_RES()` 和 `lv.VER_RES()` 放置卡片。只在初始化时创建三个视图、绑定各按钮的 `lv.EVENT.CLICKED`。切换时给旧容器加 `lv.FLAG.HIDDEN`，移除新容器的同一标记。两个计数器是脚本内变量。返回主页再进入时保留数值，不承诺入口销毁后仍保存。水滴使用 `SCRIPT_PATH .. "drop.bin"`，由 `lua-images="native"` 将声明的 PNG 按设备色深转换。
 3. 底部的 `<panel action="lua:lua/guide.lua" media="(supports:lua_shortcuts)">` 交给原厂系统打开独立的 [Guide](../examples/watchface/pocket/lua/guide.lua)。右滑返回。其余设备用 `(lacks:lua_shortcuts)` 提供倒计时。这个能力只影响独立入口，前两项没有这项依赖。
 
-从仓库根目录执行 `velalab build examples/watchface/pocket --target xmb10`。安装后依次点 COUNTERS、WATER、+ 1、BACK、BREAKS、+ 1、BACK、HOME。主页应显示 1 cup 和 1 break。见[原厂固件实测](WATCHFACE-FIRMWARE.md#pocket-的三个视图与独立指南页)。
+从仓库根目录执行 `velalab build examples/watchface/pocket --target xmb10`。安装后依次点 COUNTERS、WATER、+ 1、BACK、BREAKS、+ 1、BACK、HOME。主页应显示 1 cup 和 1 break。
 
-要检查混排，请用 [Layers 的脚本](../examples/watchface/layers/lua/main.lua) 和 `xmb10`，唤醒后隔一两秒截两帧，同时观察原生秒值与脚本计数。位图字形要看截图，`widget-tree` 不会把它们还原成字符串。实际测过的机型、固件、编辑和息屏画面见[验证记录](WATCHFACE-VALIDATION.md)。交付前请在自己的目标上复核，尤其注意同尺寸设备的文字、脚本和实时条件差异。
+要检查混排，请用 [Layers 的脚本](../examples/watchface/layers/lua/main.lua) 和 `xmb10`，唤醒后隔一两秒截两帧，同时观察原生秒值与脚本计数。位图字形要看截图，`widget-tree` 不会把它们还原成字符串。交付前请在自己的目标上复核，尤其注意同尺寸设备的文字、脚本和实时条件差异。

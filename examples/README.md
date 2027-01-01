@@ -23,7 +23,7 @@ velalab build examples/watchface/flight --target xmb10p --output out/band10pro
 velalab build examples/watchface/flight --target xmws5 --output out/watchs5
 ```
 
-选择与你的设备匹配的文件安装。试着改变系统时间，看看纸飞机的位置怎样随秒数变化。[不同屏幕上的运行结果](../docs/WATCHFACE-SVG.md#flight-逐秒核对)
+选择与你的设备匹配的文件安装。试着改变系统时间，看看纸飞机的位置怎样随秒数变化。
 
 ### 看原生控件和 Lua 如何一起刷新
 

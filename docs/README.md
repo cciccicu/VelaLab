@@ -11,7 +11,7 @@
 | 项目 | 从例子学 | 查细节 |
 | --- | --- | --- |
 | 快应用 | [三个单页应用](../examples/quickapp/README.md) · [两页计数器](../skills/velalab-quickapp/references/tally.md) | [导入官方工程与发布签名](CLI.md#快应用工程) · [UX 语法](../skills/velalab-quickapp/references/ux.md) · [不同屏幕的布局](../skills/velalab-quickapp/references/screens.md) |
-| 表盘 | [带息屏的时钟](../skills/velalab-watchface/references/dial.md) · [Flight](../examples/watchface/flight/) | [VWF 语法](WATCHFACE-SOURCE.md) · [编译目标](../compilers/watchface/PROFILES.md) · [FPRJ 等已有工程](../compilers/watchface/README.md) · [SVG](WATCHFACE-SVG.md) |
+| 表盘 | [带息屏的时钟](../skills/velalab-watchface/references/dial.md) · [Flight](../examples/watchface/flight/) | [VWF 语法](WATCHFACE-SOURCE.md) · [编译目标](../compilers/watchface/PROFILES.md) · [FPRJ 等已有工程](../compilers/watchface/README.md) · [SVG](WATCHFACE-SOURCE.md#完整-svg) |
 | Canopus | [C 和 Rust 计分器](../skills/velalab-canopus/references/score.md) · [Hydration](../examples/canopus/hydration/) | [环境和构建](CANOPUS.md) · [选固件、部署和激活](CANOPUS-DEVELOPMENT.md#首次运行一个新模块) · [公开版 Manager](CANOPUS-PUBLIC.md) |
 
 ## 在模拟器上调试
@@ -56,4 +56,4 @@
 
 [参与开发和源码目录](../CONTRIBUTING.md) · [设计原则](DESIGN.md) · [项目计划](PLAN.md) · [上游与补丁](../third_party/README.md)
 
-查某项能力实际在哪些设备上跑过，见[模拟器实测](RESULTS.md)、[Guest Tools 实测](GUEST_RESULTS.md)、[表盘验证](WATCHFACE-VALIDATION.md)及[表盘数据源](WATCHFACE-FIRMWARE.md)。
+选设备时可以对照[快应用固件支持](FIRMWARE_COVERAGE.md)、[表盘编译目标](../compilers/watchface/PROFILES.md)和 [Canopus 开发版兼容表](CANOPUS-DEVELOPMENT.md#开发版与公开版的固件支持)。
