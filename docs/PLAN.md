@@ -6,7 +6,7 @@ VelaLab 让开发者和 AI 使用同一份工程和同一台模拟器。你可�
 
 | 能力 | 已实现 | 实测范围 |
 |---|---|---|
-| 模拟器 | [14 款设备、55 个板型](DEVICES.md)，按需选择固件。虚拟蓝牙、屏幕、输入、只读控件树、[日志与调试](CLI.md#从快应用日志定位错误)和[传感器](SENSORS.md) | 部分板型仍标注实验性支持，可直接创建。[国际版快应用限制](DEVICE-STABILITY.md)按机型与固件版本生效 |
+| 模拟器 | [14 款设备、55 个板型](DEVICES.md)，按需选择固件。虚拟蓝牙、屏幕、输入、只读控件树、[日志与调试](CLI.md#从快应用日志定位错误)和[传感器](SENSORS.md) | [155 种组合启动过原厂系统，145 种完成快应用操作验证](FIRMWARE_COVERAGE.md)。[国际版快应用限制](DEVICE-STABILITY.md)按机型与固件版本生效 |
 | 调试 | 从固件日志读取快应用 Console 和 JS 异常，按次启动 GDB 与 NSH 串口 | 手环 9 Pro 与手环 10 读回 JS 异常栈，手环 9 Pro 在启动早期执行 NSH，并通过 GDB 读寄存器 |
 | 工程与构建 | 在当前目录初始化三类工程，识别工程，检查和显式安装环境，独立构建，检查产物 | Windows 已构建 AIoT 快应用、Canopus C、Rust 与 C 混合模块、Lua 与 [GMF 表盘](../compilers/watchface/AUTHORING.md#gmf-wfdefjson)。Linux 已构建 AIoT 快应用和 Canopus 模块 |
 | 部署 | 单台或多台安装、列表读回和状态确认 | BES 与玄戒均已运行自研表盘。四款手环通过公开 Manager 完成 Canopus 部署及激活，Windows 手环 10 验证了[喝水记录模块](CANOPUS.md#手环-10-的实测结果) |
@@ -19,13 +19,11 @@ VelaLab 让开发者和 AI 使用同一份工程和同一台模拟器。你可�
 
 [CLI](../apps/cli/) 和 [模拟器 MCP](../apps/emulator-mcp/) 各自定义参数和输出，共用模拟器接口。CLI 通过[工程库](../crates/project/)调用[快应用构建适配](../compilers/quickapp/)、[Canopus 构建库](../compilers/canopus/)和[表盘编译器](../compilers/watchface/)。[模拟器](../emulator/)负责实例、安装和运行。每台运行中的设备由一个 `velalab-emulator` 进程管理，编译和检查产物无需启动该进程。
 
-**VS Code 插件是面向开发者的完整工作环境。** 按 VS Code 原生工作区的每个根目录识别工程。当前文件所属的工作区文件夹决定构建哪个工程，多个入口可手动选择。提供环境检查与一键安装、创建项目、构建打包、选择设备、运行和调试。先让常用操作连贯，再按实际需要补编辑辅助。
+**VS Code 插件是面向开发者的完整工作环境。** 按 VS Code 原生工作区的每个根目录识别工程。当前文件所属的工作区文件夹决定构建哪个工程，多个入口可手动选择。提供环境检查与一键安装、创建项目、构建打包、选择设备、运行和调试。见[在 VS Code 中运行示例](QUICKAPP.md#在-vs-code-中运行示例)。
 
 **Agent 直接阅读工程文件，用 CLI 构建，用模拟器 MCP 或 CLI 操作设备。** CLI 管理工具链、构建产物，也提供完整的模拟器命令。模拟器 MCP 返回结构化的设备状态、操作回执和截图。
 
-[Rust 公共接口](RUST.md)负责底层查询、配置和操作回执。CLI 保留终端短命令，[模拟器 MCP](EMULATOR-MCP.md)按资源组织单设备操作。两端各自决定命令、参数和输出形式。
-
-[调试工具](README.md#在模拟器上调试)包括模拟器 Python SDK、更多机型的硬件输入与输出、伴侣联调和运行诊断。SDK 直接绑定 Rust，提供同步调用、异步操作和实时订阅。模拟器图形界面和 VS Code 可以独立推进。
+[Python SDK](../sdk/python/README.md) 直接绑定 Rust，提供同步调用、异步操作和实时订阅。脚本可以接手同一台运行中的设备，反复验证一组操作或[模拟手机收发消息](../examples/quickapp/README.md#传个信)。
 
 **文档和 Skills 分开维护。** [开发文档](../docs/)供人查阅，解释各类工程、命令、机型差异与限制。[Skills](../skills/) 按快应用、表盘、Canopus 和 VelaLab 工具分开，提供针对模型的语法、可构建示例和设备调试步骤。
 
@@ -49,15 +47,14 @@ VelaLab 让开发者和 AI 使用同一份工程和同一台模拟器。你可�
 
 ## 平台选择
 
-优先支持 Windows x64，同时维护 Linux 构建。宿主和模拟器管理使用 Rust，直接从 OTA 创建开发设备。运行模拟器无需 Python、WSL2 或 Docker。自行编译 QEMU 时才需 Python，Windows 使用 MSYS2。
+Windows x64 和 Linux x86_64 提供预编译核心。[macOS](BUILD.md#macos) 面向 Apple Silicon 和 Intel，已提供源码构建方式，尚未在 Mac 上实测。宿主和模拟器管理使用 Rust，直接从 OTA 创建开发设备。运行模拟器无需 Python、WSL2 或 Docker。自行编译 QEMU 时才需 Python，Windows 使用 MSYS2。
 
 [Canopus](CANOPUS.md) 直接复用上游的清单、ELF 与打包库，由 [Canopus 编译器](../compilers/canopus/)调用本机工具。Windows 使用原生程序，无需 WSL2。模块运行还需匹配固件的 Manager 和 Supervisor。
 
-## 开发顺序
+## 后续重点
 
-1. **验证设备端行为。** 补齐缺少的固件和应用服务验证，继续核对表盘显示、交互、控件树和 Canopus 模块在不同设备上的实际效果。
-2. **完善日常开发流程。** 用实际工程验证从环境准备到设备运行的操作，按真实需求补 CLI 和模拟器 MCP。
-3. **接入图形交互。** 独立模拟器窗口和 [VS Code 插件](../apps/vscode/README.md) 已接入。扩展用独立 Rust 子进程调用工程库和模拟器，双方共享实例。接下来在三类工程上核对实际部署和日志体验。
-4. **验证 Skills。** 已由独立模型跑通快应用构建、安装、页面检查和 Python 双向通信。下一步继续观察复杂页面的调试过程，补充实际遇到的语法和设备差异。
+- 按机型和固件记录快应用、表盘和模块的实际运行情况。启动系统、安装成功和应用可以正常使用分别验证。
+- 在三类工程中检查 VS Code、独立窗口和脚本能否接手同一台设备，保留现场并读到相同的日志。
+- 用可运行的示例完善 Skills，优先补充实际开发时遇到的语法和设备差异。
 
-暂缓完整 DevTools 和 JavaScript 断点。[官方 SDK 镜像](OFFICIAL.md)作为独立的快应用调试入口，由用户显式选择。OPPO、vivo 等额外编译目标仅作为后续实验，保留 Vela 源码直接交给 AIoT Toolkit 的默认路径。
+[小米官方模拟器](OFFICIAL.md)提供独立的快应用调试入口。通用 SDK 镜像的结果不能替代目标机型的原厂固件验证。完整的 JavaScript 断点与单步调试暂未纳入计划。

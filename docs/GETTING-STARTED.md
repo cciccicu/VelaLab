@@ -1,33 +1,53 @@
-[VelaLab](../README.md) / [文档](README.md)
+[VelaLab](../README.md) / [文档](README.md) / 快速开始
 
 # 第一次使用 VelaLab
 
-下面用小米手环 10 跑一个显示 **Hello Vela** 的快应用，再装一张自己的表盘。全程在电脑上完成，无需连接手环或手机。已有 `.rpk` 或 `.face` 文件，可以直接[创建设备](#创建小米手环-10)。
+先安装 VelaLab，再创建一台小米手环 10。下面会在手环上运行一个显示 **Hello Vela** 的快应用，改掉首页文字，最后换一张表盘。整个过程都在电脑上完成。
+
+[下载安装](#安装) · [创建设备](#创建小米手环-10) · [运行快应用](#运行第一个快应用) · [安装表盘](#给手环换张表盘) · [排查问题](#调试和关机)
 
 ## 安装
 
-[一行命令安装](../README.md#安装)适合使用 CLI 或 AI 助手的开发者。新装时只安装核心组件，完成后执行 `velalab --version`。
+第一次用 Windows，建议下载**安装程序**并选「推荐安装」。已有 `.rpk` 或 `.face` 文件时，装好后直接[创建设备](#创建小米手环-10)，不用准备编译工具。
 
-**Linux x86_64**　脚本需要 curl、tar 和 sha256sum。预编译包以 Debian 12 为基准，运行 QEMU 需要 GLib、Pixman、zlib 和 libatomic。程序安装到 `~/.local/opt/velalab`，命令链接在 `~/.local/bin`。如果这个目录不在 PATH 中，将 `export PATH="$HOME/.local/bin:$PATH"` 写入当前 shell 的启动文件并重新打开终端。
-
-**macOS**　同一个 [Shell 脚本](../site/install.sh)会下载对应版本的源码，在本地构建核心组件。请先按 [macOS 构建说明](BUILD.md#macos)安装依赖和 Guest Tools 编译目标。这个流程尚未在 Mac 上实测。
-
-**Windows x64**　从 [Releases](https://github.com/cciccicu/VelaLab/releases) 查看可用版本。拿到 `VelaLab-版本-Windows-x64-Setup.exe` 后运行安装程序，保留「将 VelaLab 加入当前用户的命令搜索路径」。想跟着图形界面操作，选择「推荐安装」。
-
-| 组件 | 什么时候需要 |
+| 需要 | 下载与安装 |
 | --- | --- |
-| 核心组件 | 包含完整模拟器、命令行、MCP 服务和内置表盘编译器。只用脚本或 AI 可以只装这一项 |
-| VelaLab Emulator UI | 想看到设备窗口、用鼠标操作、拖入文件或打开调试面板 |
-| 编辑器扩展 | 想在 [VS Code](../apps/vscode/README.md) 中构建和运行。它可以独立于图形界面安装 |
-| [Python SDK](../sdk/python/README.md) | 想写自动化脚本或模拟手机通信。用运行脚本的 Python 单独安装 |
+| Windows x64 | [下载安装程序](https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/VelaLab-0.3.2-Windows-x64-Setup.exe)。核心必装，图形界面和 VS Code 扩展分别勾选。保留「将 VelaLab 加入当前用户的命令搜索路径」 |
+| Linux x86_64 | [下载核心压缩包](https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/VelaLab-0.3.2-Linux-x86_64.tar.gz)，或用下方脚本安装。需要桌面窗口时按 [Linux 构建说明](BUILD.md#linux)编译 |
+| macOS | 提供 [Apple Silicon 和 Intel 的源码构建步骤](BUILD.md#macos)，尚未在 Mac 上实测 |
+| 已装核心，只缺 VS Code 扩展 | [下载 VSIX](https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/velalab-0.3.7.vsix)。在 VS Code 1.106 或更新版本中打开「扩展 → … → 从 VSIX 安装」。Windows 双击文件可能打开 Visual Studio 的安装程序 |
+| Python 自动化 | [Python SDK](../sdk/python/README.md#从源码构建与验证)单独安装到运行脚本的解释器。0.3.2 预发布版未附 Python wheel |
 
-**从源码构建**　见 [Windows](BUILD.md#windows-宿主)、[Linux x86_64](BUILD.md#linux) 或 [macOS](BUILD.md#macos)。本页的命令行示例会用到 QEMU 和 Guest Tools，构建时在 Windows 加 `-Guest` 或 `-EmulatorUI`，在 Linux 和 macOS 加 `--guest` 或 `--emulator-ui`。把构建目录下的 `bin` 加入 PATH。
+以上下载对应 [VelaLab 0.3.2 预发布版](https://github.com/cciccicu/VelaLab/releases/tag/v0.3.2)，配套扩展版本为 0.3.7。其他版本见 [Releases](https://github.com/cciccicu/VelaLab/releases)。
 
-重新打开终端，运行 `velalab --version`。如果找不到命令，先检查当前终端是否能找到安装目录下的 `bin`。Windows 默认安装位置是 `%LOCALAPPDATA%\Programs\VelaLab`。
+### 只安装核心组件
+
+核心包含原厂固件模拟器、命令行、MCP 服务、VS Code 后端和表盘编译器。固件按需下载。用 AI 助手、命令行或 VS Code 调试都可以省去独立桌面窗口。
+
+**Windows x64**　在 PowerShell 里执行[安装脚本](../site/install.ps1)。首次安装只选核心，升级沿用原有组件选择。
+
+```powershell
+irm https://velalab.ccicc.icu/install.ps1 | iex
+```
+
+**Linux x86_64**　[安装脚本](../site/install.sh)需要 curl、tar 和 sha256sum。预编译包以 Debian 12 为基准，运行 QEMU 需要 GLib、Pixman、zlib 和 libatomic。
+
+```sh
+curl -fsSL https://velalab.ccicc.icu/install.sh | sh
+```
+
+### 确认安装
+
+重新打开终端，执行 `velalab --version`。如果找不到命令，检查下面的目录是否在 `PATH` 里。
+
+- Windows 默认安装在 `%LOCALAPPDATA%\Programs\VelaLab`，命令在其 `bin` 目录。
+- Linux 脚本将程序放在 `~/.local/opt/velalab`，把命令链接到 `~/.local/bin`。需要时把 `export PATH="$HOME/.local/bin:$PATH"` 加到 shell 启动文件中。
+
+若要从源码构建，请看[构建说明](BUILD.md)。使用 AI 助手时，先[配置 MCP](EMULATOR-MCP.md#连接客户端)，再按工程类型选择 [Skills](../skills/README.md)。
 
 ## 创建小米手环 10
 
-选下面一种方式即可。窗口和命令行可以操作同一台设备，**不用创建两次**。
+窗口、VS Code 和命令行共用本机实例，**任选一种方式创建一次即可**。如果主要在编辑器里工作，可以直接走[在 VS Code 中运行示例](QUICKAPP.md#在-vs-code-中运行示例)这条路径。
 
 ### 用窗口创建设备
 
@@ -52,7 +72,7 @@ velalab device band10 status
 
 ## 运行第一个快应用
 
-首次准备快应用工具链需要 Node.js 和 npm。先运行 `velalab toolchain check quickapp`，如果提示尚未安装 Toolkit，执行 `velalab toolchain install quickapp`。同一套工具可以供多个工程使用。
+如果只做表盘，可以[直接跳到下一节](#给手环换张表盘)。首次准备快应用工具链需要 Node.js 和 npm。先运行 `velalab toolchain check quickapp`，如果提示尚未安装 Toolkit，执行 `velalab toolchain install quickapp`。同一套工具可以供多个工程使用。
 
 在你平常放工程的目录打开终端。下面的命令会新建一个 `hello` 文件夹。
 
@@ -97,7 +117,7 @@ velalab device band10 quickapp restart com.example.hello
 
 ## 给手环换张表盘
 
-另外打开一个终端，在 `hello` 工程外新建 `clock` 文件夹。表盘编译器随核心提供，无需安装快应用工具链。
+另选一个空目录，在其中新建 `clock` 文件夹。表盘编译器随核心提供，无需安装快应用工具链。
 
 ```sh
 mkdir clock
@@ -109,7 +129,7 @@ velalab device band10 watchface install dist/main.face
 
 `xmb10` 是手环 10 的[表盘编译目标](../compilers/watchface/PROFILES.md)。打开 `main.vwf`，可以分别修改亮屏和息屏时钟。重新构建并安装即可更新同一张表盘。固件一般会自动切换，若仍显示旧表盘，执行 `velalab device band10 watchface list` 检查当前选中项。
 
-更多例子见 [VWF 语法](WATCHFACE-SOURCE.md) 和[示例工程](../examples/README.md)。想写原生模块，先看 [Canopus 开发指南](CANOPUS.md)，它需要匹配具体固件版本。
+想支持其他屏幕，可以看[同一份 VWF 如何编译出三种布局](WATCHFACE-SOURCE.md#一份表盘适配三种屏幕)和[表盘示例](../examples/watchface/README.md)。想写原生模块，先看 [Canopus 开发指南](CANOPUS.md)，它需要匹配具体固件版本。
 
 ## 调试和关机
 

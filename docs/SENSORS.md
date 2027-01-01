@@ -1,8 +1,8 @@
-# 模拟传感器和供电
+# 模拟传感器、供电和音频
 
 在运行中的实例上执行 `velalab device <实例名> hardware`，查看这台设备可以改变的输入、当前值和采样次数。写入后，QEMU 把新值保持到下次设置或实例重启。固件负责开关传感器、选择量程和采样率、转换坐标、滤波，再把读数发给应用。无需在被调试的应用里加代码。
 
-音频另见[编解码器和麦克风](https://github.com/cciccicu/qemu-miwear/commit/e7449752742a5e40c7dafab6d671776f91d98285)以及[REDMI 原厂媒体服务与扬声器](https://github.com/cciccicu/qemu-miwear/commit/06530d78b7af3e40f111245e6912dc37fafcaec2)。采样输入与捕获目前只有 QEMU 侧入口。
+[支持的机型](#机型) · [传感器参数](#参数) · [麦克风和音频输出](#麦克风和音频输出) · [Rust 与 MCP](#rust-与模拟器-mcp)
 
 ## 快速示例
 
@@ -56,6 +56,25 @@ velalab device s5 hardware acceleration 0 0 1000
 | `temperature 258` | 玄戒片上温度监测 ADC 原始码 0–1023。与气压计温度相互独立 |
 | `gnss 12345670 -141234560 567 200 600` | WGS84 纬度、经度（微度），高度（分米），速度（厘米/秒），航向（十分之一度）。经纬度范围分别为 ±90°、±180°，高度 -10000–100000 分米，速度 0–10000 厘米/秒，航向 0–3599 |
 | `gnss-off` | 模拟定位信号丢失。宿主不读取电脑的位置 |
+
+## 麦克风和音频输出
+
+在 [VelaLab Emulator UI](DESKTOP.md#调试工具) 中打开「硬件模拟 → 音频」，可以用 WAV 文件模拟麦克风，也可以把设备播放的声音另存为 WAV。用命令行时，先把 `watch` 换成运行中的实例标识，执行 `velalab device watch audio status` 确认机型支持录放音，并查看可用的输出端口。
+
+**测试录音**　准备一段整数 PCM 格式的 WAV，执行 `velalab device watch audio feed voice.wav`，再在应用里开始录音。重新查看 `audio status`，麦克风的「已读取」帧数增加才说明设备读到了输入。若提示格式不匹配，设备收到的是静音。用 `velalab device watch audio clear` 清空队列，换用采样率、声道数和位深都与录音格式一致的文件。
+
+**检查播放效果**　在应用播放声音前开始捕获，播放结束后停止并导出。以下命令使用内置输出。如果声音走独立扬声器，且状态里列出了 `speaker-i2s`，请把三条命令中的 `internal-dac` 都换成 `speaker-i2s`。
+
+```sh
+velalab device watch audio capture internal-dac on
+# 在设备上播放一段声音，等播放结束后再执行下面两条命令
+velalab device watch audio capture internal-dac off
+velalab device watch audio export internal-dac playback.wav
+```
+
+重新开始捕获会替换该端口上次的记录。导出时请指定新文件名。原始 PCM 参数见[命令行参考](CLI.md#外设和音频)，自动化操作见 [MCP 的 device_audio](EMULATOR-MCP.md#音频)。
+
+硬件实现见 QEMU 的[编解码器和麦克风](https://github.com/cciccicu/qemu-miwear/commit/e7449752742a5e40c7dafab6d671776f91d98285)和 [REDMI 原厂媒体服务与扬声器](https://github.com/cciccicu/qemu-miwear/commit/06530d78b7af3e40f111245e6912dc37fafcaec2)。
 
 ## Rust 与模拟器 MCP
 

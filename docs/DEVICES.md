@@ -144,7 +144,7 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 
 ### 手环 11 大陆版本共包
 
-本轮两次读取公开归档时，标签列表相同，附件不同。第二次从 [TC 4.100.215 的同名全量](<https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.q66tc-v4.100.215-dc79cb0d/miwear.watch.q66tc_v4.100.215_full_6c340dca.bin>) 实际下载 66,959,990 字节，SHA-256 为 `6c340dca35b3b09ba12a4f1825684c07450189f64bbe41b03334fa19f4cf9269`，与已实测的普通版、NFC 全量完全相同。目录沿用同一份缓存和服务定义。
+从 [TC 4.100.215 的同名全量](<https://github.com/AstralSightStudios/MiWearFirmwareArchives/releases/download/firmware-miwear.watch.q66tc-v4.100.215-dc79cb0d/miwear.watch.q66tc_v4.100.215_full_6c340dca.bin>) 实际下载 66,959,990 字节，SHA-256 为 `6c340dca35b3b09ba12a4f1825684c07450189f64bbe41b03334fa19f4cf9269`，与已实测的普通版、NFC 全量完全相同。目录沿用同一份缓存和服务定义。
 
 [TC](https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.q66tc-v4.100.215-dc79cb0d/miwear.watch.q66tc_v4.100.215_from_v4.100.139_incremental_f6b8e335.bin) 与[普通版](https://github.com/hrk666666/firmware-archives-public/releases/download/firmware-miwear.watch.q66cn-v4.100.215-382e2833/miwear.watch.q66cn_v4.100.215_from_v4.100.139_incremental_f6b8e335.bin) 从 .139 升至 .215 的增量文件逐字节相同，均为 10717410 字节。TC 的 .215 直接使用普通版的完整包（SHA-256 前缀 `6c340dca35b3`），没有应用增量。八个大陆版全量的原厂产品表均记录了 TC 和 U 的板号、产品名和 M2617B1。只给实际核对过的组合共用[版本清单](../emulator/src/model/q66nfc.rs)。不继承其他产品的 AstroBox 或 Canopus 资源。
 
@@ -152,9 +152,9 @@ SDK 只提供上述七套穿戴设备皮肤。表中列出相应屏幕规格的�
 
 ## 已有硬件定义但缺少完整固件
 
-在包含本分支 0018 及之前补丁的 Linux 构建上执行 `libexec/qemu/qemu-system-arm -M miwear,profile=help -display none`。55 个 BES 硬件项中有 53 项能选到完整包。另有两项仅核实到 QEMU 登记，当前[公开来源核对](../scripts/firmware/README.md)没有得到对应的完整 OTA。两款使用 `xring-t1` 的设备不在这份 BES 输出中。
+在 Linux 构建中执行 `libexec/qemu/qemu-system-arm -M miwear,profile=help -display none`。55 个 BES 硬件项中有 53 项能选到完整包。另有两项仅核实到 QEMU 登记，当前[公开来源核对](../scripts/firmware/README.md)没有得到对应的完整 OTA。两款使用 `xring-t1` 的设备不在这份 BES 输出中。
 
-| 设备 | 本机核实 | 上游证据 | 本轮缺口 |
+| 设备 | 本机核实 | 上游证据 | 缺少的验证条件 |
 |---|---|---|---|
 | 小米 Watch S6 46mm | `r62`，best1700，`miwear.watch.r62` | [5.100.007 开机向导、触摸与按键记录](https://github.com/cciccicu/qemu-miwear/blob/e4a57c776e3ef609550ff341fc7d6186a07af611/emu/PROGRESS.md#L202-L207) | 缺完整包，没有实测向导、应用和 Guest Tools |
 | Xiaomi Watch Q64 国际版 | `q64gl`，best1700，`miwear.watch.q64gl` | [4.200.084 和 4.200.026 的硬件、固件导入与本地启动条件](https://github.com/AstralSightStudios/Mirage/blob/48671685ebdbceef696cbdeac1e4f00d00369f93/Q64GL.md) | 上游要求自备 OTA，两版均未在本机启动。不能用 `q63gl` 的存储布局或 AP 代替 |

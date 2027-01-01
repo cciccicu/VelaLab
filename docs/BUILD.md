@@ -1,23 +1,14 @@
 # 构建与创建实例
 
-拿到安装包后，按[快速开始](GETTING-STARTED.md)操作即可。下面列出安装位置、源码构建和固件管理的细节。
+要开发快应用、表盘或 Canopus 模块，可以直接[下载安装 VelaLab](GETTING-STARTED.md#安装)。从源码构建 VelaLab 时，请在仓库根目录运行构建脚本。
 
-从源码运行模拟器需要两部分。Windows 分别构建 [VelaLab 程序](#windows-宿主)和 [QEMU](#windows-qemu)，[Linux](#linux) 和 [macOS](#macos) 可一次构建两者。只编译快应用或表盘时无需启动模拟器。
-
-## GitHub Actions
-
-在仓库的 **Actions** 页面选择工作流，再点 **Run workflow**。
-
-| 工作流 | 运行内容 |
+| 想做什么 | 从这里开始 |
 | --- | --- |
-| [跨平台构建](../.github/workflows/ci.yml) | 推送到 `main`、向 `main` 提交 PR 或手动运行时，原生构建 Windows 和 Linux，并在 Linux 上对 Apple Silicon 和 Intel 执行 `cargo check`。这一步不链接或运行 Mac 应用。 |
-| [单平台原生构建](../.github/workflows/native.yml) | 手动选一个平台构建。需要在 Mac 上验证应用包时，选 `macos-15`（Apple Silicon）或 `macos-15-intel`（Intel）。 |
-
-发布正式版时，跨平台工作流会为四个目标分别做原生构建。原生任务检查命令行、设备预设和 QEMU 机型，Mac 上还会验证本地签名并请求打开应用。任务不下载设备固件，也不验证固件开机。
-
-在运行记录的 **Artifacts** 中下载构建产物。Windows 产物可直接解压，Linux 和 macOS 还需解开其中的 `VelaLab.tar.gz` 以保留可执行权限和符号链接。这些是测试用程序目录，不会自动上传到 Releases。Windows 安装程序仍按下节单独制作。
-
-QEMU 按运行环境、架构和[固定版本文件](../third_party/qemu/source.sh)单独缓存。首次构建、缓存过期或版本变化时才重新编译。要在本地只构建 QEMU，Windows 用 MSYS2 UCRT64 执行 `bash scripts/build-qemu.sh`，Linux 和 macOS 执行 `bash scripts/build-unix.sh --qemu-only --fetch`。
+| 在 Windows 上运行模拟器 | 在 MSYS2 UCRT64 中构建 [QEMU](#windows-qemu)，再用 PowerShell 构建 [Windows 宿主](#windows-宿主) |
+| 在 Linux 或 macOS 上运行模拟器 | [Linux](#linux) 和 [macOS](#macos) 可以一次构建宿主和 QEMU。无桌面环境时可[只构建核心](#命令行与增量构建) |
+| 在编辑器里调试 | [VS Code 插件](#vs-code-插件)使用独立后端，无需构建桌面窗口 |
+| 运行自己的第一台设备 | [新建开发设备](#新建开发设备) · [选择固件](#选择固件) · [程序与数据目录](#程序与数据目录) |
+| 构建或分发程序 | [Windows 安装程序](#windows-安装程序) · [GitHub Actions](#github-actions) · [本地联调 QEMU](#本地联调-qemu) |
 
 ## Windows 安装程序
 
@@ -30,26 +21,23 @@ QEMU 按运行环境、架构和[固定版本文件](../third_party/qemu/source.
 
 安装程序在 `HKEY_CURRENT_USER\Software\VelaLab` 登记 `InstallRoot`，从源码构建时另行登记 `DevelopmentRoot`。VS Code 和 Python 的显式路径优先。自动查找依次使用已安装的程序、命令搜索路径和本地开发版本。用 F5 调试扩展时使用当前源码目录。
 
-制作安装程序前按下文构建 Windows QEMU，准备 Inno Setup 7、Node.js 和 Rust ARM 目标，运行 `.\scripts\build-installer.ps1`。若编译器不在命令搜索路径，传入 `-Compiler "完整路径\ISCC.exe"`。安装程序生成在 `dist/`。
+自行制作安装程序时，先构建 [Windows QEMU](#windows-qemu)，按 [Windows 宿主](#windows-宿主)的说明准备图形界面构建环境，再装好 Inno Setup 7。运行 `.\scripts\build-installer.ps1` 会编译发布版并在 `dist/` 生成安装程序。若编译器不在命令搜索路径，传入 `-Compiler "完整路径\ISCC.exe"`。
 
 ## Windows 宿主
 
-在项目根目录使用 PowerShell 7、Git、Rust 1.95 或更高版本的 MSVC 工具链及 Visual Studio C++ 构建工具。本机使用 Rust 1.97.1。更新程序前先停止正在使用该程序的实例和模拟器 MCP 服务。
+准备 PowerShell 7、Git、Rust 1.95 或更高版本的 MSVC 工具链及 Visual Studio C++ 构建工具。更新程序前先停止正在使用该程序的实例和模拟器 MCP 服务。
+
+执行 `.\scripts\build.ps1` 可构建命令行、MCP 服务、模拟器宿主和 VS Code 后端。脚本会按 [AstroBox 模块清单](../third_party/astrobox/revisions.txt)准备源码和补丁，并按根目录的 `Cargo.lock` 构建 Rust 程序。要启动原厂固件，还需要[单独构建 QEMU](#windows-qemu)。各组件的源码位置见[上游依赖说明](../third_party/README.md)。
+
+需要设备端调试或桌面窗口时，首次构建前先运行 `rustup target add thumbv7m-none-eabi`。然后按需选择下面一种构建方式。
+
+**命令行或 VS Code 调试**　加上 `-Guest` 构建[设备端调试工具](GUEST_TOOLS.md)。
 
 ```powershell
-.\scripts\build.ps1
-```
-
-脚本按照 [AstroBox 模块清单](../third_party/astrobox/revisions.txt)准备源码和补丁，并按根目录的 `Cargo.lock` 构建 Rust 程序。QEMU 单独构建，见下节。上游检出、项目补丁和宿主代码的位置见[上游依赖说明](../third_party/README.md)。
-
-如需[独立 Guest Tools](GUEST_TOOLS.md)，在第一次编译前安装 Rust 官方的 ARM 目标，再加 `-Guest`。QEMU 也要按下文重新构建，不能沿用没有通信设备的旧程序。
-
-```powershell
-rustup target add thumbv7m-none-eabi
 .\scripts\build.ps1 -Guest
 ```
 
-构建 [VelaLab Emulator UI](DESKTOP.md) 请准备 Node.js 和 npm（本机使用 Node.js 24）、WebView2 Runtime，以及上文的 ARM 目标。`-EmulatorUI` 会一起构建 Guest Tools，安装 `apps/desktop` 的前端依赖，再把前端资源嵌入 Windows 程序。无图形界面的默认构建无需这些前端依赖。
+**独立桌面窗口**　构建 [VelaLab Emulator UI](DESKTOP.md) 还需 Node.js、npm 和 WebView2 Runtime。`-EmulatorUI` 会一起构建 Guest Tools，安装 `apps/desktop` 的前端依赖，再把前端资源嵌入 Windows 程序。
 
 ```powershell
 .\scripts\build.ps1 -EmulatorUI
@@ -58,7 +46,9 @@ rustup target add thumbv7m-none-eabi
 
 ## VS Code 插件
 
-各平台构建脚本都会生成扩展所需的 Rust 后端。准备 VSIX、配置安装根目录与开发调试方法见 [VS Code 插件](../apps/vscode/README.md)。使用设备端实时日志和 NSH 需要 Guest Tools。插件在 VS Code 1.106 及以上版本的辅助侧边栏内显示模拟器。Windows 下用 `-Guest` 即可准备插件所需的设备端工具，模拟器图形界面可单独选装。
+使用 VS Code 1.106 或更新版本。已有 VelaLab 核心时，[安装扩展](../apps/vscode/README.md#安装)后即可[运行快应用示例](QUICKAPP.md#在-vs-code-中运行示例)。
+
+自行开发扩展时，先构建对应平台的宿主。脚本会生成 `libexec/velalab-vscode` 后端，Windows 文件名带 `.exe`。要读设备端实时日志或使用 NSH，Windows 构建加 `-Guest`，Linux 和 macOS 加 `--guest`。若已构建桌面窗口，设备端工具也已就绪。扩展前端的编译、F5 调试和 VSIX 打包见[从源码运行插件](../apps/vscode/README.md#从源码运行)。
 
 ## 程序与数据目录
 
@@ -187,7 +177,7 @@ cargo build --locked -p velalab-emulator --release --bin velalab-emulator --exam
 
 ## 本地联调 QEMU
 
-两个平台共用 [QEMU 版本文件](../third_party/qemu/source.sh)。默认构建按提交缓存源码，Fork 上有新提交时仍使用指定版本。改动硬件模型时可直接编译本地工作树，包括尚未提交的修改。路径相对执行命令时的目录，避免空格和冒号。
+各平台共用 [QEMU 版本文件](../third_party/qemu/source.sh)。默认构建按提交缓存源码，Fork 上有新提交时仍使用指定版本。改动硬件模型时可直接编译本地工作树，包括尚未提交的修改。路径相对执行命令时的目录，避免空格和冒号。
 
 ```bash
 # 在 VelaLab 根目录执行。已有 Fork 工作树时直接使用它的路径。
@@ -271,6 +261,21 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 .\bin\velalab.exe device dev10 quickapp list
 .\bin\velalab.exe device dev10 stop
 ```
+
+## GitHub Actions
+
+在仓库的 **Actions** 页面选择工作流，再点 **Run workflow**。
+
+| 工作流 | 运行内容 |
+| --- | --- |
+| [跨平台构建](../.github/workflows/ci.yml) | 推送到 `main`、向 `main` 提交 PR 或手动运行时，原生构建 Windows 和 Linux，并在 Linux 上对 Apple Silicon 和 Intel 执行 `cargo check`。这一步不链接或运行 Mac 应用。 |
+| [单平台原生构建](../.github/workflows/native.yml) | 手动选一个平台构建。需要在 Mac 上验证应用包时，选 `macos-15`（Apple Silicon）或 `macos-15-intel`（Intel）。 |
+
+发布正式版时，跨平台工作流会为四个目标分别做原生构建。原生任务检查命令行、设备预设和 QEMU 机型，Mac 上还会验证本地签名并请求打开应用。任务不下载设备固件，也不验证固件开机。
+
+在运行记录的 **Artifacts** 中下载构建产物。Windows 产物可直接解压，Linux 和 macOS 还需解开其中的 `VelaLab.tar.gz` 以保留可执行权限和符号链接。这些是测试用程序目录，不会自动上传到 Releases。[Windows 安装程序](#windows-安装程序)需单独制作。
+
+QEMU 按运行环境、架构和[固定版本文件](../third_party/qemu/source.sh)单独缓存。首次构建、缓存过期或版本变化时才重新编译。要在本地只构建 QEMU，Windows 用 MSYS2 UCRT64 执行 `bash scripts/build-qemu.sh`，Linux 和 macOS 执行 `bash scripts/build-unix.sh --qemu-only --fetch`。
 
 ## 源码与改动
 

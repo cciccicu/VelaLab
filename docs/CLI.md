@@ -149,7 +149,7 @@ velalab inspect dist/main.face --details
 
 ### 快应用工程
 
-第一次开发可从[两页计数器](../skills/velalab-quickapp/references/tally.md)开始，按需查阅 [UX 组件语法](../skills/velalab-quickapp/references/ux.md)、[多屏布局](../skills/velalab-quickapp/references/screens.md)和[系统接口](../skills/velalab-quickapp/references/apis.md)。
+第一次开发可以跟着[专注钟示例](QUICKAPP.md)构建、安装和调试应用。需要页面跳转和本地存储时看[两页计数器](../skills/velalab-quickapp/references/tally.md)。另见 [UX 组件语法](../skills/velalab-quickapp/references/ux.md)、[多屏布局](../skills/velalab-quickapp/references/screens.md)和[系统接口](../skills/velalab-quickapp/references/apis.md)。
 
 快应用默认显示 Toolkit 提供的警告与源码位置，`--verbose` 将编译过程输出到标准错误。构建耗时写入标准错误。`--json` 的标准输出只含构建产物数组，每项给出类型、目标和路径。固件运行日志与编译诊断分开查看。
 

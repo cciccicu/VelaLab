@@ -2,6 +2,8 @@
 
 VWF 使用 UTF-8 编码的 XML，扩展名是 `.vwf`。每份文件定义一个独立表盘，可包含多种样式和息屏。编译器把布局、数据绑定和素材编成原厂固件使用的 `.face`。不需要设备运行 CSS 或 JavaScript。已有 `.fprj`、Vela `manifest.xml`、GMF `wfDef.json` 可继续[直接编译](../compilers/watchface/README.md)。
 
+[新建工程](#从空目录开始) · [多设备条件编译](#一份表盘适配三种屏幕) · [字体](#数据与字体) · [SVG](#完整-svg) · [交互](#排版交互与实时条件) · [设备端编辑](#设备端编辑) · [Lua 和 Rive](#lua-和-rive)
+
 ## 从空目录开始
 
 若想先看一个不依赖外部素材的例子，可以直接构建[晨线](../skills/velalab-watchface/references/dial.md)。它用一份 VWF 定义完整 SVG、封面、动态时钟、电量弧和息屏。
@@ -32,6 +34,51 @@ velalab inspect dist/main.face
 | 一份 SVG 局部换色、复用图标 | [Deck](../examples/watchface/deck/Deck.vwf) 用设备配色改变磁带标签和时间，共用一张卷轴图驱动两个秒针 |
 | 换卡片时让息屏跟着变 | [Duo](../examples/watchface/duo/Duo.vwf) 按 `linked_options` 能力选择目标 |
 | 圆屏和胶囊屏共用世界时钟、天气、倾斜时钟 | [Skies](../examples/watchface/skies/Skies.vwf) 含无气象数据、日夜图标和倾斜息屏布局 |
+
+## 一份表盘适配三种屏幕
+
+[Flight 源码](../examples/watchface/flight/Flight.vwf)里的日期、航线和步数共用同一套素材。时间在手环 9 上分两行显示，在手环 10 Pro 和圆表上横排。先把三台模拟器的时间都设到 10:08，就能直接对比三种布局。
+
+<p align="center">
+  <img src="screens/watchface/flight-n66.png" width="15%" alt="小米手环 9，10 和 08 分两行显示">
+  &nbsp;&nbsp;&nbsp;
+  <img src="screens/watchface/flight-p67.png" width="27%" alt="小米手环 10 Pro，时间横排，底部并列显示步数和电量">
+  &nbsp;&nbsp;&nbsp;
+  <img src="screens/watchface/flight-p62.png" width="38%" alt="小米 Watch S5 46mm，航线横跨圆形屏幕">
+</p>
+
+| 设备 | 编译目标 | 画布 | 创建设备时的机型与固件 |
+| --- | --- | --- | --- |
+| 小米手环 9 | `xmb9` | 192 × 490 | `n66@3.1.32` |
+| 小米手环 10 Pro | `xmb10p` | 336 × 480 | `p67@3.101.043` |
+| 小米 Watch S5 46mm | `xmws5` | 480 × 480 | `p62@4.103.055` |
+
+决定时间排版的是主屏中的三行声明。
+
+```xml
+<text media="(min-width:300px)" class="clock">{hour24:D2}:{minute:D2}</text>
+<text media="(shape:pill)" class="clock">{hour24:D2}</text>
+<text media="(shape:pill)" class="clock minutes">{minute:D2}</text>
+```
+
+编译器根据 `--target` 选取元素。手环 9 的屏幕宽度不足 300 像素，形状为 `pill`，保留后两行。其余两个目标只保留第一行。元素上的 `media` 决定生成哪些控件，样式中的 `@media` 决定如何排列它们。
+
+```css
+@media (shape:pill) {
+  .clock {top:27%;height:22vh;font-size:58vw}
+  .minutes {top:46%;color:#97f3e4}
+}
+```
+
+从仓库根目录执行以下命令，各目录都会生成一份对应目标的 `Flight.face`。固件直接加载该文件，时分、步数和电量在运行时更新。
+
+```sh
+velalab build examples/watchface/flight --target xmb9   --output out/band9
+velalab build examples/watchface/flight --target xmb10p --output out/band10pro
+velalab build examples/watchface/flight --target xmws5  --output out/watchs5
+```
+
+这里的两个条件是独立判断的。扩展到其他尺寸时，先检查是否会同时命中或同时落空。更多条件见[布局与条件编译](#布局与条件编译)，需要随电量等读数变化时看[实时条件](#排版交互与实时条件)。
 
 ## Mint 自定义字体时钟
 

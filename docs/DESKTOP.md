@@ -1,6 +1,10 @@
+[VelaLab](../README.md) / [文档](README.md) / 桌面调试
+
 # VelaLab Emulator UI
 
-在 Windows 开始菜单打开 **VelaLab Emulator UI**。[Linux](BUILD.md#linux) 运行 `./bin/velalab-emulator-ui`，[macOS](BUILD.md#macos) 打开 `VelaLab Emulator UI.app`。选一台设备开机。已经在命令行启动的设备可以直接接手，关掉窗口后它也会继续运行。
+在 [Windows 安装程序](GETTING-STARTED.md#安装)中勾选图形界面后，从开始菜单打开 **VelaLab Emulator UI**。[Linux](BUILD.md#linux) 运行 `./bin/velalab-emulator-ui`，[macOS](BUILD.md#macos) 打开 `VelaLab Emulator UI.app`。选一台设备开机，或者接手命令行里已启动的设备。可以先运行[专注钟](QUICKAPP.md#在-vs-code-中运行示例)，再打开控件树和日志。
+
+![VelaLab Emulator UI 运行专注钟，右侧是控件树，下方是快应用日志](screens/desktop-focus.jpg)
 
 macOS 上，窗口快捷键、画面缩放和日志多选使用 `⌘` 代替 `Ctrl`。终端中断命令仍用 `Ctrl+C`。
 
@@ -73,6 +77,12 @@ macOS 上，窗口快捷键、画面缩放和日志多选使用 `⌘` 代替 `Ct
 设备关机、启动中或屏幕熄灭时，需要对应能力的工具会显示状态遮罩，可直接按提示开机、连接或唤醒。其他可用工具仍能使用，例如关机后查看诊断和已有的日志。
 
 在真机固件的控件树中选中节点后，可从详情复制控件属性或文字。点击「中心」复制像素坐标，可直接粘贴到坐标搜索框。按 `Esc` 取消选择。
+
+### 对照画面定位按钮
+
+以[专注钟](../examples/quickapp/focus/src/pages/index/index.ux)为例，在设备画面上右键单击「开始」。控件树会显示触点覆盖的元素。先找文字，再往上看它的父控件，比较两者的边界。文字居中时，实际可点的区域往往比文字宽。
+
+左键点「开始」，等倒计时变化后再点「暂停」。如果画面和控件树都变了，可以回到源码检查计时逻辑。如果页面直接退出，切到日志面板，选快应用来源，按本次启动的任务筛选。固件也会把部分状态变化记为错误，判断应用是否退出还要看任务和实际画面。
 
 ### 查找和复制日志
 
