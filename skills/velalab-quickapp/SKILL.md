@@ -66,7 +66,7 @@ Vela 的 `input` 支持按钮、复选框和单选框。需要自由输入文字
 
 ## 构建与调试
 
-在工程根目录运行 `velalab build`，记下 RPK 路径。默认启用 JSC。用 `velalab inspect 文件.rpk` 核对包名、版本和字节码，检查证书是否存在时加 `--details`。发布时准备好签名并加 `--release`。工具链报错时运行 `velalab toolchain check --project .`。
+在工程根目录运行 `velalab build`，记下 RPK 路径。默认启用 JSC。用 `velalab inspect 文件.rpk` 核对包名、版本和字节码，检查证书是否存在时加 `--details`。发布时准备好签名并加 `--release`。工具链报错时运行 `velalab toolchain check --project .`，缺少工具链时运行 `velalab toolchain install quickapp`。
 
 在目标机型的原厂固件模拟器上，用 `device_quickapp` 安装 RPK 并按包名启动。用 `device_widget_tree` 找到「记一次」，点击后检查计数是否增加。如果还实现了存储，重新打开应用后再检查一次。
 

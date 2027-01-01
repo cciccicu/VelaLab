@@ -36,13 +36,13 @@ description: 使用 VelaLab 构建小米 Vela 工程，在原厂固件模拟器�
 
 ## 安装与调试
 
-安装时选择对应的工具，使用 `action: "install"`，并将 MCP 服务端可以访问的产物绝对路径传给 `path`。
+安装快应用或表盘时，选择对应的工具，使用 `action: "install"`，并将 MCP 服务端可以访问的产物绝对路径传给 `path`。Canopus 的普通 `install` 只传包，不会启动开发版 Manager 或激活模块；新模块首次开发部署用 CLI 的 `canopus dev develop .`，或通过 `device_canopus` 传 `action: "development"` 与 `request.action: "develop"`。
 
-| 产物 | MCP 工具 | 安装后如何验证 |
-|---|---|---|
-| 快应用 | `device_quickapp` | 按包名启动，查看预期页面 |
-| 表盘 | `device_watchface` | 核对当前选中的表盘 ID，观察时间或数据变化 |
-| Canopus 模块 | `device_canopus` | 检查模块是否已启用和激活，再验证实际功能 |
+| 产物 | MCP 工具 | 常用部署方式 | 安装后如何验证 |
+|---|---|---|---|
+| 快应用 | `device_quickapp` | `action: "install"` | 按包名启动，查看预期页面 |
+| 表盘 | `device_watchface` | `action: "install"` | 核对当前选中的表盘 ID，观察时间或数据变化 |
+| Canopus 模块 | `device_canopus` | 新模块首次开发用 `action: "development"`、`request.action: "develop"`；普通 `install` 只传包 | 检查模块是否已启用和激活，再验证实际功能 |
 
 以计数器为例，先找到「记一次」按钮。下例假设当前显示 0 次，按钮中心位于截图的 `(106, 240)`。实际点击时，根据当前控件的 `bounds` 计算中心点，画面旋转或边缘被裁剪时再用 `device_screenshot` 核对位置。
 

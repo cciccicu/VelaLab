@@ -32,7 +32,7 @@
 {"name":"device_logs","arguments":{"instance":"lab9","source":"quickapp","lines":15}}
 ```
 
-`install` 核对 `observed`，`list` 查登记和程序各自的版本。`launch.queued` 只说明提交，`pid` 表示任务存在，`page_shown` 可能是历史事件。用最新树和截图确认当前页。点击取当前节点中心，核对屏幕朝向，下一次等待用预期变化后的文本。需要日志分段时按原来源传回 `cursor`，查看 `gap`、`truncated` 和 `live`。
+`install` 核对 `observed`，`list` 查登记和程序各自的版本。`launch` 返回值顶层的 `queued` 只说明提交，`pid` 表示任务存在，`page_shown` 可能是历史事件。用最新树和截图确认当前页。点击取当前节点中心，核对屏幕朝向，下一次等待用预期变化后的文本。需要日志分段时按原来源传回 `cursor`，查看 `gap`、`truncated` 和 `live`。
 
 没有 MCP 时，使用 `velalab device lab9 quickapp install <RPK>`、`quickapp list org.example.tally`、`quickapp launch org.example.tally`、`widget-tree`、`screenshot screen.png`、`logs --source quickapp -n 60`。各子命令均接在 `velalab device lab9` 后。官方 SDK 开发镜像另走 `official_emulator`，用 `name` 字段和 `inspect → tree → detach`。
 

@@ -17,9 +17,11 @@ Canopus 模块运行在设备固件中。带界面的模块可以在 Canopus 管
 velalab device lab10 canopus dev resolve
 ```
 
-设备启动后，用 `velalab device lab10 canopus status` 核对 Supervisor 报告的固件目标。
+首次部署前 Supervisor 可能尚未启动，部署后再用 `velalab device lab10 canopus status` 核对 Supervisor 报告的固件目标。
 
 ## 创建工程
+
+初始化需要对应语言的 SDK。先用 `velalab toolchain check canopus --language c` 检查 C 环境，缺少 SDK 时运行 `velalab toolchain install canopus --language c`。
 
 例如，要用 C 编写一个带界面的计分器，可以在空目录运行以下命令。
 
@@ -27,7 +29,7 @@ velalab device lab10 canopus dev resolve
 velalab init canopus --template c-ui --id lab_taps --target xiaomi-band-10-3.1.33
 ```
 
-带界面的模块选 `c-ui` 或 `rust-ui`，无界面模块选 `c` 或 `rust`。初始化需要对应语言的 SDK。用 `velalab toolchain check canopus --language c` 检查 C 环境，缺少 SDK 时运行 `velalab toolchain install canopus --language c`。
+带界面的模块选 `c-ui` 或 `rust-ui`，无界面模块选 `c` 或 `rust`。
 
 ## 模块结构与生命周期
 
