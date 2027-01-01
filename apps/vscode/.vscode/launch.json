@@ -7,7 +7,7 @@
       "request": "launch",
       "args": [
         "--extensionDevelopmentPath=${workspaceFolder}",
-        "${workspaceFolder}/../../examples"
+        "${workspaceFolder}/../../examples/quickapp/focus"
       ],
       "outFiles": [
         "${workspaceFolder}/out/**/*.js"

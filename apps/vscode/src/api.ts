@@ -100,7 +100,7 @@ export type Methods = FileMethods &
       managed: boolean; cached_bytes: number; versions: { board: string; version: string }[]; state: string
     }> }]
     'device/removeFirmware': [{ board: string; version: string }, { result: string; marker_error?: string }]
-    'device/canopusDevelopment': [Instance & { request: { action: string; path?: string; prepare_tools?: boolean } },
+    'device/canopusDevelopment': [Instance & { request: { action: string; path?: string; target?: string; prepare_tools?: boolean } },
       { target_id?: string; active?: boolean; prepared?: boolean }]
     'device/delete': [Instance, void]
     'device/config': [Instance, Config]

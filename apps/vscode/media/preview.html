@@ -17,6 +17,7 @@
     <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></symbol>
     <symbol id="sport" viewBox="0 0 24 24"><path d="M1 12h5l4-9 5 18 3-9h5"/></symbol>
     <symbol id="fit" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+    <symbol id="panIcon" viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></symbol>
     <symbol id="watch" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="5"/><path d="M8 5 9 1h6l1 4M8 19l1 4h6l1-4"/></symbol>
     <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   </svg>
@@ -49,10 +50,12 @@
   </main>
   <div id="notice" role="status" hidden><span></span><button title="关闭消息">×</button></div>
   <footer hidden>
-    <button id="smaller" title="缩小">−</button>
-    <button id="zoom" title="恢复 100% · Ctrl + 滚轮缩放，中键拖动平移">100%</button>
-    <button id="larger" title="放大">+</button>
-    <button id="fitScreen" title="适应视图"><svg><use href="#fit"/></svg></button>
+    <span id="resolution"></span>
+    <button id="smaller" title="缩小（−）">−</button>
+    <button id="zoom" title="恢复 100%（0）· Ctrl 或 ⌘ + 滚轮缩放">100%</button>
+    <button id="larger" title="放大（+）">+</button>
+    <button id="fitScreen" title="适应视图" aria-pressed="true"><svg><use href="#fit"/></svg></button>
+    <button id="pan" title="平移画面 · 放大后用左键拖动，按 Esc 退出。也可直接用中键拖动" aria-pressed="false"><svg><use href="#panIcon"/></svg></button>
     <button id="case" title="显示表壳" aria-pressed="true" hidden><svg><use href="#watch"/></svg></button>
   </footer>
 </body>

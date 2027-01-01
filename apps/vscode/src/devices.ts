@@ -1,7 +1,8 @@
 import * as vscode from 'vscode'
 import * as path from 'node:path'
 import type { OpenPanel } from './panels'
-import { Artifact, CreateDevice, Device, Kind, Preset, Session, State } from './api'
+import type { WorkspaceProject } from './projects'
+import { Artifact, CreateDevice, Device, Kind, kinds, Preset, Session, State } from './api'
 import { configureOfficial } from './official'
 import { Client } from './client'
 import { choose, progress } from './ui'
@@ -56,22 +57,27 @@ export class Devices {
     return device
   }
 
-  async pick(force = false): Promise<Device> {
-    if (!force && this.current) return this.current
+  async pick(force = false, kind?: Kind): Promise<Device> {
+    const firmwareOnly = kind === 'canopus' || kind === 'watchface'
+    const supported = (d: Device) => !firmwareOnly || d.board !== 'official'
+    if (!force && this.current && supported(this.current)) return this.current
     await this.refresh()
-    if (!force && this.current) return this.current
-    const options = this.items.map((d) => ({
+    if (!force && this.current && supported(this.current)) return this.current
+    const options = this.items.filter(supported).map((d) => ({
       label: d.name,
-      description: (d.running ? '运行中' : '已关机') + ' · ' + d.version,
-      detail: d.name !== d.model ? d.model : undefined,
-      device: d as Device | undefined,
+      description: [d === this.current && '当前', d.running ? '运行中' : '已关机', d.version].filter(Boolean).join(' · '),
+      detail: [d.name !== d.model && d.model, d.board, d.id].filter(Boolean).join(' · '),
+      device: d,
     }))
     const pick = await choose(
       vscode.window.showQuickPick([...options, { label: '$(add) 新建设备…', device: undefined }], {
-        title: '选择模拟器',
+        title: firmwareOnly ? kinds[kind] + ' · 选择真机固件模拟器' : '选择模拟器',
+        placeHolder: '按设备名称、型号、固件版本或实例 ID 查找',
+        matchOnDescription: true,
+        matchOnDetail: true,
       }),
     )
-    return pick.device ? this.select(pick.device) : await this.create()
+    return pick.device ? this.select(pick.device) : await this.create(firmwareOnly)
   }
 
   private nextId() {
@@ -121,32 +127,35 @@ export class Devices {
     void vscode.window.showInformationMessage(result.result === 'removed' ? '已删除固件下载包' : result.result === 'protected' ? '文件受保护，已保留' : '下载包已不存在')
   }
 
-  async canopus(d: Device) {
+  async canopus(d: Device, project: WorkspaceProject) {
     const { action, label } = await choose(vscode.window.showQuickPick([
       { label: '查询固件目标', action: 'resolve' },
       { label: '检查运行环境', action: 'probe' },
-      { label: '准备工程', action: 'prepare_project', detail: '下载缺少的工具和开发版管理器' },
-      { label: '首次部署并启用', action: 'develop', detail: '准备工程、安装管理器、切换表盘并启用新模块' },
+      { label: '准备工程', action: 'prepare_project', detail: '检查内置开发版管理器，下载工程缺少的工具' },
+      { label: '首次部署并启用', action: 'develop', detail: '启动开发版管理器、构建并激活新模块' },
     ], { title: 'Canopus 开发 · ' + d.name }))
-    const request: { action: string; path?: string; prepare_tools?: boolean } = { action }
-    if (action === 'develop' || action === 'prepare_project') {
-      request.path = (await choose(vscode.window.showOpenDialog({
-        title: '选择 Canopus 工程目录', canSelectFiles: false, canSelectFolders: true, canSelectMany: false,
-      })))[0].fsPath
-      request.prepare_tools = true
-    }
-    const report = await progress(label, () => this.client.call('device/canopusDevelopment', { id: d.id, request }))
+    const request = action === 'develop' || action === 'prepare_project'
+      ? { action, ...(await project.canopusProject()), prepare_tools: true }
+      : { action }
+    if (action === 'develop' || action === 'probe') await this.session(d)
+    const report = await progress(label + ' · ' + d.name, () =>
+      this.client.call('device/canopusDevelopment', { id: d.id, request }),
+    )
     this.client.output.appendLine(JSON.stringify(report, null, 2))
-    if (report.target_id) void vscode.window.showInformationMessage('Canopus 目标 · ' + report.target_id)
-    else this.client.output.show(true)
+    if (report.active && this.current?.id === d.id) void vscode.commands.executeCommand('velalab.refreshResources')
+    const result = report.active ? '模块已激活' : report.prepared ? '工程已准备好' : report.target_id
+    if (!result) return this.client.output.show(true)
+    void vscode.window.showInformationMessage(d.name + ' · ' + result, '查看详情').then((choice) => {
+      if (choice) this.client.output.show(true)
+    })
   }
 
-  async create() {
-    const type = await choose(vscode.window.showQuickPick([
+  async create(firmwareOnly = false) {
+    const type = !firmwareOnly && await choose(vscode.window.showQuickPick([
       { label: '真机固件模拟器', detail: '运行目标机型的原厂固件，建议用于日常调试。', official: false },
       { label: '官方模拟器（不建议使用）', detail: '仅支持快应用。通用 SDK 镜像的系统接口和外设行为可能与目标机型不同。', official: true },
     ], { title: '新建设备 · 选择模拟器类型' }))
-    if (type.official) {
+    if (type && type.official) {
       const args = await configureOfficial(this.client)
       await this.refresh()
       let n = 1
@@ -369,7 +378,7 @@ export class Devices {
     }
     const kind = types[path.extname(file.fsPath).toLowerCase()]
     if (!kind) throw new Error('请选择 RPK、表盘或 Canopus 模块文件')
-    const device = await this.pick()
+    const device = await this.pick(false, kind)
     await choose(
       vscode.window.showInformationMessage(
         '将 ' + path.basename(file.fsPath) + ' 安装到「' + device.name + '」？',
@@ -385,7 +394,7 @@ export class Devices {
     const { kind } = artifact
     const out = this.client.output
     out.appendLine('安装到 ' + d.name + ' · ' + artifact.path)
-    const receipt = await progress('安装到 ' + d.name, () =>
+    const receipt = await progress('安装到 ' + d.name + ' · ' + path.basename(artifact.path), () =>
       this.client.call('device/install', { ...ref, kind, path: artifact.path }),
     )
     const resource = receipt.resource
@@ -395,7 +404,8 @@ export class Devices {
       skipped: '内容相同，已跳过安装',
     }[receipt.status]
     let launchedPid: number | undefined
-    let text = resource + ' · ' + stateText
+    const prefix = d.name + ' · ' + resource + ' · '
+    let text = prefix + stateText
     let notify = receipt.rebootRequired || receipt.status === 'accepted'
     if (receipt.rebootRequired) text += '，需要重启设备'
     else if (kind === 'watchface' && receipt.current) text += '，已是当前表盘'
@@ -409,7 +419,7 @@ export class Devices {
       if (receipt.status === 'accepted') {
         await choose(vscode.window.showWarningMessage(text + '，继续可能运行旧版本。', '继续' + action))
       }
-      const result = await progress(action, () =>
+      const result = await progress(action + ' · ' + d.name + ' · ' + resource, () =>
         this.client.call('device/launch', {
           ...ref,
           kind,
@@ -419,8 +429,7 @@ export class Devices {
       )
       const confirmed = { quickapp: '应用已运行', watchface: '已切换表盘', canopus: '模块已激活' }[kind]
       text =
-        resource +
-        ' · ' +
+        prefix +
         (result.rebootRequired
           ? '需要重启设备'
           : result.status === 'confirmed'
@@ -433,8 +442,8 @@ export class Devices {
       notify = result.rebootRequired || result.status === 'accepted'
     }
     out.appendLine(text)
-    void vscode.commands.executeCommand('velalab.refreshResources')
-    if (notify) void vscode.window.showInformationMessage(text)
+    if (this.current?.id === d.id) void vscode.commands.executeCommand('velalab.refreshResources')
+    if (notify) void vscode.window.showWarningMessage(text)
     else vscode.window.setStatusBarMessage(text, 4500)
     if (run && kind === 'quickapp' && state.tools && !receipt.rebootRequired && this.current?.id === d.id) {
       await this.openPanel('logView', { source: 'quickapp', task: launchedPid, automatic: true })

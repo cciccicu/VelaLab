@@ -1,5 +1,15 @@
 {
   "name": "Vela UX",
   "scopeName": "text.html.vela-ux",
-  "patterns": [{ "include": "text.html.derivative" }]
+  "patterns": [{ "include": "text.html.derivative" }],
+  "injections": {
+    "L:text.html.vela-ux - (comment, meta.embedded.block.html, source.js)": {
+      "match": "(\\{\\{)(.+?)(\\}\\})",
+      "captures": {
+        "1": { "name": "punctuation.section.embedded.begin.vela-ux" },
+        "2": { "name": "meta.embedded.inline.vela-ux source.js", "patterns": [{ "include": "source.js" }] },
+        "3": { "name": "punctuation.section.embedded.end.vela-ux" }
+      }
+    }
+  }
 }

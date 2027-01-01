@@ -1,10 +1,10 @@
 import * as path from 'node:path'
 import * as vscode from 'vscode'
-import { Device, Project, kinds } from './api'
+import { Device, Project } from './api'
 import { Client, message } from './client'
 import { debugOfficial } from './official'
 import { Devices } from './devices'
-import { Projects, projectName } from './projects'
+import { WorkspaceProject, projectName } from './projects'
 import { List } from './ui'
 import { Workbench } from './workbench'
 import { Terminals } from './terminals'
@@ -17,7 +17,6 @@ import { registerPreview } from './preview'
 
 const prefix = 'velalab.'
 const set = (key: string, value: unknown) => vscode.commands.executeCommand('setContext', prefix + key, value)
-const command = (key: string, arg: unknown) => ({ command: prefix + key, title: '选择', arguments: [arg] })
 
 export function activate(context: vscode.ExtensionContext) {
   const { subscriptions, workspaceState } = context
@@ -26,7 +25,7 @@ export function activate(context: vscode.ExtensionContext) {
       ? path.resolve(context.extensionPath, '../..')
       : undefined,
   )
-  const projects = new Projects(client, workspaceState, render)
+  const project = new WorkspaceProject(client, workspaceState, render)
   const workspace = new Workbench(context, client, register, render)
   const openPanel = registerPanels(workspace, registerHardware(workspace))
   const devices = new Devices(client, workspaceState, openPanel, () => {
@@ -34,39 +33,21 @@ export function activate(context: vscode.ExtensionContext) {
     render()
   })
   const terminals = new Terminals(client)
+  let building = false
 
-  const projectList = new List<Project>(
-    () => projects.items,
-    (p) => {
-      const item = new vscode.TreeItem(projectName(p))
-      item.id = p.entry
-      const active = projects.current() === p
-      const location = vscode.workspace.asRelativePath(p.entry)
-      const icon = { quickapp: 'package', watchface: 'clock', canopus: 'circuit-board' }[p.kind]
-      item.iconPath = new vscode.ThemeIcon(active ? 'check' : icon)
-      item.description = [kinds[p.kind], projects.summary(p), projects.items.length > 1 && location]
-        .filter(Boolean)
-        .join(' · ')
-      item.tooltip = p.entry
-      item.contextValue = p.kind
-      item.command = command('selectProject', p)
-      return item
-    },
-  )
   const deviceList = new List<Device>(
     () => devices.items,
     (d) => {
       const item = new vscode.TreeItem(d.name)
       item.id = d.id
       item.description = (d.running ? '运行中' : '已关机') + ' · ' + d.version
-      item.tooltip = d.model + (d.board === 'official' ? ' · 镜像 ' : ' · 固件 ') + d.version
+      item.tooltip = d.model + (d.board === 'official' ? ' · 镜像 ' : ' · 固件 ') + d.version + '\n' + d.id
       item.contextValue = (d.board === 'official' ? 'official-' : '') + (d.running ? 'running' : 'stopped')
       item.iconPath = new vscode.ThemeIcon(devices.current === d ? 'check' : 'device-mobile')
-      item.command = command('selectDevice', d)
+      item.command = { command: 'velalab.selectDevice', title: '选择设备', arguments: [d] }
       return item
     },
   )
-  const projectView = vscode.window.createTreeView('velalab.projects', { treeDataProvider: projectList })
   const deviceView = vscode.window.createTreeView('velalab.devices', { treeDataProvider: deviceList })
   function status(key: string, priority: number) {
     const item = vscode.window.createStatusBarItem(prefix + key, vscode.StatusBarAlignment.Left, priority)
@@ -74,48 +55,49 @@ export function activate(context: vscode.ExtensionContext) {
     subscriptions.push(item)
     return item
   }
-  const entry = status('selectProject', 45)
+  const options = status('buildOptions', 45)
   const target = status('selectDevice', 44)
+  const job = status('output', 46)
+  options.name = 'VelaLab · 构建目标'
+  target.name = 'VelaLab · 目标设备'
+  job.name = 'VelaLab · 构建和部署'
+  job.tooltip = '查看 VelaLab 输出'
   let available = false
-  subscriptions.push(workspace, terminals, client, projectList, deviceList, projectView, deviceView)
+  subscriptions.push(workspace, terminals, client, deviceList, deviceView)
   registerPreview(workspace)
   registerInspector(workspace)
   registerResources(workspace, registerFiles(workspace), openPanel)
 
+  function renderProject() {
+    const p = project.current()
+    void set('projectKind', p?.kind)
+    if (available && p && p.kind !== 'quickapp') {
+      const buildTarget = project.settings(p).target || p.target
+      options.text = '$(target) ' + (buildTarget || '构建目标')
+      options.tooltip = [project.summary(p), '更改构建选项'].filter(Boolean).join('\n')
+      options.show()
+    } else options.hide()
+  }
+
   function render() {
-    const p = projects.current()
+    renderProject()
     const d = devices.current
-    projectList.refresh()
     deviceList.refresh()
-    void set('hasProject', !!p)
     void set('ready', available)
     void set('selected', !!d)
+    void set('official', d?.board === 'official')
     void set('running', !!d?.running)
-    if (projects.items.length && available) {
-      entry.text =
-        '$(layers) ' + (p ? [projectName(p), projects.summary(p)].filter(Boolean).join(' · ') : '选择工程')
-      entry.tooltip = p ? p.entry + '\n切换工程入口' : '选择 Vela 工程'
-      entry.show()
-    } else entry.hide()
-    if (available && (devices.items.length || projects.items.length)) {
-      target.text = '$(device-mobile) ' + (d?.name || '选择设备')
+    if (available && (devices.items.length || project.current())) {
+      target.text = (d?.running ? '$(debug-start) ' : '$(device-mobile) ') + (d?.name || '选择设备')
       target.tooltip = d
-        ? d.model + ' · ' + (d.running ? '运行中' : '已关机') + '\n切换目标设备'
+        ? [d.model, d.version, d.running ? '运行中' : '已关机'].join(' · ') + '\n' + d.id + ' · 切换目标设备'
         : '选择目标设备'
       target.show()
     } else target.hide()
   }
 
-  async function refreshProjects(folder?: vscode.WorkspaceFolder) {
-    if (!available) return
-    try {
-      await projects.refresh(folder)
-      projectView.message = undefined
-    } catch (e) {
-      projectView.message = message(e)
-      client.output.appendLine(message(e))
-      render()
-    }
+  function refreshProject() {
+    if (available) return perform(() => project.refresh())
   }
   async function refreshDevices() {
     if (!available) return
@@ -131,11 +113,11 @@ export function activate(context: vscode.ExtensionContext) {
     workspace.select()
     available = await client.discover()
     if (!available) {
-      projects.clear()
+      project.clear()
       devices.items = []
     }
     render()
-    await Promise.all([refreshProjects(), refreshDevices()])
+    await Promise.all([refreshProject(), refreshDevices()])
   }
 
   async function perform<T>(job: () => Promise<T> | T) {
@@ -166,27 +148,23 @@ export function activate(context: vscode.ExtensionContext) {
     await vscode.commands.executeCommand('velalab.preview.focus', { preserveFocus: true })
   }
   function projectAction(id: string, fn: (p: Project) => unknown) {
-    register<Project | vscode.Uri>(id, async (arg) => {
-      const p = arg && !(arg instanceof vscode.Uri) ? arg : await projects.pick(false, arg)
-      return fn(p)
-    })
+    register<vscode.Uri>(id, async (uri) => fn(await project.resolve(uri)))
   }
   function deviceAction(id: string, fn: (d: Device) => unknown) {
     register<Device>(id, async (arg) => {
       const d = arg?.board ? arg : await devices.pick()
-      if (d.board === 'official' && ['deviceSettings','cloneDevice','resetDevice','canopusDevelopment','wake','display','gdb','uart'].includes(id))
+      const official = ['showPreview', 'officialDebug', 'deleteDevice', 'start', 'stop', 'nsh', 'screenshot', 'logs']
+      if (d.board === 'official' && !official.includes(id))
         throw new Error('此操作仅适用于真机固件模拟器')
       return fn(d)
     })
   }
   register('configure', () => client.configure())
   register('refresh', refresh)
-  register('newProject', () => projects.create())
-  register<Project>('selectProject', (p) => (p ? projects.select(p) : projects.pick(true)))
-  projectAction('buildOptions', (p) => projects.configure(p))
-  projectAction('tools', (p) => projects.tools(p))
+  register('newProject', () => project.create())
+  projectAction('buildOptions', (p) => project.configure(p))
+  projectAction('tools', (p) => project.tools(p))
 
-  let building = false
   for (const action of ['build', 'release', 'buildInstall', 'run']) {
     projectAction(action, async (p) => {
       if (building) {
@@ -198,10 +176,17 @@ export function activate(context: vscode.ExtensionContext) {
         return
       }
       building = true
+      void set('busy', true)
+      let stage = '选择设备'
       try {
-        const d = action === 'run' || action === 'buildInstall' ? await devices.pick() : undefined
-        const artifact = await projects.build(p, action === 'release')
+        const d = action === 'run' || action === 'buildInstall' ? await devices.pick(false, p.kind) : undefined
+        stage = action === 'release' ? '构建发布版' : '构建'
+        job.text = '$(sync~spin) ' + stage + ' · ' + projectName(p)
+        job.show()
+        const artifact = await project.build(p, action === 'release')
         if (d) {
+          stage = action === 'run' ? '安装并运行' : '安装'
+          job.text = '$(sync~spin) ' + stage + ' · ' + d.name
           if (action === 'run') await revealPreview(d)
           await devices.deploy(d, artifact, action === 'run')
         } else
@@ -212,8 +197,13 @@ export function activate(context: vscode.ExtensionContext) {
                 void vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(artifact.path))
             })
         return artifact
+      } catch (e) {
+        if (e instanceof vscode.CancellationError) throw e
+        throw new Error(stage + '失败 · ' + projectName(p) + ' · ' + message(e))
       } finally {
         building = false
+        void set('busy', false)
+        job.hide()
       }
     })
   }
@@ -238,7 +228,7 @@ export function activate(context: vscode.ExtensionContext) {
     await devices.reset(d)
     if (devices.current?.id === d.id) workspace.select(devices.current, true)
   })
-  deviceAction('canopusDevelopment', (d) => devices.canopus(d))
+  deviceAction('canopusDevelopment', (d) => devices.canopus(d, project))
   deviceAction('deleteDevice', (d) => devices.remove(d))
   deviceAction('start', async (d) => {
     await revealPreview(d)
@@ -288,7 +278,9 @@ export function activate(context: vscode.ExtensionContext) {
   register<vscode.Uri>('install', (uri) => devices.installFile(uri instanceof vscode.Uri ? uri : undefined))
   register('output', () => client.output.show())
 
-  function watchFolder(folder: vscode.WorkspaceFolder) {
+  function watchFolder() {
+    const folder = project.folder
+    if (!folder) return
     // A slash in a RelativePattern would turn this into a recursive watcher.
     const patterns = [
       new vscode.RelativePattern(folder, '{velalab.json,manifest.json,app.ux,*.vwf,*.fprj,manifest.xml,wfDef.json,Canopus.toml,Canopus.*.toml,src,resources}'),
@@ -298,7 +290,7 @@ export function activate(context: vscode.ExtensionContext) {
     let timer: NodeJS.Timeout | undefined
     const schedule = () => {
       clearTimeout(timer)
-      timer = setTimeout(() => void refreshProjects(folder), 300)
+      timer = setTimeout(() => void refreshProject(), 300)
     }
     const watchers = patterns.map((pattern) => {
       const watcher = vscode.workspace.createFileSystemWatcher(pattern)
@@ -312,15 +304,15 @@ export function activate(context: vscode.ExtensionContext) {
     return vscode.Disposable.from(...watchers, { dispose: () => clearTimeout(timer) })
   }
 
-  let watchers = (vscode.workspace.workspaceFolders ?? []).map(watchFolder)
+  let watcher = watchFolder()
   subscriptions.push(
-    { dispose: () => watchers.forEach((watcher) => watcher.dispose()) },
+    { dispose: () => watcher?.dispose() },
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
-      watchers.forEach((watcher) => watcher.dispose())
-      watchers = (vscode.workspace.workspaceFolders ?? []).map(watchFolder)
-      void refreshProjects()
+      watcher?.dispose()
+      watcher = watchFolder()
+      void refreshProject()
     }),
-    vscode.window.onDidChangeActiveTextEditor(render),
+    vscode.window.onDidChangeActiveTextEditor(renderProject),
     vscode.window.onDidChangeWindowState((s) => {
       if (s.focused && (devices.current || deviceView.visible)) void refreshDevices()
     }),
@@ -331,7 +323,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (!e.affectsConfiguration('velalab.installRoot')) return
       workspace.select()
       client.disconnect()
-      projects.clear()
+      project.clear()
       devices.items = []
       void perform(refresh)
     }),

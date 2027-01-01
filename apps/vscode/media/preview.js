@@ -12,6 +12,7 @@ const action = find('#action')
 const mark = find('#mark')
 const notice = find('#notice')
 const picker = find('#pick')
+const mover = find('#pan')
 const names = { home: '主键', down: '下键', sport: '运动键' }
 const prefs = vscode.getState() ?? { skin: true }
 let id, state, display, skin, token, disconnected, pointer
@@ -39,7 +40,7 @@ function layout() {
   frame.style.left = stage.clientWidth / 2 + x + 'px'
   frame.style.top = stage.clientHeight / 2 + y + 'px'
   const size = (width, height) => ({ width: width * scale + 'px', height: height * scale + 'px' })
-  Object.assign(find('#body').style, size(body.width, body.height))
+  Object.assign(frame.style, size(body.width, body.height))
   Object.assign(glass.style, size(w, h), {
     left: body.x * scale + 'px',
     top: body.y * scale + 'px',
@@ -52,6 +53,8 @@ function layout() {
   find('#smaller').disabled = scale <= 0.1
   find('#larger').disabled = scale >= 8
   find('#fitScreen').ariaPressed = String(view.zoom === null)
+  mover.disabled = scale <= fit
+  if (mover.disabled) panMode(false)
 }
 function setView(zoom, x = 0, y = 0) {
   if (!display) return
@@ -68,7 +71,7 @@ function position() {
   }
 }
 function adjust(factor, dx = 0, dy = 0) {
-  if (!display || pointer != null) return
+  if (!display || pointer != null || pan) return
   const next = Math.min(8, Math.max(0.1, scale * factor))
   const offset = position()
   setView(next, offset.x + dx * (1 / next - 1 / scale), offset.y + dy * (1 / next - 1 / scale))
@@ -78,6 +81,12 @@ find('#smaller').onclick = () => adjust(1 / 1.2)
 find('#larger').onclick = () => adjust(1.2)
 find('#zoom').onclick = () => setView(1)
 find('#fitScreen').onclick = () => setView(null)
+function panMode(active) {
+  if (active) pick(false)
+  stage.classList.toggle('pan-mode', active)
+  mover.ariaPressed = String(active)
+}
+mover.onclick = () => panMode(mover.ariaPressed !== 'true')
 find('#case').onclick = () => {
   prefs.skin = !prefs.skin
   vscode.setState(prefs)
@@ -86,11 +95,14 @@ find('#case').onclick = () => {
 stage.addEventListener(
   'wheel',
   (e) => {
-    if (!e.ctrlKey) return
+    if (!e.ctrlKey && !e.metaKey) return
     e.preventDefault()
+    if (!e.deltaY) return
     const r = stage.getBoundingClientRect()
+    // Trackpad pinch emits many small pixel deltas, a wheel usually emits a full step.
+    const units = e.deltaMode === 0 ? 100 : e.deltaMode === 1 ? 3 : 1
     adjust(
-      Math.pow(1.2, -Math.sign(e.deltaY)),
+      Math.pow(1.2, -clamp(e.deltaY / units, 1)),
       e.clientX - r.left - r.width / 2,
       e.clientY - r.top - r.height / 2,
     )
@@ -98,7 +110,8 @@ stage.addEventListener(
   { passive: false },
 )
 stage.onpointerdown = (e) => {
-  if (e.button !== 1 || pointer != null) return
+  if (mover.disabled || pointer != null || pan) return
+  if (e.button !== 1 && !(e.button === 0 && mover.ariaPressed === 'true')) return
   e.preventDefault()
   stage.setPointerCapture(e.pointerId)
   pan = { ...position(), startX: e.clientX, startY: e.clientY, pointer: e.pointerId }
@@ -114,7 +127,9 @@ function endPan() {
   stage.classList.remove('panning')
   vscode.setState(prefs)
 }
-stage.onlostpointercapture = endPan
+stage.onlostpointercapture = (e) => {
+  if (pan?.pointer === e.pointerId) endPan()
+}
 function showError(detail) {
   find('#notice span').textContent = detail
   notice.hidden = false
@@ -128,13 +143,23 @@ find('#execution').onclick = () => send(state?.paused ? 'resume' : 'pause')
 find('#wake').onclick = () => send('wake')
 find('#capture').onclick = () => send('screenshot')
 function pick(active) {
+  if (active) panMode(false)
   picking = active
   picker.ariaPressed = String(active)
   screenImage.classList.toggle('pick', active)
 }
 picker.onclick = () => pick(!picking)
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') pick(false)
+  if (e.key === 'Escape') {
+    pick(false)
+    panMode(false)
+    endPan()
+    return
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey || !display || pointer != null || pan) return
+  if (e.key === '+' || e.key === '=') adjust(1.2)
+  if (e.key === '-') adjust(1 / 1.2)
+  if (e.key === '0') setView(1)
 })
 
 function message(text = '', label = '', command = '') {
@@ -163,13 +188,12 @@ function render() {
   picker.disabled = !!state?.official || !visible || state.paused || idle || !state.ready || !!disconnected || screenImage.hidden
   for (const key of find('#keys').children) key.disabled = !running || state.paused || (state.official && !state.ready)
   if (picker.disabled) pick(false)
+  if (!visible || state.paused) release()
   if (!visible) {
-    release()
     token = undefined
     screenImage.hidden = true
     mark.hidden = true
   }
-  overlay.classList.toggle('empty', !id)
   find('#status').textContent = !state
     ? ''
     : !running
@@ -242,7 +266,7 @@ glass.onpointerdown = (e) => {
     pick(false)
     return
   }
-  if (e.button !== 0 || pointer != null || !token || screenImage.hidden || !display) return
+  if (e.button !== 0 || pointer != null || pan || mover.ariaPressed === 'true' || !token || screenImage.hidden || !display) return
   const xy = coords(e)
   if (picking) {
     send('pick', { xy })
@@ -260,11 +284,14 @@ glass.onpointerup = glass.onpointercancel = glass.onlostpointercapture = release
 glass.oncontextmenu = (e) => e.preventDefault()
 glass.onwheel = (e) => {
   if (state?.paused) return
-  if (e.ctrlKey || !token || !display?.crown || !e.deltaY) return
+  if (e.ctrlKey || e.metaKey || !token || !display?.crown || !e.deltaY) return
   e.preventDefault()
   input('wheel', { steps: Math.sign(e.deltaY) })
 }
-window.addEventListener('blur', () => release())
+window.addEventListener('blur', () => {
+  release()
+  endPan()
+})
 
 function highlight(bounds) {
   mark.hidden = !bounds || !display || state?.screen !== 'awake'
@@ -283,6 +310,8 @@ window.addEventListener('message', ({ data }) => {
   switch (data.type) {
     case 'reset':
       endPan()
+      panMode(false)
+      pick(false)
       id = data.id
       display = skin = state = token = pointer = disconnected = undefined
       stage.hidden =
@@ -297,6 +326,7 @@ window.addEventListener('message', ({ data }) => {
       break
     case 'display':
       display = data.display
+      find('#resolution').textContent = display.size.join(' × ')
       stage.hidden = toolbar.hidden = find('footer').hidden = false
       keys()
       layout()
@@ -314,6 +344,7 @@ window.addEventListener('message', ({ data }) => {
       }
       id = data.id
       find('#select b').textContent = data.name || '选择设备'
+      find('#select').title = [data.name, data.version, id, '选择设备'].filter(Boolean).join(' · ')
       if (state?.session !== data.state?.session) disconnected = undefined
       state = data.state
       render()

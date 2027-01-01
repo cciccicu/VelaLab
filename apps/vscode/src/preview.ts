@@ -102,6 +102,7 @@ export function registerPreview(w: Workbench) {
             post({
               type: 'state',
               name: device?.name,
+              version: device?.version,
               state,
               error: w.error,
               id: device?.id,

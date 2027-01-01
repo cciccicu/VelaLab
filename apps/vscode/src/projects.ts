@@ -9,6 +9,10 @@ const relative = (file: string) => vscode.workspace.asRelativePath(file)
 const isEntry = (file: string) =>
   /^(.*\.(vwf|fprj)|Canopus(\..+)?\.toml|manifest\.(xml|json)|wfDef\.json)$/i.test(path.basename(file))
 export function projectName(p: Project) {
+  if (p.kind === 'canopus') {
+    const variant = /^Canopus\.(.+)\.toml$/.exec(path.basename(p.entry))
+    if (variant) return path.basename(p.root) + ' · ' + variant[1]
+  }
   return p.kind === 'watchface' && !/\.(json|xml)$/i.test(p.entry)
     ? path.parse(p.entry).name
     : path.basename(p.root)
@@ -41,8 +45,9 @@ async function selectTarget(items: Target[], extra?: string) {
   )
 }
 
-export class Projects {
-  private readonly folders = new Map<string, Project[]>()
+export class WorkspaceProject {
+  private entries: Project[] = []
+  private checked?: Project
 
   constructor(
     private client: Client,
@@ -50,82 +55,56 @@ export class Projects {
     private changed: () => void,
   ) {}
 
-  get items() {
-    return (vscode.workspace.workspaceFolders ?? []).flatMap((folder) => this.folders.get(folder.uri.fsPath) ?? [])
+  get folder() {
+    const folders = vscode.workspace.workspaceFolders
+    return folders?.length === 1 ? folders[0] : undefined
   }
 
   clear() {
-    this.folders.clear()
+    this.entries = []
+    this.checked = undefined
   }
 
-  async refresh(only?: vscode.WorkspaceFolder) {
-    const folders = only ? [only] : (vscode.workspace.workspaceFolders ?? [])
-    if (!only) this.clear()
-    await Promise.all(
-      folders.map(async ({ uri }) => {
-        const root = uri.fsPath
-        // A newer refresh replaces this array, so late replies cannot overwrite it.
-        const entries: Project[] = []
-        this.folders.set(root, entries)
-        try {
-          entries.push(...(await this.client.call('project/entries', { root })))
-        } finally {
-          this.changed()
-        }
-      }),
-    )
-    if (!folders.length) this.changed()
+  async refresh() {
+    const root = this.folder?.uri.fsPath
+    this.clear()
+    // A later refresh replaces the array before an older reply can populate it.
+    try {
+      if (root) this.entries.push(...(await this.client.call('project/entries', { root })))
+    } finally {
+      this.changed()
+    }
   }
 
-  // VS Code owns folder selection, including explicitly nested workspace roots.
-  private candidates(uri = vscode.window.activeTextEditor?.document.uri) {
-    if (!uri) return this.items
-    const folder = vscode.workspace.getWorkspaceFolder(uri)
-    if (!folder) return []
-    const entries = this.folders.get(folder.uri.fsPath) ?? []
+  private belongsTo(p: Project, uri: vscode.Uri) {
+    const folder = this.folder
+    if (!folder || vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath !== folder.uri.fsPath) return false
     const file = uri.fsPath
-    const exact = entries.find((p) => path.relative(p.entry, file) === '')
-    if (exact) return [exact]
+    if (path.relative(p.entry, file) === '') return true
     const rel = path.relative(folder.uri.fsPath, file).split(path.sep).join('/')
-    if (/^AOD\/[^/]+\.fprj$/i.test(rel)) return entries.filter((p) => /\.fprj$/i.test(p.entry))
-    if (isEntry(file) || (path.basename(file) === 'velalab.json' && rel !== 'velalab.json')) return []
-    return entries
+    if (/^AOD\/[^/]+\.fprj$/i.test(rel)) return /\.fprj$/i.test(p.entry)
+    return !isEntry(file) && !(path.basename(file) === 'velalab.json' && rel !== 'velalab.json')
   }
 
   current(uri = vscode.window.activeTextEditor?.document.uri) {
-    const choices = this.candidates(uri)
-    if (choices.length === 1) return choices[0]
-    if (!uri || !choices.length) return undefined
-    const entry = this.state.get<string>('entry:' + choices[0].root)
-    return choices.find((p) => p.entry === entry)
+    const matches = uri?.scheme === 'file' ? this.entries.filter((p) => this.belongsTo(p, uri)) : this.entries
+    return matches.length === 1 ? matches[0] : undefined
   }
 
-  async pick(all = false, uri?: vscode.Uri): Promise<Project> {
-    if (!this.items.length) await this.refresh()
-    const matching = this.candidates(uri)
-    const items = all || (!uri && !matching.length) ? this.items : matching
-    if (!items.length) throw new Error('请打开工程根目录，或使用 VS Code 的「将文件夹添加到工作区」添加工程。')
-    const current = this.current(uri)
-    if (!all && current) return current
-    const item = await choose(
-      vscode.window.showQuickPick(
-        items.map((p) => ({
-          label: projectName(p),
-          description: kinds[p.kind],
-          detail: relative(p.entry),
-          project: p,
-        })),
-        { title: '选择工程入口', matchOnDetail: true },
-      ),
-    )
-    await this.select(item.project, all)
-    return item.project
+  async resolve(uri?: vscode.Uri): Promise<Project> {
+    if (!this.folder) throw new Error('请在单独的 VS Code 窗口中打开工程根目录。')
+    if (!this.entries.length) await this.refresh()
+    const p = this.current(uri)
+    if (p) return p
+    if (!this.entries.length) throw new Error('当前文件夹中没有识别到 Vela 工程，请打开工程根目录。')
+    throw new Error('请在编辑器中打开要构建的工程入口文件。')
   }
 
-  async select(p: Project, open = true) {
-    await this.state.update('entry:' + p.root, p.entry)
-    if (open) await vscode.window.showTextDocument(vscode.Uri.file(p.entry), { preview: false })
-    this.changed()
+  async canopusProject() {
+    const p = await this.resolve()
+    if (p.kind !== 'canopus') throw new Error('请打开 Canopus 工程根目录。')
+    await this.save(p)
+    return { path: p.entry, target: this.settings(p).target }
   }
 
   settings(p: Project) {
@@ -181,8 +160,10 @@ export class Projects {
     }
   }
 
-  async tools(p: Project) {
-    return this.prepare({ entry: p.entry, kind: this.settings(p).compiler }, true)
+  async tools(p: Project, show = true) {
+    const compiler = this.settings(p).compiler
+    await this.prepare({ entry: p.entry, kind: compiler }, show)
+    if (p.kind !== 'watchface' || compiler) this.checked = p
   }
 
   private async prepare(selection: ToolSelection, show = false) {
@@ -249,58 +230,63 @@ export class Projects {
       target = await selectTarget(targets, kind === 'canopus' ? '跨目标模块（构建时选择）' : undefined)
     }
     const project = await this.client.call('project/init', { root: uri.fsPath, kind, id, template, target })
-    const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri)
-    if (!workspaceFolder || path.relative(workspaceFolder.uri.fsPath, uri.fsPath) !== '') {
-      const add = '添加到工作区'
-      const open = '在新窗口打开'
-      const answer = await vscode.window.showInformationMessage('工程已创建于 ' + uri.fsPath, add, open)
-      if (answer === add) {
-        if (!vscode.workspace.updateWorkspaceFolders(vscode.workspace.workspaceFolders?.length ?? 0, 0, { uri }))
-          throw new Error('无法将工程添加到当前工作区')
-      } else if (answer === open) await vscode.commands.executeCommand('vscode.openFolder', uri, true)
+    if (!this.folder || path.relative(this.folder.uri.fsPath, uri.fsPath) !== '') {
+      await vscode.commands.executeCommand('vscode.openFolder', uri, !!vscode.workspace.workspaceFolders?.length)
       return
     }
-    await this.refresh(workspaceFolder)
-    await this.select(project)
+    await this.refresh()
+    await vscode.window.showTextDocument(vscode.Uri.file(project.entry), { preview: false })
+  }
+
+  private async save(p: Project) {
+    const documents = vscode.workspace.textDocuments.filter(
+      (d) => d.isDirty && d.uri.scheme === 'file' && this.belongsTo(p, d.uri),
+    )
+    for (const doc of documents) if (!(await doc.save())) throw new Error('无法保存 ' + doc.fileName)
   }
 
   async build(p: Project, release = false): Promise<Artifact> {
-    const documents = vscode.workspace.textDocuments.filter(
-      (d) =>
-        d.isDirty &&
-        d.uri.scheme === 'file' &&
-        (path.relative(p.entry, d.uri.fsPath) === '' ||
-          this.candidates(d.uri).some((item) => item.entry === p.entry)),
-    )
-    for (const doc of documents) if (!(await doc.save())) throw new Error('无法保存 ' + doc.fileName)
+    await this.save(p)
     const out = this.client.output
     this.client.clearBuildDiagnostics(p.entry)
-    out.appendLine('\n› ' + (release ? '发布构建' : '构建') + ' · ' + relative(p.entry))
+    const title = release ? '构建发布版快应用' : '构建 ' + kinds[p.kind]
+    out.appendLine('\n› ' + title + ' · ' + relative(p.entry))
     // A missing choice is resolved before the compiler runs. No rebuild on compiler failure.
     const options = { ...this.settings(p) }
+    if (this.checked !== p && (p.kind !== 'watchface' || options.compiler)) await this.tools(p, false)
     if (p.kind === 'watchface' && !/\.fprj$/i.test(p.entry) && !options.target && !p.target) {
       options.target = await selectTarget(await this.client.call('project/targets', { entry: p.entry }))
       await this.update(p, options)
     }
     while (true) {
       try {
+        const start = Date.now()
         const items = await progress(
-          '构建 ' + projectName(p),
-          (token) => this.client.call('project/build', { entry: p.entry, release, ...options }, token),
+          [title, projectName(p), this.summary(p)].filter(Boolean).join(' · '),
+          async (token) => {
+            const artifacts = await this.client.call('project/build', { entry: p.entry, release, ...options }, token)
+            if (token.isCancellationRequested) throw new vscode.CancellationError()
+            return artifacts
+          },
           true,
         )
+        if (!items.length) throw new Error('构建未返回可用产物')
+        out.appendLine('\n构建完成 · ' + ((Date.now() - start) / 1000).toFixed(1) + ' 秒')
+        for (const item of items) out.appendLine([item.target, item.path].filter(Boolean).join(' · '))
         const artifact =
           items.length === 1
             ? items[0]
             : (
                 await choose(
                   vscode.window.showQuickPick(
-                    items.map((item) => ({ label: item.path, item })),
-                    { title: '选择本次构建产物' },
+                    items.map((item) => ({
+                      label: path.basename(item.path), description: item.target ?? undefined,
+                      detail: relative(item.path), item,
+                    })),
+                    { title: '选择本次构建产物', matchOnDescription: true, matchOnDetail: true },
                   ),
                 )
               ).item
-        out.appendLine('\n构建完成 · ' + artifact.path)
         return artifact
       } catch (e) {
         if (!(e instanceof ResponseError)) throw e
