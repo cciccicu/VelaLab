@@ -34,6 +34,7 @@ export type Preset = {
   name: string
   variant: { primary: string; label: string; advanced: boolean }
   versions: string[]
+  canopusVersions: string[]
   experimental: boolean
   quickAppNotes: Record<string, string>
 }

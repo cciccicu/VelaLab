@@ -2,6 +2,19 @@ use anyhow::Result;
 use emulator::{Model, ScreenShape};
 use serde_json::json;
 
+fn canopus(model: &Model) -> String {
+    let support = model.canopus_support();
+    if !support.supported {
+        return "不支持".into();
+    }
+    let versions = support.versions.join(", ");
+    if support.default_supported {
+        format!("支持 {versions}")
+    } else {
+        format!("默认不支持，仅支持 {versions}")
+    }
+}
+
 pub(super) fn show(id: Option<&str>, details: bool, as_json: bool) -> Result<()> {
     let selected = id.map(Model::resolve).transpose()?;
     let models: Vec<_> = match selected {
@@ -13,6 +26,7 @@ pub(super) fn show(id: Option<&str>, details: bool, as_json: bool) -> Result<()>
         let rows: Vec<_> = models.iter().map(|m| {
             let mut row = json!({
                 "model": m.board, "model_name": m.name, "default_version": m.versions[0].version,
+                "canopus": m.canopus_support(),
                 "screen": m.screen, "variant_count": m.variants().count(),
                 "experimental": m.experimental, "astrobox_id": (!m.astrobox_id.is_empty()).then_some(m.astrobox_id),
             });
@@ -27,6 +41,7 @@ pub(super) fn show(id: Option<&str>, details: bool, as_json: bool) -> Result<()>
             if selected.is_some() {
                 row["variants"] = json!(m.variants().map(|v| json!({
                     "model": v.board, "variant": v.variant().label,
+                    "default_version": v.versions[0].version, "canopus": v.canopus_support(),
                 })).collect::<Vec<_>>());
             }
             if details {
@@ -44,6 +59,7 @@ pub(super) fn show(id: Option<&str>, details: bool, as_json: bool) -> Result<()>
     } else {
         headers.push("默认固件");
     }
+    headers.push("Canopus");
     let rows = models
         .iter()
         .map(|m| {
@@ -81,6 +97,7 @@ pub(super) fn show(id: Option<&str>, details: bool, as_json: bool) -> Result<()>
             } else {
                 row.push(m.versions[0].version.into());
             }
+            row.push(canopus(m));
             row
         })
         .collect();
@@ -100,9 +117,16 @@ pub(super) fn show(id: Option<&str>, details: bool, as_json: bool) -> Result<()>
     if let Some(m) = selected {
         println!();
         crate::table(
-            &["同系列板型", "设备版本"],
+            &["同系列板型", "设备版本", "默认固件", "Canopus"],
             m.variants()
-                .map(|v| vec![v.board.into(), v.variant().label.into()])
+                .map(|v| {
+                    vec![
+                        v.board.into(),
+                        v.variant().label.into(),
+                        v.versions[0].version.into(),
+                        canopus(v),
+                    ]
+                })
                 .collect(),
         )?;
     }

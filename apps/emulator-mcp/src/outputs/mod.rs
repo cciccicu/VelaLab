@@ -52,11 +52,13 @@ fn dimensions(size: usize) -> Value {
 }
 
 fn model() -> Value {
+    let canopus = typed::<emulator::canopus_manager::Support>();
     object(
         &[
             ("model_name", string()),
             ("model", string()),
             ("default_version", string()),
+            ("canopus", canopus.clone()),
             ("variant_count", integer()),
             ("screen", dimensions(2)),
             (
@@ -71,7 +73,15 @@ fn model() -> Value {
             ("alias", nullable(string())),
             (
                 "variants",
-                array(object(&[("model", string()), ("variant", string())], &[])),
+                array(object(
+                    &[
+                        ("model", string()),
+                        ("variant", string()),
+                        ("default_version", string()),
+                        ("canopus", canopus),
+                    ],
+                    &[],
+                )),
             ),
             ("versions", array(string())),
             ("corner_radius", integer()),

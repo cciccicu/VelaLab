@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { ChevronDown, FolderOpen, Moon, Sun, Monitor, X } from 'lucide-react'
 import type { Controller } from './useDevice'
-import { pickFile, type Preferences } from './api'
+import { pickFile, type Model, type Preferences } from './api'
 import { Picker } from './Picker'
 import { DeviceSystem } from './DeviceSystem'
 import { useOfficialCreate } from './OfficialCreate'
@@ -13,6 +13,13 @@ import { modifier } from './platform'
 export type DialogName = 'new' | 'official' | 'settings' | 'config' | 'system' | 'delete' | 'force' | 'restart' | 'clone' | 'reset'
 type Service = 'enabled' | 'disabled' | 'removed'
 type Config = { display_name: string; debug_service: Service; development_setup: { language: string } | null }
+
+function canopusSupport(models: Model[]) {
+  if (!models.some((m) => m.canopusVersions.length)) return '不支持 Canopus'
+  return models.every((m) => m.canopusVersions.length === m.versions.length)
+    ? '支持 Canopus'
+    : '部分固件支持 Canopus'
+}
 
 function available(used: string[], label: (n: number) => string) {
   const taken = new Set(used)
@@ -298,7 +305,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
         )}
         <div className={system ? 'dialog-content system-content' : 'dialog-content'} key={section}>
           {sdk && !busy && (
-            <p>官方模拟器仅支持快应用。通用 SDK 镜像的系统接口和外设行为可能与目标机型不同，日常调试建议选择真机固件模拟器。</p>
+            <p>官方模拟器仅支持快应用，不支持 Canopus 和表盘。通用 SDK 镜像的系统接口和外设行为可能与目标机型不同，日常调试建议选择真机固件模拟器。</p>
           )}
           {sdk && (busy ? official.progress : form(official.fields()))}
           {settings && section === '固件缓存' && <FirmwareCache ctl={ctl} busy={busy} setBusy={setBusy} />}
@@ -420,10 +427,11 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                         value={model.variant?.primary}
                         options={choices.map((m) => {
                           const [w, h] = m.screen
+                          const family = models.filter((v) => v.variant?.primary === m.id)
                           return {
                             value: m.id,
                             label: m.name + (m.experimental ? '（实验）' : ''),
-                            detail: w + ' × ' + h,
+                            detail: `${w} × ${h} · ${canopusSupport(family)}`,
                             icon: (
                               <span
                                 aria-hidden
@@ -444,7 +452,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                           options={visibleVariants.map((m) => ({
                             value: m.id,
                             label: m.variant!.label,
-                            detail: m.experimental ? '实验性支持' : undefined,
+                            detail: (m.experimental ? '实验性支持 · ' : '') + canopusSupport([m]),
                           }))}
                           onChange={selectBoard}
                         />
@@ -454,8 +462,12 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                       <span>固件版本</span>
                       <Picker
                         label="固件版本"
+                        className="firmware-picker"
                         value={version}
-                        options={model.versions.map((v) => ({ value: v, label: v }))}
+                        options={model.versions.map((v) => ({
+                          value: v,
+                          label: v + (model.canopusVersions.includes(v) ? ' · 支持 Canopus' : ' · 不支持 Canopus'),
+                        }))}
                         disabled={model.versions.length === 1}
                         onChange={(v) => {
                           setVersion(v)

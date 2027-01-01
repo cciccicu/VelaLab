@@ -61,7 +61,7 @@ pub async fn append(
         items.push(json!({"instance":instance,"display_name":d.label(),"model":instance,"model_name":name,"version":d.image.version,
             "screen":[screen.width,screen.height],"pid":pid,"official":true}));
         models.push(json!({"id":instance,"name":name,"official":true,"buttons":["home"],"radius":screen.radius(),
-            "crown":false,"xring":false,"experimental":false,"versions":[d.version()],"screen":[screen.width,screen.height]}));
+            "crown":false,"xring":false,"experimental":false,"versions":[d.version()],"canopusVersions":[],"screen":[screen.width,screen.height]}));
     }
     Ok(())
 }

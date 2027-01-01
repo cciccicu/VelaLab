@@ -5,7 +5,7 @@ import { catalog, discoverSdk, host, installedParts } from './index.mjs'
 import { openSession } from './console.mjs'
 
 const help = [
-  '官方模拟器（不建议使用）· 仅支持快应用',
+  '官方模拟器（不建议使用）· 仅支持快应用，不支持 Canopus',
   '通用 SDK 镜像的系统接口和外设行为可能与目标机型不同。日常调试建议使用 velalab emulator。',
   '用法  velalab official <命令> [--root 数据目录] [--toolkit aiot-toolkit目录]',
   '  --json                          以 JSON 输出查询和创建结果',
@@ -39,7 +39,9 @@ async function manage([command, ...args], flags) {
   switch (command) {
     case 'help': return help
     case 'catalog': return catalog.filter(p => p.kind !== 'emulator' || p.id === host().id)
-      .map(({ id, version, bytes }) => ({ id, version, bytes }))
+      .map(({ id, version, bytes, kind }) => kind === 'system-images'
+        ? { id, version, bytes, canopus: { supported: false } }
+        : { id, version, bytes })
     case 'discover': return discoverSdk()
     case 'parts': return installedParts(root)
     case 'list': return (await store().list()).map(({ name, image, runtime, error }) =>
@@ -138,7 +140,7 @@ function showParts(parts) {
 function show(command, result) {
   switch (command) {
     case 'catalog':
-      for (const p of result) console.log(p.id + '@' + p.version, p.bytes, '字节')
+      for (const p of result) console.log(p.id + '@' + p.version, p.bytes, p.canopus ? '字节 · 不支持 Canopus' : '字节')
       break
     case 'discover':
       console.log('SDK 目录', result.root)

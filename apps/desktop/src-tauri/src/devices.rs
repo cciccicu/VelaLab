@@ -25,6 +25,7 @@ pub async fn catalogue() -> Result<Value, String> {
                 "crown":m.crown, "xring":m.platform==Platform::Xring,
                 "radius":m.corner_radius, "screen":m.screen,
                 "quickAppNotes":m.quick_app_notes(),
+                "canopusVersions":m.canopus_support().versions,
                 "versions":m.versions.iter().map(|v|v.version).collect::<Vec<_>>()
             })
         })

@@ -149,6 +149,9 @@ dialog.prefs {
 .prefs .field.inline .picker {
   width: 196px;
 }
+.prefs .field.inline .firmware-picker {
+  width: 230px;
+}
 .field.inline input {
   max-width: 196px;
 }

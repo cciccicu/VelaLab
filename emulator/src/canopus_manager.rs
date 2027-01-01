@@ -1,11 +1,42 @@
 //! Offline Canopus targets and finished developer Manager packages.
 use crate::{Device, Model, guest::GuestSettings};
 use anyhow::{Context, Result};
+use serde::Serialize;
 use std::{fs, path::PathBuf};
 
 pub const REVISION: &str = "cc4eb43b01703b385cd4be1e2dfe7f34fb1d57f2";
 pub const FACE_ID: &str = "000000000031";
 pub(crate) const PENDING: &str = "pending-canopus.face";
+
+/// Bundled development support for one board, independent of the running device.
+#[derive(Serialize)]
+#[cfg_attr(feature = "api", derive(schemars::JsonSchema))]
+pub struct Support {
+    /// 至少有一版固件支持 Canopus 模块开发。
+    pub supported: bool,
+    /// 不指定版本创建设备时，默认固件是否支持。
+    pub default_supported: bool,
+    /// 支持开发版 Manager 的固件版本，按设备列表顺序排列。
+    pub versions: Vec<&'static str>,
+}
+
+impl Model {
+    pub fn canopus_support(&self) -> Support {
+        let versions: Vec<_> = self
+            .versions
+            .iter()
+            .filter(|fw| {
+                Profile::select(self, fw.version).is_some_and(|p| p.supports_development())
+            })
+            .map(|fw| fw.version)
+            .collect();
+        Support {
+            supported: !versions.is_empty(),
+            default_supported: versions.contains(&self.versions[0].version),
+            versions,
+        }
+    }
+}
 
 pub struct Profile {
     pub family: &'static str,
@@ -40,9 +71,13 @@ impl Profile {
         })
     }
 
-    pub fn package(&self, device: &Device) -> Option<PathBuf> {
+    fn supports_development(&self) -> bool {
         // This firmware has a community entry but no developer CPC2 transport.
-        (self.target_id != "xiaomi-band-11-4.100.139").then(|| {
+        self.target_id != "xiaomi-band-11-4.100.139"
+    }
+
+    pub fn package(&self, device: &Device) -> Option<PathBuf> {
+        self.supports_development().then(|| {
             device
                 .host
                 .executable

@@ -19,6 +19,8 @@
 - 创建默认版手环 11 实例用 `velalab emulator create q66 dev`。指定版本用 `velalab emulator create q66@4.100.211 dev211`。实例名由你决定，后续启动用 `velalab device dev211 start`。固件缓存、本地 OTA 及首次配对见[构建与创建实例](BUILD.md#新建开发设备)。
 - 表盘编译目标采用 AstroBox 资源 ID。小米手环 8 Pro（`xmb8p`）和 REDMI Watch 4（`xmrw4`）仅提供表盘编译，尚无模拟器预设。格式与验证范围见[表盘编译目标](../compilers/watchface/PROFILES.md)。Canopus 模块需通过 `velalab device <实例名> canopus status` 另行核对 Supervisor 返回的完整固件目标。
 
+选择 Canopus 开发设备时，查看 `velalab emulator presets` 的 Canopus 列，或在图形界面选择标有「支持 Canopus」的固件。例如 REDMI Watch 6 需要选择 `3.100.031`，默认的 `3.100.043` 不支持。这里按[随包开发版 Manager](CANOPUS-DEVELOPMENT.md)判断，官方模拟器的通用镜像不支持 Canopus。
+
 已登记的原生服务、虚拟配对确认、快应用和日志源按不同能力验证，详见 [Guest Tools](GUEST_TOOLS.md)。
 
 [机型定义](../emulator/src/model/)维护硬件参数和可选版本的顺序。[固件清单](../emulator/src/firmware/catalog.rs)按版本指定下载地址、快应用限制和[固件布局](../emulator/src/firmware/layout.rs)。多个机型可以使用同一版本的固件，仍各自指定默认版本。

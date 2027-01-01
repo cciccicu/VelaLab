@@ -18,6 +18,7 @@ export type Model = {
   screen: [number, number]
   radius: number
   versions: string[]
+  canopusVersions: string[]
   quickAppNotes?: Record<string, string>
   buttons: ('home' | 'sport' | 'down')[]
   crown: boolean

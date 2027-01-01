@@ -9,6 +9,14 @@ import { choose, progress } from './ui'
 
 const cleanName = (text: string, board: string) => text.replace(' (' + board.toUpperCase() + ')', '')
 const label = (item: Preset) => cleanName(item.name, item.board)
+const canopusLabel = (supported: boolean) => supported ? '支持 Canopus' : '不支持 Canopus'
+
+function presetDescription(model: Preset, variants = [model]) {
+  const supported = variants.some((m) => m.canopusVersions.length > 0)
+  const partial = supported && variants.some((m) => m.canopusVersions.length < m.versions.length)
+  const status = partial ? '部分固件支持 Canopus' : canopusLabel(supported)
+  return model.experimental ? status + ' · 实验性支持' : status
+}
 
 export class Devices {
   items: Device[] = []
@@ -153,7 +161,7 @@ export class Devices {
   async create(firmwareOnly = false) {
     const type = !firmwareOnly && await choose(vscode.window.showQuickPick([
       { label: '真机固件模拟器', detail: '运行目标机型的原厂固件，建议用于日常调试。', official: false },
-      { label: '官方模拟器（不建议使用）', detail: '仅支持快应用。通用 SDK 镜像的系统接口和外设行为可能与目标机型不同。', official: true },
+      { label: '官方模拟器（不建议使用）', detail: '仅支持快应用，不支持 Canopus。通用 SDK 镜像的系统接口和外设行为可能与目标机型不同。', official: true },
     ], { title: '新建设备 · 选择模拟器类型' }))
     if (type && type.official) {
       const args = await configureOfficial(this.client)
@@ -163,22 +171,23 @@ export class Devices {
       return this.finishCreate({ ...args, id: 'official/sdk-' + n })
     }
     const models = await this.client.call('device/presets', {})
+    const variantsOf = (product: Preset) => models.filter((m) => m.variant.primary === product.board)
     const { product } = await choose(
       vscode.window.showQuickPick(
         models.filter((m) => m.board === m.variant.primary).map((product) => ({
           label: label(product),
-          description: product.experimental ? '实验性支持' : undefined,
+          description: presetDescription(product, variantsOf(product)),
           product,
         })),
         { title: '新建设备 · 选择型号' },
       ),
     )
-    const variants = models.filter((m) => m.variant.primary === product.board)
+    const variants = variantsOf(product)
     let model = product
     if (variants.length > 1) {
       const option = (m: Preset) => ({
         label: m.variant.label,
-        description: m.experimental ? '实验性支持' : undefined,
+        description: presetDescription(m),
         detail: m.versions.length === 1 ? m.quickAppNotes[m.versions[0]] : undefined,
         model: m,
       })
@@ -196,14 +205,18 @@ export class Devices {
       model.versions.length === 1
         ? model.versions[0]
         : (await choose(vscode.window.showQuickPick(
-            model.versions.map(label => ({ label, detail: model.quickAppNotes[label] })),
+            model.versions.map(label => ({
+              label,
+              description: canopusLabel(model.canopusVersions.includes(label)),
+              detail: model.quickAppNotes[label],
+            })),
             { title: label(model) + ' · 选择固件版本' },
           ))).label
     const name =
       (
         await choose(
           vscode.window.showInputBox({
-            title: '设备名称',
+            title: '设备名称 · ' + version + ' · ' + canopusLabel(model.canopusVersions.includes(version)),
             value: label(model),
             prompt: [model.quickAppNotes[version], '默认启用调试工具、自动配对与简体中文初始化。'].filter(Boolean).join(' · '),
           }),

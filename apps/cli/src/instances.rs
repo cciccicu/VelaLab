@@ -15,7 +15,7 @@ mod presets;
 
 #[derive(Subcommand)]
 pub enum Emulator {
-    /// 列出主要设备。指定板型代号或 AstroBox 资源 ID 查看固件和同系列变体
+    /// 列出主要设备和支持 Canopus 的固件。指定板型代号或 AstroBox 资源 ID 查看同系列变体
     Presets {
         /// 如 o66、o66gl 或 xmb10
         model: Option<String>,

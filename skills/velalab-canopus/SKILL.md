@@ -9,7 +9,7 @@ Canopus 模块运行在设备固件中。带界面的模块可以在 Canopus 管
 
 ## 选择目标固件
 
-同一机型的不同固件可能提供不同的原生接口。小米手环 10 的 3.1.33 固件对应完整目标 ID `xiaomi-band-10-3.1.33`。
+创建设备前用 `velalab emulator presets` 查看 Canopus 列。用 MCP 时查 `emulator_models`，从所选板型的 `canopus.versions` 中选固件。只有 `canopus.default_supported` 为真时才可直接选默认固件。小米手环 10 的 3.1.33 对应目标 ID `xiaomi-band-10-3.1.33`。
 
 下例查询实例 `lab10` 对应的目标，设备关机时也可使用。
 

@@ -40,6 +40,7 @@ fn models(filter: ModelQuery) -> Result<Value> {
             "model": model.board,
             "model_name": model.name,
             "default_version": default.version,
+            "canopus": model.canopus_support(),
             "variant_count": model.variants().count(),
             "screen": model.screen,
             "shape": model.shape,
@@ -52,6 +53,7 @@ fn models(filter: ModelQuery) -> Result<Value> {
                     .variants()
                     .map(|v| json!({
                         "model": v.board, "variant": v.variant().label,
+                        "default_version": v.versions[0].version, "canopus": v.canopus_support(),
                     }))
                     .collect::<Vec<_>>()
             );
@@ -268,7 +270,7 @@ impl Server {
         )
     }
 
-    /// 默认列出主要设备。用 model 查看指定板型、可选固件和同系列变体。details 展开所有板型。
+    /// 列出机型和 Canopus 开发支持。canopus.default_supported 表示默认固件是否支持，其他固件请从 canopus.versions 选择。用 model 查看固件和同系列变体，details 展开全部板型。
     #[tool(annotations(read_only_hint = true))]
     async fn emulator_models(&self, Parameters(p): Parameters<ModelQuery>) -> CallToolResult {
         reply(models(p), "model_query_failed")

@@ -59,7 +59,7 @@
 
 | 工具 | 参数与效果 |
 |---|---|
-| `emulator_models` | 默认列出主要设备的标准板型、默认固件、屏幕、`astrobox_id` 和板型数量。传 `model`（板型代号或 AstroBox 资源 ID）查看选定板型的固件、按键、表冠和同系列 `variants`。省略 `model` 并传 `details:true` 展开全部板型。`include_hardware:true` 附加硬件输入规格 |
+| `emulator_models` | 默认列出主要设备的标准板型、默认固件、屏幕、`astrobox_id` 和板型数量。每个板型的 `canopus.supported` 表示至少一种固件支持模块开发，`default_supported` 表示默认固件是否支持，`versions` 列出支持的版本。传 `model`（板型代号或 AstroBox 资源 ID）查看可选固件、按键、表冠和同系列 `variants`。省略 `model` 并传 `details:true` 展开全部板型。`include_hardware:true` 附加硬件输入规格 |
 | `emulator_firmware` | `list` 按包统计缓存，可指定 `model`。`remove` 需要 `model`、`version`，仅清理已核验的托管下载。 |
 | `emulator_instances` | `clone` 传关机实例和 `destination`。`reset` 需要 `confirm:true`，清除关机实例数据，使用已记录的全量包或显式 `ota`。 `list` 可按 `model` 精确筛选，返回 `instances`，无法读取的实例列在 `issues`。`create` 传 `instance` 和 `model`（板型代号或 [AstroBox 资源 ID](DEVICES.md#astrobox-资源-id)），可指定 `version`、本地原厂全量固件 `ota`、初始 `config`，创建后保持关机。`delete` 永久删除已停机实例及全部存档 |
 | `emulator_config` | 关机时直接传需要更改的 `display_name`、`debug_service`、`development_setup`，未传项保持原值，返回保存后的 `config` |

@@ -19,7 +19,7 @@ export async function configureOfficial(client: Client): Promise<Omit<CreateDevi
   const { image, label } = await choose(vscode.window.showQuickPick(p.images.map(image => ({
     label: image.id + '@' + image.version, image,
     description: [image.experimental && '实验性', image.fixed && '固定 466 × 466 圆屏', '运行时 ' + image.recommended].filter(Boolean).join(' · '),
-  })), { title: '官方模拟器 · 系统镜像' }))
+  })), { title: '官方模拟器 · 系统镜像（不支持 Canopus）' }))
   const screen: Record<string, number | string> = {}
   if (!image.fixed) {
     const { shape, flavor } = await choose(vscode.window.showQuickPick([

@@ -27,7 +27,7 @@ export function presets() {
     const recommended = version === '20250716' ? '0.1.0' : '0.2.0'
     return { id, version, recommended, fixed: manager === 'xms', experimental: !!experimental, inspector }
   })
-  return { images, runtimes, dpi }
+  return { images, runtimes, dpi, canopus: { supported: false } }
 }
 
 async function prepare(root, part, report) {

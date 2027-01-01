@@ -227,7 +227,7 @@ velalab build examples/watchface/pulse/Pulse.fprj --compiler easyface --id 00123
 
 | 命令 | 用途 |
 |---|---|
-| `emulator presets [板型]` | 默认列主要设备和标准版。传 `o66` 或 `xmb10` 看该板型的固件、[屏幕参数](DEVICES.md#屏幕形状与遮罩)和同系列板型。`--details` 展开全部板型和下载地址，已指定板型时只列它的下载地址。`--json` 仅改变格式 |
+| `emulator presets [板型]` | 列出主要设备、默认固件和支持 Canopus 模块开发的固件。传 `o66` 或 `xmb10` 查看全部可选固件、[屏幕参数](DEVICES.md#屏幕形状与遮罩)和同系列各板型的支持情况。`--details` 展开全部板型和下载地址，已指定板型时只列它的下载地址。JSON 的 `canopus.default_supported` 表示默认固件是否支持，`canopus.versions` 列出所有支持的版本 |
 | `emulator list` | 列出实例标识、显示名称、设备、固件与运行状态 |
 | `emulator create 预设 标识` | 从原厂全量 OTA 创建独立实例，不预装快应用。可指定 `n67@3.1.190`，或用 `xmb9p` 选标准版。可加 `--ota 文件` 使用本地原厂全量固件 |
 | `emulator config 标识` | 查看名称、调试服务与开发初始化设置。关机时可修改 |
