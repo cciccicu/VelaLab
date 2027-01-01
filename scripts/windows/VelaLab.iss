@@ -52,6 +52,7 @@ Name: "path"; Description: "将 VelaLab 加入当前用户的命令搜索路径�
 Name: "desktopicon"; Description: "在桌面创建模拟器图形界面快捷方式"; Components: window; Flags: unchecked
 
 [Files]
+Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "apps\desktop\src-tauri\icons\icon.ico"; DestDir: "{app}"; DestName: "VelaLab.ico"; Flags: ignoreversion
 Source: "bin\velalab.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "bin\velalab-mcp.exe"; DestDir: "{app}\bin"; Flags: ignoreversion

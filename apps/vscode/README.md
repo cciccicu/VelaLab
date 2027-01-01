@@ -51,6 +51,6 @@ Windows 用户在 VelaLab 安装程序中勾选「Microsoft Visual Studio Code �
 
 ## 从源码运行
 
-在 VelaLab 仓库根目录按项目的构建说明准备程序。Windows 下运行 `./scripts/build.ps1 -Guest` 准备模拟器、插件后端和设备端调试工具。在 `apps/vscode` 中执行 `npm ci` 和 `npm run compile`。用 VS Code 单独打开 `apps/vscode` 后按 F5，在扩展开发宿主打开示例工作区。执行 `npx @vscode/vsce package --skip-license` 可打包 VSIX。
+在 VelaLab 仓库根目录按项目的构建说明准备程序。Windows 下运行 `./scripts/build.ps1 -Guest` 准备模拟器、插件后端和设备端调试工具。在 `apps/vscode` 中执行 `npm ci` 和 `npm run compile`。用 VS Code 单独打开 `apps/vscode` 后按 F5，在扩展开发宿主打开示例工作区。执行 `npx @vscode/vsce package` 可打包 VSIX。
 
 扩展按需通过标准输入输出启动私有后端，使用 JSON-RPC 传输命令、进度和回执。后端直接调用 VelaLab 的 Rust 库，不需要运行 MCP 服务。

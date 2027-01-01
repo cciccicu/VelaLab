@@ -1,11 +1,11 @@
 [package]
 name = "velalab-artifacts"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 description = "Offline package inspection for Xiaomi wearable applications, modules and watchfaces"
-license = "AGPL-3.0-only"
 
 [dependencies]
 velalab-watchface-format.workspace = true

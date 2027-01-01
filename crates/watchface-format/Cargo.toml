@@ -2,9 +2,9 @@
 name = "velalab-watchface-format"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-license = "AGPL-3.0-only"
 description = "Xiaomi watchface headers and MWZ packages"
 
 [dependencies]

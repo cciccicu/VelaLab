@@ -71,4 +71,8 @@ velalab build
 
 VWF 格式、Rust 表盘编译器、Guest Tools 和各端开发工具由 VelaLab 项目开发。硬件模拟基于 AstralSight Studios 的 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear)，相关改动维护在 [VelaLab 分支](https://github.com/cciccicu/qemu-miwear/tree/velalab)。虚拟蓝牙伴侣使用 [AstroBox 模块](third_party/README.md)，配对数据格式参考 [Mirage](https://github.com/AstralSightStudios/Mirage)。
 
-快应用构建使用小米 AIoT Toolkit，原生模块使用 [Canopus SDK](https://github.com/AstralSightStudios/Canopus)。感谢上游开发者和社区固件存档维护者。详见[源码、改动与署名](docs/BUILD.md#源码与改动)和[伴侣模块许可](emulator/companion/LICENSE)。
+快应用构建使用小米 AIoT Toolkit，原生模块使用 [Canopus SDK](https://github.com/AstralSightStudios/Canopus)。感谢上游开发者和社区固件存档维护者。
+
+## 许可证
+
+VelaLab 自有代码采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。上游代码、字体、素材与引用文档的许可见[第三方来源与说明](third_party/README.md)。

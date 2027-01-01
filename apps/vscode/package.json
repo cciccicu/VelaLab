@@ -3,6 +3,7 @@
   "displayName": "VelaLab for VS Code",
   "description": "在原厂固件模拟器上开发、构建和调试 Vela 快应用、表盘与 Canopus 模块。",
   "version": "0.3.6",
+  "license": "AGPL-3.0-only",
   "publisher": "cciccicu",
   "repository": {
     "type": "git",
@@ -1238,7 +1239,7 @@
   "scripts": {
     "compile": "tsc -p .",
     "watch": "tsc -w -p .",
-    "vscode:prepublish": "npm run compile"
+    "vscode:prepublish": "npm run compile && node -e \"require('node:fs').copyFileSync('../../LICENSE', 'LICENSE')\""
   },
   "dependencies": {
     "vscode-jsonrpc": "8.2.1"

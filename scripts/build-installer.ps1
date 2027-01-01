@@ -15,7 +15,7 @@ $appVersion = ($workspace.packages | Where-Object name -eq 'velalab-cli').versio
 Push-Location "$root/apps/vscode"
 try {
     npm install --prefer-offline --no-audit --no-fund
-    npm exec --yes --package=@vscode/vsce@3.6.2 -- vsce package --skip-license
+    npm exec --yes --package=@vscode/vsce@3.6.2 -- vsce package
     $extensionVersion = (Get-Content -LiteralPath package.json -Raw -Encoding UTF8 | ConvertFrom-Json).version
 } finally {
     Pop-Location

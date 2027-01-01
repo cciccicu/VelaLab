@@ -1,10 +1,10 @@
 [package]
 name = "velalab-companion"
 version.workspace = true
+license.workspace = true
 rust-version.workspace = true
 edition.workspace = true
 publish.workspace = true
-license = "AGPL-3.0-only"
 
 [features]
 api = ["dep:schemars"]
