@@ -6,7 +6,7 @@
 
 ## 安装
 
-[一行命令安装](../README.md#从哪里开始)适合使用 CLI 或 AI 助手的开发者。新装时只安装核心组件，完成后执行 `velalab --version`。
+[一行命令安装](../README.md#安装)适合使用 CLI 或 AI 助手的开发者。新装时只安装核心组件，完成后执行 `velalab --version`。
 
 **Linux x86_64**　脚本需要 curl、tar 和 sha256sum。预编译包以 Debian 12 为基准，运行 QEMU 需要 GLib、Pixman、zlib 和 libatomic。程序安装到 `~/.local/opt/velalab`，命令链接在 `~/.local/bin`。如果这个目录不在 PATH 中，将 `export PATH="$HOME/.local/bin:$PATH"` 写入当前 shell 的启动文件并重新打开终端。
 
