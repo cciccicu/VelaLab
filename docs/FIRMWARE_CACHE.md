@@ -25,7 +25,9 @@ cargo test --locked -p velalab-emulator --lib inspect_firmware_cache -- --ignore
 velalab emulator create o66@3.1.33 lab10 --ota ./archive/miwear.watch.o66cn_v3.1.33_full_1426746f.bin
 ```
 
-维护者使用[独立固件仓库](https://github.com/cciccicu/VelaLab-Firmware)整理公开预设与实验板型的来源。该仓库目前为私有，具备访问权限时可在仓库中运行 `python firmware.py fetch o66@3.1.33` 获取上例文件。直接在 VelaLab 中创建设备无需访问该仓库。
+在[固件目录](https://github.com/cciccicu/VelaLab-Firmware/blob/main/CATALOG.md)中按板型和版本查找原包。[Releases](https://github.com/cciccicu/VelaLab-Firmware/releases) 存放整批归档，多个板型共用的固件只保留一份。也可以在固件仓库中运行 `python firmware.py fetch o66@3.1.33` 从社区源下载上例文件。
+
+直接创建设备时，VelaLab 仍按[内置清单](../emulator/src/firmware/catalog.rs)中的地址下载，来源包括 [MiWearFirmwareArchives](https://github.com/AstralSightStudios/MiWearFirmwareArchives)、[firmware-archives-public](https://github.com/hrk666666/firmware-archives-public)、[wearables_firmware](https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware) 和 [MiWatchesFirmwareArchive](https://github.com/Aser-Mohamed/MiWatchesFirmwareArchive)。遇到上游链接失效时，可从存档下载对应版本，再用上面的 `--ota` 命令创建设备。
 
 ## 由 VelaLab 管理的下载
 
