@@ -276,7 +276,7 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 - Windows x64 和 Linux x86_64 的 Python wheel，以及包含四个 Skills 的 ZIP。
 - 可选的两份 macOS 归档，以及所有发行文件的 `SHA256SUMS`。
 
-运行摘要列出源码提交和每个文件的 SHA-256。准备预发布版时，先在 `main` 的 `docs/releases/<版本>.md` 写好版本说明，首行使用一级标题。打开 [创建 GitHub 预发布版](https://github.com/cciccicu/VelaLab/actions/workflows/publish.yml)，手动输入包含两个 macOS 包的「正式出包」运行 ID，即运行页面地址中 `/runs/` 后的数字。工作流会校验附件，把标签指向实际构建的提交，并发布 GitHub Pre-release。下载地址可用后，再更新官网、文档和安装脚本中的版本与校验值。
+运行摘要列出源码提交和每个文件的 SHA-256。发布时，先在 `main` 的 `docs/releases/<版本>.md` 写好版本说明，首行使用一级标题。打开 [发布 GitHub Release](https://github.com/cciccicu/VelaLab/actions/workflows/publish.yml)，手动输入包含两个 macOS 包的「正式出包」运行 ID，即运行页面地址中 `/runs/` 后的数字。工作流会校验附件，把标签指向实际构建的提交，公开发布并设为 Latest。安装程序、核心包、macOS 归档、扩展和 Skills 使用固定文件名。Python wheel 保留版本和平台标记，发版时同步更新官网与文档中的 wheel 文件名。安装脚本从同一 Release 读取 `SHA256SUMS`。
 
 [出包工作流](../.github/workflows/release.yml)只接受手动触发，不创建标签，不发布到 GitHub Releases 或 PyPI。发布 Release 也不会触发第二次构建。
 

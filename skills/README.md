@@ -11,7 +11,7 @@
 
 ## 接入
 
-[下载 VelaLab 0.4.0 的四个 Skills](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/VelaLab-0.4.0-Skills.zip) 并解压，也可以直接使用本目录中的源码。
+[下载 VelaLab 0.4.0 的四个 Skills](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Skills.zip) 并解压，也可以直接使用本目录中的源码。
 
 Codex 用户把所需的 `velalab*` 目录复制到 `$CODEX_HOME/skills/`，未自定义时在 `~/.codex/skills/` 下。保留目录内的 `SKILL.md`、`references/` 和 `agents/`。重新加载 Skills 或开启新会话核对可用列表。
 

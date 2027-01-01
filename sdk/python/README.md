@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-先安装 [VelaLab 0.4.0 核心](https://velalab.ccicc.icu/#download)，再下载 [Windows x64](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.4.0-cp310-abi3-win_amd64.whl) 或 [Linux x86_64](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.4.0-cp310-abi3-manylinux_2_28_x86_64.whl) 的 wheel。请使用运行脚本的 Python 安装。安装核心和编辑器扩展不会改动 Python 环境。其他平台可尝试[从源码构建](#从源码构建与验证)。
+先安装 [VelaLab 0.4.0 核心](https://velalab.ccicc.icu/#download)，再下载 [Windows x64](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab-0.4.0-cp310-abi3-win_amd64.whl) 或 [Linux x86_64](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab-0.4.0-cp310-abi3-manylinux_2_28_x86_64.whl) 的 wheel。请使用运行脚本的 Python 安装。安装核心和编辑器扩展不会改动 Python 环境。其他平台可尝试[从源码构建](#从源码构建与验证)。
 
 ```powershell
 python -m pip install .\velalab-0.4.0-cp310-abi3-win_amd64.whl

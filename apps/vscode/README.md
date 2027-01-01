@@ -6,7 +6,7 @@
 
 Windows 用户在 VelaLab 安装程序中勾选「Microsoft Visual Studio Code 扩展」即可。插件支持 VS Code 1.106 或更新版本。安装后重新加载编辑器窗口，再打开受信任的本地工程。
 
-单独[下载 VSIX](https://github.com/cciccicu/VelaLab/releases/download/v0.4.0/velalab-0.3.10.vsix) 时，在 VS Code 扩展面板选择「从 VSIX 安装…」。扩展包只包含编辑器部分，请同时更新安装目录中配套的 `libexec/velalab-vscode` 后端。Windows 下会自动识别安装记录。便携版将 `bin` 加入 PATH 后重启编辑器。使用多个版本时，可通过高级设置 `velalab.installRoot` 指定程序目录，清空即可恢复自动检测。
+单独[下载 VSIX](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab.vsix) 时，在 VS Code 扩展面板选择「从 VSIX 安装…」。扩展包只包含编辑器部分，请同时更新安装目录中配套的 `libexec/velalab-vscode` 后端。Windows 下会自动识别安装记录。便携版将 `bin` 加入 PATH 后重启编辑器。使用多个版本时，可通过高级设置 `velalab.installRoot` 指定程序目录，清空即可恢复自动检测。
 
 打开命令面板，选择「VelaLab: 新建工程…」，按提示选择类型和目录。已有工程时，用「文件 → 打开文件夹」打开工程根目录。
 

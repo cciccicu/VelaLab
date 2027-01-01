@@ -1,4 +1,4 @@
-name: 创建 GitHub 预发布版
+name: 发布 GitHub Release
 
 on:
   workflow_dispatch:
@@ -36,17 +36,20 @@ jobs:
           gh run download "$BUILD_RUN" --name "VelaLab-$version-release" --dir dist
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "BUILD_COMMIT=$commit" >> "$GITHUB_ENV"
-      - name: 确认发行文件并校验 SHA-256
+      - name: 校验构建产物并准备 Latest 下载文件
         working-directory: dist
         run: |
-          ls "VelaLab-$VERSION-Windows-x64-Setup.exe" "VelaLab-$VERSION-Linux-x86_64.tar.gz" \
-            "VelaLab-$VERSION-macOS-arm64.tar.gz" "VelaLab-$VERSION-macOS-x86_64.tar.gz" \
-            "VelaLab-$VERSION-Skills.zip" velalab-*.vsix \
-            velalab-"$VERSION"-*-win_amd64.whl velalab-"$VERSION"-*manylinux*x86_64.whl
           sha256sum --check SHA256SUMS
-      - name: 将预发布标签指向构建所用的提交并上传附件
+          for file in Windows-x64-Setup.exe Linux-x86_64.tar.gz macOS-arm64.tar.gz macOS-x86_64.tar.gz Skills.zip; do
+            mv "VelaLab-$VERSION-$file" "VelaLab-$file"
+          done
+          mv velalab-*.vsix velalab.vsix
+          # pip uses the version and ABI tags in wheel filenames.
+          sha256sum VelaLab-* velalab.vsix velalab-"$VERSION"-*-win_amd64.whl \
+            velalab-"$VERSION"-*manylinux*x86_64.whl > SHA256SUMS
+      - name: 将标签指向构建所用的提交，上传附件并设为 Latest
         run: |
           notes="docs/releases/$VERSION.md"
           title=$(sed -n '1s/^# //p' "$notes")
           tail -n +2 "$notes" | gh release create "v$VERSION" dist/* \
-            --target "$BUILD_COMMIT" --title "$title" --notes-file - --prerelease --latest=false
+            --target "$BUILD_COMMIT" --title "$title" --notes-file - --latest
