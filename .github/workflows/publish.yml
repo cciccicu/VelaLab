@@ -1,0 +1,52 @@
+name: 创建 GitHub 预发布版
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: main 分支「正式出包」的运行 ID（包含 macOS 双架构）
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN: ${{ inputs.build_run }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 下载指定构建的发行文件
+        run: |
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" \
+            --jq 'select(.path == ".github/workflows/release.yml" and .head_branch == "main" and .conclusion == "success") | .head_sha')
+          if [[ -z "$commit" ]]; then
+            echo "::error::请指定 main 分支已成功完成的「正式出包」运行 ID"
+            exit 1
+          fi
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          gh run download "$BUILD_RUN" --name "VelaLab-$version-release" --dir dist
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD_COMMIT=$commit" >> "$GITHUB_ENV"
+      - name: 确认发行文件并校验 SHA-256
+        working-directory: dist
+        run: |
+          ls "VelaLab-$VERSION-Windows-x64-Setup.exe" "VelaLab-$VERSION-Linux-x86_64.tar.gz" \
+            "VelaLab-$VERSION-macOS-arm64.tar.gz" "VelaLab-$VERSION-macOS-x86_64.tar.gz" \
+            "VelaLab-$VERSION-Skills.zip" velalab-*.vsix \
+            velalab-"$VERSION"-*-win_amd64.whl velalab-"$VERSION"-*manylinux*x86_64.whl
+          sha256sum --check SHA256SUMS
+      - name: 将预发布标签指向构建所用的提交并上传附件
+        run: |
+          notes="docs/releases/$VERSION.md"
+          title=$(sed -n '1s/^# //p' "$notes")
+          tail -n +2 "$notes" | gh release create "v$VERSION" dist/* \
+            --target "$BUILD_COMMIT" --title "$title" --notes-file - --prerelease --latest=false

@@ -131,7 +131,7 @@ bash scripts/build-unix.sh --release --emulator-ui --fetch
 
 ## macOS
 
-目标为 Apple Silicon 和 Intel Mac，使用当前机器的原生架构构建。两个目标均通过 Rust 交叉检查，尚未在 Mac 上验证链接、应用包和开机。先安装 Xcode Command Line Tools、Rust 1.95 或更高版本及 Homebrew，再执行以下命令。
+目标为 Apple Silicon 和 Intel Mac，使用当前机器的原生架构构建。可直接[下载配套的核心与桌面应用](GETTING-STARTED.md#macos)。自行编译时，先安装 Xcode Command Line Tools、Rust 1.95 或更高版本及 Homebrew，再执行以下命令。
 
 ```bash
 brew install git make ninja pkgconf python glib pixman node
@@ -276,7 +276,7 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 - Windows x64 和 Linux x86_64 的 Python wheel，以及包含四个 Skills 的 ZIP。
 - 可选的两份 macOS 归档，以及所有发行文件的 `SHA256SUMS`。
 
-运行摘要列出源码提交和每个文件的 SHA-256。发布时将标签指向这次提交，把解压出的文件上传到 GitHub Release。下载地址可用后，再更新官网、文档和安装脚本中的版本与校验值。
+运行摘要列出源码提交和每个文件的 SHA-256。准备预发布版时，先在 `main` 的 `docs/releases/<版本>.md` 写好版本说明，首行使用一级标题。打开 [创建 GitHub 预发布版](https://github.com/cciccicu/VelaLab/actions/workflows/publish.yml)，手动输入包含两个 macOS 包的「正式出包」运行 ID，即运行页面地址中 `/runs/` 后的数字。工作流会校验附件，把标签指向实际构建的提交，并发布 GitHub Pre-release。下载地址可用后，再更新官网、文档和安装脚本中的版本与校验值。
 
 [出包工作流](../.github/workflows/release.yml)只接受手动触发，不创建标签，不发布到 GitHub Releases 或 PyPI。发布 Release 也不会触发第二次构建。
 
