@@ -22,7 +22,7 @@
     <DataItemText name="loadText" string="TRAINING" fontSize="19" fontWeight="medium" color="#76e2ff" w="126" h="32" align="center"/>
     <DataItemText name="timerText" string="TIMER" fontSize="19" fontWeight="medium" color="#ffba68" w="126" h="32" align="center"/>
 
-    <!-- 前三个按钮使用 VelaLab 的带参跳转。第三个需要先安装 examples/quickapp/pulsepad。 -->
+    <!-- 前三个按钮使用 VelaLab 的带参跳转。第三个需要先安装 tests/fixtures/quickapp/pulsepad。 -->
     <Widget name="walk" jumpApp="sport" args="walk" w="166" h="54"
             flex_direction="row" justify_content="center" align_items="center" align_content="center">
       <Item ref="@walkText"/>

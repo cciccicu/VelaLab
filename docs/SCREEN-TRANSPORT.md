@@ -6,7 +6,7 @@
 
 ## 同场景实测
 
-Linux x86_64，[qemu-miwear e4a57c776e3e](../scripts/qemu-source.sh) 和 [PulsePad](../examples/quickapp/pulsepad/) 调试包。两个只读客户端共享同一实例，同时请求相同区域，分别指定 Raw（编码 0）和 Hextile。按键和切页都在两端发出增量请求后触发。表中每条记录的矩形坐标、尺寸和顺序均相同，去掉 RGBX 的 X 通道及行尾填充后，整幅 RGB 逐字节一致。字节数包含 RFB 更新消息头和每个矩形的头部，不含握手、客户端请求及 TCP/IP 头部。
+Linux x86_64，[qemu-miwear e4a57c776e3e](../scripts/qemu-source.sh) 和 [PulsePad](../tests/fixtures/quickapp/pulsepad/) 调试包。两个只读客户端共享同一实例，同时请求相同区域，分别指定 Raw（编码 0）和 Hextile。按键和切页都在两端发出增量请求后触发。表中每条记录的矩形坐标、尺寸和顺序均相同，去掉 RGBX 的 X 通道及行尾填充后，整幅 RGB 逐字节一致。字节数包含 RFB 更新消息头和每个矩形的头部，不含握手、客户端请求及 TCP/IP 头部。
 
 | 预设与固件 | 场景 | 矩形数 | Raw 字节 | Hextile 字节 | 减少 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -34,7 +34,7 @@ Linux x86_64，[qemu-miwear e4a57c776e3e](../scripts/qemu-source.sh) 和 [PulseP
 ## 复核
 
 1. 运行 `cargo test --locked -p velalab-emulator --lib screen::rfb`。本机回环测试检查握手、首次完整帧、后续增量请求、边缘填充、前帧保留和未协商编码。解码用例覆盖调色状态、截断和子矩形越界。
-2. 在独立实例中按 [PulsePad 说明](../examples/quickapp/pulsepad/README.md)构建、安装并启动。按控件树给出的可见坐标点击 3，再点 Stats。分别保留订阅帧和单次取帧，对照 [7a30d5c 原接收器](https://github.com/cciccicu/VelaLab/blob/7a30d5c/emulator/src/screen.rs) 的 RGB 数据。要在同一次运行中比较，两个只读客户端都设置相同的 RGBX 格式，分别在 SetEncodings 中指定 0 和 5，并按各自的编码解码。
+2. 在独立实例中按 [PulsePad 说明](../tests/fixtures/quickapp/pulsepad/README.md)构建、安装并启动。按控件树给出的可见坐标点击 3，再点 Stats。分别保留订阅帧和单次取帧，对照 [7a30d5c 原接收器](https://github.com/cciccicu/VelaLab/blob/7a30d5c/emulator/src/screen.rs) 的 RGB 数据。要在同一次运行中比较，两个只读客户端都设置相同的 RGBX 格式，分别在 SetEncodings 中指定 0 和 5，并按各自的编码解码。
 3. 要复核传输字节数，在解码完成时累加每条 FramebufferUpdate 消费的字节。每条消息计 4 字节，每个矩形头计 12 字节。Raw 的负载为矩形宽高乘积的 4 倍，Hextile 按实际消费的标志、颜色、子矩形及原始图块字节计。缓冲读取可能预读下一条消息，应以协议边界计数。表盘需在同一时刻比较，增量结果按相同矩形和像素核对。
 
 ## QMP 握手与并发画面连接

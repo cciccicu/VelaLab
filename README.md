@@ -32,7 +32,7 @@ VelaLab 是一套面向小米 Vela 的开发工具。选一款手环或手表，
 
 | 想做什么 | 从这里开始 | 可以直接看的源码 |
 | --- | --- | --- |
-| **快应用** | 用 UX、JavaScript 和 CSS 写页面，使用小米 AIoT Toolkit 构建 `.rpk` | [PulsePad 输入与翻页](examples/quickapp/pulsepad/) |
+| **快应用** | 用 UX、JavaScript 和 CSS 写页面，使用小米 AIoT Toolkit 构建 `.rpk` | [计数器、专注钟和手机通信](examples/quickapp/README.md) |
 | **表盘** | 用便于 AI 读写的 [VWF](docs/WATCHFACE-SOURCE.md) 描述布局、数据和动效，也能直接编译已有的 [FPRJ 工程](compilers/watchface/README.md) | [Flight 自适应表盘](examples/watchface/flight/) |
 | **Canopus 模块** | 用 C 或 Rust 编写模块，按目标固件编译并通过 [Manager](docs/CANOPUS-DEVELOPMENT.md) 激活 | [Hydration 喝水记录](examples/canopus/hydration/) |
 

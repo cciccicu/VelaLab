@@ -2,7 +2,7 @@
 
 # 官方快应用管理
 
-使用[独立会话](../OFFICIAL.md#启停日志和终端)中已经 `ready()` 的 `session`。按目标镜像显式选择管理器。示例用 `examples/quickapp/pulsepad` 的 development RPK，构建器为 aiot-toolkit 2.0.5。
+使用[独立会话](../OFFICIAL.md#启停日志和终端)中已经 `ready()` 的 `session`。按目标镜像显式选择管理器。示例用 `tests/fixtures/quickapp/pulsepad` 的 development RPK，构建器为 aiot-toolkit 2.0.5。
 
 ## vela-watch-5.0
 

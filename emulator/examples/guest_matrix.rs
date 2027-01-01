@@ -4,7 +4,7 @@
 //! Use --unpaired to exercise the service before onboarding, including
 //! when a new image has no approved pairing controls yet. Check a second
 //! non-debug boot and verify a file persisted across the two sessions.
-//! With --interact and the repository PulsePad RPK, set a 30-second
+//! With --interact and the tests/fixtures/quickapp/pulsepad RPK, set a 30-second
 //! screen timeout on the disposable device, select and restore
 //! a stock watchface, tap the keypad, and restart from the second page.
 //! One fresh instance per target. JSON lines on stdout.

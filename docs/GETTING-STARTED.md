@@ -85,7 +85,9 @@ velalab device band10 quickapp install dist/com.example.hello.debug.1.0.rpk
 velalab device band10 quickapp restart com.example.hello
 ```
 
-接下来可以试试[两页计数器](../skills/velalab-quickapp/references/tally.md)。已有官方工程时，在包含 `src/manifest.json` 的工程根目录直接执行 `velalab build`，跳过初始化。需要保留自己的构建脚本时，见[快应用工程配置](CLI.md#快应用工程)。
+接下来试试[计数器、专注钟和手机通信](../examples/quickapp/README.md)。三个例子都只用一页，先看 `index.ux` 就能了解交互。
+
+已有官方工程时，在包含 `src/manifest.json` 的工程根目录直接执行 `velalab build`，跳过初始化。需要保留自己的构建脚本时，见[快应用工程配置](CLI.md#快应用工程)。
 
 ## 给手环换张表盘
 

@@ -1,0 +1,51 @@
+<template>
+  <div class="page">
+    <text class="title">传个信</text>
+    <text class="reply">{{reply}}</text>
+    <text class="hint">{{hint}}</text>
+    <text class="send" @click="ping">发给手机</text>
+  </div>
+</template>
+
+<script>
+import interconnect from '@system.interconnect'
+
+export default {
+  private: { seq: 0, reply: 'Ping', hint: '先运行手机端脚本' },
+  onInit() {
+    const link = interconnect.instance()
+    link.onmessage = event => {
+      const message = typeof event.data === 'string' ? JSON.parse(event.data) : event.data
+      if (message.type !== 'pong' || message.seq !== this.seq) return
+      this.reply = 'Pong'
+      this.hint = '收到第 ' + this.seq + ' 次回复'
+    }
+    link.onclose = () => { this.hint = '手机已断开' }
+  },
+  ping() {
+    const seq = ++this.seq
+    this.reply = 'Ping'
+    this.hint = '等待第 ' + seq + ' 次回复'
+    interconnect.instance().send({
+      data: { type: 'ping', seq },
+      fail: (error, code) => {
+        if (seq === this.seq && this.reply === 'Ping') this.hint = '发送失败 ' + code
+      }
+    })
+  }
+}
+</script>
+
+<style>
+.page { width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; background-color: #140f25; }
+.title { font-size: 25px; color: #c0aeff; }
+.reply { font-size: 72px; height: 100px; color: #faf6ff; }
+.hint { font-size: 21px; color: #c6bedc; }
+.send { margin-top: 28px; width: 210px; height: 64px; border-radius: 32px; text-align: center; font-size: 25px; background-color: #c0aeff; color: #241848; }
+@media (shape: pill-shaped) {
+  .title { font-size: 34px; }
+  .reply { height: 158px; font-size: 98px; }
+  .hint { font-size: 30px; }
+  .send { width: 278px; height: 96px; border-radius: 48px; font-size: 34px; margin-top: 56px; }
+}
+</style>

@@ -1,0 +1,18 @@
+{
+  "package": "org.velalab.ping",
+  "name": "传个信",
+  "versionName": "1.0",
+  "versionCode": 1,
+  "minPlatformVersion": 1000,
+  "icon": "/common/logo.png",
+  "deviceTypeList": ["watch"],
+  "features": [{"name": "system.interconnect"}],
+  "permissions": [],
+  "config": {"designWidth": 360},
+  "router": {
+    "entry": "pages/index",
+    "pages": {
+      "pages/index": {"component": "index"}
+    }
+  }
+}

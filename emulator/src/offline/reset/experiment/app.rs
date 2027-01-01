@@ -26,7 +26,7 @@ async fn check_export(session: &Session, file: &Path) -> Result<()> {
 #[ignore = "needs q66 4.100.179 + 4.100.211, QEMU, Guest Tools and a built PulsePad debug RPK"]
 async fn same_board_q66_pulsepad_retention_experiment() -> Result<()> {
     let rpk = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../examples/quickapp/pulsepad/dist/org.velalab.pulsepad.debug.1.0.rpk");
+        .join("../tests/fixtures/quickapp/pulsepad/dist/org.velalab.pulsepad.debug.1.0.rpk");
     ensure!(rpk.is_file(), "先构建仓库中的 PulsePad 调试包");
     let bytes = artifacts::read_file(&rpk)?;
     let artifact = artifacts::inspect_bytes(rpk.clone(), &bytes, None)?;

@@ -37,7 +37,7 @@ Linux 手环 9 `n66@3.1.32`，安装 PulsePad 后，从独立调试会话查询 
 
 ```bash
 fixture=$(mktemp -d)
-cp -r examples/quickapp/pulsepad/{package.json,src} "$fixture/"
+cp -r tests/fixtures/quickapp/pulsepad/{package.json,src} "$fixture/"
 (
   cd "$fixture"
   sed -i 's/org.velalab.pulsepad/org.velalab.backguard/g;s/PulsePad/BackGuard/g' src/manifest.json

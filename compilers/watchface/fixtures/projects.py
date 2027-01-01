@@ -1,4 +1,4 @@
-"""Check VelaLab project builds against the standalone compiler on the shipped examples."""
+"""Check VelaLab project builds against the standalone compiler on the examples and test projects."""
 
 import argparse
 import json
@@ -9,7 +9,9 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 
-EXAMPLES = Path(__file__).resolve().parents[3] / "examples/watchface"
+ROOT = Path(__file__).resolve().parents[3]
+EXAMPLES = ROOT / "examples/watchface"
+FIXTURES = ROOT / "tests/fixtures/watchface"
 TEST_ID = "090098765438"
 
 
@@ -116,7 +118,7 @@ def main():
     catalog = json.loads(run(compiler, "targets", "--details"))
     total = errors = 0
     for pattern in ["*/*.vwf", "*/*.fprj", "*/resources/manifest.xml", "*/wfDef.json"]:
-        entries = sorted(EXAMPLES.glob(pattern))
+        entries = sorted([*EXAMPLES.glob(pattern), *FIXTURES.glob(pattern)])
         assert entries, pattern
         for entry in entries:
             targets = json.loads(run(compiler, "targets", "--details", "-p", entry))
@@ -128,7 +130,7 @@ def main():
             assert built, entry
             total += built
             errors += len(targets) - built
-            print(entry.relative_to(EXAMPLES), built, "identical,", len(targets) - built,
+            print(entry.relative_to(ROOT), built, "identical,", len(targets) - built,
                   "expected diagnostics", flush=True)
     moved = 0
     for target in catalog:

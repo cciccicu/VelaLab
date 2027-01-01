@@ -41,6 +41,10 @@ bash scripts/build-linux.sh --modules-only
 
 例如，修改「安装快应用」的命令参数，先看 CLI。若同一实例在命令行、图形界面和 Python 下都无法确认安装，先看模拟器库和虚拟伴侣。芯片及外设模型由独立的 QEMU 仓库维护。
 
+## 示例和测试工程
+
+[examples](examples/README.md) 下的工程可以直接拿来学习和改写。依赖固定包名、按钮文字或文件结构的联调材料单独放在 [tests/fixtures](tests/fixtures/)，例如 [PulsePad 和配套的 Trail 表盘](tests/fixtures/quickapp/pulsepad/README.md)。模拟器专项程序在 [emulator/examples](emulator/examples/) 中，编译器的对照材料见 [compilers/watchface/fixtures](compilers/watchface/fixtures/)。
+
 ## 提交改动
 
 尽量让一次改动解决一个明确的问题。在拉取请求里写清用户看到的变化、验证方法和结果。改命令或参数时，顺手更新[命令行参考](docs/CLI.md)、[MCP 示例](docs/EMULATOR-MCP.md)或相应的 [Skill](skills/)。

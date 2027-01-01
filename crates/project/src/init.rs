@@ -187,7 +187,7 @@ fn quickapp(root: &Path, name: &str, id: &str) -> Result<()> {
     )?;
     fs::write(
         src.join("common/logo.png"),
-        include_bytes!("../../../examples/quickapp/pulsepad/src/common/logo.png"),
+        include_bytes!("init/logo.png"),
     )?;
     fs::write(
         src.join("pages/index/index.ux"),

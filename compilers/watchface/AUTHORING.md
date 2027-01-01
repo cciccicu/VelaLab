@@ -191,7 +191,7 @@ Shape 39 横排按旋转后的整组宽度排下一个控件，留白也占位�
 
 - `DataItemText` 支持普通与弧形排字、`fontWeight`、`longMode`、`rotation` 等。`fontId="4"` 为数字字体，`3` 或 `misans` 使用普通系统字体。也保留[编辑器字体](https://github.com/YULIANGMAX/VelaWatchFaceEditor/blob/d85509b0bd3daab4bd294e1ada809deef434e4f5/src/app/core/compiler/resources.ts) `misanslatin`、`misansw`、`misanstc`、`notosans`（0、1、2、5）。固件可能给这些编号使用同一种字体。数字、图集、指针和原生进度可用 `parameter` 指定刷新间隔。系统文字也保留 `parameter`（0 或 16–1000 毫秒），实测 q66、p65 上的百分秒文本仍按数据通知更新。图片数字的 `decimalOffsetX` 是小数点前的额外间距。图片数字、进度可用 `renderRule="hideWhenUnitMismatch"`，指针可用 `hideWhenOutRange`。
 - `Widget` 用 `flex_direction`、`justify_content`、`align_content`、`align_items`、`gap` 排版。未给尺寸且成员可测量时从内容推算。空的 `<Widget name="timer" jumpApp="timer" w="166" h="54"/>` 可作透明触摸区。`Slot type="widget"` 用 `movable="true"` 和 `Position` 选择位置，或在根声明 VelaLab 命名空间并用 `v:link` 联动不同页面。
-- [Trail](../../examples/watchface/trail/resources/manifest.xml) 展示普通分组和透明按钮。`jumpApp="sport" args="walk"` 和 `args="6"` 分别打开步行和骑行，`jumpApp="quickApplication" args="org.velalab.pulsepad"` 打开已安装的快应用。使用固件短名称时，可写 `jumpApp="quickApplication" args="wechat"`，与 `jumpApp="wechat"` 相同。支付入口为 `jumpApp="wxpay"`。`jumpApp="luaApplication"` 的 `args` 引用 `@文件名` 对应的 `File` 资源。尚未确认内嵌 `jsApplication` 和任意参数的调用方式。
+- [Trail 测试工程](../../tests/fixtures/watchface/trail/resources/manifest.xml) 用于验证普通分组和透明按钮。`jumpApp="sport" args="walk"` 和 `args="6"` 分别打开步行和骑行，`jumpApp="quickApplication" args="org.velalab.pulsepad"` 打开已安装的快应用。使用固件短名称时，可写 `jumpApp="quickApplication" args="wechat"`，与 `jumpApp="wechat"` 相同。支付入口为 `jumpApp="wxpay"`。`jumpApp="luaApplication"` 的 `args` 引用 `@文件名` 对应的 `File` 资源。尚未确认内嵌 `jsApplication` 和任意参数的调用方式。
 
 ## GMF wfDef.json
 

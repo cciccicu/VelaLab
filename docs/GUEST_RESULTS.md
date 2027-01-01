@@ -460,7 +460,7 @@ cargo run --release --locked -p velalab-emulator --example guest_matrix -- \
   --unpaired n66@3.1.32 o65m@3.110.078
 
 # 先在快应用工程内准备好依赖和自己的测试签名
-"$v" build examples/quickapp/pulsepad --release -o .local/apps
+"$v" build tests/fixtures/quickapp/pulsepad --release -o .local/apps
 cargo run --release --locked -p velalab-emulator --example guest_matrix -- \
   --all --rpk .local/apps/org.velalab.pulsepad.release.1.0.rpk > .local/guest-results.jsonl
 ```

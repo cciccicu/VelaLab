@@ -378,6 +378,8 @@ velalab device band10 swipe 0 0 106 260 --raw
 
 ### 调试 Interconnect
 
+想先跑通双向收发，可以用[传个信和 Python 手机端](../examples/quickapp/README.md#传个信)。
+
 先启动实现了 `@system.interconnect` 的快应用。下面用[气压示例](../emulator/examples/xring_relay_app)的消息格式发送一次请求，再读取应用回传的同一张票据和采样值。
 
 ```powershell

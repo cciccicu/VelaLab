@@ -1,0 +1,93 @@
+<template>
+  <div class="page">
+    <text class="title">{{label}}</text>
+    <text class="clock">{{time}}</text>
+    <div class="track">
+      <div class="progress" style="width: {{progress}};"></div>
+    </div>
+    <div class="row">
+      <text class="reset" @click="reset">重置</text>
+      <text class="toggle" @click="toggle">{{action}}</text>
+    </div>
+  </div>
+</template>
+
+<script>
+const duration = 5 * 60 * 1000
+
+export default {
+  private: { remaining: duration, deadline: 0, timer: null },
+  computed: {
+    time() {
+      const seconds = Math.ceil(this.remaining / 1000)
+      const mm = ('0' + Math.floor(seconds / 60)).slice(-2)
+      const ss = ('0' + seconds % 60).slice(-2)
+      return mm + ':' + ss
+    },
+    progress() { return Math.round(216 * this.remaining / duration) + 'px' },
+    label() {
+      if (this.deadline) return '专注中'
+      if (!this.remaining) return '已完成'
+      return this.remaining === duration ? '专注钟' : '已暂停'
+    },
+    action() {
+      if (this.deadline) return '暂停'
+      if (!this.remaining) return '再来'
+      return this.remaining === duration ? '开始' : '继续'
+    }
+  },
+  tick() {
+    // 以结束时间为准，页面隐藏期间无需一直刷新。
+    this.remaining = Math.max(0, this.deadline - Date.now())
+    if (!this.remaining) this.pause()
+  },
+  refresh() {
+    this.tick()
+    if (this.deadline) this.timer = setInterval(() => this.tick(), 1000)
+  },
+  stopRefresh() {
+    if (this.timer !== null) clearInterval(this.timer)
+    this.timer = null
+  },
+  pause() {
+    this.stopRefresh()
+    this.deadline = 0
+  },
+  toggle() {
+    if (this.deadline) {
+      this.tick()
+      this.pause()
+    } else {
+      this.deadline = Date.now() + (this.remaining || duration)
+      this.refresh()
+    }
+  },
+  reset() {
+    this.pause()
+    this.remaining = duration
+  },
+  onShow() { if (this.deadline) this.refresh() },
+  onHide() { this.stopRefresh() },
+  onDestroy() { this.stopRefresh() }
+}
+</script>
+
+<style>
+.page { width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; background-color: #1b100e; }
+.title { font-size: 25px; color: #ffb881; }
+.clock { height: 104px; color: #fff5eb; font-size: 72px; }
+.track { width: 216px; height: 8px; border-radius: 4px; background-color: #503024; }
+.progress { height: 8px; border-radius: 4px; background-color: #ffb881; }
+.row { margin-top: 32px; }
+.reset, .toggle { height: 64px; border-radius: 32px; font-size: 24px; text-align: center; }
+.reset { width: 94px; color: #ffdfc8; background-color: #412c25; }
+.toggle { width: 132px; margin-left: 12px; color: #361909; background-color: #ffb881; }
+@media (shape: pill-shaped) {
+  .title { font-size: 34px; }
+  .clock { height: 150px; font-size: 92px; }
+  .row { margin-top: 60px; }
+  .reset, .toggle { height: 92px; font-size: 32px; border-radius: 46px; }
+  .reset { width: 118px; }
+  .toggle { width: 164px; }
+}
+</style>

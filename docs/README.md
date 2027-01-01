@@ -10,7 +10,7 @@
 
 | 项目 | 从例子学 | 查细节 |
 | --- | --- | --- |
-| 快应用 | [两页计数器](../skills/velalab-quickapp/references/tally.md) · [PulsePad](../examples/quickapp/pulsepad/) | [导入官方工程与发布签名](CLI.md#快应用工程) · [UX 语法](../skills/velalab-quickapp/references/ux.md) · [不同屏幕的布局](../skills/velalab-quickapp/references/screens.md) |
+| 快应用 | [三个单页应用](../examples/quickapp/README.md) · [两页计数器](../skills/velalab-quickapp/references/tally.md) | [导入官方工程与发布签名](CLI.md#快应用工程) · [UX 语法](../skills/velalab-quickapp/references/ux.md) · [不同屏幕的布局](../skills/velalab-quickapp/references/screens.md) |
 | 表盘 | [带息屏的时钟](../skills/velalab-watchface/references/dial.md) · [Flight](../examples/watchface/flight/) | [VWF 语法](WATCHFACE-SOURCE.md) · [编译目标](../compilers/watchface/PROFILES.md) · [FPRJ 等已有工程](../compilers/watchface/README.md) · [SVG](WATCHFACE-SVG.md) |
 | Canopus | [C 和 Rust 计分器](../skills/velalab-canopus/references/score.md) · [Hydration](../examples/canopus/hydration/) | [环境和构建](CANOPUS.md) · [选固件、部署和激活](CANOPUS-DEVELOPMENT.md#首次运行一个新模块) · [公开版 Manager](CANOPUS-PUBLIC.md) |
 

@@ -217,12 +217,12 @@ cargo test --locked -p velalab-emulator --lib same_board_q66_data_retention_expe
 
 ### 单个快应用的程序与数据
 
-另用标准版 `q66` 做 `4.100.179 → 4.100.211` 的独立试验。先按[示例说明](../examples/quickapp/pulsepad/README.md)构建 PulsePad 调试包，按原厂流程安装并核对登记。通过应用数据接口导入 `files/升级验证.bin`，内容为 14 字节，含零字节、换行和非 UTF-8 数据。升级后没有重装。Linux 上升级前后两次导出都读回相同的文件内容。
+另用标准版 `q66` 做 `4.100.179 → 4.100.211` 的独立试验。先按[测试工程说明](../tests/fixtures/quickapp/pulsepad/README.md)构建 PulsePad 调试包，按原厂流程安装并核对登记。通过应用数据接口导入 `files/升级验证.bin`，内容为 14 字节，含零字节、换行和非 UTF-8 数据。升级后没有重装。Linux 上升级前后两次导出都读回相同的文件内容。
 
 只检查登记和数据的首轮用时 219.59 秒。第二轮增加程序核对，用时 93.74 秒。版本号均为 1，程序目录不变，安装目录中对应原包的 8 个程序文件在升级前后均通过逐文件比对。按包重启后，查询返回运行中的任务 PID 76，停止成功。没有测试运行中内存状态的保留，也未将此结论推广至其他包。
 
 ```bash
-velalab build examples/quickapp/pulsepad
+velalab build tests/fixtures/quickapp/pulsepad
 cargo test --locked -p velalab-emulator --lib same_board_q66_pulsepad_retention_experiment -- --ignored --nocapture
 ```
 

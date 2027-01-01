@@ -53,7 +53,6 @@ bin/velalab inspect output/host/Mint.face
 | [Duo](../../examples/watchface/duo/Duo.vwf) | 支持 `linked_options` 的 6 个目标 | 亮屏与息屏同步编辑 |
 | [Skies](../../examples/watchface/skies/Skies.vwf) | xmb10、xmb11 含 NFC、xmws5、xmws541 | 世界时间、斜排时钟、天气日夜图标与缺失状态 |
 | [Relay](../../examples/watchface/relay/wfDef.json) | xmb11 | GMF 嵌套、动效、点击和编辑 |
-| [Trail](../../examples/watchface/trail/resources/manifest.xml) | xmb11 含 NFC | Vela XML 运动参数、快应用、可点布局和息屏 |
 | [Metro](../../examples/watchface/metro/resources/manifest.xml) | xmb11 含 NFC | 两个样式及息屏、配色、组件位置、计时或电量、快捷方式与动画 |
 | [Journal](../../examples/watchface/journal/Journal.fprj) | xmb10、xmb11 含 NFC | 实时英文星期弧线、时间、农历与公历轮播、步数 |
 | [Kite](../../examples/watchface/kite/Kite.fprj) | xmb10p | Lua 秒表、分段记录、独立息屏时钟与共用图片 |

@@ -8,7 +8,7 @@ import { watchProject } from '../watch.mjs'
 export async function withPulsePad(run, scratch = tmpdir()) {
   const project = await mkdtemp(path.resolve(scratch, '.pulsepad-'))
   try {
-    const example = new URL('../../../examples/quickapp/pulsepad/', import.meta.url)
+    const example = new URL('../../../tests/fixtures/quickapp/pulsepad/', import.meta.url)
     for (const entry of ['src', 'package.json']) {
       await cp(new URL(entry, example), path.join(project, entry), { recursive: true })
     }
