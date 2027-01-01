@@ -204,6 +204,10 @@ Windows x64 在仓库根目录使用 PowerShell 7.3+ 和装好 maturin 的 Pytho
 
 直接使用 maturin 时，在 `sdk/python` 运行 `maturin build --release --locked --out dist`。要在较新的 Linux 上生成上述 glibc 基线的包，可安装 `ziglang==0.14.1` 并运行 `maturin build --release --zig --compatibility manylinux_2_28 --target x86_64-unknown-linux-gnu --out dist`。Windows x64 可在 Windows 上用 MSVC Rust 和 64 位 CPython 原生构建。
 
+Linux x86_64 包的本地依赖也要满足 glibc 2.28。交叉构建时，使用 `zig cc -target x86_64-linux-gnu.2.28` 编译静态 OpenSSL，本次使用 OpenSSL 3.5.10，配置 `linux-x86_64 -std=gnu11 no-shared no-tests no-zlib no-zstd no-brotli -fPIC`。将 `X86_64_UNKNOWN_LINUX_GNU_OPENSSL_DIR` 指向包含 `include/openssl` 和 `lib/{libssl,libcrypto}.a` 的目录，设置 `X86_64_UNKNOWN_LINUX_GNU_OPENSSL_STATIC=1`，再执行上面的 maturin 命令。直接链接较新发行版的静态库可能引入更高版本的 glibc 符号或缺失的 Zstd 符号。
+
+在干净的 Linux 虚拟环境安装 wheel，把[程序根目录](../../docs/BUILD.md#程序与数据目录)下的 `bin` 加入 `PATH`，保留同级 `libexec/velalab-emulator`，可执行 `python -c "import velalab; print(velalab.Host().devices())"` 检查加载和程序定位。
+
 默认测试仅运行离线部分。指定实际路径可加跑原厂固件集成测试，测试使用临时存档目录，结束时清理自己创建的实例。
 
 ```bash
