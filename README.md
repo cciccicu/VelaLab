@@ -4,79 +4,122 @@
 </h1>
 
 <p align="center">
-  <strong>AI 原生亲和的小米穿戴模拟器与一体化开发环境</strong><br>
-  在电脑上运行小米手环和手表的原厂固件，开发 Vela 快应用、表盘和 Canopus 原生模块。
+  <strong>AI 原生亲和的小米穿戴模拟器与一体化开发环境</strong>
 </p>
 
 <p align="center">
   <strong><a href="https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/VelaLab-0.3.2-Windows-x64-Setup.exe">下载 Windows x64 安装程序</a></strong> ·
   <strong><a href="https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/VelaLab-0.3.2-Linux-x86_64.tar.gz">下载 Linux x86_64 核心包</a></strong> ·
-  <strong><a href="https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/velalab-0.3.7.vsix">VS Code 扩展</a></strong>
+  <strong><a href="https://github.com/cciccicu/VelaLab/releases/download/v0.3.2/velalab-0.3.7.vsix">VS Code 扩展</a></strong> ·
+  <a href="docs/README.md">使用文档</a>
 </p>
 
-<p align="center">
-  <a href="docs/GETTING-STARTED.md#安装">安装指南</a> ·
-  <a href="docs/GETTING-STARTED.md#只安装核心组件">命令行安装</a> ·
-  <a href="https://github.com/cciccicu/VelaLab/releases">全部版本</a> ·
-  <a href="docs/DEVICES.md">支持机型</a> ·
-  <a href="examples/README.md">示例工程</a> ·
-  <a href="docs/README.md">文档</a> ·
-  <a href="https://velalab.ccicc.icu/">官网</a>
-</p>
+VelaLab 是一套开源的小米穿戴设备开发工具，支持 **Vela 快应用、表盘和 Canopus 原生模块**。模拟器在电脑上运行对应机型的原厂固件，内置虚拟手机伴侣，无需连接实体手环、手表或手机。
 
-VelaLab 的核心工具链可以独立完成工程构建、安装和调试。[命令行](docs/CLI.md)、[MCP](docs/EMULATOR-MCP.md) 和 [Python SDK](sdk/python/README.md) 都能直接控制模拟器。[VS Code 扩展](#在-vs-code-中开发)和[独立桌面窗口](#velalab-emulator-ui)可按需安装，各端共享运行中的设备和存档。
+## 主要功能
 
-## 原厂固件模拟器
+- **AI 辅助开发**　AI 编程助手可以调用命令行构建工程，通过 MCP 安装应用、操作设备、截取画面和读取日志。
+- **多版本测试**　可为同一机型创建多台虚拟设备，分别运行不同地区和版本的固件。每台设备独立保存应用、设置和数据。
+- **设备调试**　支持触摸、滑动、按键和表冠操作。可检查控件布局、按应用筛选日志、浏览设备文件，也可使用交互式终端和 GDB。
+- **硬件模拟**　可调整电量和系统时间，手动开关屏幕，测试息屏表盘。部分机型支持模拟 GPS、加速度、陀螺仪和音频输入输出。
+- **手机联调**　支持通知、天气同步和 Interconnect 双向通信。可用 Python 脚本模拟手机端，也可连接 AstroBox 调试插件。
 
-VelaLab 基于 QEMU 模拟穿戴设备的硬件，通过虚拟蓝牙伴侣连接原厂系统，无需实体手表或手机。目前支持 **[14 款设备、55 个板型](docs/DEVICES.md)**，覆盖小米手环、小米 Watch 和 REDMI Watch。
+## 安装
 
-可以为同一机型创建多个实例，分别选择固件地区和版本，比较应用在不同系统上的表现。固件按需下载，也支持导入[本地全量 OTA](docs/FIRMWARE_CACHE.md#离线存档)。
+VelaLab 核心包含模拟器、命令行、MCP 服务和表盘编译器。桌面端和 VS Code 扩展均依赖核心，可分别安装。各端共用本机的设备和存档。
 
-- **设备与外设**　模拟触摸、按键和表冠，手动设置时间、亮屏或灭屏。可按机型[调整电量、GPS 坐标和加速度](docs/SENSORS.md)，或[将 WAV 送入麦克风并捕获播放音频](docs/SENSORS.md#麦克风和音频输出)。
-- **蓝牙与手机通信**　内置[虚拟伴侣](docs/COMPANION_DEBUG.md)负责配对、安装和消息收发，支持通知与天气同步。可以用 [Python 模拟手机端](docs/DESKTOP.md#调试-interconnect-消息)，也可以让 [AstroBox 接管连接](docs/CLI.md#调试-interconnect)。
-- **运行时调试**　读取实时画面、应用日志、控件树、设备文件和任务列表。通过 [Guest Tools](docs/GUEST_TOOLS.md) 打开交互式 NSH 终端，或使用[串口和 GDB 调试固件](docs/CLI.md#调试固件)。
-- **实例管理**　支持[暂停与继续](docs/PAUSE.md)、[关机克隆和离线文件访问](docs/OFFLINE.md)。复制一台已完成配置的设备，可以在副本上复现问题，保留原来的应用数据。
+- **Windows x64**　运行安装程序，选择「推荐安装」即可使用桌面端。已安装 VS Code 时，安装程序也会默认勾选扩展。
+- **Linux x86_64**　预编译包包含核心组件，可配合 VS Code 或 AI 助手使用。桌面端需从源码构建。
+- **macOS**　提供 Apple Silicon 和 Intel 的[源码构建说明](docs/BUILD.md#macos)，尚未在 Mac 上实测。
 
-[固件实测记录](docs/FIRMWARE_COVERAGE.md)覆盖 Linux 上启动过的 155 种板型与固件组合。其中 145 种通过了快应用安装、启动、交互、重启、停止和卸载验证。其余 10 种的限制已[逐项列出](docs/FIRMWARE_COVERAGE.md#已启动的受限组合)。
+<details>
+<summary>通过命令行安装核心组件</summary>
 
-## AI 开发与自动化
+Windows PowerShell
 
-从创建工程、编译安装到操作设备、检查页面和读取日志，整个过程都能在无图形界面的环境中完成。AI 助手可以直接读取应用画面，按控件文字定位按钮，再用页面变化或设备回执验证修改结果。
+```powershell
+irm https://velalab.ccicc.icu/install.ps1 | iex
+```
 
-| 开发工具 | 用途 |
+Linux
+
+```sh
+curl -fsSL https://velalab.ccicc.icu/install.sh | sh
+```
+
+重新打开终端，运行 `velalab --version` 确认安装。
+
+</details>
+
+## 支持的设备
+
+| 系列 | 型号 |
 | --- | --- |
-| [开发 Skills](skills/README.md) | 快应用、表盘、Canopus 和 VelaLab 各有独立的 Skill。按需读取语法、系统接口、机型差异和可运行示例 |
-| [命令行](docs/CLI.md) | 管理工具链、构建工程、检查产物和控制模拟器。脚本可用 `--json` 读取结构化结果 |
-| [MCP 服务](docs/EMULATOR-MCP.md#连接客户端) | 让助手直接操作设备、设置硬件输入、查看安装回执、等待页面变化并截图。支持 stdio 和 Streamable HTTP |
-| [Python SDK](sdk/python/README.md) | 直接调用 Rust 模拟器库，支持同步调用、异步任务和事件订阅，适合自动化测试与手机端联调 |
+| 小米手环 | 9、9 Pro、10、10 Pro、11 |
+| 小米 Watch | S3、S4、S4 41mm、S4 Sport、S5 41mm、S5 46mm |
+| REDMI Watch | 5、6、7（实验性支持） |
 
-## 图形界面
+创建设备时可以选择固件版本，部分型号还提供 NFC 版、eSIM 版或国际版。固件按需下载，也可导入本地完整固件包。部分国际版固件不支持第三方快应用。
+
+## 快速开始
+
+### 接入 AI 编程助手
+
+在助手的 MCP 设置中添加本地服务，连接方式选择 `stdio`，启动命令填写 `velalab-mcp`，参数留空。连接后，助手可以直接创建、启动和操作模拟器，无需打开桌面端。
+
+如果助手支持 [Skills](skills/README.md)，可安装用于构建和调试的 `velalab`，再按项目类型选装快应用、表盘或 Canopus 开发指南。各指南均附有语法参考和示例。
 
 ### 在 VS Code 中开发
 
-[VS Code 扩展](apps/vscode/README.md)通过独立的 Rust 后端连接模拟器。编辑源码后可以直接构建、安装并运行，设备预览和调试面板可拖到侧栏或底部。
+扩展需要 VS Code 1.106 或更高版本。单独下载扩展时，请先安装 VelaLab 核心，再在 VS Code 中选择「扩展 → … → 从 VSIX 安装」。
+
+1. 打开工程根目录，点击活动栏的 **VelaLab** 图标。新建工程时，点击「工程」旁的 **＋**，选择工程类型和目录。
+2. 在「设备」中选择或新建一台模拟器。首次构建前，右键点击工程，选择「检查和安装工具链」。
+3. 点击「构建并运行」。扩展会打开设备预览，并按工程类型启动快应用、切换表盘或激活模块。
 
 [![VS Code 中开发专注钟，左侧为运行中的设备与控件树，右侧为 REDMI Watch 5 eSIM 实时预览](docs/screens/vscode-focus.png)](docs/screens/vscode-focus.png?raw=true)
 
-### VelaLab Emulator UI
+### 在桌面端安装快应用和表盘
 
-[独立桌面窗口](docs/DESKTOP.md)可以管理多台设备，也可以直接连接由命令行、VS Code 或 AI 助手启动的实例。将安装包拖到设备画面上即可安装，调试时可在同一窗口调整硬件输入、查看日志和追踪手机通信。
+已有 `.rpk` 或 `.face` 文件时，无需安装编译工具。
+
+1. 打开 **VelaLab Emulator UI**，点击左侧的 **＋**，选择「真机固件模拟器」、设备型号和固件版本。
+2. 创建设备后，点击设备旁的电源按钮。默认设置下，首次开机会自动配对并将系统语言设为简体中文。
+3. 看到表盘后，将安装包拖到设备画面上并确认安装。快应用可从「应用与资源」启动，表盘安装后通常会自动切换。
+
+关闭窗口后设备仍会运行。需要关机时，点击设备旁的电源按钮。
 
 [![VelaLab Emulator UI 运行小米手环 10 Pro 原厂表盘，右侧打开电量模拟面板](docs/screens/desktop-band10pro.png)](docs/screens/desktop-band10pro.png?raw=true)
 
-## 快应用、表盘与原生模块
+### 命令行与自动化
 
-### Vela 快应用
+已有工程可在根目录执行 `velalab build`。要新建快应用，先准备好 Node.js 和 npm，然后在空目录中执行以下命令。
 
-可直接打开小米官方工程，也可以用 `velalab init quickapp` 创建精简工程。VelaLab 按版本管理小米 AIoT Toolkit，多个工程共用一套工具链，构建生成 `.rpk`。已有项目的自定义构建命令与发布签名见[构建配置](docs/CLI.md#快应用工程)。
+```sh
+velalab toolchain install quickapp
+velalab init quickapp --id com.example.hello
+velalab build
+```
 
-[专注钟](docs/QUICKAPP.md)演示页面与计时逻辑。[传个信](examples/quickapp/README.md#传个信)通过 Interconnect 向[手机端 Python 脚本](examples/quickapp/ping/phone.py)发送消息，并在手环上显示收到的回复。[手机伴侣面板](docs/DESKTOP.md#调试-interconnect-消息)可以按包名查看双向通信记录。
+生成的 `.rpk` 文件位于 `dist/` 目录。快应用工具链只需安装一次，多个工程可以共用。
 
-### 表盘与 VWF 条件编译
+命令行和 [Python SDK](sdk/python/README.md) 都可以在无图形界面的环境中操作模拟器。Python SDK 需单独安装，支持等待页面变化、收发手机消息和保存截图。
 
-[VWF](docs/WATCHFACE-SOURCE.md) 是为 AI 辅助创作设计的单文件表盘格式。布局、数据绑定、交互和息屏画面都写在文本里，支持自定义字体和[内联 SVG](docs/WATCHFACE-SOURCE.md#完整-svg)。内置 Rust 编译器也能直接编译 [FPRJ、Vela XML 和 GMF 工程](compilers/watchface/README.md)。
+## 工程与示例
 
-[Flight](examples/watchface/flight/Flight.vwf) 用一份源码适配三种屏幕。小时和分钟在手环 9 上分两行显示，在手环 10 Pro 和 Watch S5 上横排。编译器根据目标屏幕的形状和尺寸选择控件、应用样式，为每个目标生成独立的 `.face` 文件。
+| 工程类型 | 开发方式 | 构建要求 |
+| --- | --- | --- |
+| Vela 快应用 | 使用 UX、JavaScript 和 CSS 编写，可直接打开小米官方工程 | 首次安装快应用工具链需要 Node.js 和 npm |
+| 表盘 | 支持 VWF、FPRJ、Vela XML 和 GMF 工程 | 默认使用内置表盘编译器 |
+| Canopus 原生模块 | 支持 C、Rust 和混合开发 | 需要与目标机型和固件匹配的 Canopus SDK |
+
+[示例工程](examples/README.md)包括专注钟、手机通信示例、多款表盘，以及用 C 和 Rust 编写的原生模块。
+
+### 表盘条件编译
+
+VWF 是 VelaLab 为 AI 辅助开发设计的单文件表盘格式。布局、数据绑定、交互和息屏样式都可以直接用文本描述，支持自定义字体和内联 SVG。编译器根据目标屏幕的形状和尺寸选择布局，为各机型生成独立的 `.face` 文件。
+
+下面是同一份 Flight 表盘源码在三款设备上的效果。小时和分钟在小米手环 9 上分两行显示，在小米手环 10 Pro 和小米 Watch S5 46mm 上横向排列。
 
 <p align="center">
   <a href="docs/screens/watchface/flight-n66.png"><img src="docs/screens/watchface/flight-n66.png" width="15%" alt="小米手环 9，时分分行显示"></a>
@@ -86,34 +129,12 @@ VelaLab 基于 QEMU 模拟穿戴设备的硬件，通过虚拟蓝牙伴侣连接
   <a href="docs/screens/watchface/flight-p62.png"><img src="docs/screens/watchface/flight-p62.png" width="38%" alt="小米 Watch S5 46mm，圆屏布局"></a>
 </p>
 
-[查看条件编译源码与构建命令](docs/WATCHFACE-SOURCE.md#一份表盘适配三种屏幕) · [编译目标](compilers/watchface/PROFILES.md) · [表盘示例](examples/watchface/README.md)
+## 反馈与贡献
 
-### Canopus 原生模块
-
-支持在 Windows 和 Linux 上用 C、Rust 或两者混合编写模块，构建为 `.canopus`。VelaLab 可以按实例固件匹配开发目标，检查设备端的 Manager 与 Supervisor，完成安装、激活和状态查询。部署前请核对[固件支持表](docs/CANOPUS-DEVELOPMENT.md#开发版与公开版的固件支持)。
-
-[开发指南](docs/CANOPUS.md) · [喝水记录 · C](examples/canopus/hydration/) · [计分器 · Rust](examples/canopus/rally/)
-
-## 平台与安装选项
-
-Windows 安装程序可选装桌面端和 VS Code 扩展。Linux 预编译包包含核心组件，桌面端需[从源码构建](docs/BUILD.md#linux)。[macOS](docs/BUILD.md#macos) 提供 Apple Silicon 和 Intel 构建步骤，尚未在 Mac 上实测。Python SDK [单独安装](sdk/python/README.md#从源码构建与验证)。
-
-核心组件包含模拟器、CLI、MCP 服务、编辑器后端和表盘编译器。
-
-[安装与第一次开机](docs/GETTING-STARTED.md) · [构建 VelaLab](docs/BUILD.md) · [常见问题](docs/README.md#常见问题)
-
-## 参与开发
-
-欢迎[报告问题](https://github.com/cciccicu/VelaLab/issues)或[提交 Pull Request](https://github.com/cciccicu/VelaLab/pulls)。反馈设备兼容性问题时，请附上机型、固件版本、VelaLab 版本和复现步骤。
-
-[贡献指南](CONTRIBUTING.md) · [源码目录](CONTRIBUTING.md#从哪里读代码) · [Rust 接口](docs/RUST.md) · [设计原则](docs/DESIGN.md)
+欢迎通过 [Issues](https://github.com/cciccicu/VelaLab/issues) 报告问题或提出建议。反馈设备兼容性问题时，请附上设备型号、固件版本、VelaLab 版本和复现步骤。参与开发请参阅[贡献指南](CONTRIBUTING.md)。
 
 ## 致谢与许可
 
-VWF 格式、Rust 表盘编译器、Guest Tools 和各端开发工具由 VelaLab 项目开发。感谢以下上游项目和社区维护者。
+模拟器基于 AstralSight Studios 的 qemu-miwear，虚拟手机伴侣使用 AstroBox 团队的模块，配对数据格式参考了 Mirage。快应用和原生模块分别使用小米 AIoT Toolkit 和 Canopus SDK 构建。感谢各上游项目及社区维护者。
 
-- 硬件模拟基于 AstralSight Studios 的 [qemu-miwear](https://github.com/AstralSightStudios/qemu-miwear)，改动维护在 [VelaLab 分支](https://github.com/cciccicu/qemu-miwear/tree/velalab)。
-- 虚拟蓝牙伴侣使用 AstralSight Studios / AstroBox 团队的 [AstroBox 模块](third_party/README.md#astrobox)，配对数据格式参考 [Mirage](https://github.com/AstralSightStudios/Mirage)。
-- 快应用构建使用小米 AIoT Toolkit，原生模块使用 [Canopus SDK](https://github.com/AstralSightStudios/Canopus)。[固件存档](https://github.com/cciccicu/VelaLab-Firmware)保留各版本的社区来源。
-
-VelaLab 自有代码采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。第三方代码、字体、素材和文档的来源与许可见[第三方说明](third_party/README.md)。
+VelaLab 自有代码采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。第三方代码与资源的来源及许可见[第三方说明](third_party/README.md)。
