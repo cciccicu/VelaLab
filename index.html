@@ -1,0 +1,591 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="在电脑上运行小米手环和手表的原厂固件。用 VS Code、AI 编程助手和 Python 操作同一台模拟器，开发快应用、表盘和 Canopus 模块。">
+  <title>VelaLab · AI 原生亲和的小米穿戴模拟器与一体化开发环境</title>
+  <link rel="icon" href="assets/mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="devices.js" defer></script>
+  <script src="captures.js" defer></script>
+  <script src="site.js" defer></script>
+</head>
+<body>
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" class="symbols">
+<symbol id="brand" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M1 4h5.4L13 17.2 11.1 21h-1.6zM9.7 4H23l-8.2 16.4-2.1-4.3L17 7.7h-5.45z"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><path d="M12 6q-4-3-10-1v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol>
+<symbol id="watch" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="5"/><path d="m8 5 1-3h6l1 3M8 19l1 3h6l1-3m-4-11v4l2 1"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 4.6q0-2 1.8-1L20 11q1.7 1 0 2L7.8 20.4q-1.8 1-1.8-1z"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="menu" viewBox="0 0 24 24"><path d="M3 7h18M3 17h18"/></symbol>
+<symbol id="zoom" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3q-1 0-1-1V7q0-1 1-1z"/><circle cx="12" cy="13" r="4"/></symbol>
+<symbol id="inspect" viewBox="0 0 24 24"><path d="M9 3H5q-2 0-2 2v4m0 6v4q0 2 2 2h4m6-18h4q2 0 2 2v4m-11 1 11 4-4.8 2.2L14 21z"/></symbol>
+<symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect width="13" height="13" rx="2.5" x="8" y="8"/><path d="M15 5q0-3-3-3H5Q2 2 2 5v7q0 3 3 3"/></symbol>
+<symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></symbol>
+<symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+<symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+<symbol id="puzzle" viewBox="0 0 24 24"><path d="M3 4h6a3 3 0 0 1 6 0h4v6a3 3 0 1 1 0 6v5h-5a3 3 0 1 0-6 0H3z"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.2"/></symbol>
+<symbol id="undo" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 10A9 9 0 1 1 5 18"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M14 2H6q-2 0-2 2v16q0 2 2 2h12q2 0 2-2V8zM13 2v7h7M8 13h8M8 17h6"/></symbol>
+<symbol id="narrow" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="18" rx="4"/><path d="M10 1h4m-4 22h4"/></symbol>
+<symbol id="square" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="4"/><path d="M8 2h8M8 22h8"/></symbol>
+<symbol id="round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M9 1h6M9 23h6"/></symbol>
+<symbol id="app" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 3v7M14 6.5h7"/></symbol>
+<symbol id="command" viewBox="0 0 24 24"><path d="m3 9 6-6a3 3 0 1 1 4.2 4.2l-7.5 7.5m3.3-3.3 6-6a3 3 0 1 1 4.2 4.2L12 16.8m8.8-3.6-6 6a3 3 0 0 1-4.2 0L7 15.6"/></symbol>
+<symbol id="bluetooth" viewBox="0 0 24 24"><path d="m5 6 13 11-6 5V2l6 5L5 18"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z"/></symbol>
+<symbol id="layout" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M8 4v16m0-5h14"/></symbol>
+</svg>
+<header>
+  <div class="wrap navbar">
+    <a class="logo" href="#top" aria-label="VelaLab 首页"><svg class="icon" aria-hidden="true"><use href="#brand"/></svg> VelaLab</a>
+    <nav id="nav" aria-label="页面导航">
+      <a href="#ai">AI 开发</a>
+      <a href="#emulator">原厂固件</a>
+      <a href="#develop">VS Code</a>
+      <a href="#debug">调试工具</a>
+      <a href="#automation">自动化</a>
+    </nav>
+    <button class="btn primary small" data-guide="start">快速开始 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+    <button class="menu" aria-controls="nav" aria-label="导航菜单" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#menu"/></svg></button>
+  </div>
+</header>
+<main>
+  <div class="story" id="top">
+    <div class="stage">
+      <div class="wrap scene">
+        <section class="intro">
+          <div class="wordmark">VelaLab</div>
+          <h1>AI 原生亲和的小米穿戴模拟器<br>与一体化开发环境</h1>
+          <p class="tagline">开发快应用、表盘和 Canopus 原生模块，<br>在原厂固件模拟器上运行和调试。</p>
+          <div class="actions">
+            <a href="#ai" class="btn primary" id="play-story"><svg class="icon" aria-hidden="true"><use href="#play"/></svg> 播放 AI 开发演示</a>
+            <button class="btn" data-guide="mcp"><svg class="icon" aria-hidden="true"><use href="#command"/></svg> 接入 AI 助手</button>
+          </div>
+        </section>
+        <a class="scroll-cue" href="#ai"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg> 向下滚动查看开发过程</a>
+
+        <div class="expanded-title">
+          <h2>让 AI 在模拟器里验证改动</h2>
+          <p>接入 MCP，编程助手就能安装、点按、截图、读日志。你可以随时接手同一台设备。</p>
+        </div>
+        <section class="studio" aria-label="AI 开发演示">
+          <div class="demo-bar">
+            <div class="project-tabs" role="group" aria-label="切换开发演示">
+              <button aria-pressed="true" data-project="ux"><svg class="icon" aria-hidden="true"><use href="#app"/></svg> 快应用</button>
+            <button aria-pressed="false" data-project="vwf"><svg class="icon" aria-hidden="true"><use href="#watch"/></svg> 表盘</button>
+            <button aria-pressed="false" data-project="native"><svg class="icon" aria-hidden="true"><use href="#puzzle"/></svg> Canopus 模块</button>
+            </div>
+            <div class="studio-title">
+              <button id="playback" title="播放演示" aria-label="播放演示"><svg class="icon" aria-hidden="true"><use href="#play"/></svg> <span>播放</span></button>
+              <button class="zoom" title="查看原始截图" aria-label="查看原始截图"><svg class="icon" aria-hidden="true"><use href="#zoom"/></svg></button>
+            </div>
+          </div>
+          <div class="assistant">
+            <div class="prompt"></div>
+            <div class="journey" role="group" aria-label="查看 AI 开发步骤">
+              <button data-step="0"><i><svg class="icon" aria-hidden="true"><use href="#book"/></svg></i><span><b></b><small></small></span><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+              <button data-step="1"><i><svg class="icon" aria-hidden="true"><use href="#code"/></svg></i><span><b></b><small></small></span><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+              <button data-step="2"><i><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg></i><span><b></b><small></small></span><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+              <button data-step="3"><i><svg class="icon" aria-hidden="true"><use href="#camera"/></svg></i><span><b></b><small></small></span><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+            </div>
+          </div>
+          <div class="activity">
+            <div data-source="ux" data-prompt="做个分类记账的快应用，数据存在手表上。记一笔 3.75 元的餐费，再查查明细。">
+              <section data-detail data-title="读取快应用指南" data-hint="velalab-quickapp" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#book"/></svg> 快应用 Skill</h3>
+                <p>查阅页面写法和本地存储接口，确定金额键盘在手表上怎么排。</p>
+                <div class="file-list">
+                  <div><svg class="icon" aria-hidden="true"><use href="#file"/></svg> <span>ux.md<small>页面结构与事件绑定</small></span></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#file"/></svg> <span>apis.md<small>本地存储与设备接口</small></span></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#file"/></svg> <span>screens.md<small>屏幕尺寸和圆角适配</small></span></div>
+                </div>
+              </section>
+              <section data-detail data-title="编写页面和存储" data-hint="index.ux · storage" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#code"/></svg> index.ux</h3>
+                <p>每次记账都把新账本保存到手表。写入成功后，再刷新当天的分类统计。</p>
+                <pre><code>storage.<em>set</em>({
+  key,
+  value: JSON.stringify(next),
+  success: () =&gt; {
+    <em>this</em>.rows = next
+    <em>this</em>.confirming = false
+    <em>this</em>.busy = false
+    <em>this</em>.summarize()
+    <em>this</em>.home()
+  }
+})</code></pre>
+              </section>
+              <section data-detail data-title="构建并启动应用" data-hint="velalab build · RPK" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg> 安装快应用</h3>
+                <p>调用小米 AIoT Toolkit 构建 RPK，再通过 MCP 安装并打开应用。</p>
+                <div class="commands">
+                  <div><small>构建</small><code>velalab build</code></div>
+                  <div><small>安装到 REDMI Watch 5</small><code>device_quickapp · install</code></div>
+                  <div><small>启动应用</small><code>device_quickapp · launch</code></div>
+                </div>
+              </section>
+              <section data-detail data-title="记一笔，查明细" data-hint="VelaLab MCP">
+                <h3><svg class="icon" aria-hidden="true"><use href="#command"/></svg> 模拟触摸</h3>
+                <p>点「记一笔」，输入 3.75，选「餐饮」。再打开明细，核对金额和分类。</p>
+                <div class="calls">
+                  <div><svg class="icon" aria-hidden="true"><use href="#check"/></svg> <code>device_interact</code></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#check"/></svg> <code>device_screenshot</code></div>
+                </div>
+                <div class="shots" role="group" aria-label="查看快应用运行画面">
+                  <button data-preview="redmi" data-tap="34% 87%" aria-label="今日支出"><img src="assets/ledger-redmi.png" alt=""></button>
+                  <button data-preview="redmi" data-tap="67% 90%" aria-label="输入金额"><img src="assets/ledger-keypad.png" alt=""></button>
+                  <button data-preview="redmi" data-tap="29% 46%" aria-label="选择分类"><img src="assets/ledger-category.png" alt=""></button>
+                  <button data-preview="redmi" aria-label="账单明细"><img src="assets/ledger-detail.png" alt=""></button>
+                </div>
+              </section>
+            </div>
+            <div data-source="vwf" data-prompt="做张夜航表盘，用纸飞机当秒针。手环和圆表上都跑一下，发我截图。" hidden>
+              <section data-detail data-title="读取表盘指南" data-hint="velalab-watchface" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#book"/></svg> 开发 Skill</h3>
+                <p>先查目标机型支持哪些功能，再按需读取表盘语法。</p>
+                <div class="file-list">
+                  <div><svg class="icon" aria-hidden="true"><use href="#file"/></svg> <span>SKILL.md<small>VWF 语法和工程结构</small></span></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#file"/></svg> <span>targets.md<small>编译目标与机型限制</small></span></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#file"/></svg> <span>dial.md<small>时钟与息屏表盘</small></span></div>
+                </div>
+              </section>
+              <section data-detail data-title="编写表盘和图形" data-hint="Flight.vwf · sky.svg" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#code"/></svg> Flight.vwf</h3>
+                <p>用秒值控制纸飞机的位置。改动 SVG 中的路径，就能改变航线。</p>
+                <pre><code><em>&lt;vector</em> class=<i>"sky"</i>
+        src=<i>"art/sky.svg"</i>
+        foreground=<i>"#cloud"</i>&gt;
+  <em>&lt;path</em> href=<i>"#course"</i>
+        class=<i>"trail"</i>
+        value=<i>"{second}"</i>
+        max=<i>"59"</i> slices=<i>"5"</i>
+        marker=<i>"#plane"</i>
+        marker-orient=<i>"auto"</i>
+        action=<i>"timer"</i>/&gt;
+<em>&lt;/vector&gt;</em></code></pre>
+              </section>
+              <section data-detail data-title="为三款设备构建" data-hint="velalab build" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg> 构建表盘</h3>
+                <p>同一份源码，胶囊屏分两行显示时间，宽屏保留一行。</p>
+                <div class="commands">
+                  <div><small>小米手环 9</small><code>velalab build --target xmb9</code></div>
+                  <div><small>小米手环 10 Pro</small><code>velalab build --target xmb10p</code></div>
+                  <div><small>小米 Watch S5 46mm</small><code>velalab build --target xmws5</code></div>
+                </div>
+              </section>
+              <section data-detail data-title="安装并获取截图" data-hint="VelaLab MCP" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#command"/></svg> VelaLab MCP</h3>
+                <p>切换到夜航表盘，取回三款设备的截图。</p>
+                <div class="calls">
+                  <div><svg class="icon" aria-hidden="true"><use href="#check"/></svg> <code>device_watchface</code></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#check"/></svg> <code>device_screenshot</code></div>
+                </div>
+                <div class="shots" role="group" aria-label="查看不同机型的运行效果">
+                  <button data-preview="band" aria-label="小米手环 9"><img src="assets/flight-n66.png" alt=""></button>
+                  <button data-preview="pro" aria-label="小米手环 10 Pro"><img src="assets/flight-p67.png" alt=""></button>
+                  <button data-preview="s5" aria-label="小米 Watch S5 46mm"><img src="assets/flight-p62.png" alt=""></button>
+                </div>
+              </section>
+            </div>
+            <div data-source="native" data-prompt="用 C 写一个记录喝水杯数的模块，能加、减和清零。装到手环 10 上，试着记一杯。" hidden>
+              <section data-detail data-title="核对目标固件" data-hint="velalab-canopus" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#book"/></svg> Canopus Skill</h3>
+                <p>查出手环的固件版本，再选择匹配的 Canopus SDK 目标。</p>
+                <div class="file-list">
+                  <div><svg class="icon" aria-hidden="true"><use href="#file"/></svg> <span>project.md<small>模块清单与构建目标</small></span></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#file"/></svg> <span>runtime.md<small>界面入口和生命周期</small></span></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#file"/></svg> <span>deploy.md<small>部署与激活</small></span></div>
+                </div>
+              </section>
+              <section data-detail data-title="编写计数逻辑" data-hint="page.c · tally.c" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#code"/></svg> page.c</h3>
+                <p>点「记录一杯」时增加杯数。保存成功后，用新数值刷新页面。</p>
+                <pre><code><em>case</em> ADD:
+  if (next.cups &lt; LIMIT)
+    next.cups++;
+  break;
+<em>case</em> UNDO:
+  if (next.cups)
+    next.cups--;
+  break;
+<em>case</em> RESET:
+  next.cups = <i>0</i>;
+  break;</code></pre>
+              </section>
+              <section data-detail data-title="构建原生模块" data-hint="Canopus.toml" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg> 构建模块</h3>
+                <p>针对小米手环 10 的 3.1.33 固件，编译并打包 C 模块。</p>
+                <div class="commands">
+                  <div><small>模块 ID</small><code>lab_water</code></div>
+                  <div><small>构建目标</small><code>xiaomi-band-10-3.1.33</code></div>
+                  <div><small>生成 .canopus 安装包</small><code>velalab build</code></div>
+                </div>
+              </section>
+              <section data-detail data-title="激活并记录一杯" data-hint="VelaLab MCP" hidden>
+                <h3><svg class="icon" aria-hidden="true"><use href="#command"/></svg> 验证模块</h3>
+                <p>在开发版 Manager 打开模块，点「记录一杯」，确认杯数变为 1。</p>
+                <div class="calls">
+                  <div><svg class="icon" aria-hidden="true"><use href="#check"/></svg> <code>device_canopus</code></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#check"/></svg> <code>device_interact</code></div>
+                  <div><svg class="icon" aria-hidden="true"><use href="#check"/></svg> <code>device_screenshot</code></div>
+                </div>
+                <div class="shots">
+                  <button data-preview="band10" aria-label="查看喝水记录原图"><img src="assets/o66-hydration.png" alt="">查看原图 <svg class="icon" aria-hidden="true"><use href="#zoom"/></svg></button>
+                </div>
+              </section>
+            </div>
+          </div>
+          <div class="simulator">
+            <div class="watch-space">
+              <div class="device" data-model="redmi">
+                <div class="round-body"><div class="bezel"></div></div>
+                <div class="belt"></div>
+                <div class="case"><div class="glass"><img src="assets/ledger-redmi.png" alt="REDMI Watch 5 上的记账快应用" id="screen"><span class="tap-mark" aria-hidden="true"></span></div></div>
+              </div>
+            </div>
+            <div class="switcher">
+              <button aria-label="上一张画面" data-direction="-1"><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+              <div aria-live="polite"><b id="model-name">REDMI Watch 5 eSIM</b><small id="resolution">432 × 514</small></div>
+              <button aria-label="下一张画面" data-direction="1"><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+            </div>
+          </div>
+        </section>
+        <div class="player">
+          <button id="toggle"><svg class="icon" aria-hidden="true"><use href="#play"/></svg> <span>播放</span></button>
+          <div class="progress" aria-hidden="true"><i></i></div>
+          <span id="counter">04 / 04</span>
+          <button data-guide="mcp">接入 AI <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div id="ai"></div>
+  </div>
+  <section class="wrap features" aria-label="AI 开发能力">
+    <article><svg class="icon" aria-hidden="true"><use href="#book"/></svg><h3>按需查阅的开发指南</h3><p>四份 Skill 覆盖快应用、表盘、Canopus 和设备调试。让助手按需查阅接口文档，给源码和调试结果留出上下文。</p></article>
+    <article><svg class="icon" aria-hidden="true"><use href="#code"/></svg><h3>便于 AI 读写的工程</h3><p>快应用用 UX 描述页面，表盘用 VWF 定义布局和动效，Canopus 模块用 C 或 Rust 编写。改动都能在源码里逐行查看。</p></article>
+    <article><svg class="icon" aria-hidden="true"><use href="#command"/></svg><h3>让助手接着调试</h3><p>在桌面应用里复现问题，直接让 AI 接手。它能读取现场日志，修改代码后重新安装，再通过触摸和截图检查结果。</p></article>
+  </section>
+  <section id="emulator" class="surface block">
+    <div class="wrap two" id="devices">
+      <div class="description">
+        <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#watch"/></svg> 原厂固件模拟</div>
+        <h2>在电脑上运行<wbr><span>手环和手表的原厂系统</span></h2>
+        <p>选择具体型号和固件版本，VelaLab 按需下载固件，完成首次配对和中文初始化。手头有完整的 OTA 包，也可以直接导入。</p>
+        <p>同一型号可以创建多台设备，各自保留应用和数据。遇到只在某个版本出现的问题，保留现场，再开一台对照。</p>
+        <div class="metrics">
+          <div><b>14</b>款机型</div><div><b>55</b>个板型</div><div><b>155</b>种板型与固件组合</div>
+        </div>
+      </div>
+      <section class="catalog pane" aria-label="查询机型和固件">
+        <div class="family" role="group" aria-label="产品系列">
+          <button data-family="小米手环" aria-pressed="true">小米手环</button>
+          <button data-family="小米 Watch" aria-pressed="false">小米 Watch</button>
+          <button data-family="REDMI Watch" aria-pressed="false">REDMI Watch</button>
+        </div>
+        <div class="picker">
+          <div id="model-list" role="group" aria-label="型号"></div>
+          <div class="versions">
+            <h3 id="product"></h3>
+            <p id="dimensions"></p>
+            <h4>设备版本</h4>
+            <div id="variants" role="group" aria-label="设备版本"></div>
+            <h4>可用固件</h4>
+            <div id="releases" role="group" aria-label="固件版本"></div>
+            <p id="limitation" hidden></p>
+          </div>
+        </div>
+        <div class="catalog-foot"><span>各版本的外设和应用支持有差异</span><button id="create">创建设备命令 <svg class="icon" aria-hidden="true"><use href="#terminal"/></svg></button></div>
+      </section>
+    </div>
+  </section>
+
+  <section id="develop" class="wrap block projects">
+    <div class="center">
+      <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#code"/></svg> VS Code 扩展</div>
+      <h2>在 VS Code 里开发和调试</h2>
+      <p>选好设备，点击「构建并运行」，就能在编辑器侧栏操作模拟器。<br>编译器给出报错位置时，点击诊断信息即可跳回源码。</p>
+    </div>
+    <div class="choices" role="group" aria-label="选择工程类型">
+      <button aria-pressed="true" data-project="ux"><svg class="icon" aria-hidden="true"><use href="#app"/></svg> 快应用</button>
+      <button aria-pressed="false" data-project="vwf"><svg class="icon" aria-hidden="true"><use href="#watch"/></svg> 表盘</button>
+      <button aria-pressed="false" data-project="native"><svg class="icon" aria-hidden="true"><use href="#puzzle"/></svg> Canopus 模块</button>
+    </div>
+    <div class="workspace pane">
+      <div class="editor" data-active="ux">
+        <div class="editor-bar"><span><svg class="icon" aria-hidden="true"><use href="#code"/></svg> <b id="file-name">index.ux</b></span><small>代码片段</small></div>
+          <pre data-source="ux"><code><em>&lt;text</em> class=<i>"heading"</i><em>&gt;</em>今日支出<em>&lt;/text&gt;</em>
+<em>&lt;text</em> class=<i>"total"</i>
+      style=<i>"font-size: {{totalSize}}px;"</i><em>&gt;</em>¥{{today}}<em>&lt;/text&gt;</em>
+
+<em>&lt;div</em> class=<i>"actions"</i><em>&gt;</em>
+  <em>&lt;text</em> class=<i>"primary"</i> @click=<i>"start"</i><em>&gt;</em>+ 记一笔<em>&lt;/text&gt;</em>
+  <em>&lt;text</em> class=<i>"secondary"</i> @click=<i>"detail"</i><em>&gt;</em>明细<em>&lt;/text&gt;</em>
+<em>&lt;/div&gt;</em></code></pre>
+          <pre data-source="vwf" hidden><code><em>&lt;screen&gt;</em>
+  <em>&lt;text</em> media=<i>"(min-width:300px)"</i>
+        class=<i>"clock"</i><em>&gt;</em>{hour24:D2}:{minute:D2}<em>&lt;/text&gt;</em>
+  <em>&lt;text</em> media=<i>"(shape:pill)"</i>
+        class=<i>"clock"</i><em>&gt;</em>{hour24:D2}<em>&lt;/text&gt;</em>
+  <em>&lt;text</em> media=<i>"(shape:pill)"</i>
+        class=<i>"clock minutes"</i><em>&gt;</em>{minute:D2}<em>&lt;/text&gt;</em>
+<em>&lt;/screen&gt;</em></code></pre>
+          <pre data-source="native" hidden><code><em>switch</em> (event-&gt;event_id) {
+<em>case</em> ADD:   if (next.cups &lt; LIMIT) next.cups++; break;
+<em>case</em> UNDO:  if (next.cups) next.cups--; break;
+<em>case</em> RESET: next.cups = <i>0</i>; break;
+<em>default</em>:    return CANOPUS_UI_ERR_ARGUMENT;
+}
+save_error = save_tally(ctx, &amp;next);
+if (!save_error) current = next;</code></pre>
+        <div class="editor-bottom"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg> velalab build <span id="file-type">.rpk</span></div>
+      </div>
+      <div class="output" data-source="ux">
+        <div class="renders">
+          <img loading="lazy" src="assets/ledger-band.png" width="212" height="520" alt="小米手环 10 上的快应用">
+          <img loading="lazy" src="assets/ledger-s5.png" width="480" height="480" alt="小米 Watch S5 上的快应用">
+        </div>
+        <h3>快应用</h3>
+        <p>直接打开小米官方工程，或从精简模板开始。构建后自动安装并启动应用，多个工程可以共用同一套 AIoT Toolkit。</p>
+        <a href="#debug" class="phone-link">查看手机通信演示 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <div class="output" data-source="vwf" hidden>
+        <div class="renders">
+          <img loading="lazy" src="assets/flight-n66.png" width="192" height="490" alt="手环 9">
+          <img loading="lazy" src="assets/flight-p67.png" width="336" height="480" alt="手环 10 Pro">
+          <img loading="lazy" src="assets/flight-p62.png" width="480" height="480" alt="Watch S5 46mm">
+        </div>
+        <h3>表盘</h3>
+        <p>内置 Rust 编译器将 VWF 编译为 .face。用条件编译适配不同屏幕，支持 SVG 和息屏表盘。已有 FPRJ 工程也能直接编译。</p>
+      </div>
+      <div class="output" data-source="native" hidden>
+        <div class="renders">
+          <img loading="lazy" src="assets/o66-hydration.png" width="212" height="520" alt="小米手环 10 上的原生模块">
+        </div>
+        <h3>Canopus 模块</h3>
+        <p>用 C 或 Rust 写原生模块。按目标机型和固件版本调用 Canopus SDK 构建，在支持的设备上通过 Manager 激活。</p>
+      </div>
+    </div>
+    <div class="editor-helpers">
+      <span><svg class="icon" aria-hidden="true"><use href="#folder"/></svg> 多根工作区</span><span><svg class="icon" aria-hidden="true"><use href="#puzzle"/></svg> 工具链管理</span><span><svg class="icon" aria-hidden="true"><use href="#inspect"/></svg> 诊断定位</span><span><svg class="icon" aria-hidden="true"><use href="#layout"/></svg> 可停靠的模拟器视图</span>
+    </div>
+  </section>
+
+  <section class="block surface" id="debug">
+    <div class="wrap">
+      <div class="center">
+        <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#layout"/></svg> VelaLab Emulator UI</div>
+        <h2>在桌面上调试应用和系统</h2>
+        <p>日志放在右边，终端拖到底部。调试面板可以自由组合，关掉窗口后模拟器仍能继续运行。</p>
+      </div>
+      <div class="tools-layout">
+        <div class="tool-options" role="group" aria-label="查看桌面调试工具">
+          <button data-tool="phone" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#bluetooth"/></svg> <span><b>虚拟蓝牙伴侣</b><small>调试 Interconnect 双向消息，在电脑上模拟手机通知、天气同步和连接状态。也可以连接 AstroBox 联调。</small></span><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+          <button data-tool="hardware" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#chip"/></svg> <span><b>硬件与传感器</b><small>给设备输入定位坐标、加速度和电量变化。支持音频的机型还能用 WAV 模拟麦克风，导出扬声器的播放数据。</small></span><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+          <button data-tool="app" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#inspect"/></svg> <span><b>应用与资源</b><small>拖入安装包，管理应用数据和表盘，查看应用日志。右键点选画面，可以定位到对应的控件。</small></span><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+          <button data-tool="system" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg> <span><b>系统与固件调试</b><small>浏览设备文件，在交互式 NSH 中执行命令。需要跟踪固件时，可以连接 UART 串口和 GDB 调试器。</small></span><svg class="icon" aria-hidden="true"><use href="#chevron"/></svg></button>
+        </div>
+        <p class="tool-description"></p>
+        <div class="tool-window pane">
+          <div class="tool-top"><span><svg class="icon" aria-hidden="true"><use href="#brand"/></svg> VelaLab</span><b id="tool-title">手机伴侣</b></div>
+          <div class="tool-page" data-panel="phone">
+            <div class="tool-screen">
+              <img loading="lazy" src="assets/o65m-ping.png" width="432" height="514" alt="快应用接收到来自电脑的 Pong 回复">
+              <small>REDMI Watch 5 eSIM</small>
+            </div>
+            <div class="exchange">
+              <h3>Interconnect</h3>
+              <p>设备发给手机 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></p>
+              <code>{"type":"ping","seq":1}</code>
+              <p>手机回复设备 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></p>
+              <code>{"type":"pong","seq":1}</code>
+            </div>
+          </div>
+          <div class="tool-page" data-panel="hardware" hidden>
+            <div class="tool-screen">
+              <img loading="lazy" class="circle" src="assets/o62m-gnss-subscribe.png" width="466" height="466" alt="固件将模拟的经纬度传给快应用">
+              <small>小米 Watch S4 15 周年版</small>
+            </div>
+            <div class="readings">
+              <h3>定位信号</h3>
+              <dl><dt>纬度</dt><dd>12.34567°</dd><dt>经度</dt><dd>−141.23456°</dd><dt>海拔</dt><dd>56.7 m</dd><dt>速度</dt><dd>2.0 m/s</dd></dl>
+              <small>可模拟的外设取决于机型和固件。</small>
+            </div>
+          </div>
+          <div class="tool-page" data-panel="app" hidden>
+            <div class="tool-screen">
+              <div class="snapshot"><img loading="lazy" src="assets/ledger-redmi.png" width="432" height="514" alt="点选屏幕文字，查看控件坐标"><div class="hotspots"></div></div>
+              <small>REDMI Watch 5 eSIM</small>
+            </div>
+            <div class="inspector">
+              <h3>控件树</h3>
+              <div class="nodes" role="group" aria-label="查看文字的位置"></div>
+              <dl><dt>位置</dt><dd id="node-position"></dd><dt>尺寸</dt><dd id="node-size"></dd></dl>
+            </div>
+          </div>
+          <div class="tool-page terminal-page" data-panel="system" hidden>
+            <div class="term-label"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg> NSH</div>
+            <pre><code><i>nsh&gt;</i> ps
+<i>nsh&gt;</i> free
+<i>nsh&gt;</i> uname -a</code></pre>
+            <div class="term-label"><svg class="icon" aria-hidden="true"><use href="#code"/></svg> GDB</div>
+            <pre><code><i>(gdb)</i> info registers pc
+<i>(gdb)</i> disassemble</code></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="automation" class="wrap two block auto">
+    <div class="description">
+      <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg> Python SDK 与命令行</div>
+      <h2>同一套操作，<wbr><span>换个固件再跑一次</span></h2>
+      <p>想知道界面从哪个版本开始错位？把两台模拟器停在同一页，用脚本分别保存截图、读取日志。</p>
+      <p>Python 可以模拟触摸、等待界面变化，也能扮演手机收发消息。命令行支持 JSON 输出，方便接进已有的构建脚本。整个过程都可以在没有图形界面的环境中完成。</p>
+    </div>
+    <div class="scripts pane">
+      <div class="modes" role="group" aria-label="自动化示例">
+        <button data-mode="python" aria-pressed="true">Python</button>
+        <button data-mode="cli" aria-pressed="false">命令行</button>
+      </div>
+      <div data-example="python">
+        <h3>对比两个版本的运行画面</h3>
+        <p>连接已启动的两台设备，分别保存截图，读取快应用报错。</p>
+        <pre class="copyable"><code><em>from</em> velalab <em>import</em> Host
+
+host = Host()
+<em>for</em> name <em>in</em> (<i>"stable"</i>, <i>"latest"</i>):
+    s = host.device(name).session()
+    s.screenshot(<i>f"{name}.png"</i>)
+    log = s.read_log(errors_only=<em>True</em>)
+    print(name, log)</code></pre>
+      </div>
+      <div data-example="cli" hidden>
+        <h3>从终端查询设备</h3>
+        <p>先查看本机实例，再读取指定设备的状态、最近 80 条应用日志和画面。</p>
+        <pre class="copyable"><code>velalab emulator list
+velalab device stable status --json
+velalab device stable logs --source quickapp -n 80
+velalab device stable screenshot stable.png</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="end wrap">
+    <div>
+      <div class="kicker">跨平台开发 · 自由开源</div>
+      <h2>开始使用 VelaLab</h2>
+      <p>只装核心就能运行模拟器。桌面应用、VS Code 扩展和 Python SDK 按需安装。</p>
+    </div>
+    <div class="actions">
+      <button class="btn primary" data-guide="start">快速开始 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+      <button class="btn" data-guide="mcp">接入 AI 助手</button>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <div class="footer-nav">
+      <a class="logo" href="#top"><svg class="icon" aria-hidden="true"><use href="#brand"/></svg> VelaLab</a>
+      <button id="credits">项目与致谢</button>
+      <a href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0</a>
+      <a href="#top">回到顶部 <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </div>
+    <p>VelaLab 是独立社区项目，与小米官方无隶属关系。</p>
+  </div>
+</footer>
+<dialog id="original" aria-labelledby="capture-title">
+  <form method="dialog"><button aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
+  <h3 id="capture-title">模拟器原始截图</h3>
+  <img alt="原厂固件模拟器运行画面">
+  <p></p>
+</dialog>
+
+<dialog id="start" aria-labelledby="start-title">
+  <form method="dialog"><button aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
+  <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#brand"/></svg> VelaLab</div>
+  <h2 id="start-title">快速开始</h2>
+  <div class="project-tabs" role="group" aria-label="选择入门工程">
+    <button aria-pressed="true" data-project="ux"><svg class="icon" aria-hidden="true"><use href="#app"/></svg> 快应用</button>
+    <button aria-pressed="false" data-project="vwf"><svg class="icon" aria-hidden="true"><use href="#watch"/></svg> 表盘</button>
+    <button aria-pressed="false" data-project="native"><svg class="icon" aria-hidden="true"><use href="#puzzle"/></svg> Canopus 模块</button>
+  </div>
+  <p>安装 VelaLab 核心后，终端里就有了 <code>velalab</code> 和 <code>velalab-mcp</code>。需要图形界面时加装 VelaLab Emulator UI。</p>
+  <h3>1. 创建一台小米手环 10</h3>
+  <p>首次创建会下载固件。启动后自动配对并设置中文。已有同版本的开发实例可以直接使用，把后面的 <code>lab</code> 换成它的标识。</p>
+  <pre class="copyable"><code>velalab emulator create o66@3.1.33 lab --debug-service enabled --setup zh_CN
+velalab device lab start</code></pre>
+  <div data-source="ux">
+    <h3>2. 在空目录创建快应用</h3>
+    <p>首次安装小米 AIoT Toolkit 需要 Node.js 和 npm。已安装工具链可跳过第一行。</p>
+    <pre class="copyable"><code>velalab toolchain install quickapp
+velalab init quickapp --id com.example.hello
+velalab build</code></pre>
+    <h3>3. 安装并打开快应用</h3>
+    <pre class="copyable"><code>velalab device lab quickapp install dist/com.example.hello.debug.1.0.rpk
+velalab device lab quickapp launch com.example.hello</code></pre>
+    <p>手环会显示 Hello Vela。打开 <code>src/pages/index/index.ux</code> 就可以修改首页。</p>
+  </div>
+  <div data-source="vwf" hidden>
+    <h3>2. 在空目录创建表盘</h3>
+    <p>VelaLab 核心已包含表盘编译器。用 <code>xmb10</code> 指定小米手环 10。</p>
+    <pre class="copyable"><code>velalab init watchface --target xmb10
+velalab build</code></pre>
+    <h3>3. 安装并切换表盘</h3>
+    <pre class="copyable"><code>velalab device lab watchface install dist/main.face</code></pre>
+    <p>打开 <code>main.vwf</code> 修改样式，重新构建和安装，就能看到新的表盘。</p>
+  </div>
+  <div data-source="native" hidden>
+    <h3>2. 在空目录创建 C 界面模块</h3>
+    <p>下面以 3.1.33 固件为例。已安装 Canopus C SDK 可跳过第一行。</p>
+    <pre class="copyable"><code>velalab toolchain install canopus --language c
+velalab init canopus --template c-ui --id lab_taps --target xiaomi-band-10-3.1.33
+velalab build</code></pre>
+    <h3>3. 部署并打开新模块</h3>
+    <p>在上面新建的开发实例执行。首次部署会准备开发版 Manager 并切换当前表盘。</p>
+    <pre class="copyable"><code>velalab device lab canopus dev develop . --prepare-tools
+velalab device lab canopus dev open lab_taps</code></pre>
+  </div>
+  <div class="platforms"><b>桌面平台</b>Windows x64 和 Linux x86_64。macOS 已提供 Apple Silicon 和 Intel 构建入口，尚待在 Mac 上实测。</div>
+</dialog>
+<dialog id="mcp" aria-labelledby="mcp-title">
+  <form method="dialog"><button aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
+  <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#command"/></svg> VelaLab MCP</div>
+  <h2 id="mcp-title">接入你的 AI 编程助手</h2>
+  <h3>添加本地 MCP 服务</h3>
+  <p>安装 VelaLab 核心后，在编程助手中添加 stdio 服务。命令填下面这一行，参数留空。</p>
+  <pre class="copyable"><code>velalab-mcp</code></pre>
+  <h3>安装开发 Skill</h3>
+  <p>从项目的 <code>skills/</code> 目录复制 <code>velalab</code> 和所需的开发 Skill 到客户端的技能目录，保留各自的子目录。Codex 默认使用 <code>~/.codex/skills/</code>。</p>
+  <p><code>velalab-quickapp</code> 快应用<br><code>velalab-watchface</code> 表盘<br><code>velalab-canopus</code> 原生模块</p>
+  <h3>打开工程，试着交代一件事</h3>
+  <p>让助手可以读写工程和运行构建命令，然后在新会话里试试这句话。</p>
+  <div class="prompt" data-source="ux">把当前快应用装到手环 10 上，打开首页截图。如果首页没出来，帮我看看启动日志。</div>
+  <div class="prompt" data-source="vwf" hidden>把当前表盘的时间改成两行，在手环 10 上安装并截图，看看分钟有没有被底部圆角裁掉。</div>
+  <div class="prompt" data-source="native" hidden>看看手环 10 正在用哪个固件，给这个模块选好构建目标，编译后列出安装包里包含的机型。</div>
+</dialog>
+<dialog id="creation" aria-labelledby="creation-title">
+  <form method="dialog"><button aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
+  <div class="kicker"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg> 创建设备</div>
+  <h2 id="creation-title"></h2>
+  <p id="chosen"></p>
+  <pre class="copyable"><code></code></pre>
+  <p>把 <code>lab</code> 换成你希望使用的实例标识。第一次创建会下载所选固件，后续开机只需执行第二行。</p>
+</dialog>
+<dialog id="about" aria-labelledby="about-title">
+  <form method="dialog"><button aria-label="关闭"><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button></form>
+  <a class="logo" href="#top"><svg class="icon" aria-hidden="true"><use href="#brand"/></svg> VelaLab</a>
+  <h2 id="about-title">项目与致谢</h2>
+  <p>VelaLab 自主开发了 VWF 表盘格式、Rust 表盘编译器、Guest Tools 和各端开发工具。自有代码采用 GNU AGPL v3.0 许可。</p>
+  <p>硬件模拟基于 AstralSight Studios 的 <a href="https://github.com/AstralSightStudios/qemu-miwear">qemu-miwear</a>，虚拟蓝牙伴侣使用 AstroBox 模块，配对数据格式参考 <a href="https://github.com/AstralSightStudios/Mirage">Mirage</a>。</p>
+  <p>快应用构建使用小米 AIoT Toolkit，原生模块使用 <a href="https://github.com/AstralSightStudios/Canopus">Canopus SDK</a>。感谢上游开发者和社区固件存档的维护者。</p>
+</dialog>
+<template id="copy-template"><button class="copy" type="button" aria-label="复制代码"><svg class="icon" aria-hidden="true"><use href="#copy"/></svg></button></template>
+</body>
+</html>
