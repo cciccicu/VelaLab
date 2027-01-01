@@ -1,6 +1,8 @@
 # VelaLab 命令行
 
-按[构建说明](BUILD.md)准备程序。以下示例假设 `bin` 已加入 PATH。在 Windows 工作区根目录也可以用 `.\bin\velalab.exe`。
+第一次使用请看[安装和第一个快应用](GETTING-STARTED.md)。本页示例假设 `velalab` 已加入 PATH。从源码构建时也可以在仓库根目录运行 `.\bin\velalab.exe`。
+
+[创建表盘](#快速开始) · [工程与构建](#工程和构建) · [工具链](#工具链) · [模拟器与设备](#模拟器与设备) · [Interconnect](#调试-interconnect) · [Canopus](#canopus) · [脚本与 JSON](#脚本调用) · [排查故障](#回执与故障)
 
 直接运行 `velalab` 显示版本、命令分组和表盘开发示例，正常退出并返回 `0`。首页与 `velalab --help` 相同。`<…>` 表示必填项，`[…]` 表示可选项，输入命令时请用实际值替换占位符，省略括号。
 
@@ -14,6 +16,32 @@
 | 仅显示版本 | `velalab --version` |
 
 查询多级帮助时，`velalab help device logs` 无需指定实例。已写好命令时，也可以在末尾加 `-h` 或 `--help`，例如 `velalab device lab9 logs --help`。查看帮助不会启动设备。
+
+## 快速开始
+
+在已有工程目录执行 `velalab inspect`，或在准备好的空目录中初始化。以下示例以小米手环 9 Pro 为目标。
+
+```sh
+velalab init watchface --target xmb9p --id 921736407
+velalab build
+velalab inspect dist/main.face
+velalab emulator create n67@3.1.190 lab9 --debug-service enabled --setup zh_CN
+velalab device lab9 start
+velalab device lab9 screenshot screen.png
+```
+
+这条创建命令会启用 Guest Tools，首次启动时自动确认虚拟配对并设置中文。手动配对可省略 `--setup zh_CN`，然后按[首次连接](BUILD.md#首次连接)操作。再次使用时直接开机，跳过 `create`。
+
+```sh
+velalab device lab9 status
+velalab device lab9 watchface install dist/main.face
+velalab device lab9 set-time "2026-12-31 23:58:00"
+velalab device lab9 wake
+velalab device lab9 screenshot preview.png
+velalab device lab9 stop
+```
+
+固件通常会自动选中新表盘。安装回显为“已是当前表盘”时无需再次切换。若显示“当前未选中”，可在停机前执行 `velalab device lab9 watchface set 921736407`。若显示“当前选择未知”，可查看截图或用 `velalab device lab9 watchface list` 核对。
 
 ## 脚本调用
 
@@ -71,32 +99,6 @@ velalab device copy10 offline list data /
 `velalab emulator reset copy10 --confirm` 会清除副本存档。原厂全量包不在原位置时用 `--ota 路径` 指定同版本文件。`velalab emulator cache --remove 型号@版本` 只清理已核验的受管下载包。分区命名与整卷操作见[关机存储](OFFLINE.md)。
 
 日常调试不建议使用官方模拟器。通用 SDK 镜像只支持快应用，系统接口和外设行为可能与目标机型不同。需要官方环境时，可用 `velalab official catalog` 查看开发镜像，通过 `velalab official create lab50 vela-watch-5.0@20261106` 自动匹配运行时。屏幕参数与 `velalab official console` 的用法见[官方模拟器](OFFICIAL.md)。原厂固件的设备列表和启动命令始终只操作原厂实例。
-
-## 快速开始
-
-在已有工程目录执行 `velalab inspect`，或在准备好的空目录中初始化。以下示例以小米手环 9 Pro 为目标。
-
-```sh
-velalab init watchface --target xmb9p --id 921736407
-velalab build
-velalab inspect dist/main.face
-velalab emulator create n67@3.1.190 lab9
-velalab device lab9 start
-velalab device lab9 screenshot screen.png
-```
-
-上面的普通实例首次配对时，查看截图并在设备上确认。无图形界面时可用 `velalab device lab9 tap X Y` 点击确认按钮。不同固件以实际画面为准。之后用同一名称操作这台设备。
-
-```sh
-velalab device lab9 status
-velalab device lab9 watchface install dist/main.face
-velalab device lab9 set-time "2026-12-31 23:58:00"
-velalab device lab9 wake
-velalab device lab9 screenshot preview.png
-velalab device lab9 stop
-```
-
-固件通常会自动选中新表盘。安装回显为“已是当前表盘”时无需再次切换。若显示“当前未选中”，可在停机前执行 `velalab device lab9 watchface set 921736407`。若显示“当前选择未知”，可查看截图或用 `velalab device lab9 watchface list` 核对。
 
 ## 工程和构建
 

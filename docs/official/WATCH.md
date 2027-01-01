@@ -1,6 +1,8 @@
+[文档](../README.md) / [官方模拟器](../OFFICIAL.md)
+
 # 官方快应用的增量开发验证
 
-这是独立的内部模块，沿用 [官方 SDK 的准备步骤](OFFICIAL.md) 和 Node.js 24。只运行自己信任的工程和工具链。监听和编译可以离线运行，不需要启动设备，也不会自动部署。
+这是独立的内部模块，沿用 [官方 SDK 的准备步骤](../OFFICIAL.md) 和 Node.js 24。只运行自己信任的工程和工具链。监听和编译可以离线运行，不需要启动设备，也不会自动部署。
 
 ## 监听工程
 
@@ -53,7 +55,7 @@ Toolkit 2.0.5 的 FileLane 会忽略路径中带隐藏父目录的工程，构�
 
 ## 明确选择部署方式
 
-[应用管理](OFFICIAL-APPS.md)和编译是分开的操作。以下代码针对已选定的开发设备和自己的应用，`first`、`second` 是同一个监听进程的两次成功构建记录。每次部署前都应确认实例、包名和希望保留的状态。
+[应用管理](APPS.md)和编译是分开的操作。以下代码针对已选定的开发设备和自己的应用，`first`、`second` 是同一个监听进程的两次成功构建记录。每次部署前都应确认实例、包名和希望保留的状态。
 
 ```js
 import { diffAndReload } from './emulator/official/diff.mjs'
@@ -73,7 +75,7 @@ console.log(receipt.stop, receipt.diff, receipt.start)
 
 - 限定已验证的官方开发环境。差异部署和页面热更新先按两轮成功回执中的 `fullSha256` 与 `diffSha256` 分别核对完整包和差异包，包含基线用过的差异包。检查、上传使用同一份内存中的字节。文件被替换或缺少对应摘要时，在查询设备、停止应用或写入之前拒绝。该检查用于识别构建产物，不能验证来源，只使用自己的可信工程和原始回执。
 - 再比较包内容。包名、版本、manifest 配置变更、文件删除、差异缺失或内容不一致时拒绝。Toolkit 为完整包和差异包各自产生 `META-INF/CERT`，不会将包内证书当作 JS 源码变化。只有确认基线差异包里除证书外的每个文件都与基线完整包相符，才接受设备上的对应差异包证书。
-- 按[镜像的应用管理方式](OFFICIAL-APPS.md)确认安装目录，拉取已安装文件逐项比较。错误的基线会在停止应用前明确报错。使用官方控制模块的 `unzip -o` 路径，差异包临时文件按操作生成独立名称。解压后再次拉取，检查文件集和字节。这里的差异指**上行**内容，前后两次完整回读会产生额外下行开销。
+- 按[镜像的应用管理方式](APPS.md)确认安装目录，拉取已安装文件逐项比较。错误的基线会在停止应用前明确报错。使用官方控制模块的 `unzip -o` 路径，差异包临时文件按操作生成独立名称。解压后再次拉取，检查文件集和字节。这里的差异指**上行**内容，前后两次完整回读会产生额外下行开销。
 - `diffAndReload` 在确认应用停止后失败，错误的 `stop` 字段保留停止回执，`cause` 保留原始错误。只有完整回读通过后启动失败，错误才额外包含 `diff`。此时先检查应用状态，避免重新部署已确认的变更。没有 `diff` 也不表示设备文件未写入。
 - 同一应用的操作需要串行。解压并非原子替换，断开、空间不足或中途报错可能留下已停止的应用、临时包或部分写入。保留原始诊断，人工检查后可显式安装完整包。不会自动重试、卸载、重装或重启模拟器。
 
@@ -85,7 +87,7 @@ Linux SDK 0.1.0、`vela-miwear-watch-5.0` 20250716、466×466 圆屏，使用 `m
 
 ## 页面热更新和状态保持
 
-通过[官方 Inspector](OFFICIAL-INSPECTOR.md)连接选定的快应用后，当前页面的单个 JS 文件改变时可显式调用以下模块。仅适用于已验证的官方开发镜像。这里的 `base` 是已部署版本，`next` 为同一监听进程的下一次成功构建。先确认页面已显示，更新过程中不要切换页面。
+通过[官方 Inspector](INSPECTOR.md)连接选定的快应用后，当前页面的单个 JS 文件改变时可显式调用以下模块。仅适用于已验证的官方开发镜像。这里的 `base` 是已部署版本，`next` 为同一监听进程的下一次成功构建。先确认页面已显示，更新过程中不要切换页面。
 
 ```js
 import { hotUpdate } from './emulator/official/inspector/hot.mjs'
@@ -137,7 +139,7 @@ console.log(await verifyHotUpdate(apps, { reloadFirst: false, remember: true }))
 在同一台 Linux SDK 0.2.0、20261106 设备上可分两次开机验证。设备关机会丢失运行状态，只在调用方决定另开会话时执行。
 
 1. 在同一监听进程中取三个相邻成功回执。第一份为首页 `press` 计数后增加 Console 日志的 PulsePad，第二份仅改标题为 TapPad，第三份改为 HotPad 且把 `this.count++` 改为 `this.count += 2`。保留三份回执和监听进程，勿删除输出目录。
-2. 在空白设备上按[首次调试启动](OFFICIAL-INSPECTOR.md#连接与退出)安装第一份，按 1。实测组件显示 PulsePad / 1、1。调用 `diffAndReload(apps, first, second)`，上传 6666 字节。任务 resumed，重载后截图显示 TapPad / 0、Type，此时 `inspector.ready` 为假。显式停止该应用、关闭 Inspector 并正常关机，保留安装。
+2. 在空白设备上按[首次调试启动](INSPECTOR.md#连接与退出)安装第一份，按 1。实测组件显示 PulsePad / 1、1。调用 `diffAndReload(apps, first, second)`，上传 6666 字节。任务 resumed，重载后截图显示 TapPad / 0、Type，此时 `inspector.ready` 为假。显式停止该应用、关闭 Inspector 并正常关机，保留安装。
 3. 对同一设备新建会话并等到 `ready()`，按下例验证已安装应用。这里的 `apps` 来自新会话的 `watchApps(session)`。仅在知道设备仍安装第二份应用、没有其他操作的前提下执行。任何一步失败都需要另行确认设备状态。
 
 ```js
@@ -166,7 +168,7 @@ try {
 
 ### Miwear 5.0 的预编译与热更新
 
-Miwear 从启动阶段读取调试地址，初次构建可能长于读取窗口。可在专用测试实例开机前准备完整包，等 XMS 就绪后执行一次验证。在[官方会话](OFFICIAL.md)的示例中取得 `kit`、`store`、`device`，先不要启动设备。检查函数只能在回调内使用一次。重复调用和回调结束后才开始都会报错。回收临时工程前会等已经开始的检查结束。
+Miwear 从启动阶段读取调试地址，初次构建可能长于读取窗口。可在专用测试实例开机前准备完整包，等 XMS 就绪后执行一次验证。在[官方会话](../OFFICIAL.md)的示例中取得 `kit`、`store`、`device`，先不要启动设备。检查函数只能在回调内使用一次。重复调用和回调结束后才开始都会报错。回收临时工程前会等已经开始的检查结束。
 
 ```js
 import { launch } from './emulator/official/session.mjs'
@@ -187,7 +189,7 @@ await withHotUpdateProbe(kit, async verify => {
 }, { remember: true, reloadFirst: false })
 ```
 
-仅在一次性测试设备中运行。示例在未连接上设备时强制结束本次启动的进程。测试包占用时会报错。同一份临时工程仅供一次验证。Miwear 的前台状态来自 XMS 和进程表，更新前还会复核上次部署的文件和生成图标。按键等待[触摸驱动](OFFICIAL-INPUT.md#等待-miwear-触摸驱动)回执，随后检查 Console 和 JS 组件值。
+仅在一次性测试设备中运行。示例在未连接上设备时强制结束本次启动的进程。测试包占用时会报错。同一份临时工程仅供一次验证。Miwear 的前台状态来自 XMS 和进程表，更新前还会复核上次部署的文件和生成图标。按键等待[触摸驱动](INPUT.md#等待-miwear-触摸驱动)回执，随后检查 Console 和 JS 组件值。
 
 Linux SDK 0.2.0、Miwear 20261106、466×466 实测如下，两个独立会话均在结束时停止、卸载并检查包记录已消失。
 
@@ -216,13 +218,13 @@ Linux SDK 0.2.0、20260717、466×466。在已连接 Inspector 的应用上使�
 
 ### Miwear 4.0 差异部署
 
-使用 [Miwear 4.0 管理器](OFFICIAL-APPS.md#vela-release-40) 调用相同的 `diffAndReload`。根据该镜像的快应用根目录验证旧包，将差异包暂存到 `/data/quickapp/app`，再解压并回读。仍需本次安装后同一应用、同一路径的图标生成和注册记录。
+使用 [Miwear 4.0 管理器](APPS.md#vela-release-40) 调用相同的 `diffAndReload`。根据该镜像的快应用根目录验证旧包，将差异包暂存到 `/data/quickapp/app`，再解压并回读。仍需本次安装后同一应用、同一路径的图标生成和注册记录。
 
 Linux 0.1.0、20250526 的开发测试中，首页输入 1，截图为 PulsePad / 1、1。保持同一监听进程，仅改标题。第二次构建的差异包 6569 字节，包含首页 JS、清单和两项构建元数据。停止线程 119，应用差异并核对原始文件、保留未变化的 `common/logo.bin`，再启动得到线程 215。截图为 TapPad / 0、Type。显式停止、卸载和关机成功。这是差异推送加重载，状态已重置。PRE 4.0 未验证通用停止，拒绝使用此流程。
 
 ### Miwear 4.0 差异部署后重新调试
 
-在[启用 4.0 直连的会话](OFFICIAL-INSPECTOR.md#miwear-40-直连)中，已有安装、应用已停止，需要按调试方式启动两次。将普通 `diffAndReload` 中的停止、推送和启动分开执行。下面的 `apps` 是本会话的 `miwearApps(session)`。使用自己的临时 PulsePad 工程，在 `press` 计数后加 `console.log('Pressed', key, this.count)`。第一份回执为 `first`，用其完整包安装。第二份 `second` 改标题为 TapPad，把 `this.count++` 改为 `this.count += 2`。
+在[启用 4.0 直连的会话](INSPECTOR.md#miwear-40-直连)中，已有安装、应用已停止，需要按调试方式启动两次。将普通 `diffAndReload` 中的停止、推送和启动分开执行。下面的 `apps` 是本会话的 `miwearApps(session)`。使用自己的临时 PulsePad 工程，在 `press` 计数后加 `console.log('Pressed', key, this.count)`。第一份回执为 `first`，用其完整包安装。第二份 `second` 改标题为 TapPad，把 `this.count++` 改为 `this.count += 2`。
 
 ```js
 import { prepareDiff } from './emulator/official/diff.mjs'
@@ -260,7 +262,7 @@ Linux 0.2.0、20250526 实测。前台 PID 297，按 1 得 PulsePad / 1。停止
 
 ### 4.0 的操作边界
 
-静态核对 `@aiot-toolkit/emulator` 2.0.5 和 2.0.6-beta.29 的 `lib/instance/pre.js`，PRE 的 `closeApp` 调用 `reboot`，`reloadApp` 先重启整台设备再启动快应用。这里将应用停止与设备重启分开处理。[PRE 自行退出实测](OFFICIAL-MATRIX.md#pre-40-的退出验证)仍留有 vapp 主任务，不能在同一会话按普通重载处理。
+静态核对 `@aiot-toolkit/emulator` 2.0.5 和 2.0.6-beta.29 的 `lib/instance/pre.js`，PRE 的 `closeApp` 调用 `reboot`，`reloadApp` 先重启整台设备再启动快应用。这里将应用停止与设备重启分开处理。[PRE 自行退出实测](MATRIX.md#pre-40-的退出验证)仍留有 vapp 主任务，不能在同一会话按普通重载处理。
 
 PRE 支持**应用完全停止后的差异部署**。保留同一监听进程的两份相邻成功回执 `base` 和 `next`。在测试实例上用 `preApps(session).install(base.file)` 安装基线。若已运行过，先检查任务，残留的 vapp 也会阻止部署。需要时由调用方显式关机，再启动同一实例。确保会话就绪后执行以下操作。
 

@@ -1,6 +1,8 @@
+[文档](../README.md) / [官方模拟器](../OFFICIAL.md)
+
 # 官方快应用 Inspector
 
-[独立模块](../emulator/official/inspector/)面向受控的个人快应用调试。仅用于主动选定的 SDK 测试实例。这里的 DOM 和 CSS 来自 JS 运行时。[原厂固件控件检查](../emulator/src/inspection.rs)有自己的对象、元素编号、能力与限制，两者的元素编号不能混用。
+[独立模块](../../emulator/official/inspector/)面向受控的个人快应用调试。仅用于主动选定的 SDK 测试实例。这里的 DOM 和 CSS 来自 JS 运行时。[原厂固件控件检查](../../emulator/src/inspection.rs)有自己的对象、元素编号、能力与限制，两者的元素编号不能混用。
 
 ## 环境
 
@@ -13,7 +15,7 @@ node --test emulator/official/test/protocol.test.mjs emulator/official/inspector
 
 ## 连接与退出
 
-先按[官方会话说明](OFFICIAL.md)启动一台 `vela-watch-5.0` 20250716 设备，取得 `session`，准备已构建的 development RPK。在仓库根目录的 Node.js 24 模块中执行以下代码。
+先按[官方会话说明](../OFFICIAL.md)启动一台 `vela-watch-5.0` 20250716 设备，取得 `session`，准备已构建的 development RPK。在仓库根目录的 Node.js 24 模块中执行以下代码。
 
 ```js
 import { watchApps } from './emulator/official/apps.mjs'
@@ -33,7 +35,7 @@ try {
 }
 ```
 
-- 会话提前启动 TLS 服务并写入测试设备的 `/tmp/quickapp_debug_cfg.json`。只监听 127.0.0.1 的临时端口，SDK 内使用宿主别名 10.0.2.2。证书只在内存中。仅接收本次设备 ID 的调试主题。通过[完整的 NSH 列表](OFFICIAL.md#查询本机-nsh-命令)检查 `/tmp`，拒绝覆盖已有配置或在列表不完整时继续。关闭时只删除仍与本次写入完全一致的配置。没有对外提供调试服务。
+- 会话提前启动 TLS 服务并写入测试设备的 `/tmp/quickapp_debug_cfg.json`。只监听 127.0.0.1 的临时端口，SDK 内使用宿主别名 10.0.2.2。证书只在内存中。仅接收本次设备 ID 的调试主题。通过[完整的 NSH 列表](../OFFICIAL.md#查询本机-nsh-命令)检查 `/tmp`，拒绝覆盖已有配置或在列表不完整时继续。关闭时只删除仍与本次写入完全一致的配置。没有对外提供调试服务。
 - `attached()` 等待设备订阅以及指定包的 `App.started`，只收到 MQTT 连接不算已附加。按 CDP 请求 ID 匹配回复。调用超时、协议错误、实例退出、设备断开或应用结束都会显式报告，未完成的请求不会重发。应用主动重启时应再次等 `attached()`，重新取得脚本、节点等运行时对象。
 - 若同一批次先收到回复或匹配事件，随后应用结束并立即重启，宿主恢复处理时可能已是同包的新进程。等待附加、请求、Console、网络与断点等待在交付成功结果前核对原应用是否还在运行，先前已经发生的协议或观察错误原样返回。单向通知发送期间原应用结束时，同样不能向新进程报告成功或自动重发。此前已发出的消息是否生效仍需单独观测。可用 `node --test emulator/official/test/inspector-lifetime.test.mjs` 复现模拟消息顺序和并发场景。
 - 如果编译或安装期间调试连接已经断开，首次 `attached()` 保留错误，直到真实的新订阅到来。Miwear 20250716 的一次实测中，配置读取成功，安装结束前设备报告 `MQTT_ERROR_SOCKET_ERROR`，应用能显示首页，旧逻辑在 90 秒后才报告等待超时。应在能提前编译时先准备好初始包，并分别检查配置读取、通道状态、应用进程和页面。
@@ -58,7 +60,7 @@ if (counter) console.log(counter.value, await tree.style(counter.id))
 
 ## 复现完整调试过程
 
-选择专用的空白测试设备，`vela-watch-5.0`、336×480 矩形、340 DPI。启动并取得 `session` 后执行以下代码。此例需要安装 Inspector 的独立依赖和 2.0.5 工具链，使用[增量构建模块](OFFICIAL-WATCH.md)准备开发包。
+选择专用的空白测试设备，`vela-watch-5.0`、336×480 矩形、340 DPI。启动并取得 `session` 后执行以下代码。此例需要安装 Inspector 的独立依赖和 2.0.5 工具链，使用[增量构建模块](WATCH.md)准备开发包。
 
 ```js
 import { watchApps } from './emulator/official/apps.mjs'
@@ -74,7 +76,7 @@ console.log(await verifyInspector(apps))
 
 ### 先编译联调包再开机
 
-Miwear 只在启动阶段读取调试地址。对已开机的设备运行 `verifyInspector` 会先准备调试通道，再启动编译。若首次编译较慢，可在开机前用同一测试工程生成完整包。以下示例使用[已选版本和自建设备](OFFICIAL.md#虚拟设备)的 `kit`、`store` 和 `device`，由调用方在编译成功后显式开机。
+Miwear 只在启动阶段读取调试地址。对已开机的设备运行 `verifyInspector` 会先准备调试通道，再启动编译。若首次编译较慢，可在开机前用同一测试工程生成完整包。以下示例使用[已选版本和自建设备](../OFFICIAL.md#虚拟设备)的 `kit`、`store` 和 `device`，由调用方在编译成功后显式开机。
 
 ```js
 import { launch } from './emulator/official/session.mjs'
@@ -154,14 +156,14 @@ console.log(page.original({ lineNumber, columnNumber }))
 
 - 加入日志和网络调用的测试副本中，生成的 `pages/index/index.js` 第 202 行第 29 列，对应 `src/pages/index/index.ux` 第 36 行第 5 列的 console。
 - `debug.breakpoint({ scriptId, lineNumber, columnNumber })` 使用 `Debugger.setBreakpointByUrl`。记录事件游标，点击 1 后 `debug.paused({ after })` 返回调用帧，栈顶为 press，下层为 click。用 `await active.variables()` 可读到局部变量 `key="1"`。
-- `active = await active.stepOver()` 进入生成脚本下一行，旧调用帧立即失效。运行时此次没有回传列。用 `await active.resume()` 继续，再用 `await debug.remove(breakpointId)` 删除本次断点。后续 HTTP 请求收到响应。完整的清理顺序见[验证程序](../emulator/official/verify/inspector.mjs)。
+- `active = await active.stepOver()` 进入生成脚本下一行，旧调用帧立即失效。运行时此次没有回传列。用 `await active.resume()` 继续，再用 `await debug.remove(breakpointId)` 删除本次断点。后续 HTTP 请求收到响应。完整的清理顺序见[验证程序](../../emulator/official/verify/inspector.mjs)。
 - 断点能力属于探索项。此旧运行时在一次查询可断点位置时发生断言，未把该查询纳入模块。当前只使用已知的代码位置，不能假设桌面浏览器的 CDP 方法都可用。
 
 ### 裸 5.0 的 20261106 脚本名
 
 Linux SDK 0.2.0、336×480。初次连接时 `Debugger.scriptParsed` 分别报告脚本 1 和 2，URL 同为 `file://app.js`。在首页执行 `Debugger.enable` 只重新报告脚本 2。读取已不在当前清单中的 1 曾超时。读取当前脚本 2 得到的内容与本地开发包里的 `pages/index/index.js` 完全一致。不能仅用 URL 认定页面。
 
-使用本次构建的 `bundle`（[读取开发包](../emulator/official/rpk.mjs)），将前例按 URL 选脚本的两行替换为下列代码。
+使用本次构建的 `bundle`（[读取开发包](../../emulator/official/rpk.mjs)），将前例按 URL 选脚本的两行替换为下列代码。
 
 ```js
 import { readPageSource } from './emulator/official/inspector/sources.mjs'
@@ -225,7 +227,7 @@ Linux 0.1.0、裸 5.0 20250716 的一次独立 PulsePad 首页快照有 2129 个
 
 Linux SDK 0.1.0、`vela-miwear-watch-5.0` 20250716、466×466 圆屏。该镜像在系统启动时读取调试配置。实测 `getMqttAddrFromFile` 在 XMS 就绪附近每秒查一次，约 10 秒后报告 `open /tmp/quickapp_debug_cfg.json failed`，后续启动应用时没有再读取。一次延迟设置的实验虽然收到首页的 Page show，但未连接 Inspector，随后停止应用时设备断言，由宿主强制结束。不要在启动后先运行其他测试，再尝试接入调试。
 
-在新会话 `ready()` 后尽早准备 Inspector，再按[应用管理](OFFICIAL-APPS.md)安装并启动自己的开发包。准备阶段会等待设备确认读取本次调试地址，并检查启动日志有无覆盖或读取结束的记录。错过时机后直接报告，不会自动重启或再次写入。不要把这个确认当成应用已连接，仍需等待 `attached()`。实测使用同一个本机 TLS 通道和 `/tmp/quickapp_debug_cfg.json`，未改动 `/data/debugger_ip.cfg`。Miwear 的 XMS 结束事件也会令本包对应的旧请求失效。
+在新会话 `ready()` 后尽早准备 Inspector，再按[应用管理](APPS.md)安装并启动自己的开发包。准备阶段会等待设备确认读取本次调试地址，并检查启动日志有无覆盖或读取结束的记录。错过时机后直接报告，不会自动重启或再次写入。不要把这个确认当成应用已连接，仍需等待 `attached()`。实测使用同一个本机 TLS 通道和 `/tmp/quickapp_debug_cfg.json`，未改动 `/data/debugger_ip.cfg`。Miwear 的 XMS 结束事件也会令本包对应的旧请求失效。
 
 SDK 0.2.0、Miwear 20250716 的一次运行中，串口在 `[getMqttAddrFromFile:37] ide` 后插入带时间戳的 AfterSale 等线程日志。同一 stdout 稍后才输出 ` path ` 和完整配置，紧接着是 `ide connector start`。旧读取逻辑等满 180 秒，未启动应用。另一次插入点在设备名 `vela_emu` 之后，万年历线程输出多条日志才接上剩余设备名和 JSON 结尾。这次也在调试应用启动前失败。
 
@@ -271,7 +273,7 @@ Linux SDK 0.1.0、20250716 的本轮验证在 XMS 就绪约 4 秒后确认设备
 
 ### 20250716 的小页面快照
 
-另做一次对照。复制 PulsePad 工程到临时目录，保留 UX 文件不变。在副本的 `src/manifest.json` 只改以下三项，然后用[完整首包构建](OFFICIAL-WATCH.md#监听工程)得到独立的开发包。先完成编译，再启动空白的 20250716 Miwear 测试设备。
+另做一次对照。复制 PulsePad 工程到临时目录，保留 UX 文件不变。在副本的 `src/manifest.json` 只改以下三项，然后用[完整首包构建](WATCH.md#监听工程)得到独立的开发包。先完成编译，再启动空白的 20250716 Miwear 测试设备。
 
 | 字段 | 取值 |
 | --- | --- |
@@ -293,7 +295,7 @@ Linux SDK 0.1.0、20250716 的本轮验证在 XMS 就绪约 4 秒后确认设备
 
 按上面的小页面快照流程，换回 PulsePad 原包。只观察组件和堆。PID 295 的首页显示 PulsePad / 0、Type，共 116 个元素。堆用量 213010/413168，约 2.8 秒收到完整快照，2100 个节点、2486 条边，自身大小之和 43950 字节。对这份快照也运行了[保留大小分析](#按需计算保留大小)，所有节点可达，逐节点移除复核一致。
 
-使用 [Miwear 触摸](OFFICIAL-INPUT.md#等待-miwear-触摸驱动)点击 (314,408)，等待 Stats 的 `Page show`，6 个元素，Keys entered 为 0，Last ten 为 Empty。堆用量 266628/487260，第二次抓取约 15.2 秒后 MQTT 报告 `keep alive timeout`。
+使用 [Miwear 触摸](INPUT.md#等待-miwear-触摸驱动)点击 (314,408)，等待 Stats 的 `Page show`，6 个元素，Keys entered 为 0，Last ten 为 Empty。堆用量 266628/487260，第二次抓取约 15.2 秒后 MQTT 报告 `keep alive timeout`。
 
 另一次独立冷启动对照，核对同一 VVD 与先前的安装和图标生成记录，回读 8 个应用文件和 112 字节的缓存。PID 246 启动后确认原首页 116 个元素，跳过首页堆查询，进入 Stats 后才首次启用 HeapProfiler。此时堆用量 266628/487340，首次快照仍在约 15.1 秒后断连。两次 Stats 日志均到达 `CDP_sacn_heap_in_memory number is 797`。不能把失败归因于连续调用了两次快照。两次断连后均从宿主显式结束自建进程，没有向失联的应用发起清理或重试。
 
@@ -318,7 +320,7 @@ PID 301 使用本项目现有的 `heap.snapshot()`，首页和 Stats 各一次�
 
 ### 20250716 联调时的堆快照传输
 
-继续在 SDK 0.2.0 上使用预编译联调包。暂停派发其他固件的测试任务后，已有的两台模拟器仍在执行，主机没有独占。PID 481 在首页完成按键和本机请求，仍在扫描 740 时出现 MQTT 心跳超时。清理中还观察到[读取进程表期间应用自行退出](OFFICIAL-APPS.md#查询进程时应用自行退出)。这次控制了新任务的派发，不能由此推断设备在空闲主机上的表现。
+继续在 SDK 0.2.0 上使用预编译联调包。暂停派发其他固件的测试任务后，已有的两台模拟器仍在执行，主机没有独占。PID 481 在首页完成按键和本机请求，仍在扫描 740 时出现 MQTT 心跳超时。清理中还观察到[读取进程表期间应用自行退出](APPS.md#查询进程时应用自行退出)。这次控制了新任务的派发，不能由此推断设备在空闲主机上的表现。
 
 再建同版本 466×466 设备。在独立会话中依次完成原先的样式、源码断点、单步和局部变量断言，确认 Console 消息、本机网络 200 和 16 字节。随后显式请求 `Debugger.disable` 和 `Network.disable`，均返回成功。只对这次实验关闭两项观测，没有修改默认验证过程。
 
@@ -349,7 +351,7 @@ PID 451 首页 `usedSize` 为 220935、`totalSize` 为 427016，仍扫描 740。
 
 复测 StatsProbe 时另遇到安装器耗时较长的情况。XMS 约 48 秒才完成安装，调试通道在安装结束前已超时。此时继续等到本次安装返回，未向应用发送启动命令，随后从宿主结束了这台一次性模拟器。
 
-显式开启新会话，在启动阶段准备 Inspector。先核对同一个 VVD、包记录和原始开发包，使用 [verifyInstalled](../emulator/official/rpk.mjs) 对照完整包回读 8 个文件。该包由本次测试安装，已记录同一 VVD、同一路径的 XMS 图标生成和注册日志，另有 112 字节的 `common/logo.bin`。仅在这些条件已核对后直接启动该开发包，未再次安装。实测 PID 288，6 个元素，usedSize 159595、totalSize 312420，13.67 秒取得 1821 个节点、2034 条边、自身字节总和 31741。停止、卸载、关机均确认。
+显式开启新会话，在启动阶段准备 Inspector。先核对同一个 VVD、包记录和原始开发包，使用 [verifyInstalled](../../emulator/official/rpk.mjs) 对照完整包回读 8 个文件。该包由本次测试安装，已记录同一 VVD、同一路径的 XMS 图标生成和注册日志，另有 112 字节的 `common/logo.bin`。仅在这些条件已核对后直接启动该开发包，未再次安装。实测 PID 288，6 个元素，usedSize 159595、totalSize 312420，13.67 秒取得 1821 个节点、2034 条边、自身字节总和 31741。停止、卸载、关机均确认。
 
 复现时可先在独立测试会话安装并正常关机，保留安装和图标证据，再显式开始调试会话。这里验证的是已安装自有开发包能否调试，没有放宽差异部署所需的同会话证据，也没有在超时后自动重启设备。
 
@@ -361,7 +363,7 @@ Linux SDK 0.2.0 实测该版也在系统启动期间读取调试配置。没有�
 
 20261106 的一次差异重载中，MQTT 保持原订阅，依次发出本包的 `App.started`、`App.closed`、`App.started` 和 `App.closed`。协议层也识别带本包名称的 `App.closed`。即使未收到进程退出日志，也会立即使上一轮对象和未完成请求失效。新的 `App.started` 必须再次核对包名。其他包的关闭事件与缺少包名的 `App.closed` 不作为本包退出依据。
 
-另在 20261106 新会话省略 `snapshots`，使用[带驱动确认的点击](OFFICIAL-INPUT.md#等待-miwear-触摸驱动)，再次验证同一断点、本机网络请求和两页组件。这次取到了两个完整堆快照，停机前应用停止和卸载成功，未发生系统复位。
+另在 20261106 新会话省略 `snapshots`，使用[带驱动确认的点击](INPUT.md#等待-miwear-触摸驱动)，再次验证同一断点、本机网络请求和两页组件。这次取到了两个完整堆快照，停机前应用停止和卸载成功，未发生系统复位。
 
 | 页面 | usedSize | totalSize | 节点 | 边 | 节点自身字节总和 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -387,7 +389,7 @@ Linux SDK 0.2.0 实测该版在启动时同样只读一次调试地址。未准�
 
 ## PRE 4.0 直连
 
-按[官方会话说明](OFFICIAL.md)启动 `vela-pre-4.0`，显式设置 `{ legacyInspector: true }`。按[框架查询示例](OFFICIAL-MATRIX.md#pre-40-的退出验证)构建并安装 ExitProbe，先不要启动它。在同一会话调用以下代码。
+按[官方会话说明](../OFFICIAL.md)启动 `vela-pre-4.0`，显式设置 `{ legacyInspector: true }`。按[框架查询示例](MATRIX.md#pre-40-的退出验证)构建并安装 ExitProbe，先不要启动它。在同一会话调用以下代码。
 
 ```js
 import { startPreInspector } from './emulator/official/inspector/legacy.mjs'
@@ -405,7 +407,7 @@ try {
 }
 ```
 
-`startPreInspector` 会启动这一个应用，使用 2.0.5 控制模块的 `vapp --jsdebugger=10.0.2.15:101` 参数。已有 vapp 任务时拒绝。首先确认启动、JS 线程和同一线程的 CDP 服务成功日志，再连接本机转发端口。连接后等待该包目录下完整的 `app.js` 脚本地址，确认前不发送调试命令。4.0 的直连通道没有 5.0 的 MQTT 生命周期通知。应用关闭、进程退出或连接中断会终止观察。连接失败时应用可能已经运行，关闭 Inspector 也不会自动退出应用。退出与卸载参照 [PRE 应用管理](OFFICIAL-APPS.md#vela-pre-40)。
+`startPreInspector` 会启动这一个应用，使用 2.0.5 控制模块的 `vapp --jsdebugger=10.0.2.15:101` 参数。已有 vapp 任务时拒绝。首先确认启动、JS 线程和同一线程的 CDP 服务成功日志，再连接本机转发端口。连接后等待该包目录下完整的 `app.js` 脚本地址，确认前不发送调试命令。4.0 的直连通道没有 5.0 的 MQTT 生命周期通知。应用关闭、进程退出或连接中断会终止观察。连接失败时应用可能已经运行，关闭 Inspector 也不会自动退出应用。退出与卸载参照 [PRE 应用管理](APPS.md#vela-pre-40)。
 
 Linux 0.1.0、20250225，实测 PID 52、线程 53，首页返回 80 个 JS 元素。计数器 `nodeId=4`，其 `value` 为 `ExitProbe / 0`，未返回 class。计算样式为 height 30px、fontSize 19px、color #68d6c4。该次堆用量 usedSize 573573、totalSize 805308。收到入口、首页和 Stats 三个脚本地址，前缀为 `file:///data/quickapp/app/org.velalab.exitprobe/`。点击退出时先收到 WebSocket 1006，随后应用报告 App Closed。不能把断线单独当作成功停止。Node 24 自带的 WebSocket 客户端在此镜像连接阶段返回 1006，独立的 ws 客户端实测可用。
 
@@ -437,7 +439,7 @@ console.log(page.original({ scriptId, lineNumber: 225, columnNumber: 28 }))
 
 ## Miwear 4.0 直连
 
-在干净的 `vela-release-4.0` 20250526 设备启用 `legacyInspector`。使用[调试启动](OFFICIAL-APPS.md#miwear-40-调试启动)的地址和应用启动校验。需要安装上述独立 Inspector 依赖。下例的 `file` 是[自行构建的 ExitProbe](OFFICIAL-MATRIX.md#pre-40-的退出验证) 完整包。
+在干净的 `vela-release-4.0` 20250526 设备启用 `legacyInspector`。使用[调试启动](APPS.md#miwear-40-调试启动)的地址和应用启动校验。需要安装上述独立 Inspector 依赖。下例的 `file` 是[自行构建的 ExitProbe](MATRIX.md#pre-40-的退出验证) 完整包。
 
 ```js
 import { miwearApps } from './emulator/official/miwear.mjs'
@@ -496,6 +498,6 @@ Linux 0.1.0 实测，两者在首页和 Stats 均为 80、6 个 JS 元素。按 
 
 两组的 Object 类均增加 20 个，合计增加 7808 字节。快照时 UI 不同，此处没有提供内存泄漏证据。Miwear 测试完成后停止和卸载成功。PRE 点击 Exit 后线程 111 结束、主任务 110 残留，结果明确返回 `wrapper-remains`。另开会话后原包的 8 个文件回读匹配，卸载成功。
 
-Linux 0.2.0 另建 Miwear 20250526 设备，实测同一联合验证通过。首页和 Stats 仍为 80、6 个元素。断点映射、单步、Console 和 Network 结果同上，两次完整堆快照的节点、边和自身字节数分别与表中 Miwear 行一致。堆用量分别为 566480/796740、620197/859692。已停止、卸载和正常关机。另一次开机验证了[差异部署后重新调试](OFFICIAL-WATCH.md#miwear-40-差异部署后重新调试)。
+Linux 0.2.0 另建 Miwear 20250526 设备，实测同一联合验证通过。首页和 Stats 仍为 80、6 个元素。断点映射、单步、Console 和 Network 结果同上，两次完整堆快照的节点、边和自身字节数分别与表中 Miwear 行一致。堆用量分别为 566480/796740、620197/859692。已停止、卸载和正常关机。另一次开机验证了[差异部署后重新调试](WATCH.md#miwear-40-差异部署后重新调试)。
 
 同一运行程序另建 PRE 20250225，首页、Stats 的元素数和调试结果也与 0.1.0 一致。两次完整快照的节点、边和自身字节数见表中 PRE 行。堆用量分别为 568804/800432、622575/863472。点击 Exit 后应用线程 84 结束，主任务 82 残留。设备正常关机，后续新会话用保留的完整 RPK 核对 8 个文件并卸载成功。

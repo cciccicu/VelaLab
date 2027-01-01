@@ -19,14 +19,14 @@ velalab official start lab50 --window
 
 在 VelaLab Emulator UI 或 VS Code 中点「新建设备 → 官方模拟器（不建议使用）」。选镜像和日期，再设定屏幕与名称。确认后按需下载运行时、镜像和调制解调器，显示组件、下载量和速度。可用 `velalab official list` 查询自动分配的名称，如 `sdk-1`。原厂固件设备继续由 `velalab emulator list` 管理。
 
-- 运行时默认按镜像选择。20250716 的两款 5.0 镜像使用 0.1.0，其余当前镜像使用 0.2.0。可以用 `--runtime` 或界面选项手动指定。手动组合的实测范围见[镜像矩阵](OFFICIAL-MATRIX.md)。
+- 运行时默认按镜像选择。20250716 的两款 5.0 镜像使用 0.1.0，其余当前镜像使用 0.2.0。可以用 `--runtime` 或界面选项手动指定。手动组合的实测范围见[镜像矩阵](official/MATRIX.md)。
 - 通用镜像可选手环或手表，宽高为 101 至 799 像素。圆屏等宽高，胶囊屏用 `pill-shaped`，矩形用 `rect` 并可指定 `--radius`。Miwear 和 4.0 Release 固定 466 × 466 圆屏手表。`--density` 使用 SDK 支持的 DPI 值。
 - 开机后可直接预览、缩放、触摸、截图、暂停、继续、查看日志和使用 NSH。官方镜像可能在快应用启动前显示黑屏。Desktop 在「应用与资源」安装 RPK，在「控件树」用包名调试启动。VS Code 用运行中设备旁的「官方模拟器 · 快应用与调试」。组件树来自 Inspector，需要可调试的快应用。4.0 PRE 不提供停止单个应用。
 - 使用默认目录时，图形端、[MCP](EMULATOR-MCP.md#官方模拟器) 和 [Python](../sdk/python/README.md#官方模拟器) 可以连接同一次运行。关闭预览不会关机。终端的 `--root` 指向另一个目录时，那里的实例不会列在默认设备栏中。
 
 ### 使用交互终端
 
-`velalab official console` 打开独立终端。输入 `list` 或 `start lab50 --window`。默认无独立窗口。Windows x64 已用 SDK 0.2.0 启动 [5.0 独立窗口](OFFICIAL-MATRIX.md#windows-x64)。
+`velalab official console` 打开独立终端。输入 `list` 或 `start lab50 --window`。默认无独立窗口。Windows x64 已用 SDK 0.2.0 启动 [5.0 独立窗口](official/MATRIX.md#windows-x64)。
 
 等待设备就绪后，用 `install 完整路径.rpk` 安装，用 `run 包名` 或 `inspect 包名` 启动。调试启动后可用 `tree`、`heap` 和 `detach`。5.0 下 `detach` 只退出当前调试，保持快应用和本次开机的 MQTT 通道。对仍在运行的同一应用再次执行 `inspect 包名` 即可继续调试。应用进程结束后，重新启动可能无法再连上 Inspector。从交互终端启动 4.0 镜像时加 `--debug` 才能调试，图形端和自动化接口会自动开启。`status`、`logs` 和 `kill` 不依赖客户机就绪，正常关机用 `stop`。`help` 显示当前命令。
 
@@ -34,10 +34,10 @@ velalab official start lab50 --window
 
 ## 验证入口
 
-- 选择开发镜像前先看[实测矩阵](OFFICIAL-MATRIX.md)。表中的 APILevel 来自实际运行的开发包。
-- 启动后可单独测试[画面、截图和暂停](OFFICIAL-CONTROL.md)、[触摸与按键](OFFICIAL-INPUT.md)。NSH、日志和故障停止只需要本页的会话模块。
-- 按镜像选择[应用管理](OFFICIAL-APPS.md)，再接入[增量构建、差异部署和热更新](OFFICIAL-WATCH.md)。运行时调试的环境准备、连接时机和功能差异见 [Inspector](OFFICIAL-INSPECTOR.md)。
-- 准备接入原厂模拟器时，先核对[两个环境间可共用的能力及原厂实测](OFFICIAL-PORTABILITY.md)。
+- 选择开发镜像前先看[实测矩阵](official/MATRIX.md)。表中的 APILevel 来自实际运行的开发包。
+- 启动后可单独测试[画面、截图和暂停](official/CONTROL.md)、[触摸与按键](official/INPUT.md)。NSH、日志和故障停止只需要本页的会话模块。
+- 按镜像选择[应用管理](official/APPS.md)，再接入[增量构建、差异部署和热更新](official/WATCH.md)。运行时调试的环境准备、连接时机和功能差异见 [Inspector](official/INSPECTOR.md)。
+- 准备接入原厂模拟器时，先核对[两个环境间可共用的能力及原厂实测](official/PORTABILITY.md)。
 
 在仓库根目录用 Node.js 24 安装独立的测试依赖，运行不依赖 SDK 镜像的测试。Linux 上部分测试用临时子进程模拟宿主和 ADB 时序，不能替代真实镜像验证。
 
@@ -69,7 +69,7 @@ Linux x86_64 的 0.1.0 和 0.2.0 在 `source.properties` 都写有 `Pkg.Revision
 
 `velajs-mcp@0.0.13` 的 `cli-debug-worker.js` 将 `vela-miwear-watch-5.0-beta` 标为 2026 openvela AI 硬件开发者大赛的实验镜像，提示部分 API 仍在实验中。该版本控制代码的 `VelaMiwear5Beta` 继承 `VelaMiwear5`，仅另设镜像 ID，启动仍等待 XMS。这里保留独立的下载路径、日期、校验值及 `experimental` 标记。即使普通版尚未安装，也不会自动选用实验版。
 
-Linux 上使用 2.0.5 控制模块的 `VvdManager` 读回了原型创建的设备，ID 保持为 `vela-miwear-watch-5.0-beta`。这只验证了 VVD 描述可被识别。实际启动由单独选择的 SDK 0.2.0 完成。框架和应用结果见[镜像矩阵](OFFICIAL-MATRIX.md)。
+Linux 上使用 2.0.5 控制模块的 `VvdManager` 读回了原型创建的设备，ID 保持为 `vela-miwear-watch-5.0-beta`。这只验证了 VVD 描述可被识别。实际启动由单独选择的 SDK 0.2.0 完成。框架和应用结果见[镜像矩阵](official/MATRIX.md)。
 
 ## 发现和按需安装
 

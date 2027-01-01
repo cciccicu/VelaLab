@@ -1,6 +1,8 @@
 # 机型与固件
 
-已查公开来源、共包关系、增量线索、各板型的测试结果和未支持原因见[完整 OTA 覆盖与实测](FIRMWARE_COVERAGE.md)。
+[小米手环](#小米手环) · [小米 Watch](#小米-watch) · [REDMI Watch](#redmi-watch) · [屏幕尺寸和形状](#屏幕形状与遮罩) · [原厂表盘图册](#开发实例的原厂表盘)
+
+选设备时，先按产品名称找到下面的表格。开发快应用时还要注意[国际版固件的限制](DEVICE-STABILITY.md)。如果没找到自己的型号，可以查[完整 OTA 覆盖与实测](FIRMWARE_COVERAGE.md)，了解是否缺少可用固件或硬件支持。
 
 `velalab emulator presets` 列出 27 个预设，共 88 种机型与固件组合。每个预设以小米代号 `board` 标识。固件列的第一项是创建时的默认版本。用 `velalab emulator list` 查看已创建的实例。
 

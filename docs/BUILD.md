@@ -1,6 +1,8 @@
 # 构建与创建实例
 
-首次使用从项目根目录构建宿主和 QEMU，再用机型对应的全量 OTA 创建实例。已有 `bin/` 和完整的 `libexec/` 时可以直接[新建开发设备](#新建开发设备)或[使用已有实例](../README.md#从哪里开始)。
+拿到安装包后，按[快速开始](GETTING-STARTED.md)操作即可。下面列出安装位置、源码构建和固件管理的细节。
+
+从源码运行模拟器需要两部分。Windows 分别构建 [VelaLab 程序](#windows-宿主)和 [QEMU](#windows-qemu)，Linux 可[一次构建两者](#linux)。只编译快应用或表盘时无需启动模拟器。
 
 ## Windows 安装程序
 
@@ -163,14 +165,14 @@ bash scripts/build-linux.sh --release --guest --qemu-source ../qemu-miwear
 
 ## 新建开发设备
 
-从[预设表](DEVICES.md)中选择小米设备代号。创建时传入预设和一个未占用的实例标识。可用 `--display-name "小米手环 10"` 设置名称。创建后仍用标识启动。后续可将 README 示例中的 `band10` 替换为 `dev10`。
+从[预设表](DEVICES.md)中找到机型代号。下面给手环 10（`o66`）创建一台标识为 `dev10` 的设备。显示名称可以通过 `--display-name "小米手环 10"` 单独设置。运行[入门示例](GETTING-STARTED.md)时，记得把 `band10` 换成 `dev10`。
 
 ```powershell
-.\bin\velalab.exe emulator create o66 dev10
+.\bin\velalab.exe emulator create o66 dev10 --debug-service enabled --setup zh_CN
 .\bin\velalab.exe device dev10 start
 ```
 
-`emulator create` 从原厂全量 OTA 生成独立的设备镜像和本地虚拟伴侣配置。创建后设备保持关机。`device dev10 start` 默认等待固件就绪，分别检查原厂系统服务与蓝牙是否可连接。[服务检查](DEVELOPMENT_SETUP.md#系统启动与画面)不要求亮屏。读取画面时另行检查首帧和面板。超时会保留进程和日志。加 `--no-wait` 可提前返回，后台仍会检查开机状态。手表首次启动可能需要完成或跳过引导。出现配对请求时请按[首次连接](#首次连接)操作。
+`emulator create` 从原厂全量 OTA 生成独立的设备镜像和本地虚拟伴侣配置。创建后设备保持关机。`device dev10 start` 默认等待固件就绪，分别检查原厂系统服务与蓝牙是否可连接。[服务检查](DEVELOPMENT_SETUP.md#系统启动与画面)不要求亮屏。读取画面时另行检查首帧和面板。超时会保留进程和日志。加 `--no-wait` 可提前返回，后台仍会检查开机状态。上例需要构建 Guest Tools。需要手动配对时可省略 `--setup zh_CN`，未构建设备端工具时同时省略 `--debug-service enabled`。手动流程见[首次连接](#首次连接)。
 
 ### 选择固件
 
@@ -212,8 +214,7 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 固件就绪后模拟器自动连接虚拟蓝牙。普通实例的 `start` 无需等到配对完成即可返回。在首次使用的实例上，查看截图，核对 AstroBox 的配对请求并点勾。若创建时或停机后用 `emulator config <实例标识>` 指定了 `--debug-service enabled --setup zh_CN`，则已授权本实例的开发初始化。此时管理进程会确认识别到的首次虚拟配对框。默认的 `start` 还会核对原生应答，在校时后读回固件保存的语言和时区。仅首次虚拟配对时发送初始语言，之后开机保留设备上的语言设置。新实例只传 `--debug-service enabled` 时保留手动确认。停用后再启用会保留之前的初始化设置，可用 `--clear-setup` 取消授权。
 
 ```powershell
-.\bin\velalab.exe device dev10 wake
-.\bin\velalab.exe device dev10 screenshot .local\pair.png
+.\bin\velalab.exe device dev10 screenshot pair.png
 ```
 
 仅当手环 10 的截图中确认按钮位于 `(106, 474)` 时使用以下坐标。其他设备以截图为准，例如 [10 Pro 的确认框](screens/p67-pair.png)。

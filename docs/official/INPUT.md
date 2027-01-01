@@ -1,6 +1,8 @@
+[文档](../README.md) / [官方模拟器](../OFFICIAL.md)
+
 # 官方 SDK 触摸与按键
 
-使用[官方控制模块](OFFICIAL-CONTROL.md)已连接的 `controller`。输入坐标为设备原始分辨率下的像素，即使预览缩小也要传入原始坐标。触摸按 Toolkit `sendMouse` 的单指方式发送，可逐点操作，也可请求定时动作。取消已按下的动作仍会尝试释放。按键可用 SDK 定义的 W3C 名称或整数 Evdev 键码。
+使用[官方控制模块](CONTROL.md)已连接的 `controller`。输入坐标为设备原始分辨率下的像素，即使预览缩小也要传入原始坐标。触摸按 Toolkit `sendMouse` 的单指方式发送，可逐点操作，也可请求定时动作。取消已按下的动作仍会尝试释放。按键可用 SDK 定义的 W3C 名称或整数 Evdev 键码。
 
 ```js
 import { input } from './emulator/official/input.mjs'
@@ -35,4 +37,4 @@ try {
 
 Linux 0.2.0、Miwear 5.0 20261106、466×466 测试中，用固定 300 ms 点击 (93,132) 时，曾在更新页面后及另一次首次进入首页时分别看到驱动按下和释放，30 秒内没有收到应用的 Pressed 回调。独立会话改用按下确认和 180 ms 保持后，首页、更新后的同一位置均取得驱动两条记录和应用的 `Pressed 1 1`、`Pressed 1 3`。以上是单机观测，主机负载与初始渲染时序仍会影响输入。
 
-Linux 0.2.0、Miwear 5.0 实验版 20260717、466×466 上也验证了同一流程。在首页 (93,132) 保持 260 ms，进入 Stats 的 (314,408) 保持 300 ms，分别取得按下和释放日志。第一处触发 Pressed 1 1，第二处显示 Stats，页面结果由 [Inspector](OFFICIAL-INSPECTOR.md#圆屏调试验证) 单独确认。
+Linux 0.2.0、Miwear 5.0 实验版 20260717、466×466 上也验证了同一流程。在首页 (93,132) 保持 260 ms，进入 Stats 的 (314,408) 保持 300 ms，分别取得按下和释放日志。第一处触发 Pressed 1 1，第二处显示 Stats，页面结果由 [Inspector](INSPECTOR.md#圆屏调试验证) 单独确认。

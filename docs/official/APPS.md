@@ -1,6 +1,8 @@
+[文档](../README.md) / [官方模拟器](../OFFICIAL.md)
+
 # 官方快应用管理
 
-使用[独立会话](OFFICIAL.md#启停日志和终端)中已经 `ready()` 的 `session`。按目标镜像显式选择管理器。示例用 `examples/quickapp/pulsepad` 的 development RPK，构建器为 aiot-toolkit 2.0.5。
+使用[独立会话](../OFFICIAL.md#启停日志和终端)中已经 `ready()` 的 `session`。按目标镜像显式选择管理器。示例用 `examples/quickapp/pulsepad` 的 development RPK，构建器为 aiot-toolkit 2.0.5。
 
 ## vela-watch-5.0
 
@@ -23,7 +25,7 @@ console.log(await apps.uninstall(target))
 
 ### 切回仍驻留的应用
 
-仅适用于使用 AMS 的 `vela-watch-5.0`。用同一台空白测试机，在首次打开应用前[显式准备 Inspector](OFFICIAL-INSPECTOR.md#连接与退出)，指定 PulsePad。安装 PulsePad 和[设备信息测试包](OFFICIAL-MATRIX.md#复现框架查询)后按下面的顺序操作。每次取组件或点击前确认对应页面已显示，最后分别停止、卸载。
+仅适用于使用 AMS 的 `vela-watch-5.0`。用同一台空白测试机，在首次打开应用前[显式准备 Inspector](INSPECTOR.md#连接与退出)，指定 PulsePad。安装 PulsePad 和[设备信息测试包](MATRIX.md#复现框架查询)后按下面的顺序操作。每次取组件或点击前确认对应页面已显示，最后分别停止、卸载。
 
 ```js
 const pad = 'org.velalab.pulsepad'
@@ -51,7 +53,7 @@ Linux 0.2.0 和 20261106 实测，PulsePad 的 Tag 为 127，SDKInfo 为 178。�
 
 修正诊断后再次以相同的开发包冷启动，客户机 35.45 秒的 AMS 创建超时与 42.40 秒的 destroyed 均在返回的错误中。日志显示调试通道在 26.76 秒开始初始化，36.81 秒报告 `inspector server is not work`。后续检查任务已消失，卸载成功。两次均未尝试自动重启应用。
 
-另一次在独立会话中显式启用 [Inspector](OFFICIAL-INSPECTOR.md#连接与退出)，同包安装、启动、回读 resumed、截图、停止、卸载成功。使用此镜像调试开发包时，建议在首次启动该包前调用 `prepareInspector(session, target)`。此对照没有排除主机负载差异，不能据此认定启动必须启用调试。
+另一次在独立会话中显式启用 [Inspector](INSPECTOR.md#连接与退出)，同包安装、启动、回读 resumed、截图、停止、卸载成功。使用此镜像调试开发包时，建议在首次启动该包前调用 `prepareInspector(session, target)`。此对照没有排除主机负载差异，不能据此认定启动必须启用调试。
 
 ### 同一快应用的三种构建
 
@@ -102,9 +104,9 @@ SDK 0.2.0、Miwear 20250716 的一次 Inspector 联调中，MQTT 心跳超时后
 
 现在从停止操作第一次查询 `ps` 之前记录游标。如果同一会话中的目标包在这次查询期间报告退出，就在退出后再读一次完整进程表。确认无本包进程才返回 `changed: false`，不再发送 `am stop`。遇到新启动、退出后的新状态、日志覆盖、设备复位、读取失败或仍有本包进程均报错。不会依据旧日志或另一个包的退出消息推断目标状态，也不会用相同 PID 证明是原来的进程。这只能处理已观测到的状态变化，不能保证设备执行在途命令期间不会再次切换。
 
-实测在同一 SDK 和镜像上安装 [ExitProbe](OFFICIAL-MATRIX.md#pre-40-的退出验证)，测试包在 `app.terminate()` 前另输出 `VelaLabRequestedExit`。重新开机后核对同一 VVD、8 个应用文件和由该次安装生成并注册的 112 字节图标。应用报告 APILevel 2、platformVersionCode 1200、466×466、circle、watch、screenDensity 2。截图确认首页 ExitProbe / 0、API 2 和底部的 Exit。
+实测在同一 SDK 和镜像上安装 [ExitProbe](MATRIX.md#pre-40-的退出验证)，测试包在 `app.terminate()` 前另输出 `VelaLabRequestedExit`。重新开机后核对同一 VVD、8 个应用文件和由该次安装生成并注册的 112 字节图标。应用报告 APILevel 2、platformVersionCode 1200、466×466、circle、watch、screenDensity 2。截图确认首页 ExitProbe / 0、API 2 和底部的 Exit。
 
-为复现时序，在测试程序中让首次 `ps` 文件实际传回后暂不交给调用方。此时列表中本包 PID 为 210。使用 [Miwear 输入](OFFICIAL-INPUT.md#等待-miwear-触摸驱动)点击首页的 (233,408)，按下确认后保持 180 ms，收到应用退出日志和本包 stopped，再将第一次列表原样交给调用方。第二次真实列表中已无目标。本次操作只有两次 `ps` 与各自的临时文件清理，返回 `changed: false, task: null`。此前只等 Page show 就触摸、保持 350 ms 的一次实验虽有触摸回执，却没有触发该退出回调。两次渲染和输入时序不同。
+为复现时序，在测试程序中让首次 `ps` 文件实际传回后暂不交给调用方。此时列表中本包 PID 为 210。使用 [Miwear 输入](INPUT.md#等待-miwear-触摸驱动)点击首页的 (233,408)，按下确认后保持 180 ms，收到应用退出日志和本包 stopped，再将第一次列表原样交给调用方。第二次真实列表中已无目标。本次操作只有两次 `ps` 与各自的临时文件清理，返回 `changed: false, task: null`。此前只等 Page show 就触摸、保持 350 ms 的一次实验虽有触摸回执，却没有触发该退出回调。两次渲染和输入时序不同。
 
 同一会话显式再次启动该包，PID 365。确认首页后调用 `apps.stop`，这次有一条 `am_main: stop`，返回 `changed: true`。卸载后查无此包，系统正常关机。可用 `node --test emulator/official/test/miwear-stop.test.mjs` 复现退出、同 PID 重新启动、其他包退出、日志覆盖与二次读表失败等分支。
 
@@ -124,7 +126,7 @@ console.log(await apps.task(target))
 - `file` 为自有测试包的完整路径。安装前拒绝已有目录，安装后回读所有文件并与原包逐一核对。没有安装器事务，失败时可能留有暂存包或不完整的目录。选用独立测试设备。
 - 启动验证 `vapp` 回报的任务号、本包的 Launching App、该 JS 线程的 `wait show_event_sem_ OK` 和完整进程表。重复对运行中的同一快应用调用启动返回 `changed: false`，发现另一个 vapp 时拒绝并行占用。
 - 仅当应用本身有退出操作时，使用 `apps.requestExit(target, 退出操作)`。传入无参异步函数，例如点击该应用的退出按钮。只调用一次。要求对应 JS 线程发出 `App Closed`，再核对进程表。返回 `wrapper-remains` 表示 JS 线程消失但主任务仍在，`exited` 才表示两者均已退出。若一开始两者都不存在，返回 `not-running`，不会点击。
-- 卸载使用 `await apps.uninstall(file)`，参数仍为原始完整 RPK。主任务仍在、目录包含未知文件、内容与原包不符时均拒绝。若主任务持续存在，调用方可显式关机，另开一次会话确认无任务后卸载。保留原包直到该步骤完成。使用过[差异部署](OFFICIAL-WATCH.md#40-的操作边界)时保留完整构建回执和两份包，调用 `apps.uninstallBuild(next)` 核对本轮差异包的证书。
+- 卸载使用 `await apps.uninstall(file)`，参数仍为原始完整 RPK。主任务仍在、目录包含未知文件、内容与原包不符时均拒绝。若主任务持续存在，调用方可显式关机，另开一次会话确认无任务后卸载。保留原包直到该步骤完成。使用过[差异部署](WATCH.md#40-的操作边界)时保留完整构建回执和两份包，调用 `apps.uninstallBuild(next)` 核对本轮差异包的证书。
 - Linux 0.1.0、20250225，NuttX 0.0.0 e0c65f1fdd，`vapp --version` 报 v1.2.0。冷启动后 NSH 可用，空闲画面黑屏。实测 `am stop` 空返回，10 秒后进程与应用线程仍在。控制模块 2.0.5 的 PRE `closeApp` 调用 `reboot`，所以这里不提供通用 `stop` 或 `reload`。测试应用的 [app.terminate()](https://iot.mi.com/vela/quickapp/zh/features/basic/app.html) 发出了 `App Closed`，一次观察中主任务随后仍保留约 30 秒，日志停在 `Waiting App stop...`。另一次显式关机后启动，回读原包 8 个文件并成功卸载，再次安装启动获得 PID 99 和线程 107。重复启动、触摸、应用退出和主任务残留时拒绝卸载均符合上述结果。
 
 ## vela-release-4.0

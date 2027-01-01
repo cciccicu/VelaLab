@@ -1,8 +1,16 @@
 # VelaLab Emulator UI
 
-桌面窗口采用 Tauri 2、React 和 TypeScript。[构建](BUILD.md)时加 `-EmulatorUI`，然后打开 `bin/velalab-emulator-ui.exe`。桌面端直接使用[模拟器 Rust 接口](RUST.md#模拟器图形界面接口约定)，与 CLI 和 MCP 共用本机实例。
+打开开始菜单里的 **VelaLab Emulator UI**，选一台设备开机。已经在命令行启动的设备可以直接接手，关掉窗口后它也会继续运行。
 
-只开发窗口时，先按上文构建一次管理进程和 Guest Tools，在 `apps/desktop` 下运行 `npm run tauri -- dev --no-default-features`。开发窗口通过 Vite 加载前端，从仓库的 `libexec/` 加载运行组件。实例由[用户数据目录](BUILD.md#程序与数据目录)决定，开发时可在启动前设置 `VELALAB_HOME`。正式使用时运行 `bin/velalab-emulator-ui.exe`，无需单独启动前端服务。
+| 常用操作 | 怎么做 |
+| --- | --- |
+| 安装快应用、表盘或模块 | 把文件拖到设备画面上，或点击设备旁的「安装资源」 |
+| 找到屏幕上的控件 | 在亮屏画面上右键单击，按 `Ctrl+1` 查看控件树 |
+| 看快应用为什么退出 | 按 `Ctrl+2`，在日志里选择快应用 |
+| 调整画面 | `Ctrl` 加滚轮缩放，按住中键平移，点「适应窗口」恢复 |
+| 保存截图 | 按 `Ctrl+Shift+S`，选择 PNG 保存位置 |
+
+[打开设备](#打开设备) · [操作屏幕](#操作屏幕) · [调试工具与面板布局](#调试工具) · [从源码运行](#从源码运行)
 
 ## 打开设备
 
@@ -90,3 +98,9 @@ NSH、UART 和 GDB 是独立标签，可以并排显示。切换、拖动和收�
 顶部与硬件面板共享同一份模拟输入读数。BES 输入电量百分比，玄戒输入电压与负载。外部电源可在电池面板中单独接通或断开。点击「应用」写入并回读硬件。固件根据电压、充放电状态和历史采样计算系统电量，表盘显示可能与输入不同。
 
 需要观察启动阶段的电量时，BES 设备可选「重启并应用」。确认后会断开调试会话，在新实例进程接受硬件命令时写入指定百分比。该操作不会修改固件的电量缓存或强制系统显示指定值。
+
+## 从源码运行
+
+桌面窗口采用 Tauri 2、React 和 TypeScript。[构建](BUILD.md)时加 `-EmulatorUI`，然后打开 `bin/velalab-emulator-ui.exe`。桌面端直接使用[模拟器 Rust 接口](RUST.md#模拟器图形界面接口约定)，与 CLI 和 MCP 共用本机实例。
+
+只开发窗口时，先按上文构建一次管理进程和 Guest Tools，在 `apps/desktop` 下运行 `npm run tauri -- dev --no-default-features`。开发窗口通过 Vite 加载前端，从仓库的 `libexec/` 加载运行组件。实例由[用户数据目录](BUILD.md#程序与数据目录)决定，开发时可在启动前设置 `VELALAB_HOME`。正式使用时运行 `bin/velalab-emulator-ui.exe`，无需单独启动前端服务。

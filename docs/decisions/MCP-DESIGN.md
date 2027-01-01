@@ -1,13 +1,15 @@
+[文档](../README.md) / [设计原则](../DESIGN.md)
+
 # 模拟器 MCP 接口设计
 
-模拟器 MCP 现有 **23 个工具**。参数和调用示例见[使用手册](EMULATOR-MCP.md)。Rust、CLI 与 MCP 的分工见[接口整理记录](INTERFACE-PLAN.md)。后续研究见[调试能力补强](DEBUGGING-PLAN.md)。
+模拟器 MCP 现有 **23 个工具**。参数和调用示例见[使用手册](../EMULATOR-MCP.md)。Rust、CLI 与 MCP 的分工见[接口整理记录](INTERFACE-PLAN.md)。后续研究见[调试能力补强](DEBUGGING-PLAN.md)。
 
 ## 调用规则
 
 - `official_emulator` 处理小米 SDK 开发镜像，用 `name` 选择设备。`emulator_` 管理真机固件机型、实例和保存的配置。`device_` 对一台设备执行动作或读取状态。查机型、列实例无需指定设备，其他调用只传一个实例名 `instance`，直接返回该实例的结果。
 - 同一资源有多种操作时用 `action` 选择。动作各有明确的参数和返回值。单一动作直接用动词命名，单一查询只需传查询条件。`device_interact` 用有序的 `actions` 数组表达连续操作。
 - 配置给出希望保存的值。运行时设置写清生效范围。`wait`、`force`、超时等执行选项不会写入实例配置。
-- 遵循[按资源组织接口的原则](DESIGN.md#面向调用者的接口)。AI 可以直接询问设备状态，无需指定内部服务、芯片平台或数据读取路径。
+- 遵循[按资源组织接口的原则](../DESIGN.md#面向调用者的接口)。AI 可以直接询问设备状态，无需指定内部服务、芯片平台或数据读取路径。
 
 ## 工具与参数
 
@@ -15,7 +17,7 @@
 
 | 工具 | 操作或主要参数 | 用途 |
 |---|---|---|
-| `official_emulator` | `presets`、`list`、`create`、`start`、`status`、`install`、`inspect` 等 | [官方开发镜像](EMULATOR-MCP.md#官方模拟器)的创建、操作与快应用调试 |
+| `official_emulator` | `presets`、`list`、`create`、`start`、`status`、`install`、`inspect` 等 | [官方开发镜像](../EMULATOR-MCP.md#官方模拟器)的创建、操作与快应用调试 |
 | `emulator_models` | 可选 `query`、`include_hardware` | 查机型、固件版本、屏幕和表盘目标。硬件输入规格按需展开 |
 | `emulator_firmware` | `list`、`remove` | 按包统计缓存，删除指定 `model` 和 `version` 的托管包。 |
 | `emulator_instances` | `list`、`create`、`clone`、`reset`、`delete` | 关机克隆传 `destination`，重置传 `confirm:true`。 列表可按 `query` 筛选。创建传 `instance` 和机型代号 `model`，可选 `version`、`ota` 和初始 `config`。创建后保持关机。删除前须停机，删除包含存档 |
@@ -48,7 +50,7 @@
 |---|---|---|
 | `device_files` | `list`、`stat`、`upload`、`download`、`mkdir`、`move`、`remove` | 关机操作传 `offline_partition`，此时 `path` 为分区内路径。在线时 `path` 为设备路径。目录可分页，传输指定 `local`，仅上传可选 `replace`，移动指定 `to`。删除仅限单个文件或空目录 |
 | `device_shell` | `command` | 省略 `command` 时返回本机命令 `commands` 和内置应用 `apps`。提供命令时执行一条设备端命令，返回输出。需启用调试服务并在本次启动时选择 `debug: true`。不从输出文字推断退出码 |
-| `device_companion` | `builtin`、`disconnect`、`astrobox`、`request`、`events`、`notify`、`withdraw`、`configure`、`reorder_apps`、[天气操作](EMULATOR-MCP.md#手机侧操作) | 管理手机连接和系统消息，分别观察入队和设备上报 |
+| `device_companion` | `builtin`、`disconnect`、`astrobox`、`request`、`events`、`notify`、`withdraw`、`configure`、`reorder_apps`、[天气操作](../EMULATOR-MCP.md#手机侧操作) | 管理手机连接和系统消息，分别观察入队和设备上报 |
 | `device_interconnect` | `send`、`messages`、`set_peer` | 发送消息、读取双向记录、模拟指定包在手机端的安装和连接状态。改变单个包的状态不切换伴侣 |
 
 ### 应用与资源
@@ -67,7 +69,7 @@
 {"name":"emulator_config","arguments":{"instance":"band10","debug_service":"enabled","development_setup":{"language":"zh_CN"}}}
 ```
 
-**设备系统设置。** `device_settings` 使用当前运行的 Guest Tools，需要调试启动。`set` 在属性发布后按固件能力提交整个设置库，回执见[设备设置和外设](EMULATOR-MCP.md#设备设置和外设)。
+**设备系统设置。** `device_settings` 使用当前运行的 Guest Tools，需要调试启动。`set` 在属性发布后按固件能力提交整个设置库，回执见[设备设置和外设](../EMULATOR-MCP.md#设备设置和外设)。
 
 **本次启动。** `debug: true` 仅为本次运行开放本地调试端口，并允许已启用的设备调试服务使用 Shell。`wait` 决定是否等待固件就绪，`timeout_seconds` 只限制客户端本次等待。超时不会停止设备或重发启动请求。
 
@@ -141,6 +143,6 @@
 {"name":"device_hardware","arguments":{"instance":"band10","action":"set","type":"acceleration","value":[0,0,1000]}}
 ```
 
-安装和模块操作的成功结果用 `status` 表示进度。`skipped` 表示未发送，`accepted` 表示设备已接受，`confirmed` 表示已核对目标状态。出错时保留收到的回执和失败原因，详见[返回字段](EMULATOR-MCP.md)。
+安装和模块操作的成功结果用 `status` 表示进度。`skipped` 表示未发送，`accepted` 表示设备已接受，`confirmed` 表示已核对目标状态。出错时保留收到的回执和失败原因，详见[返回字段](../EMULATOR-MCP.md)。
 
 查询无需 `diagnostics`、`runtime` 或 `online` 等来源选择参数。只读查询不发起配对、重连、唤醒或切换伴侣。部分信息不可用时保留已取得的结果，`issues` 按项目给出 `code` 和 `message`。需要内置伴侣的操作使用已有连接，断开后必须显式切回。混合查询和修改的工具不能整体标为只读，含破坏性操作的工具应在动作说明中写明影响范围。

@@ -1,28 +1,19 @@
 # VelaLab 模拟器 MCP
 
-模拟器 MCP 与本机的 [VelaLab CLI](CLI.md) 共用实例。AI 可用 **23 个工具**管理实例、操作一台设备和验证结果。常规工程构建和工具链管理使用 CLI。Canopus 另提供结合实例的开发流程。给模型接入时可从 [VelaLab Skill](../skills/velalab/SKILL.md) 和[工具速查](../skills/velalab/references/tools.md) 开始。
+让 AI 接手一台正在运行的模拟器，通常只需要先查实例，再安装应用、读取控件树和截图。这个服务提供 **23 个工具**，与[命令行](CLI.md)和图形界面共享设备。日常编译和工具链管理仍使用命令行。给模型的说明见 [VelaLab Skill](../skills/velalab/SKILL.md) 和[工具速查](../skills/velalab/references/tools.md)。
 
-客户端通过 stdio 启动 `velalab-mcp`，无需参数。若未继承 PATH，可填 `bin/velalab-mcp` 的绝对路径，Windows 上加 `.exe`。也可运行 `velalab-mcp --http 17867`，连接 `http://127.0.0.1:17867/mcp`。两种方式的 `serverInfo.name` 均为 `velalab-mcp`，工具及参数相同。使用独立开发目录时，给服务进程设置与 CLI 相同的 [`VELALAB_HOME`](BUILD.md#程序与数据目录)。接入方法见[接入 AI](../README.md#接入-ai)。
+## 连接客户端
 
-真机固件模拟器除查机型和列实例外，每次调用传一个实例标识 `instance`。同一资源有多个操作时用 `action` 选择，只传该动作需要的参数。下面每行都是一条独立的 `tools/call` 请求的 `params`。
+| 需要 | 配置 |
+| --- | --- |
+| 客户端自动启动服务 | 选择 stdio，命令填 `velalab-mcp`，参数留空。若客户端找不到命令，填可执行文件的绝对路径 |
+| 在不同会话之间保留设备 | 在独立终端运行 `velalab-mcp --http 17867`，客户端选择 Streamable HTTP，地址填 `http://127.0.0.1:17867/mcp` |
 
-## 官方模拟器
+部分 Windows 客户端会在退出时结束由它启动的整个进程树。想继续使用同一台设备，可以选上面的 HTTP 方式，或者事先用 CLI 开机。两个入口提供相同的工具。自定义了 [VELALAB_HOME](BUILD.md#程序与数据目录) 时，给客户端和终端设置同一个目录。
 
-不建议使用官方模拟器进行日常调试。通用 SDK 镜像只支持快应用，系统接口和外设行为可能与目标机型不同。优先用 `emulator_instances` 选择真机固件实例。
+[验证快应用](#在模拟器上验证快应用) · [实例与配置](#实例与配置) · [日志](#启动状态和日志) · [屏幕和外设](#观察与操作) · [文件与通信](#文件终端与通信) · [应用与资源](#应用与资源) · [官方模拟器](#官方模拟器)
 
-`official_emulator` 单独管理[小米 SDK 开发镜像](OFFICIAL.md)。用 `name` 选定设备。`presets` 返回镜像、推荐运行时和 DPI。`list` 列出设备及状态。单台设备读取失败时，该行返回 `name` 和 `error`，其他设备仍可查询。`logs` 的 `limit` 也适用于带 `cursor` 的续读，下一次传入本页返回的游标。`pause` 和 `resume` 返回的 `changed` 表示本次是否改变了运行状态。以下各行独立调用，使用已有设备时跳过创建和开机。
-
-```jsonl
-{"name":"official_emulator","arguments":{"action":"presets"}}
-{"name":"official_emulator","arguments":{"action":"create","name":"lab50","image":"vela-watch-5.0@20261106","screen":{"shape":"rect","width":336,"height":480,"density":340,"flavor":"band"}}}
-{"name":"official_emulator","arguments":{"action":"start","name":"lab50"}}
-{"name":"official_emulator","arguments":{"action":"screenshot","name":"lab50"}}
-```
-
-- `start` 默认等待就绪。传 `wait=false` 可先返回，再读 `status`。电源操作有 `pause`、`resume`、`stop` 和强制关机 `kill`。关机后可 `delete`。
-- `tap` 传 `x`、`y`，`swipe` 传 `from`、`to` 两个坐标数组，`press` 传 `key`。时长用 `duration_ms`。`shell` 传 `command`。`logs` 可用上次的 `cursor` 继续读取。
-- `install` 传宿主机上 RPK 的绝对路径 `path`。`launch`、`stop_app` 和 `inspect` 传 `package`。调试连接建立后可读 `tree`、`heap`，用 `detach` 断开。
-- 成功回执位于 `structuredContent.result`。`screenshot` 返回宽高和独立的 PNG 图片内容。
+以下每行 JSON 都是一次 `tools/call` 的 `params`。原厂固件设备按实例标识 `instance` 选择，`action` 指定要执行的操作。示例文件路径由运行服务的电脑解析。
 
 ## 在模拟器上验证快应用
 
@@ -31,12 +22,12 @@
 ```jsonl
 {"name":"emulator_instances","arguments":{"action":"list"}}
 {"name":"emulator_models","arguments":{"query":"手环 9 Pro"}}
-{"name":"emulator_instances","arguments":{"action":"create","model":"n67","instance":"lab9"}}
+{"name":"emulator_instances","arguments":{"action":"create","model":"n67","instance":"lab9","config":{"debug_service":"enabled","development_setup":{"language":"zh_CN"}}}}
 {"name":"device_lifecycle","arguments":{"instance":"lab9","action":"start"}}
 {"name":"device_status","arguments":{"instance":"lab9"}}
 ```
 
-首次配对可能需要手动确认。用 `device_screenshot` 查看按钮位置，再用 `device_interact` 点击，检查 `device_status` 中的 `bluetooth`。需要开发初始化时，在新实例启动前先[保存配置](#实例与配置)。
+示例为新设备开启了调试服务和中文初始化。若省略 `config`，首次配对可能需要手动确认。用 `device_screenshot` 查看按钮位置，再用 `device_interact` 点击，检查 `device_status` 中的 `bluetooth`。
 
 已有 RPK 时可直接安装。使用模板工程时先运行 `velalab build C:/work/demo`，把实际输出路径传给 `install`。检查安装回执后，用回执的 `package` 或 `list` 查到的包名启动应用。
 
@@ -100,7 +91,7 @@
 |---|---|
 | `device_screenshot` | 直接返回 PNG、采集时间、尺寸和 `raw`，不写入磁盘。屏幕轮廓外默认透明，`raw:true` 返回完整画布。需要保存文件时可用 CLI 的 `screenshot` |
 | `device_widget_tree` | 按 `text` 子串筛选，或用 `at:[x,y]` 查该点上的控件。`offset` 默认 0，`limit` 默认 40，`details:true` 附带属性、裁切前边界和可见性。`next_offset` 为下一页起点。`bounds` 按左、上、右、下排列，节点 ID 仅当次有效。`bounds` 和 `at` 均为页面逻辑坐标，若固件旋转了画面，先对照截图换算触点 |
-| `device_interact` | 顺序执行非空 `actions` 数组。`type` 支持 `wake`、`screen_off`、`keep_awake`、`tap`、`swipe`、`button`、`crown` 和 `delay`。`wake` 通过调试服务调用固件亮屏接口，已亮屏时跳过。`screen_off` 请求固件灭屏，遵循 AOD 设置。启用调试服务后默认常亮，`{"type":"keep_awake","enabled":false}` 恢复本次开机的自动熄屏。测试按键和手势时单独发出相应动作。参数见[连续操作](MCP-DESIGN.md#连续操作) |
+| `device_interact` | 顺序执行非空 `actions` 数组。`type` 支持 `wake`、`screen_off`、`keep_awake`、`tap`、`swipe`、`button`、`crown` 和 `delay`。`wake` 通过调试服务调用固件亮屏接口，已亮屏时跳过。`screen_off` 请求固件灭屏，遵循 AOD 设置。启用调试服务后默认常亮，`{"type":"keep_awake","enabled":false}` 恢复本次开机的自动熄屏。测试按键和手势时单独发出相应动作。参数见[连续操作](decisions/MCP-DESIGN.md#连续操作) |
 | `device_hardware` | `get` 返回 `hardware` 数组，每项含 `type`、可写格式 `input`、当前读数 `value` 和采样数 `samples`。`set` 必须传 `type` 和 `value`。`accepted:true` 表示硬件已接受，采样和应用处理要分别观察 |
 | `device_set_time` | `time` 支持 `09:30`、`2026-12-31 23:58:00` 和带偏移的 RFC 3339。使用宿主时区，可传 `hour_cycle` 指定 12 或 24，省略时沿用 Guest Tools 可读取的设备时制。`time_sent` 表示请求已入队，下次开机重新同步宿主时间 |
 
@@ -227,3 +218,21 @@ GNSS 只读回 `{"signal":true}` 或 `{"signal":false}`。写入定位信息时�
 - `device_status`、快应用列表和 Canopus 状态的 `issues` 按项目返回 `{code, message}`。例如内置伴侣断开后，`issues.registration.code` 为 `companion_disconnected`。未知字段保留 `null`，例如 `modules:null` 表示无法取得模块列表，空数组表示确认没有模块。
 - 工具参数或执行出错时 `isError` 为 `true`。`structuredContent.error` 标识类型，`message` 给出说明。参数解析失败返回 `invalid_argument`，能定位时附 `field`，例如缺少 `action` 或传入未知设置 `key`。路径格式错误、日志条数越界、硬件输入超出范围等会返回 `invalid_argument`，机型缺少该输入返回 `unsupported`。`instance_replaced` 表示同名实例已经重建，`session_changed` 表示运行会话或固件代次已改变，需重新观察。需要伴侣的操作在断连时报告 `companion_disconnected`。需要重新连接时调用 `device_companion`，传 `action:"builtin"`。
 - 安装和模块操作用 `status:"accepted"` 表示已接受但尚未确认目标状态，`status:"confirmed"` 表示已确认。模块的 `reboot_required` 单独报告。收到接受回执后读回失败会返回 `readback_failed`，并保留 `accepted:true`、`confirmed:false` 等已知结果。
+
+## 官方模拟器
+
+不建议使用官方模拟器进行日常调试。通用 SDK 镜像只支持快应用，系统接口和外设行为可能与目标机型不同。优先用 `emulator_instances` 选择真机固件实例。
+
+`official_emulator` 单独管理[小米 SDK 开发镜像](OFFICIAL.md)。用 `name` 选定设备。`presets` 返回镜像、推荐运行时和 DPI。`list` 列出设备及状态。单台设备读取失败时，该行返回 `name` 和 `error`，其他设备仍可查询。`logs` 的 `limit` 也适用于带 `cursor` 的续读，下一次传入本页返回的游标。`pause` 和 `resume` 返回的 `changed` 表示本次是否改变了运行状态。以下各行独立调用，使用已有设备时跳过创建和开机。
+
+```jsonl
+{"name":"official_emulator","arguments":{"action":"presets"}}
+{"name":"official_emulator","arguments":{"action":"create","name":"lab50","image":"vela-watch-5.0@20261106","screen":{"shape":"rect","width":336,"height":480,"density":340,"flavor":"band"}}}
+{"name":"official_emulator","arguments":{"action":"start","name":"lab50"}}
+{"name":"official_emulator","arguments":{"action":"screenshot","name":"lab50"}}
+```
+
+- `start` 默认等待就绪。传 `wait=false` 可先返回，再读 `status`。电源操作有 `pause`、`resume`、`stop` 和强制关机 `kill`。关机后可 `delete`。
+- `tap` 传 `x`、`y`，`swipe` 传 `from`、`to` 两个坐标数组，`press` 传 `key`。时长用 `duration_ms`。`shell` 传 `command`。`logs` 可用上次的 `cursor` 继续读取。
+- `install` 传宿主机上 RPK 的绝对路径 `path`。`launch`、`stop_app` 和 `inspect` 传 `package`。调试连接建立后可读 `tree`、`heap`，用 `detach` 断开。
+- 成功回执位于 `structuredContent.result`。`screenshot` 返回宽高和独立的 PNG 图片内容。

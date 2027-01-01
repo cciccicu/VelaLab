@@ -19,7 +19,13 @@ cargo test --locked -p velalab-emulator --lib inspect_firmware_cache -- --ignore
 
 ## 离线存档
 
-[独立固件仓库](https://github.com/cciccicu/VelaLab-Firmware)按完整包摘要整理公开预设与实验板型。在仓库中运行 `python firmware.py fetch o66@3.1.33` 后，可用 `velalab emulator create o66@3.1.33 lab10 --ota ./archive/miwear.watch.o66cn_v3.1.33_full_1426746f.bin` 创建实例。存档与受管缓存相互独立，正常在线创建无需访问该仓库。
+有本地全量 OTA 时，把 `--ota` 指向该文件即可。以手环 10 的 3.1.33 固件为例，假设文件已放入当前目录下的 `archive` 文件夹。
+
+```sh
+velalab emulator create o66@3.1.33 lab10 --ota ./archive/miwear.watch.o66cn_v3.1.33_full_1426746f.bin
+```
+
+维护者使用[独立固件仓库](https://github.com/cciccicu/VelaLab-Firmware)整理公开预设与实验板型的来源。该仓库目前为私有，具备访问权限时可在仓库中运行 `python firmware.py fetch o66@3.1.33` 获取上例文件。直接在 VelaLab 中创建设备无需访问该仓库。
 
 ## 由 VelaLab 管理的下载
 
