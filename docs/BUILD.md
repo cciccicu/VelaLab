@@ -264,16 +264,32 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 
 ## GitHub Actions
 
-在仓库的 **Actions** 页面选择工作流，再点 **Run workflow**。
+### 制作发行包
+
+在 **Actions → [正式出包](https://github.com/cciccicu/VelaLab/actions/workflows/release.yml) → Run workflow** 中选择要发布的分支或标签。需要 macOS 应用时，勾选同时构建 Apple Silicon 和 Intel 版本。
+
+构建通过后，从本次运行的 **Artifacts** 下载 `VelaLab-<版本>-release`。解压后可直接取得以下文件。
+
+- Windows x64 安装程序，包含可选的模拟器图形界面和编辑器扩展。
+- Linux x86_64 核心包，在 Debian 12 上构建，包含 CLI、MCP、模拟器和 VS Code 后端，不含图形界面。
+- 独立的 VSIX，版本号取自扩展自己的 `package.json`。
+- Windows x64 和 Linux x86_64 的 Python wheel，以及包含四个 Skills 的 ZIP。
+- 可选的两份 macOS 归档，以及所有发行文件的 `SHA256SUMS`。
+
+运行摘要列出源码提交和每个文件的 SHA-256。发布时将标签指向这次提交，把解压出的文件上传到 GitHub Release。下载地址可用后，再更新官网、文档和安装脚本中的版本与校验值。
+
+[出包工作流](../.github/workflows/release.yml)只接受手动触发，不创建标签，不发布到 GitHub Releases 或 PyPI。发布 Release 也不会触发第二次构建。
+
+### 日常构建
 
 | 工作流 | 运行内容 |
 | --- | --- |
 | [跨平台构建](../.github/workflows/ci.yml) | 推送到 `main`、向 `main` 提交 PR 或手动运行时，原生构建 Windows 和 Linux，并在 Linux 上对 Apple Silicon 和 Intel 执行 `cargo check`。这一步不链接或运行 Mac 应用。 |
 | [单平台原生构建](../.github/workflows/native.yml) | 手动选一个平台构建。需要在 Mac 上验证应用包时，选 `macos-15`（Apple Silicon）或 `macos-15-intel`（Intel）。 |
 
-发布正式版时，跨平台工作流会为四个目标分别做原生构建。原生任务检查命令行、设备预设和 QEMU 机型，Mac 上还会验证本地签名并请求打开应用。任务不下载设备固件，也不验证固件开机。
+原生任务检查命令行、设备预设和 QEMU 机型，Mac 上还会验证本地签名并请求打开应用。任务不下载设备固件，也不验证固件开机。
 
-在运行记录的 **Artifacts** 中下载构建产物。Windows 产物可直接解压，Linux 和 macOS 还需解开其中的 `VelaLab.tar.gz` 以保留可执行权限和符号链接。这些是测试用程序目录，不会自动上传到 Releases。[Windows 安装程序](#windows-安装程序)需单独制作。
+日常构建提供测试用程序目录。Windows 产物可直接解压，Linux 和 macOS 还需解开其中的 `VelaLab.tar.gz` 以保留可执行权限和符号链接。
 
 QEMU 按运行环境、架构、[固定版本文件](../third_party/qemu/source.sh)和对应平台的构建脚本缓存。缓存未命中时会重新编译，确认产物提供 `miwear` 机型后才写入缓存。要在本地只构建 QEMU，Windows 用 MSYS2 UCRT64 执行 `bash scripts/build-qemu.sh`，Linux 和 macOS 执行 `bash scripts/build-unix.sh --qemu-only --fetch`。
 

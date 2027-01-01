@@ -6,8 +6,6 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
-  release:
-    types: [released]
 
 permissions:
   contents: read
@@ -28,7 +26,6 @@ jobs:
 
   macos-check:
     name: 在 Linux 检查 macOS 双架构
-    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -60,13 +57,3 @@ jobs:
             --target aarch64-apple-darwin --target x86_64-apple-darwin \
             -p velalab-emulator-ui -p velalab-emulator -p velalab-cli \
             -p velalab-mcp -p velalab-vscode
-
-  macos-release:
-    if: github.event_name == 'release'
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-15-intel]
-    uses: ./.github/workflows/native.yml
-    with:
-      runner: ${{ matrix.runner }}

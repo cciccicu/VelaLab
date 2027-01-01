@@ -1,0 +1,125 @@
+name: 正式出包
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: 同时构建 macOS 版本（Apple Silicon 和 Intel）
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(inputs.macos && '["windows-2025","macos-15","macos-15-intel"]' || '["windows-2025"]') }}
+    uses: ./.github/workflows/native.yml
+    with:
+      runner: ${{ matrix.runner }}
+      release_assets: true
+
+  linux:
+    name: Linux x86_64 核心包
+    runs-on: ubuntu-24.04
+    container: rust:1-bookworm
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: 准备 Debian 12 构建环境
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential git ninja-build pkg-config python3-venv python3-setuptools python3-wheel \
+            libglib2.0-dev libpixman-1-dev zlib1g-dev libssl-dev
+          rustup target add thumbv7m-none-eabi
+      - name: 构建核心、QEMU 和 Guest Tools
+        run: |
+          bash scripts/build-unix.sh --release --guest --fetch
+          npm ci --prefix libexec/official/inspector --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: 检查机型和命令行并制作安装归档
+        id: package
+        run: |
+          ./libexec/qemu/qemu-system-arm -L libexec/qemu -machine help | grep '^miwear[[:space:]]'
+          ./bin/velalab emulator presets
+          version=$(./bin/velalab --version | awk '{print $NF}')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          tar -czf "VelaLab-$version-Linux-x86_64.tar.gz" bin libexec LICENSE third_party docs/CLI.md
+      - uses: actions/upload-artifact@v6
+        with:
+          name: candidate-linux-core
+          path: VelaLab-*-Linux-x86_64.tar.gz
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  linux-wheel:
+    name: Linux Python wheel
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: 准备 AstroBox 源码
+        run: bash scripts/build-unix.sh --modules-only
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: x86_64
+          manylinux: '2_28'
+          before-script-linux: dnf install -y openssl-devel
+          args: --release --locked --manifest-path sdk/python/Cargo.toml --out dist -i /opt/python/cp311-cp311/bin/python
+      - uses: actions/upload-artifact@v6
+        with:
+          name: candidate-linux-python
+          path: dist/*.whl
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  bundle:
+    name: 汇总发行文件
+    needs: [native, linux, linux-wheel]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.linux.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: candidate-*
+          merge-multiple: true
+          path: dist
+      - name: 打包四个 Skills 并生成校验清单
+        run: |
+          git archive --format=zip --output="dist/VelaLab-$VERSION-Skills.zip" HEAD:skills \
+            velalab velalab-quickapp velalab-watchface velalab-canopus
+          cd dist
+          sha256sum VelaLab-* velalab-* > SHA256SUMS
+          {
+            echo "## VelaLab $VERSION"
+            echo "源码提交 $GITHUB_SHA"
+            echo
+            echo '~~~'
+            cat SHA256SUMS
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: VelaLab-${{ env.VERSION }}-release
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error

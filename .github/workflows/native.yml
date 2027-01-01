@@ -6,6 +6,9 @@ on:
       runner:
         required: true
         type: string
+      release_assets:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       runner:
@@ -68,7 +71,7 @@ jobs:
         shell: msys2 {0}
         run: bash scripts/build-qemu.sh
       - uses: actions/setup-python@v6
-        if: runner.os != 'Windows' && steps.qemu.outputs.cache-hit != 'true'
+        if: (runner.os != 'Windows' && steps.qemu.outputs.cache-hit != 'true') || (runner.os == 'Windows' && inputs.release_assets)
         with:
           python-version: '3.12'
       - name: 构建 Linux 或 macOS QEMU
@@ -94,10 +97,34 @@ jobs:
       - name: 准备 Rust 和 Guest Tools 编译目标
         run: rustup toolchain install stable --profile minimal --no-self-update --target thumbv7m-none-eabi
       - name: 构建 Windows 核心和图形界面
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !inputs.release_assets
         env:
           RUSTUP_TOOLCHAIN: stable
         run: ./scripts/build.ps1 -Release -EmulatorUI
+      - name: 制作 Windows 安装程序和 VS Code 扩展
+        if: runner.os == 'Windows' && inputs.release_assets
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          $dir = Join-Path $env:RUNNER_TEMP 'inno'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') {
+            throw 'Inno Setup 7.1.1 校验失败'
+          }
+          $options = @('/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', ('/DIR="' + $dir + '"'))
+          $install = Start-Process -FilePath $setup -ArgumentList $options -WindowStyle Hidden -PassThru -Wait
+          if ($install.ExitCode -ne 0) { throw "Inno Setup 安装失败，退出码 $($install.ExitCode)" }
+          ./scripts/build-installer.ps1 -Compiler "$dir\ISCC.exe"
+          Copy-Item -Path apps/vscode/*.vsix -Destination dist/
+      - name: 构建 Windows Python wheel
+        if: runner.os == 'Windows' && inputs.release_assets
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          python -m pip install 'maturin>=1.10,<2'
+          ./scripts/build-python.ps1
+          Copy-Item -Path sdk/python/dist/*.whl -Destination dist/
       - name: 构建 Linux 或 macOS 核心和图形界面
         if: runner.os != 'Windows'
         env:
@@ -106,7 +133,7 @@ jobs:
           bash scripts/build-unix.sh --modules-only
           bash scripts/build-unix.sh --release --emulator-ui --rust-only
       - name: 准备官方模拟器 Inspector 依赖
-        if: runner.os != 'macOS'
+        if: runner.os == 'Linux' || (runner.os == 'Windows' && !inputs.release_assets)
         working-directory: libexec/official/inspector
         run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
@@ -127,9 +154,15 @@ jobs:
         run: |
           files=(bin libexec LICENSE third_party)
           if [[ "$RUNNER_OS" == macOS ]]; then files+=("VelaLab Emulator UI.app"); fi
-          tar -czf VelaLab.tar.gz "${files[@]}"
+          archive=VelaLab.tar.gz
+          if [[ "${{ inputs.release_assets }}" == true ]]; then
+            mkdir -p dist
+            version=$(./bin/velalab --version | awk '{print $NF}')
+            archive="dist/VelaLab-$version-$RUNNER_OS-$(uname -m).tar.gz"
+          fi
+          tar -czf "$archive" "${files[@]}"
       - name: 保存 Linux 或 macOS 构建产物
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && !inputs.release_assets
         uses: actions/upload-artifact@v6
         with:
           name: VelaLab-${{ runner.os }}-${{ runner.arch }}
@@ -137,7 +170,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
       - name: 保存 Windows 构建产物
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !inputs.release_assets
         uses: actions/upload-artifact@v6
         with:
           name: VelaLab-Windows-X64
@@ -146,4 +179,13 @@ jobs:
             libexec/
             LICENSE
             third_party/
+          if-no-files-found: error
+      - name: 保存待汇总的发行文件
+        if: inputs.release_assets
+        uses: actions/upload-artifact@v6
+        with:
+          name: candidate-${{ runner.os }}-${{ runner.arch }}
+          path: dist/
+          compression-level: 0
+          retention-days: 2
           if-no-files-found: error
