@@ -7,7 +7,7 @@ use tauri::{
     async_runtime::{JoinHandle, spawn},
     ipc::{Channel, InvokeResponseBody},
 };
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{self, error::TryRecvError, UnboundedReceiver, UnboundedSender};
 
 #[derive(serde::Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -266,7 +266,15 @@ pub fn input(token: String, event: Input) -> Result<(), String> {
 async fn input_loop(session: Session, mut events: UnboundedReceiver<Input>, tx: Channel<Value>) {
     let mut finger: Option<Touch> = None;
     let mut raw_screen = false;
-    while let Some(event) = events.recv().await {
+    let mut pending = None;
+    loop {
+        let event = match pending.take() {
+            Some(event) => event,
+            None => match events.recv().await {
+                Some(event) => event,
+                None => break,
+            },
+        };
         if events.is_closed() {
             break;
         }
@@ -281,6 +289,16 @@ async fn input_loop(session: Session, mut events: UnboundedReceiver<Input>, tx: 
                     .map(|t| finger = Some(t))
             }
             Input::Move { mut xy } => {
+                loop {
+                    match events.try_recv() {
+                        Ok(Input::Move { xy: next }) => xy = next,
+                        Ok(event) => {
+                            pending = Some(event);
+                            break;
+                        }
+                        Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+                    }
+                }
                 if let Some(t) = &mut finger {
                     let range = session.model().visible_span(xy[1]);
                     if !raw_screen && !range.is_empty() {
