@@ -31,8 +31,12 @@ done
 iconutil -c icns "$icons" -o "$contents/Resources/icon.icns"
 rm -rf "$contents/Resources/libexec"
 if [[ -d libexec ]]; then
+    # Clear macOS extended attributes (e.g. com.apple.provenance / FinderInfo)
+    # before ad-hoc signing, otherwise codesign fails with "detritus not allowed".
+    xattr -cr libexec 2>/dev/null || true
     for bin in libexec/velalab-emulator libexec/velalab-vscode libexec/qemu/qemu-system-arm; do
         if [[ -f "$bin" ]]; then
+            xattr -c "$bin" 2>/dev/null || true
             codesign --force --sign - "$bin"
         fi
     done
@@ -55,5 +59,6 @@ for root, dirs, files in os.walk(src):
             os.link(s, d)
 ' libexec "$contents/Resources/libexec"
 fi
+xattr -cr "$app" 2>/dev/null || true
 codesign --force --sign - "$app"
 ln -sf "../$contents/MacOS/$program" "bin/$program"
