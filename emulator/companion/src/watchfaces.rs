@@ -94,13 +94,19 @@ pub(super) async fn install(
     let id = inspected.id;
     let version = inspected.version_code;
     let request_id = id.clone();
+    let report = crate::transfer_reporter();
     let owner = addr.to_owned();
     let request = ecs::with_rt_mut(move |rt| {
         rt.with_device_mut(&owner, |world, entity| {
             world
                 .get_mut::<InstallSystem>(entity)
                 .context("没有表盘安装服务")?
-                .send_inspected_watchface(data, &request_id, version)
+                .send_inspected_watchface(
+                    data,
+                    &request_id,
+                    version,
+                    std::sync::Arc::new(move |p| report(p.progress)),
+                )
         })
     })
     .await

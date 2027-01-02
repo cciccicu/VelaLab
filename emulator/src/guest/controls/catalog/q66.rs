@@ -24,6 +24,7 @@ impl Services {
             automatic: self.automatic,
             slide: self.slide,
             aod_hours: self.aod_hours,
+            aod_range: false,
             wrist_hours: self.wrist_hours,
         }
         .bind(0x8f0)

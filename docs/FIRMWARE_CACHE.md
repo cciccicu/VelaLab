@@ -1,6 +1,6 @@
 # 原厂 OTA 缓存
 
-创建设备只下载选中的固件。相同的包可以重复使用，已有全量 OTA 时也可以[从本地文件创建](#离线存档)。[设备清单](DEVICES.md)中的 155 种板型和版本组合对应 84 份不同内容的原包，多个板型可以共用一份。
+创建设备只下载选中的固件。相同的包可以重复使用，已有全量 OTA 时也可以[从本地文件创建](#离线存档)。[设备清单](DEVICES.md)中的 58 个板型共 172 种预设组合，对应 89 份不同内容的原包，多个板型可以共用一份；其中 85 份可从内置归档获取，小米手环 12 的 4 份固件仅支持本地导入，不下载也不进入缓存。
 
 | 想做什么 | 命令 |
 | --- | --- |
@@ -12,7 +12,7 @@
 
 ## 缓存状态
 
-`Host::firmware_cache()` 和 `velalab emulator cache --details` 按 `VELALAB_HOME/cache/firmware` 中的下载文件名分组。返回该文件对应的全部设备和版本、目录标注的下载长度、已缓存的逻辑字节数，以及整份目录中已知固件的逻辑字节数。普通版和 NFC 使用同一个文件名时只计一次。两条路径即使内容相同仍占两个目录项。不计入实例、临时下载、目录元数据和未登记的文件。
+`Host::firmware_cache()` 和 `velalab emulator cache --details` 按 `VELALAB_HOME/cache/firmware` 中的下载文件名分组。返回该文件对应的全部设备和版本、目录标注的下载长度、已缓存的逻辑字节数，以及整份目录中已知固件的逻辑字节数。仅支持本地导入的固件不进入清单，也不能通过缓存清理命令删除。普通版和 NFC 使用同一个文件名时只计一次。两条路径即使内容相同仍占两个目录项。不计入实例、临时下载、目录元数据和未登记的文件。
 
 | 状态 | 依据 |
 |---|---|
@@ -37,9 +37,15 @@ cargo test --locked -p velalab-emulator --lib inspect_firmware_cache -- --ignore
 velalab emulator create o66@3.1.33 lab10 --ota ./archive/miwear.watch.o66cn_v3.1.33_full_1426746f.bin
 ```
 
+小米手环 12（`r66`、`r66nfc`、`r66tc`）的 5.100.002、5.100.005、5.100.007 和 5.100.013 仅支持本地导入，不提供下载地址，也不会下载、复用或写入 `cache/firmware/`。创建时必须用 `--ota` 指向原厂全量 OTA，例如：
+
+```sh
+velalab emulator create r66@5.100.013 lab12 --ota ./archive/df96460aa56bc957df15141dafd29376_upd_miwear.watch.r66tc.bin
+```
+
 在[固件目录](https://github.com/cciccicu/VelaLab-Firmware/blob/main/CATALOG.md)中按板型和版本查找原包。[Releases](https://github.com/cciccicu/VelaLab-Firmware/releases) 列出已发布的归档。也可以在固件仓库中运行 `python firmware.py fetch o66@3.1.33` 从社区源下载上例文件。
 
-创建实例时，VelaLab 默认从 [VelaLab 固件存档](https://github.com/cciccicu/VelaLab-Firmware/releases/tag/ota-2027-01-01)下载选中的原厂全量 OTA。已有缓存可直接复用。网络中断时，可用浏览器从[目录](https://github.com/cciccicu/VelaLab-Firmware/blob/main/CATALOG.md)下载对应版本，再用 `--ota` 指向本地文件。
+创建实例时，VelaLab 默认从 [VelaLab 固件存档](https://github.com/cciccicu/VelaLab-Firmware/releases/tag/ota-2027-01-01)下载选中的原厂全量 OTA。已有缓存可直接复用。网络中断时，可用浏览器从[目录](https://github.com/cciccicu/VelaLab-Firmware/blob/main/CATALOG.md)下载对应版本，再用 `--ota` 指向本地文件。仅本地固件机型不适用在线下载或缓存复用，必须提供 `--ota`。
 
 固件目录为每个版本保留了社区来源，感谢 [MiWearFirmwareArchives](https://github.com/AstralSightStudios/MiWearFirmwareArchives)、[firmware-archives-public](https://github.com/hrk666666/firmware-archives-public)、[wearables_firmware](https://github.com/XiaomiFirmwareUpdaterReleases/wearables_firmware) 和 [MiWatchesFirmwareArchive](https://github.com/Aser-Mohamed/MiWatchesFirmwareArchive)。
 

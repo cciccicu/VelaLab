@@ -67,6 +67,7 @@ pub(crate) enum Request {
         follow: bool,
     },
     Radio(Operation, Option<u64>),
+    Transfer(Operation, Option<u64>),
     BootGeneration,
     Button(crate::Button, u32, Option<u64>),
     Crown(i16, Option<u64>),
@@ -83,6 +84,7 @@ impl Request {
             Self::Execution { generation, .. } => Some(*generation),
             Self::Guest(generation)
             | Self::Radio(_, generation)
+            | Self::Transfer(_, generation)
             | Self::Button(_, _, generation)
             | Self::Crown(_, generation)
             | Self::Down(_, generation) => *generation,
@@ -159,8 +161,31 @@ pub(crate) async fn open(run: &Run, req: Request) -> Result<Channel> {
     send(&mut io, (&run.session, req)).await?;
     Ok(io)
 }
+pub(crate) fn version_mismatch_hint(run: &Run) -> Option<String> {
+    let client = env!("CARGO_PKG_VERSION");
+    match run.version.as_deref() {
+        Some(worker) if worker == client => None,
+        Some(worker) => Some(format!(
+            "模拟器运行进程版本（{worker}）与当前客户端（{client}）不匹配，请重启该实例或统一升级到相同版本"
+        )),
+        None => Some(format!(
+            "模拟器运行进程由旧版本核心启动，与当前客户端（{client}）不匹配，请重启该实例"
+        )),
+    }
+}
+
 pub(crate) async fn request<T: DeserializeOwned>(run: &Run, req: Request) -> Result<T> {
-    response(&mut open(run, req).await?).await
+    let result = async { response(&mut open(run, req).await?).await }.await;
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            if let Some(hint) = version_mismatch_hint(run) {
+                Err(error.context(hint))
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 // Keep each single-response request and its wire type together. Touch and
@@ -177,11 +202,33 @@ pub(crate) async fn wait_boot(run: &Run) -> Result<()> {
 pub(crate) async fn inspect(run: &Run) -> Result<crate::inspection::Page> {
     request(run, Request::Inspect).await
 }
+#[derive(Serialize, Deserialize)]
+pub(crate) enum TransferFrame {
+    Percent(u8),
+    Done(Box<companion::Outcome>),
+}
+
 pub(crate) async fn radio(
     run: &Run,
     op: Operation,
     generation: Option<u64>,
 ) -> Result<companion::Outcome> {
+    if let Ok(report) = companion::TRANSFER.try_with(Clone::clone)
+        && matches!(
+            op,
+            Operation::DeployApp { .. }
+                | Operation::InstallWatchface { .. }
+                | Operation::InstallModule { .. }
+        )
+    {
+        let mut io = open(run, Request::Transfer(op, generation)).await?;
+        loop {
+            match response(&mut io).await? {
+                TransferFrame::Percent(n) => report(n),
+                TransferFrame::Done(result) => return Ok(*result),
+            }
+        }
+    }
     request(run, Request::Radio(op, generation)).await
 }
 pub(crate) async fn boot_generation(run: &Run) -> Result<u64> {

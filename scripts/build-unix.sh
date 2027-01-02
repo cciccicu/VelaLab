@@ -110,11 +110,23 @@ prepare_modules() {
         fi
         [[ -f $dir/Cargo.toml ]] || fail "缺少 $module 源码，请准备 .local/upstream/astrobox 或用 --fetch"
         # The archive and Rust-only modes also accept prepared trees without .git.
+        local all_applied=true
         for file in "${spec[@]:2}"; do
             if ! GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change --reverse --check "$astrobox/$file" 2>/dev/null; then
-                GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change "$astrobox/$file"
+                all_applied=false
+                break
             fi
         done
+        if ! "$all_applied"; then
+            if [[ -e $dir/.git ]]; then
+                git -C "$dir" checkout -- .
+            fi
+            for file in "${spec[@]:2}"; do
+                if ! GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change --reverse --check "$astrobox/$file" 2>/dev/null; then
+                    GIT_CEILING_DIRECTORIES="$modules" git -C "$dir" apply --ignore-space-change "$astrobox/$file"
+                fi
+            done
+        fi
     done < "$astrobox/revisions.txt"
 }
 if ! "$qemu_only"; then prepare_modules; fi

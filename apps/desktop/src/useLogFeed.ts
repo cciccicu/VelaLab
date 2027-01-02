@@ -7,7 +7,8 @@ export const sources = {
   system: '系统',
   qemu: '模拟器',
   companion: '蓝牙伴侣',
-  uart: '串口记录',
+  uart: '控制台 · UART',
+  shell: 'Shell · NSH',
 }
 export type Source = keyof typeof sources | 'official'
 export type Guest = 'quickapp' | 'navigation' | 'system'
@@ -34,7 +35,15 @@ type Batch = {
   gap: boolean
   truncated: boolean
 }
-type Host = { path: string; running: boolean; qemu: string; companion: string; uart: string }
+type Host = { run?: string; path: string; text: string; offset: number; reset: boolean; skipped: boolean }
+type Tail = { run?: string; offset?: number; partial?: string }
+// Only retain output from the current desktop terminal, never raw keyboard input.
+let shell = { token: '', text: '', end: 0 }
+export function shellOutput(token: string, text: string) {
+  if (shell.token !== token) shell = { token, text: '', end: 0 }
+  shell.text = (shell.text + text).slice(-131072)
+  shell.end += text.length
+}
 export type Row = { id: number; text: string; entry?: Entry; marker?: boolean }
 
 type SdkBatch = { cursor: number; missed: number; entries: { source: string; text: string }[] }
@@ -74,7 +83,7 @@ function append(previous: Row[], batch: Batch, start: number): Row[] {
   for (const entry of batch.entries) {
     if (rows.at(-1)?.entry !== entry) rows.push({ id: start++, text: format(entry), entry })
   }
-  return rows.slice(-1500)
+  return rows.slice(-5000)
 }
 
 // A refresh replaces the visible history. A resume continues at the last
@@ -106,18 +115,37 @@ async function readPage(source: Source, token: string, instance: string, cursor:
       apply: (prev: Row[]) => append(prev, batch, start),
     }
   }
-  const logs = await invoke<Host>('host_logs', { instance })
-  const text = logs[source].replace(/\r?\n$/, '')
-  const rows = text ? text.split(/\r?\n/).map((text, index) => ({ text, id: start + index })) : []
+  const tail = (cursor ?? {}) as Tail
+  let page: Host | null
+  if (source === 'shell') {
+    const end = shell.token === token ? shell.end : 0
+    const delta = end - (tail.offset ?? 0)
+    page = { path: 'Shell · 当前 NSH 会话', offset: end, reset: false,
+      text: delta > 0 ? shell.text.slice(-delta) : '', skipped: delta > shell.text.length }
+  } else {
+    page = await invoke<Host | null>('host_logs', { instance, source, offset: tail.offset, run: tail.run })
+  }
+  const partial = page?.reset || page?.skipped ? '' : tail.partial ?? ''
+  const lines = (partial + (page?.text ?? '')).split('\n')
+  const last = lines.at(-1)!
+  if (!last) lines.pop()
+  const rows: Row[] = lines.map((text, index) => ({
+    text: text.replace(/\r$/, '').replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, ''), id: start + index,
+  }))
+  const next = { run: page?.run, offset: page?.offset, partial: last.slice(-131072) }
+  if (page?.skipped) rows.unshift({ id: start + rows.length, marker: true, text: '较早的记录已截断' })
   return {
-    origin: (logs.running ? '本次运行' : '上次运行') + ' · ' + logs.path,
-    cursor: null,
-    length: rows.length,
-    apply: () => rows,
+    origin: page?.path ?? '等待日志文件',
+    cursor: page ? next : tail,
+    length: page?.text || page?.reset ? rows.length + 1 : 0,
+    apply: (prev: Row[]) => {
+      const history = page?.reset ? [] : partial ? prev.slice(0, -1) : prev
+      return history.concat(rows).slice(-5000)
+    },
   }
 }
 
-export function useLogFeed(source: Source, token: string, instance: string, active: boolean) {
+export function useLogFeed(source: Source, token: string, instance: string, active: boolean, waiting: boolean) {
   const [rows, setRows] = useState<Row[]>([])
   const [origin, setOrigin] = useState('')
   const [error, setError] = useState('')
@@ -127,7 +155,7 @@ export function useLogFeed(source: Source, token: string, instance: string, acti
   const nextId = useRef(0)
   // An absent position means the first read is due. A null cursor means a snapshot.
   const position = useRef<Position | undefined>(undefined)
-  const live = !!token && (guest(source) || source === 'official')
+  const live = !!token || (waiting && !guest(source))
 
   useEffect(() => {
     if (!active || error || (position.current !== undefined && (!follow || position.current === null))) return
@@ -143,8 +171,8 @@ export function useLogFeed(source: Source, token: string, instance: string, acti
         if (initial || page.length) setRows((prev) => page.apply(initial ? [] : prev))
         setOrigin(page.origin)
         setLoading(false)
-        if (follow && page.cursor !== null) {
-          const delay = document.hidden ? 4000 : page.length ? 1000 : 2000
+        if (live && follow && page.cursor !== null) {
+          const delay = document.hidden ? 4000 : guest(source) ? (page.length ? 1000 : 2000) : 250
           timer = window.setTimeout(read, delay)
         }
       } catch (e) {
@@ -158,7 +186,7 @@ export function useLogFeed(source: Source, token: string, instance: string, acti
       stopped = true
       clearTimeout(timer)
     }
-  }, [active, instance, token, source, follow, revision, error])
+  }, [active, instance, token, source, follow, revision, error, live])
 
   function refresh() {
     position.current = undefined

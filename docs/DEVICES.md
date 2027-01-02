@@ -4,7 +4,7 @@
 
 选设备时，先按产品名称找到下面的表格。开发快应用时还要注意[国际版固件的限制](DEVICE-STABILITY.md)。如果没找到自己的型号，可以查[完整 OTA 覆盖与实测](FIRMWARE_COVERAGE.md)，了解是否缺少可用固件或硬件支持。
 
-原厂固件模拟器提供 **14 款设备、55 个板型、155 种板型与固件组合**。一个产品可以有标准版、NFC 版、国际版等多个板型。每个板型有自己的可选固件，第一项为默认版本。
+原厂固件模拟器提供 **15 款设备、58 个板型、172 种预设组合**，其中 167 种已完成启动验证。一个产品可以有标准版、NFC 版、国际版等多个板型。每个板型有自己的可选固件，第一项为默认版本。
 
 | 想做什么 | 命令 |
 |---|---|
@@ -42,7 +42,7 @@ CLI、MCP、Python 和 Rust 创建实例时采用同一规则。CLI 可加 `@版
 | 画布 | 形状 | R | 板型代号 |
 |---|---|---:|---|
 | 192×490 | 胶囊 | 96 | `n66`、`n66nfc`、`n66gl`、`n66gln`、`n66tc` |
-| 212×520 | 胶囊 | 104 | `o66`、`o66nfc`、`o66gl`、`o66gln`、`o66glt`、`o66glp`、`o66tc`、`o66lj`、`o6610`、`q66`、`q66nfc`、`q66gl`、`q66gln`、`q66glt`、`q66glu`、`q66tc`、`q66ys`、`q66u` |
+| 212×520 | 胶囊 | 104 | `o66`、`o66nfc`、`o66gl`、`o66gln`、`o66glt`、`o66glp`、`o66tc`、`o66lj`、`o6610`、`q66`、`q66nfc`、`q66gl`、`q66gln`、`q66glt`、`q66glu`、`q66tc`、`q66ys`、`q66u`、`r66`、`r66nfc`、`r66tc` |
 | 336×480 | 圆角矩形 | 40 | `n67`、`n67gl`、`p67`、`p67gl`、`p67gln`、`p67glt`、`p67tc` |
 | 432×514 | 圆角矩形 | 80 | `o65`、`o65m`、`o65w`、`p65`、`p65gl`、`p65gln`、`q65`、`q65gl` |
 | 466×466 | 圆形 | 233 | `n62`、`n62lte`、`n62w`、`n62car`、`n62cg`、`o62`、`o62lte`、`o62gl`、`o62m`、`o63`、`o63w`、`n62s`、`q63`、`q63gl` |
@@ -85,6 +85,11 @@ CLI、MCP、Python 和 Rust 创建实例时采用同一规则。CLI 可加 `@版
 | 小米手环 10 Pro | `p67` | `M2551B1` | `xmb10p` | [3.101.043](https://github.com/cciccicu/VelaLab-Firmware/releases/download/ota-2027-01-01/miwear.watch.p67cn_v3.101.043_full_a4ce8564.bin) | 4.103.060、4.103.053、3.101.036、3.101.028、3.101.021 | 336×480 | 快应用 |
 | 小米手环 11 | `q66` | `M2616B1` | `xmb11` | [4.100.179](https://github.com/cciccicu/VelaLab-Firmware/releases/download/ota-2027-01-01/miwear.watch.q66cn_v4.100.179_full_a93678a9.bin) | [4.100.211](https://github.com/cciccicu/VelaLab-Firmware/releases/download/ota-2027-01-01/miwear.watch.q66nfc_v4.100.211_full_ccb3eabf.bin)、4.100.230、4.100.215、4.100.188、4.100.177、4.100.155、4.100.139 | 212×520 | 快应用 |
 | 小米手环 11 NFC | `q66nfc` | `M2617B1` | `xmb11nfc` | [4.100.211](https://github.com/cciccicu/VelaLab-Firmware/releases/download/ota-2027-01-01/miwear.watch.q66nfc_v4.100.211_full_ccb3eabf.bin) | [4.100.179](https://github.com/cciccicu/VelaLab-Firmware/releases/download/ota-2027-01-01/miwear.watch.q66cn_v4.100.179_full_a93678a9.bin)、4.100.230、4.100.215、4.100.188、4.100.177、4.100.155、4.100.139 | 212×520 | 快应用 |
+| 小米手环 12 | `r66` | `M2716B1` | — | 本地导入 5.100.013 | 5.100.007、5.100.005、5.100.002 | 212×520 | 快应用（仅本地导入） |
+| 小米手环 12 NFC | `r66nfc` | `M2717B1` | — | 本地导入 5.100.013 | 5.100.007、5.100.005、5.100.002 | 212×520 | 快应用（仅本地导入） |
+| 小米手环 12 TC | `r66tc` | `M2717B1` | — | 本地导入 5.100.013 | 5.100.007、5.100.005、5.100.002 | 212×520 | 快应用（仅本地导入，实验性支持） |
+
+小米手环 12 的三个板型仅支持本地导入原厂全量 OTA，不提供下载地址；创建时必须用 `--ota` 指向本地文件，详见[构建与创建实例](BUILD.md#选择固件)。
 
 ### 小米 Watch
 
@@ -118,7 +123,7 @@ CLI、MCP、Python 和 Rust 创建实例时采用同一规则。CLI 可加 `@版
 
 ## 尚无 AstroBox ID 的板型
 
-以下板型均可直接创建，尚无已确认的 AstroBox 资源 ID。部分原厂固件对快应用有限制，详见[国际版设备实测](DEVICE-STABILITY.md)。硬件接线见 [QEMU 板型说明](../third_party/qemu/README.md)。
+以下板型均可直接创建，尚无已确认的 AstroBox 资源 ID；仅本地固件机型还需同时提供 `--ota`。部分原厂固件对快应用有限制，详见[国际版设备实测](DEVICE-STABILITY.md)。硬件接线见 [QEMU 板型说明](../third_party/qemu/README.md)。
 
 | 产品 | 板型 | 型号 | 固件 | 验证范围 |
 |---|---|---|---|---|
@@ -140,6 +145,9 @@ CLI、MCP、Python 和 Rust 创建实例时采用同一规则。CLI 可加 `@版
 | 小米手环 11 YS | `q66ys` | `M2617B1` | 4.100.230 | 板号 7。87.108 秒到 62 节点，7 份表盘、Guest、文件、NSH、PulsePad 统计和重启停卸通过。没有已确认的独立 AstroBox 目标 |
 | 小米手环 11 TC | `q66tc` | `M2617B1` | 4.100.211、.179、.230、.215、.188、.177、.155、.139 | 板号 5。八版均到 62 节点表盘，.230 有 7 份表盘，其余 6 份。表盘切换、文件、NSH、PulsePad 统计、重启停卸通过。.155 一次点击 3 后等标签超时，另建实例通过 |
 | 小米手环 11 U | `q66u` | `M2617B1` | 4.100.211、.179、.230、.215、.188、.177、.155、.139 | 板号 9。八版均到 62 节点表盘，.230 有 7 份表盘，其余 6 份。表盘切换、文件、NSH、PulsePad 统计、重启停卸通过 |
+| 小米手环 12 | `r66` | `M2716B1` | 5.100.013、5.100.007、5.100.005、5.100.002（仅本地导入） | 板号 2。四版均到 60 节点表盘、6 份表盘，伴侣、NSH、文件、日志、快应用安装/启动/重启/停止/卸载通过 |
+| 小米手环 12 NFC | `r66nfc` | `M2717B1` | 同上四版 | 板号 1，5.100.002 为板号 3。四版均到 60 节点表盘、6 份表盘，伴侣、NSH、文件、日志、快应用安装/启动/重启/停止/卸载通过 |
+| 小米手环 12 TC | `r66tc` | `M2717B1` | 同上四版 | 板号 5，5.100.002 为板号 4。四版均到 60 节点表盘、6 份表盘，伴侣、NSH、文件、日志、快应用安装/启动/重启/停止/卸载通过。实验性支持 |
 | REDMI Watch 7 | `q65` | `M2611W1` | [4.100.121](https://github.com/cciccicu/VelaLab-Firmware/releases/download/ota-2027-01-01/miwear.watch.q65_v4.100.121_full_bb1b593b.bin)、[4.100.133](https://github.com/cciccicu/VelaLab-Firmware/releases/download/ota-2027-01-01/miwear.watch.q65_v4.100.133_full_d3e0a75a.bin) | 432×514。两版均在同一次开机通过配对、设置、文件、表盘切换与快应用交互 |
 | REDMI Watch 7 国际产品 | `q65gl` | `M2612W1` | 同 `q65` 的 4.100.121、4.100.133 | GPIO 41 为低电平，原厂固件识别为国际版 |
 | REDMI Watch 6 GLN | `p65gln` | `M2560W1` | 3.200.087、3.200.085（与 GL 共包） | 与 GL 共用外设与识别脚。首次配对提示可能滞留 |
@@ -156,7 +164,7 @@ CLI、MCP、Python 和 Rust 创建实例时采用同一规则。CLI 可加 `@版
 
 ## 已有硬件定义但缺少完整固件
 
-在 Linux 构建中执行 `libexec/qemu/qemu-system-arm -M miwear,profile=help -display none`。55 个 BES 硬件项中有 53 项能选到完整包。另有两项仅核实到 QEMU 登记，当前[公开来源核对](../scripts/firmware/README.md)没有得到对应的完整 OTA。两款使用 `xring-t1` 的设备不在这份 BES 输出中。
+在 Linux 构建中执行 `libexec/qemu/qemu-system-arm -M miwear,profile=help -display none`。58 个 BES 硬件项中有 56 项能选到完整包。另有两项仅核实到 QEMU 登记，当前[公开来源核对](../scripts/firmware/README.md)没有得到对应的完整 OTA。两款使用 `xring-t1` 的设备不在这份 BES 输出中。
 
 | 设备 | 本机核实 | 上游证据 | 缺少的验证条件 |
 |---|---|---|---|

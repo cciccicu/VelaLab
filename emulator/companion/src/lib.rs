@@ -4,6 +4,27 @@
 include!(concat!(env!("OUT_DIR"), "/bluetooth.rs"));
 
 mod apps;
+tokio::task_local! {
+    pub static TRANSFER: std::sync::Arc<dyn Fn(u8) + Send + Sync>;
+}
+
+// Capture the request before crossing into AstroBox's ECS runtime.
+fn transfer_reporter() -> impl Fn(f32) + Send + Sync + 'static {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let sink = TRANSFER.try_with(Clone::clone).ok();
+    let last = AtomicU8::new(0);
+    move |fraction| {
+        let percent = (fraction.clamp(0., 1.) * 100.) as u8;
+        if percent > last.fetch_max(percent, Ordering::Relaxed) {
+            if let Some(report) = &sink {
+                report(percent);
+            }
+            if percent % 10 == 0 {
+                log::info!(target: "emubt", "资源传输 {percent}%");
+            }
+        }
+    }
+}
 mod astrobox;
 mod clock;
 mod operation;

@@ -246,6 +246,28 @@ impl Service {
                 };
                 send(io, Ok::<_, OperationError>(health)).await
             }
+            Request::Transfer(op, _) => {
+                use crate::protocol::TransferFrame;
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let action = companion::TRANSFER.scope(
+                    Arc::new(move |n| {
+                        let _ = tx.send(n);
+                    }),
+                    self.radio(op, generation),
+                );
+                tokio::pin!(action);
+                loop {
+                    let frame = tokio::select! {
+                        biased;
+                        Some(n) = rx.recv() => TransferFrame::Percent(n),
+                        result = &mut action => TransferFrame::Done(Box::new(result?)),
+                    };
+                    send(io, Ok::<_, OperationError>(&frame)).await?;
+                    if matches!(frame, TransferFrame::Done(_)) {
+                        return Ok(());
+                    }
+                }
+            }
             Request::Radio(op, _) => {
                 let result = self.radio(op, generation).await?;
                 if let Outcome::Time { time_sent } = &result {
@@ -482,6 +504,7 @@ pub(super) async fn start(
     }));
     let run = Run {
         instance_id: d.config.instance_id,
+        version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         session,
         pid,
         created,

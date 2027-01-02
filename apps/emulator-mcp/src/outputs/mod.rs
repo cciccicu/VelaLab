@@ -67,6 +67,7 @@ fn model() -> Value {
             ),
             ("astrobox_id", nullable(string())),
             ("experimental", boolean()),
+            ("local_firmware_only", boolean()),
         ],
         &[
             ("primary", string()),

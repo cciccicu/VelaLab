@@ -610,7 +610,9 @@ pub(super) async fn install(
     let label = format!("{id} [{target}]");
     log::info!(target: "emubt", "CPC2 {label} 开始安装，包大小 {} 字节", data.len());
     let percent = std::sync::atomic::AtomicU8::new(0);
+    let transfer = crate::transfer_reporter();
     let report = Arc::new(move |fraction: f32, _| {
+        transfer(fraction);
         let step = (fraction * 20.0) as u8;
         if step > percent.fetch_max(step, std::sync::atomic::Ordering::Relaxed) {
             log::info!(target: "emubt", "CPC2 {label} 传输与提交 {}%，经过 {} 秒", step * 5, started.elapsed().as_secs());

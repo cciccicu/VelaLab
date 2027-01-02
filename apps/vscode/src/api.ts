@@ -36,6 +36,7 @@ export type Preset = {
   versions: string[]
   canopusVersions: string[]
   experimental: boolean
+  localFirmwareOnly: boolean
   quickAppNotes: Record<string, string>
 }
 type Instance = { id: string }
@@ -86,6 +87,7 @@ export type Methods = FileMethods &
   InspectorMethods &
   ResourceMethods & {
     'device/officialPresets': [{}, import('./official').OfficialPresets]
+    'host/version': [{}, { version: string }]
     'device/officialAction': [Session & { action: string; arg?: string }, unknown]
     'device/observe': [Instance & { token: string }, void]
     'device/preview': [Session & { token: string }, void]

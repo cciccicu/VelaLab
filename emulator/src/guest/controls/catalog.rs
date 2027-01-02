@@ -8,7 +8,8 @@ use super::super::{
         Key::{self, *},
         MANUAL_IF_UNSET,
         Method::{
-            self, CachedByte, CachedWindow, CachedWord, DialPreset, Indexed, Named, OptionSwitch,
+            self, CachedByte, CachedWindow, CachedWindowRange, CachedWord, DialPreset, Indexed,
+            Named, OptionSwitch,
             PackedWindow, Property, ReadByte, ReadWord, Scalar, SplitSwitch, SwitchCache, Toggle,
             Window as Times,
         },
@@ -199,6 +200,7 @@ struct AdaptiveScreen {
     automatic: u32,
     slide: u32,
     aod_hours: u32,
+    aod_range: bool,
     wrist_hours: u32,
 }
 
@@ -224,7 +226,11 @@ impl AdaptiveScreen {
             .with(
                 AlwaysOnHours,
                 Window,
-                CachedWindow(base + 8, Some(self.aod_hours)),
+                if self.aod_range {
+                    CachedWindowRange(base + 8, Some(self.aod_hours))
+                } else {
+                    CachedWindow(base + 8, Some(self.aod_hours))
+                },
             )
             .with(
                 WristHours,
@@ -561,6 +567,7 @@ pub(in crate::guest) mod p62;
 pub(in crate::guest) mod p67;
 
 pub(in crate::guest) mod q66;
+pub(in crate::guest) mod r66;
 
 pub(in crate::guest) static O65M_075: Bindings =
     Bindings::new(0x61bc7530, 0x61bd5dc8, Display::new(0x60f0bba0, 0x60f0bc08, 0x60f0b444, 0x60f0b56c, 0x60f0b768, 0x60f0b4c4), 0x60b7add0, 0x605c22c0, 0x6116ee40)

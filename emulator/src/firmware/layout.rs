@@ -158,6 +158,18 @@ pub(super) const Q63: Layout = Layout {
     required_images: &["ota.sh", "vela_ota.bin"],
 };
 
+pub(super) const R66: Layout = Layout {
+    gnss_program: None,
+    display: DisplayService::gated(0x360),
+    widgets: WidgetAbi::V9 {
+        attr_count: 52,
+        span_size: 104,
+        span_entry: 36,
+    },
+    quick_app_config: "app/quickapp/config.json",
+    required_images: &["ota.sh", "vela_ota.bin"],
+};
+
 pub(super) const Q66: Layout = Layout {
     gnss_program: None,
     display: DisplayService::gated(0x34c),

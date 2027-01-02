@@ -4,7 +4,7 @@ pub(crate) mod managed;
 pub(crate) use managed::{hold, publish};
 
 use crate::{Host, Model};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -54,6 +54,11 @@ impl Host {
     /// Remove only a verified managed download. The version must be explicit.
     pub fn remove_cached_firmware(&self, board: &str, version: &str) -> Result<managed::Cleanup> {
         let selected = Model::select(Model::resolve(board)?.board, Some(version))?;
+        ensure!(
+            !selected.firmware.local_only,
+            "固件 {} 仅支持从本地导入原厂全量 OTA，不使用固件缓存",
+            selected.firmware.version
+        );
         managed::remove(&velalab_paths::firmware_cache()?, selected.firmware)
     }
 }
@@ -85,6 +90,9 @@ pub(crate) fn inventory(directory: &Path) -> Result<Inventory> {
     let mut cached_bytes = 0u64;
     for model in crate::model::registered() {
         for firmware in model.versions {
+            if firmware.local_only {
+                continue;
+            }
             let selection = Version {
                 board: model.board,
                 version: firmware.version,

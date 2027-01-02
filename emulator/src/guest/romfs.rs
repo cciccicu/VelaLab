@@ -62,8 +62,9 @@ fn grow_directory(
 ) -> Result<Vec<u8>> {
     let len = word(volume, 8);
     let new_len = len + 32;
+    let grow = new_len <= volume.len() && volume[len..new_len].iter().all(|&b| b == 0);
     ensure!(
-        new_len <= volume.len() && volume[len..new_len].iter().all(|&b| b == 0),
+        new_len > volume.len() || grow,
         "启动卷缺少保留文件地址所需的填充"
     );
     let mut p = word(volume, dir + 4);
@@ -125,12 +126,17 @@ fn grow_directory(
     let dot = dot.context("init.d 缺少自链接")?;
     let last = last.context("init.d 为空")?;
     let flags = word(&out, last) & 15;
-    put(&mut out, last, len | flags);
-    checksum(&mut out[last..last + 32]);
-    out[len..new_len].copy_from_slice(&volume[dot..dot + 32]);
-    put(&mut out, len, 0);
-    checksum(&mut out[len..new_len]);
-    put(&mut out, 8, new_len);
+    if grow {
+        put(&mut out, last, len | flags);
+        checksum(&mut out[last..last + 32]);
+        out[len..new_len].copy_from_slice(&volume[dot..dot + 32]);
+        put(&mut out, len, 0);
+        checksum(&mut out[len..new_len]);
+        put(&mut out, 8, new_len);
+    } else {
+        put(&mut out, last, flags);
+        checksum(&mut out[last..last + 32]);
+    }
     checksum(&mut out[..512]);
     Ok(out)
 }
@@ -431,6 +437,66 @@ pub(super) mod tests {
                     assert_eq!(sum(&out[p..p + 32]), 0);
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn exact_sector_volume() -> Vec<u8> {
+        let mut b = vec![0u8; 1024];
+        b[..8].copy_from_slice(b"-rom1fs-");
+        b[16..19].copy_from_slice(b"etc");
+        for (pos, key, next, spec, size) in [
+            (32, b"." as &[u8], 64, 32, 0),
+            (64, b"..", 96, 32, 0),
+            (96, b"init.d", 512, 128, 0),
+            (128, b"rcS", 176, 0, 7),
+            (176, b"..", 208, 32, 0),
+            (208, b".", 240, 96, 0),
+            (240, b"rc.sysinit", 0, 0, 7),
+            (512, b"build.prop", 0, 0, 480),
+        ] {
+            let flags = match key {
+                b"init.d" => 9,
+                b"." if pos == 32 => 9,
+                b"." | b".." => 0,
+                _ => 2,
+            };
+            put(&mut b, pos, next | flags);
+            put(&mut b, pos + 4, spec);
+            put(&mut b, pos + 8, size);
+            b[pos + 16..pos + 16 + key.len()].copy_from_slice(key);
+        }
+        b[160..167].copy_from_slice(b"set +e\n");
+        b[272..279].copy_from_slice(b"set +e\n");
+        b[544..558].copy_from_slice(b"ro.type=watch\n");
+        put(&mut b, 8, 1024);
+        for (pos, width) in [(32, 32), (64, 32), (96, 32), (128, 32), (176, 32), (208, 32), (240, 32), (512, 32)] {
+            checksum(&mut b[pos..pos + width]);
+        }
+        checksum(&mut b[..512]);
+        b
+    }
+
+    #[test]
+    fn exact_sector_volume_keeps_property_addresses_without_self_link() -> Result<()> {
+        let b = exact_sector_volume();
+        let (_, out) = extended(&b, 0x0a000000)?;
+        assert_eq!(out.len(), b.len());
+        assert_eq!(word(&out, 8), 1024);
+        assert_eq!(child(&out, 32, b"build.prop")?, 512);
+        assert_eq!(&out[512..], &b[512..]);
+        assert_eq!(sum(&out[..512]), 0);
+        let rc = child(&out, 96, b"rcS")?;
+        assert_eq!(rc, 128);
+        let script = &out[rc + 32..rc + 32 + word(&out, rc + 8)];
+        assert_eq!(script, b"set +e\n# VelaLab Tools\nexec 0x0a000001\n");
+        let parent = child(&out, 96, b"..")?;
+        assert_eq!(parent, 208);
+        assert_eq!(word(&out, parent + 4), 32);
+        assert!(find(&out, 96, |_, key| key == b".")?.is_none());
+        assert_eq!(child(&out, 96, b"rc.sysinit")?, 240);
+        for p in [rc, parent] {
+            assert_eq!(sum(&out[p..p + 32]), 0);
         }
         Ok(())
     }

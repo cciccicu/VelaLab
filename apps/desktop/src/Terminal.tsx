@@ -3,6 +3,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { modified, modifier } from './platform'
+import { shellOutput } from './useLogFeed'
 import { Check, Code2, Copy, Eraser, Keyboard, Play, Unplug, X } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
@@ -250,6 +251,7 @@ export function Terminal({
   }, [active, focused, connected, raw, showCommand])
 
   async function connect() {
+    const decoder = new TextDecoder()
     const term = screen.current!
     editor.current?.reset()
     term.reset()
@@ -257,6 +259,7 @@ export function Terminal({
     const stream = new Channel<Packet>()
     stream.onmessage = (packet) => {
       if (packet instanceof ArrayBuffer) {
+        if (kind === 'nsh' && screen.current === term) shellOutput(token, decoder.decode(packet, { stream: true }))
         if (screen.current === term) term.write(new Uint8Array(packet))
       } else if (screen.current !== term) {
         void disconnect(packet.id)
@@ -309,8 +312,10 @@ export function Terminal({
         raw: false,
         arg: command,
       })
+      if (kind === 'nsh') shellOutput(token, (result || '已执行，无输出') + '\n')
       setOutput(result || '已执行，无输出')
     } catch (e) {
+      if (kind === 'nsh') shellOutput(token, `[错误] ${String(e)}\n`)
       setCommandError(String(e))
     } finally {
       setPending(false)

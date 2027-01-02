@@ -103,6 +103,7 @@ pub(in crate::guest) static P67_4_103_053: Bindings = AdaptiveScreen {
         double_tap: 0xc8d9024, palm: 0xc8d93bc, always_on: 0xc8d8c24, wrist: 0xc8d8e68,
     },
     manual_default: true,
+    aod_range: false,
     automatic: 0xc8d8b50, slide: 0xc8d91f0, aod_hours: 0xc8d8cfc, wrist_hours: 0xc8d8f48,
 }.bind(0x9c0);
 
@@ -114,6 +115,7 @@ pub(in crate::guest) static P67_4_103_060: Bindings = AdaptiveScreen {
         double_tap: 0xc8dc57c, palm: 0xc8dc914, always_on: 0xc8dc17c, wrist: 0xc8dc3c0,
     },
     manual_default: true,
+    aod_range: false,
     automatic: 0xc8dc0a8, slide: 0xc8dc748, aod_hours: 0xc8dc254, wrist_hours: 0xc8dc4a0,
 }.bind(0x9c0);
 

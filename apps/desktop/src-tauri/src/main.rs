@@ -71,6 +71,7 @@ fn main() -> anyhow::Result<()> {
             maintenance::offline_files,
             maintenance::data_dir_status,
             maintenance::move_data_dir,
+            maintenance::check_update,
             devices::pick_file,
             devices::pick_folder,
             live::bind,

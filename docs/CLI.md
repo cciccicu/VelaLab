@@ -14,6 +14,7 @@
 | 安装和切换表盘的步骤 | `velalab help device watchface` |
 | 设备日志的分类和持续读取选项 | `velalab help device logs` |
 | 仅显示版本 | `velalab --version` |
+| 检查是否有新版本 | `velalab check-update`（别名 `velalab update`） |
 
 查询多级帮助时，`velalab help device logs` 无需指定实例。已写好命令时，也可以在末尾加 `-h` 或 `--help`，例如 `velalab device lab9 logs --help`。查看帮助不会启动设备。
 
@@ -60,7 +61,7 @@ velalab device lab10 interconnect messages org.example.demo --follow --json
 
 | 范围 | 支持 `--json` 的命令 |
 |---|---|
-| 工程和工具链 | `init`、`inspect`、`build`、`targets`、`unpack`、`watchface`、`lvgl`、`toolchain` |
+| 工程和工具链 | `init`、`inspect`、`build`、`targets`、`unpack`、`watchface`、`lvgl`、`toolchain`、`config`、`check-update` |
 | 模拟器 | `emulator` 各子命令，以及 `official catalog/discover/parts/list/create` |
 | 设备控制 | `start`、`stop`、`restart`、`status`、`pause`、`resume`、`wake`、`set-time`、`enable-app-events` |
 | 观察和存储 | `commands`、`logs`、`widget-tree`、`screenshot`、`files`、`offline` |
@@ -71,7 +72,7 @@ velalab device lab10 interconnect messages org.example.demo --follow --json
 
 `tap`、`swipe`、`button`、`crown`、`screen-off`、`keep-awake`、硬件输入和音频捕获开关等简单操作检查退出码即可。`shell`、`gdb` 和 `official start/console` 保留终端或脚本原始输出。
 
-`emulator presets --details` 补充各固件的下载地址。`emulator cache` 默认只列出本地文件，`--details` 同时列出未缓存的版本。三类 `install` 命令默认返回各实例的安装结果和失败数，`--details` 同时提供包信息和完整回执。`canopus status --details` 可查看协议参数和模块槽位，`toolchain check canopus --details` 可查看 SDK 目标和编译工具。
+`emulator presets --details` 补充各固件的下载地址，仅支持本地导入的机型不提供下载地址。`emulator cache` 默认只列出本地文件，`--details` 同时列出未缓存的版本；仅支持本地导入的固件不进入缓存清单。三类 `install` 命令默认返回各实例的安装结果和失败数，`--details` 同时提供包信息和完整回执。`canopus status --details` 可查看协议参数和模块槽位，`toolchain check canopus --details` 可查看 SDK 目标和编译工具。
 
 `emulator list --json` 返回实际实例目录 `directory`、可读取的 `instances` 和逐实例错误 `issues`。`pid` 非空表示实例运行中。受限环境可能重定向用户数据目录，确认连接同一数据目录时可显式指定 `VELALAB_HOME` 为 `instances` 的父目录。列表和状态查询只需读取实例目录。实时查询还需要连接本机模拟器管理进程，调试服务通信和快应用操作的互斥由管理进程负责。
 
@@ -227,9 +228,9 @@ velalab build examples/watchface/pulse/Pulse.fprj --compiler easyface --id 00123
 
 | 命令 | 用途 |
 |---|---|
-| `emulator presets [板型]` | 列出主要设备、默认固件和支持 Canopus 模块开发的固件。传 `o66` 或 `xmb10` 查看全部可选固件、[屏幕参数](DEVICES.md#屏幕形状与遮罩)和同系列各板型的支持情况。`--details` 展开全部板型和下载地址，已指定板型时只列它的下载地址。JSON 的 `canopus.default_supported` 表示默认固件是否支持，`canopus.versions` 列出所有支持的版本 |
+| `emulator presets [板型]` | 列出主要设备、默认固件和支持 Canopus 模块开发的固件。传 `o66` 或 `xmb10` 查看全部可选固件、[屏幕参数](DEVICES.md#屏幕形状与遮罩)和同系列各板型的支持情况。`--details` 展开全部板型和下载地址，已指定板型时只列它的下载地址；仅支持本地导入的机型不提供下载地址。JSON 的 `canopus.default_supported` 表示默认固件是否支持，`canopus.versions` 列出所有支持的版本 |
 | `emulator list` | 列出实例标识、显示名称、设备、固件与运行状态 |
-| `emulator create 预设 标识` | 从原厂全量 OTA 创建独立实例，不预装快应用。可指定 `n67@3.1.190`，或用 `xmb9p` 选标准版。可加 `--ota 文件` 使用本地原厂全量固件 |
+| `emulator create 预设 标识` | 从原厂全量 OTA 创建独立实例，不预装快应用。可指定 `n67@3.1.190`，或用 `xmb9p` 选标准版。可加 `--ota 文件` 使用本地原厂全量固件；小米手环 12（`r66`、`r66nfc`、`r66tc`）必须提供 `--ota 文件` |
 | `emulator config 标识` | 查看名称、调试服务与开发初始化设置。关机时可修改 |
 | `emulator delete 标识` | 删除已停止的实例及其存档 |
 

@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://velalab.ccicc.icu/">官网</a> ·
-  <strong><a href="https://velalab.ccicc.icu/#download">下载 VelaLab 0.4.2 Alpha</a></strong> ·
+  <strong><a href="https://velalab.ccicc.icu/#download">下载 VelaLab 0.4.3 Alpha</a></strong> ·
   <a href="https://github.com/cciccicu/VelaLab/releases/latest">GitHub Release</a> ·
   <a href="docs/README.md">使用文档</a>
 </p>
@@ -26,7 +26,7 @@ VelaLab 是一套开源的小米穿戴设备开发工具，支持 **Vela 快应�
 
 ## 安装
 
-**0.4.2 Alpha** 供开发和测试使用。功能和接口可能调整，升级前请备份重要数据。
+**0.4.3 Alpha** 供开发和测试使用。功能和接口可能调整，升级前请备份重要数据。
 
 VelaLab 核心包含模拟器、命令行、MCP 服务和表盘编译器。桌面端和 [VS Code 扩展](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab.vsix) 均依赖核心，可分别安装。各端共用本机的设备和存档。
 
@@ -88,6 +88,8 @@ curl -fsSL https://velalab.ccicc.icu/install.sh | sh
 1. 打开 **VelaLab Emulator UI**，点击左侧的 **＋**，选择「真机固件模拟器」、设备型号和固件版本。
 2. 创建设备后，点击设备旁的电源按钮。默认设置下，首次开机会自动配对并将系统语言设为简体中文。
 3. 看到表盘后，将安装包拖到设备画面上并确认安装。快应用可从「应用与资源」启动，表盘安装后通常会自动切换。
+
+桌面端的安装百分比表示传输进度，达到 100% 后仍需等待设备回执。日志面板默认跟随 UART，开机过程中也可以切换到模拟器或蓝牙伴侣日志。Shell 来源记录当前窗口的 NSH 终端输出；固件内的系统、快应用和导航日志需要等调试服务就绪。
 
 关闭窗口后设备仍会运行。需要关机时，点击设备旁的电源按钮。
 

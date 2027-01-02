@@ -171,6 +171,27 @@ pub(super) fn apply(fw: &Firmware, index: usize, value: u32) -> u32 {
                 },
                 set,
             ),
+            Method::CachedWindowRange(source, set) => {
+                let mut range = [0i32; 22];
+                let read = |range: &mut [i32; 22]| {
+                    for i in 0..22 {
+                        range[i] = source.add(i).read_volatile() as i32;
+                    }
+                };
+                read(&mut range);
+                if value != READ
+                    && let Some(set) = set
+                {
+                    for (index, minutes) in [(0, value / DAY), (11, value % DAY)] {
+                        range[index + 1] = (minutes % 60) as i32;
+                        range[index + 2] = (minutes / 60) as i32;
+                    }
+                    set(0, range.as_mut_ptr());
+                    read(&mut range);
+                }
+                let minutes = |tm: &[i32]| tm[2] as u32 * 60 + tm[1] as u32;
+                minutes(&range[..11]) * DAY + minutes(&range[11..])
+            }
             Method::Indexed(access, selector) => {
                 if value != READ {
                     access(selector, 1, value);

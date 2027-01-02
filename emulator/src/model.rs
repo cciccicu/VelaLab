@@ -305,6 +305,7 @@ boards! {
     p67 { p67gl: "国际版" } [p67gln: "国际版 GLN", p67glt: "国际版 GLT", p67tc: "TC"]
     q66 { q66nfc: "NFC 版", q66gl: "国际版" }
         [q66gln: "国际版 GLN", q66glt: "国际版 GLT", q66glu: "国际版 GLU", q66tc: "TC", q66ys: "YS", q66u: "U"]
+    r66 { r66nfc: "NFC 版", r66tc: "TC" } []
     n62 { n62lte: "eSIM 版", n62w: "国际版" } [n62car: "SU7 限定版（CAR）", n62cg: "SU7 限定版（CG）"]
     o62 { o62lte: "eSIM 版", o62gl: "国际版", o62m: "15 周年版" } []
     o63 { o63w: "国际版" } []
@@ -420,6 +421,20 @@ impl Model {
         registered()
             .find(|m| m.board == board)
             .with_context(|| format!("不支持的设备预设 {board}"))
+    }
+
+    /// Local-only boards accept original full OTA files, never downloads.
+    pub fn requires_local_firmware(&self) -> bool {
+        self.versions.iter().any(|fw| fw.local_only)
+    }
+
+    /// Factory board id for a specific release; most boards keep one id.
+    pub(crate) fn board_id_for(&self, version: &str) -> Option<u8> {
+        match self.board {
+            "r66nfc" if version == "5.100.002" => Some(3),
+            "r66tc" if version == "5.100.002" => Some(4),
+            _ => self.board_id,
+        }
     }
 
     pub(crate) fn indexed(&self) -> bool {

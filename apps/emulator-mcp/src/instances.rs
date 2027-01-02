@@ -46,6 +46,7 @@ fn models(filter: ModelQuery) -> Result<Value> {
             "shape": model.shape,
             "astrobox_id": (!model.astrobox_id.is_empty()).then_some(model.astrobox_id),
             "experimental": model.experimental,
+            "local_firmware_only": model.requires_local_firmware(),
         });
         if selected.is_some() {
             entry["variants"] = json!(
@@ -208,7 +209,7 @@ enum Instances {
         model: String,
         /// 省略时使用 default_version
         version: Option<String>,
-        /// 本地原厂全量 OTA 路径。省略时按需下载。
+        /// 本地原厂全量 OTA 路径。省略时按需下载；仅本地固件机型（local_firmware_only）必须提供。
         ota: Option<PathBuf>,
         config: Option<Config>,
     },
