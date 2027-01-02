@@ -53,8 +53,11 @@ const levels = [
   { value: 'none', label: '无级别' },
 ]
 
-function severity(entry: Entry) {
-  return entry.error ? 'error' : (entry.level ?? 'none')
+function severity({ entry, text }: Row) {
+  if (entry) return entry.error ? 'error' : (entry.level ?? 'none')
+  if (/\b(?:error|fatal|panic|assertion failed|failed|fault|err)\b|错误|失败/i.test(text)) return 'error'
+  const level = text.match(/\b(warn(?:ing)?|info|debug|notice)\b/i)?.[1].toUpperCase()
+  return level === 'WARNING' ? 'WARN' : level ?? 'none'
 }
 
 function highlight(value: string, needle: string) {
@@ -91,7 +94,7 @@ const LogRow = memo(function LogRow({
   if (row.marker) return <div className="log-break">{row.text}</div>
   if (!e)
     return (
-      <div className="log-line" data-line={row.id} data-selected={selected}>
+      <div className="log-line" data-line={row.id} data-selected={selected} data-level={severity(row)}>
         {highlight(row.text || '\u00a0', needle)}
       </div>
     )
@@ -104,7 +107,7 @@ const LogRow = memo(function LogRow({
       : (e.level ?? '—')
   const task = String(e.task)
   return (
-    <div className="log-entry" data-line={row.id} data-selected={selected} data-level={severity(e)}>
+    <div className="log-entry" data-line={row.id} data-selected={selected} data-level={severity(row)}>
       <div className="log-meta">
         <time title={e.time}>{highlight(e.time, needle)}</time>
         <b title={level === '异常' && e.level ? '固件级别 ' + e.level : undefined}>
@@ -142,7 +145,7 @@ const LogRow = memo(function LogRow({
 })
 
 export function LogViewer({ filter, ...props }: Props) {
-  const initial = props.instance.startsWith('official/') ? 'official' : 'quickapp'
+  const initial = props.instance.startsWith('official/') ? 'official' : 'uart'
   const [source, setSource] = useState<Source>(initial)
   const [visited, setVisited] = useState<Source[]>([initial])
   function choose(next: Source) {
@@ -178,7 +181,7 @@ function LogStream({
 }: Props & { source: Source; choose: (s: Source) => void }) {
   const firmware = guest(source)
   const blocked = firmware && (waiting || disabled || paused)
-  const feed = useLogFeed(source, token, instance, active && !blocked)
+  const feed = useLogFeed(source, token, instance, active && !blocked, waiting)
   const { rows, origin, error, loading, live, follow } = feed
   const [selected, setSelected] = useState(new Set<number>())
   const anchor = useRef<number | null>(null)
@@ -208,14 +211,14 @@ function LogStream({
       ),
     [rows, needle, task, label],
   )
-  const errors = useMemo(() => matching.filter((row) => row.entry?.error).length, [matching])
+  const errors = useMemo(() => matching.filter((row) => severity(row) === 'error').length, [matching])
   const matches = useMemo(() => {
     if (!filtered) return rows
     if (!level) return matching
-    return matching.filter(
-      ({ entry }) =>
-        entry && (level === 'warn' ? entry.error || entry.level === 'WARN' : severity(entry) === level),
-    )
+    return matching.filter(row => {
+      const value = severity(row)
+      return level === 'warn' ? value === 'error' || value === 'WARN' : value === level
+    })
   }, [rows, filtered, matching, level])
   const records = useMemo(() => matches.filter((row) => !row.marker), [matches])
   const picked = useMemo(
@@ -368,7 +371,7 @@ function LogStream({
         ) : (
           <Picker label="日志来源" value={source} onChange={choose} options={options} />
         )}
-        {firmware && <Picker label="日志级别" value={level} onChange={setLevel} options={levels} />}
+        <Picker label="日志级别" value={level} onChange={setLevel} options={levels} />
         <div className="log-search">
           <label>
             <Search />
@@ -556,6 +559,8 @@ function LogStream({
                 ? '正在读取…'
                 : filtered
                   ? '没有匹配的记录'
+                  : source === 'shell'
+                    ? '打开 NSH 终端并执行命令，即可在这里查看 Shell 输出'
                   : live && follow
                     ? '等待新日志…'
                     : '暂无日志'}
@@ -583,7 +588,7 @@ function LogStream({
           </>
         ) : (
           <>
-            {firmware && (errors > 0 || level === 'error') && (
+            {(errors > 0 || level === 'error') && (
               <button
                 className="log-errors"
                 aria-pressed={level === 'error'}

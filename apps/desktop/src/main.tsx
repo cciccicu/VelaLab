@@ -300,6 +300,12 @@ function Workspace({
         />
       </Dock>
       {installer.pending && <ConfirmDrop installer={installer} name={name} />}
+      {installer.percent !== undefined && (
+        <div className="install-progress" role="status">
+          <span>{installer.percent === 100 ? '等待设备确认' : installer.percent ? '正在传输资源' : '准备安装'} · {installer.percent}%</span>
+          <progress aria-label="资源传输" value={installer.percent} max={100} />
+        </div>
+      )}
     </>
   )
 }

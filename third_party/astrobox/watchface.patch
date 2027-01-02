@@ -2,7 +2,7 @@ diff --git a/src/device/xiaomi/components/install.rs b/src/device/xiaomi/compone
 index 05bd877..c95cb80 100644
 --- a/src/device/xiaomi/components/install.rs
 +++ b/src/device/xiaomi/components/install.rs
-@@ -116,28 +116,39 @@ impl InstallSystem {
+@@ -116,28 +116,40 @@ impl InstallSystem {
          if crate::device::canopus::package::is_canopus_archive(&file_data) {
              bail_site!("native .canopus packages require Canopus CPC2 staging, never MASS installation");
          }
@@ -44,6 +44,7 @@ index 05bd877..c95cb80 100644
 +        file_data: Vec<u8>,
 +        id: &str,
 +        version_code: u32,
++        progress: Arc<dyn Fn(SendMassCallbackData) + Send + Sync>,
 +    ) -> Result<InstallFuture> {
          self.start_install(
 -            r#type,
@@ -54,7 +55,7 @@ index 05bd877..c95cb80 100644
 -            progress_cb,
 -            watchface_id,
 +            None,
-+            Arc::new(|_| {}),
++            progress,
 +            Some((id, version_code)),
          )
      }

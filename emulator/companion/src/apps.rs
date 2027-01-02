@@ -81,12 +81,19 @@ pub(super) async fn require_app(addr: &str, package: &str) -> Result<()> {
 }
 
 async fn install_app(addr: String, data: Vec<u8>, package: String) -> Result<()> {
+    let report = crate::transfer_reporter();
     let request = ecs::with_rt_mut(move |rt| {
         rt.with_device_mut(&addr, |world, entity| {
             world
                 .get_mut::<InstallSystem>(entity)
                 .context("没有快应用安装服务")?
-                .send_install_request(MassDataType::ThirdPartyApp, data, Some(&package))
+                .send_install_request_with_progress(
+                    MassDataType::ThirdPartyApp,
+                    data,
+                    Some(&package),
+                    std::sync::Arc::new(move |p| report(p.progress)),
+                    None,
+                )
         })
     })
     .await

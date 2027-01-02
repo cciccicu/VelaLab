@@ -30,6 +30,11 @@ pub(super) const PRESET: Model = Model {
     factory: Factory::WatchRecord,
     firmware_files: &["vela_ap.bin", "vela_sensor.bin"],
     boot_seconds: boot_limit(120),
-    tcg: Tcg::SINGLE,
+    // On macOS avoid charging every best1502p UI instruction to the guest clock.
+    tcg: if cfg!(target_os = "macos") {
+        Tcg::Parallel
+    } else {
+        Tcg::SINGLE
+    },
     experimental: false,
 };

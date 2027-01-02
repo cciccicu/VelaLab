@@ -236,6 +236,22 @@ async fn prepare(kind: ResourceKind, path: &Path, if_changed: bool) -> Result<Pr
 }
 
 impl Session {
+    /// Reports acknowledged transfer percentages; only the final receipt confirms installation.
+    pub async fn install_resource_with_progress(
+        &self,
+        kind: ResourceKind,
+        path: &Path,
+        if_changed: bool,
+        report: impl Fn(u8) + Send + Sync + 'static,
+    ) -> Result<Installation, Failure> {
+        companion::TRANSFER
+            .scope(
+                std::sync::Arc::new(report),
+                self.install_resource(kind, path, if_changed),
+            )
+            .await
+    }
+
     /// Install only in the session captured before preparing the package.
     pub async fn install_resource(
         &self,

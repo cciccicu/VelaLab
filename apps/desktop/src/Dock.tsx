@@ -51,6 +51,7 @@ function unavailable(tab: Tab, ctl: Controller) {
       return { icon: Power, label: '开机后可查看实时日志', action: '开机', run: () => ctl.power('start') }
   }
   if (tab === 'logs') {
+    if (busy === 'start' || busy === 'restart' || running) return
     if (!status || busy) return { icon: LoaderCircle, label: '正在读取设备状态' }
     if (running || status.session) return
     return { icon: Logs, label: '设备尚未运行过', action: '开机', run: () => ctl.power('start') }
@@ -213,10 +214,10 @@ export function Dock({
       case 'logs':
         return (
           <LogViewer
-            key={status?.generation}
+            key={`${instance}/${status?.session}/${status?.generation}`}
             {...props}
             instance={instance}
-            waiting={ctl.running && (!token || !status || status.boot?.state === 'starting')}
+            waiting={!!ctl.busy || (ctl.running && (!token || !status || status.boot?.state === 'starting'))}
             disabled={!!token && status?.tools === false}
             paused={!!status?.paused}
             filter={logFilter?.generation === status?.generation ? logFilter : undefined}
