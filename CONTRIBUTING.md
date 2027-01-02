@@ -47,7 +47,11 @@ bash scripts/build-unix.sh --modules-only
 
 ## 提交改动
 
-`main` 分支跟踪最新稳定发布版本，日常开发与拉取请求请以 `dev` 分支为目标。
+- **分支约定**：`main` 分支跟踪最新稳定发布版本，已开启保护；日常开发与拉取请求请一律以 `dev` 分支为目标。
+- **跨仓与依赖联动**：
+  - 涉及 QEMU 芯片或外设模型时，请先向 [qemu-miwear](https://github.com/cciccicu/qemu-miwear/tree/velalab) 的 `velalab` 分支提 PR，合入后再更新本仓库的 [third_party/qemu/source.sh](third_party/qemu/source.sh)。
+  - 修改 [third_party/astrobox](third_party/astrobox/) 补丁时，请确认在干净的上游源码上执行 `-PrepareOnly` / `--modules-only` 可无冲突应用。
+  - 修改设备端 [emulator/guest](emulator/guest/) 时，请在 PR 中注明需要重编 `velalab-guest.elf`。
 
 尽量让一次改动解决一个明确的问题。在拉取请求里写清用户看到的变化、验证方法和结果。改命令或参数时，顺手更新[命令行参考](docs/CLI.md)、[MCP 示例](docs/EMULATOR-MCP.md)或相应的 [Skill](skills/)。
 
