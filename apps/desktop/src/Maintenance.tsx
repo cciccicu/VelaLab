@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import { Check, Copy, LoaderCircle, RefreshCw } from 'lucide-react'
 import type { Controller } from './useDevice'
 
 type Props = { ctl: Controller; busy: boolean; setBusy: (busy: boolean) => void }
@@ -27,32 +28,51 @@ type MoveHomeReport = {
   cleanup_error?: string | null
 }
 
+let cachedDataDir: DataDirStatus | undefined
+let cachedFirmwareCache: Cache | undefined
+let cachedUpdateStatus: UpdateStatus | undefined
+
 export function DataDirectory({ ctl, busy, setBusy }: Props) {
-  const [info, setInfo] = useState<DataDirStatus>()
-  const [target, setTarget] = useState('')
+  const [info, setInfo] = useState<DataDirStatus | undefined>(cachedDataDir)
+  const [target, setTarget] = useState(() => cachedDataDir?.current ?? '')
+  const [migrating, setMigrating] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const load = () => invoke<DataDirStatus>('data_dir_status').then((data) => {
+    cachedDataDir = data
     setInfo(data)
     setTarget((prev) => prev || data.current)
   })
   useEffect(() => { void load().catch((e) => setError(String(e))) }, [])
 
   async function pick() {
-    const picked = await invoke<string | null>('pick_folder', { title: '选择用户数据目录' }).catch(() => null)
-    if (picked) setTarget(picked)
+    setError('')
+    try {
+      const picked = await invoke<string | null>('pick_folder', { title: '选择用户数据目录' })
+      if (picked) {
+        // Picking a drive root (e.g. D:\ or /) cannot be used directly; suggest a velalab subfolder.
+        const isRoot = /^[a-zA-Z]:[\\/]?$/.test(picked) || picked === '/'
+        setTarget(isRoot ? picked.replace(/[\\/]?$/, picked.includes('\\') ? '\\velalab' : '/velalab') : picked)
+      }
+    } catch (e) {
+      setError('无法打开目录选择器 · ' + String(e))
+    }
   }
 
   async function apply(destination: string | null, migrate: boolean) {
+    const cleaned = destination == null ? null : destination.trim().replace(/^"+|"+$/g, '')
+    if (destination != null && !cleaned) return
     setBusy(true)
+    setMigrating(migrate)
     setError('')
     setNotice('')
     try {
-      const report = await invoke<MoveHomeReport>('move_data_dir', { destination, migrate })
+      const report = await invoke<MoveHomeReport>('move_data_dir', { destination: cleaned, migrate })
+      cachedFirmwareCache = undefined
       setTarget(report.current)
       setNotice(
         report.migrated
-          ? `已迁移并切换到 ${report.current}（运行中的 MCP 或 VS Code 扩展需重启生效）`
+          ? `已迁移并切换到 ${report.current}（MCP 与 VS Code 扩展会在下次操作自动生效）`
           : `已切换到 ${report.current}`,
       )
       if (report.cleanup_error) setError(report.cleanup_error)
@@ -61,31 +81,41 @@ export function DataDirectory({ ctl, busy, setBusy }: Props) {
     } catch (e) {
       setError(String(e))
     } finally {
+      setMigrating(false)
       setBusy(false)
     }
   }
 
   const locked = busy || Boolean(info?.env_override)
+  const cleanedTarget = target.trim().replace(/^"+|"+$/g, '')
   return <>
     <h3>用户数据目录</h3>
-    <p>保存所有模拟器实例、固件缓存和受管工具链。CLI、MCP、桌面端、VS Code 扩展与 Python SDK 共用同一配置。</p>
+    <p className="setting-desc">保存所有模拟器实例、固件缓存和受管工具链。CLI、MCP、桌面端、VS Code 扩展与 Python SDK 共用同一配置。迁移时请指定专用空子目录（如 D:\velalab），不要直接选择盘符根目录。</p>
     {info?.env_override && (
       <p className="error-line">当前进程设置了 VELALAB_HOME（{info.env_override}），请先取消该环境变量再修改全局数据目录。</p>
     )}
     {error && <p className="error-line">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+    {busy && (
+      <p role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <LoaderCircle size={14} className="spin" />
+        {migrating ? '正在迁移数据目录，跨盘复制较大镜像可能需要片刻…' : '正在切换数据目录…'}
+      </p>
+    )}
+    {!busy && notice && <p role="status">{notice}</p>}
     {info && <>
-      <p><small>当前位置：{info.current}</small></p>
-      <p><small>全局配置：{info.config_file}</small></p>
+      <dl className="info-card">
+        <div><dt>当前位置</dt><dd>{info.current}</dd></div>
+        <div><dt>全局配置</dt><dd>{info.config_file}</dd></div>
+      </dl>
       <div className="row">
-        <input value={target} disabled={locked} onChange={(e) => setTarget(e.target.value)} placeholder="输入或选择目标绝对路径" />
+        <input value={target} disabled={locked} onChange={(e) => setTarget(e.target.value)} placeholder="输入或选择专用空目录绝对路径（例如 D:\velalab）" />
         <button type="button" className="outline" disabled={locked} onClick={() => void pick()}>选择目录</button>
       </div>
       <div className="row" style={{ marginTop: 10 }}>
-        <button type="button" className="primary" disabled={locked || !target.trim()} onClick={() => void apply(target.trim(), true)}>
+        <button type="button" className="primary" disabled={locked || !cleanedTarget} onClick={() => void apply(cleanedTarget, true)}>
           迁移数据并切换
         </button>
-        <button type="button" className="outline" disabled={locked || !target.trim()} onClick={() => void apply(target.trim(), false)}>
+        <button type="button" className="outline" disabled={locked || !cleanedTarget} onClick={() => void apply(cleanedTarget, false)}>
           仅切换目录
         </button>
         {info.configured && (
@@ -99,10 +129,13 @@ export function DataDirectory({ ctl, busy, setBusy }: Props) {
 }
 
 export function FirmwareCache({ ctl, busy, setBusy }: Props) {
-  const [cache, setCache] = useState<Cache>()
+  const [cache, setCache] = useState<Cache | undefined>(cachedFirmwareCache)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const read = () => invoke<Cache>('firmware_cache').then(setCache)
+  const read = () => invoke<Cache>('firmware_cache').then((data) => {
+    cachedFirmwareCache = data
+    setCache(data)
+  })
   useEffect(() => { void read().catch((e) => setError(String(e))) }, [])
   async function remove(version: Version) {
     setBusy(true)
@@ -119,13 +152,14 @@ export function FirmwareCache({ ctl, busy, setBusy }: Props) {
       setBusy(false)
     }
   }
+  const entries = cache ? Object.entries(cache.files).filter(([, row]) => row.state !== 'missing') : []
   return <>
     <h3>固件下载包 {cache && ' · ' + size(cache.cached_bytes)}</h3>
-    <p>删除不会清除设备存档。恢复出厂设置需要本地原厂全量包，删除后需要重新提供。</p>
+    <p className="setting-desc">删除不会清除设备存档。恢复出厂设置需要本地原厂全量包，删除后需要重新提供。</p>
     {error && <p className="error-line">{error}</p>}
     {notice && <p role="status">{notice}</p>}
-    {cache && Object.entries(cache.files).map(([file, row]) => {
-      if (row.state === 'missing') return null
+    {cache && !entries.length && <p className="empty-hint">当前没有已缓存的固件下载包。</p>}
+    {entries.map(([file, row]) => {
       const names = row.versions.map(({ board, version }) => {
         const model = ctl.catalogue.models.find((m) => m.id === board)
         return (model?.name ?? board) + ' · ' + version
@@ -145,19 +179,23 @@ export type UpdateStatus = {
   tag: string
   download: string
   release: string
+  notes?: string[]
   available: boolean
   cached: boolean
   checked_at: string
 }
 
 export function UpdateCheck({ busy, setBusy }: Pick<Props, 'busy' | 'setBusy'>) {
-  const [info, setInfo] = useState<UpdateStatus>()
+  const [info, setInfo] = useState<UpdateStatus | undefined>(cachedUpdateStatus)
   const [error, setError] = useState('')
+  const [copied, setCopied] = useState('')
   async function run(force: boolean) {
-    setBusy(true)
+    if (force || !cachedUpdateStatus) setBusy(true)
     setError('')
     try {
-      setInfo(await invoke<UpdateStatus>('check_update', { force }))
+      const next = await invoke<UpdateStatus>('check_update', { force })
+      cachedUpdateStatus = next
+      setInfo(next)
     } catch (e) {
       setError(String(e))
     } finally {
@@ -165,25 +203,59 @@ export function UpdateCheck({ busy, setBusy }: Pick<Props, 'busy' | 'setBusy'>) 
     }
   }
   useEffect(() => { void run(false) }, [])
+  function copyUrl(label: string, url: string) {
+    void navigator.clipboard.writeText(url).then(() => {
+      setCopied(label)
+      window.setTimeout(() => setCopied((prev) => (prev === label ? '' : prev)), 1800)
+    })
+  }
   return <>
     <h3>版本与更新</h3>
-    <p>只读检查官网最新版本，不会自动覆盖安装。设置环境变量 VELALAB_NO_UPDATE_CHECK=1 可禁用启动时自动检查。</p>
+    <p className="setting-desc">只读检查官网最新版本，不会自动覆盖安装。设置环境变量 VELALAB_NO_UPDATE_CHECK=1 可禁用启动时自动检查。</p>
     {error && <p className="error-line">{error}</p>}
-    {info && <>
-      <p><small>当前版本：VelaLab {info.current}</small></p>
-      <p><small>最新版本：VelaLab {info.latest}{info.vsix ? `（VS Code 扩展 ${info.vsix}）` : ''}</small></p>
-      <p role="status">
-        {info.available
-          ? `发现新版本 VelaLab ${info.latest}，请前往官网下载升级：`
-          : '当前已是最新版本。'}
-      </p>
-      <p><small>下载页：{info.download}</small></p>
-      <p><small>发布说明：{info.release}</small></p>
-    </>}
-    <div className="row" style={{ marginTop: 10 }}>
+    {info && (
+      <>
+        <dl className="info-card">
+          <div><dt>当前版本</dt><dd>VelaLab {info.current}</dd></div>
+          <div>
+            <dt>最新版本</dt>
+            <dd>
+              VelaLab {info.latest}
+              {info.available ? <span className="badge new">有更新</span> : <span className="badge">已是最新</span>}
+            </dd>
+          </div>
+          <div><dt>下载地址</dt><dd>{info.download}</dd></div>
+          <div><dt>发布说明</dt><dd>{info.release}</dd></div>
+        </dl>
+        {!!info.notes?.length && (
+          <div className="update-notes">
+            <strong>{info.available ? `VelaLab ${info.latest} 更新内容` : `当前版本（${info.latest}）更新内容`}</strong>
+            <ul>
+              {info.notes.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </>
+    )}
+    <div className="row" style={{ marginTop: 12 }}>
       <button type="button" className="primary" disabled={busy} onClick={() => void run(true)}>
-        立即检查更新
+        <RefreshCw className={busy ? 'spin' : undefined} />
+        {busy ? '正在检查…' : '立即检查更新'}
       </button>
+      {info && (
+        <>
+          <button type="button" className="outline" onClick={() => copyUrl('download', info.download)}>
+            {copied === 'download' ? <Check /> : <Copy />}
+            {copied === 'download' ? '已复制链接' : '复制下载链接'}
+          </button>
+          <button type="button" className="outline" onClick={() => copyUrl('release', info.release)}>
+            {copied === 'release' ? <Check /> : <Copy />}
+            {copied === 'release' ? '已复制链接' : '复制发布说明'}
+          </button>
+        </>
+      )}
     </div>
   </>
 }

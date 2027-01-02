@@ -1,5 +1,4 @@
 use crate::{device, host, message, reload_host};
-use anyhow::bail;
 use serde_json::Value;
 use std::path::PathBuf;
 use velalab_device_io::offline::DataRequest;
@@ -84,22 +83,40 @@ pub async fn move_data_dir(
     destination: Option<String>,
     migrate: bool,
 ) -> Result<Value, String> {
-    disk(move || {
-        if migrate {
-            let running: Vec<String> = host()
+    if migrate {
+        let mut running: Vec<String> = disk(|| {
+            Ok(host()
                 .devices()?
                 .into_iter()
                 .filter_map(|item| item.ok())
                 .filter(|info| info.pid.is_some())
                 .map(|info| info.instance)
+                .collect())
+        })
+        .await?;
+        if official::SUPPORTED_HOST {
+            let official_running: Vec<String> = official::list()
+                .await
+                .map_err(message)?
+                .into_iter()
+                .filter_map(|entry| entry.result.ok())
+                .filter(|(_, status)| status.pid.is_some())
+                .map(|(device, _)| device.instance())
                 .collect();
-            if !running.is_empty() {
-                bail!(
-                    "请先停止运行中的模拟器实例再迁移数据目录：{}",
-                    running.join(", ")
-                );
-            }
+            running.extend(official_running);
         }
+        if !running.is_empty() {
+            return Err(format!(
+                "请先停止运行中的模拟器实例再迁移数据目录：{}",
+                running.join(", ")
+            ));
+        }
+    }
+
+    // Stop active UI status polling / handles before renaming or removing files.
+    crate::live::close_and_wait().await;
+
+    disk(move || {
         let target = match destination {
             Some(path) => PathBuf::from(path),
             None => velalab_paths::default_home()?,

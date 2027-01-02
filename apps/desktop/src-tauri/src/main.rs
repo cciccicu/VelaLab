@@ -36,7 +36,19 @@ fn build_host() -> anyhow::Result<Host> {
 }
 
 pub(crate) fn host() -> Arc<Host> {
-    HOST.get().unwrap().read().unwrap().clone()
+    let lock = HOST.get().unwrap();
+    if let Ok(expected) = velalab_paths::instances() {
+        let current = lock.read().unwrap().clone();
+        if current.instances_dir() == expected.as_path() {
+            return current;
+        }
+        if let Ok(next) = build_host() {
+            let next = Arc::new(next);
+            *lock.write().unwrap() = next.clone();
+            return next;
+        }
+    }
+    lock.read().unwrap().clone()
 }
 
 pub(crate) fn reload_host() -> anyhow::Result<()> {

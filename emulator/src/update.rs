@@ -17,6 +17,8 @@ struct Manifest {
     tag: String,
     download: String,
     release: String,
+    #[serde(default)]
+    notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,6 +36,8 @@ pub struct UpdateStatus {
     pub tag: String,
     pub download: String,
     pub release: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     pub available: bool,
     pub cached: bool,
     pub checked_at: String,
@@ -102,6 +106,7 @@ fn into_status(manifest: Manifest, checked_at: DateTime<Utc>, cached: bool) -> U
         tag,
         download: manifest.download,
         release: manifest.release,
+        notes: manifest.notes,
         available,
         cached,
         checked_at: checked_at.to_rfc3339(),
@@ -122,6 +127,7 @@ pub async fn check(force: bool) -> Result<UpdateStatus> {
                 vsix: String::new(),
                 download: "https://velalab.ccicc.icu/#download".into(),
                 release: "https://github.com/cciccicu/VelaLab/releases/latest".into(),
+                notes: Vec::new(),
                 available: false,
                 cached: true,
                 checked_at: now.to_rfc3339(),

@@ -110,6 +110,12 @@
   height: 2px;
   border-radius: 2px;
   background: var(--border);
+  transform-origin: center;
+  animation: tab-bar 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes tab-bar {
+  from { transform: scaleX(0.4); opacity: 0.4; }
+  to { transform: scaleX(1); opacity: 1; }
 }
 .tab-strip [data-current='true'][data-focus='true']::after {
   background: currentColor;
@@ -168,6 +174,9 @@
   height: 100%;
   overflow: auto;
   min-height: 0;
+  transition:
+    opacity 180ms ease,
+    filter 180ms ease;
 }
 .section-picker {
   display: none;
@@ -223,6 +232,7 @@
   gap: 9px;
   color: var(--muted);
   background: color-mix(in srgb, var(--bg) 54%, transparent);
+  animation: fade-in 160ms ease-out;
 }
 .tool-state strong {
   color: var(--fg);

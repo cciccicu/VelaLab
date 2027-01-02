@@ -6421,6 +6421,7 @@ dependencies = [
  "velalab-device-io",
  "velalab-emulator",
  "velalab-images",
+ "velalab-official",
  "velalab-paths",
  "velalab-project",
  "velalab-toolchain",
@@ -6552,6 +6553,7 @@ dependencies = [
  "velalab-device-io",
  "velalab-emulator",
  "velalab-official",
+ "velalab-paths",
 ]
 
 [[package]]
@@ -6575,6 +6577,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6655,6 +6658,7 @@ dependencies = [
  "velalab-device-io",
  "velalab-emulator",
  "velalab-official",
+ "velalab-paths",
  "velalab-project",
  "velalab-toolchain",
 ]

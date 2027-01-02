@@ -78,21 +78,24 @@ const radios = {
 const panels = { awake: '已点亮', off: '已熄灭', always_on: '息屏显示' }
 
 function StatusBar({ ctl, show }: { ctl: Controller; show: (target: Destination) => void }) {
-  const { running, busy, status, battery, token } = ctl
+  const { running, busy, binding, status, battery, token } = ctl
   const fault = status?.fault || status?.boot?.error?.message
+  const booting = busy === 'start' || busy === 'restart' || binding || (running && status?.boot?.state === 'starting')
   const label = busy
     ? { stop: '关机中', restart: '重启中', start: '开机中' }[busy] || '连接中'
-    : !running
-      ? '已关机'
-      : fault
-        ? '异常'
-        : status?.paused
-          ? '已暂停'
-          : status?.boot?.state === 'starting'
-            ? '启动中'
-            : token
-              ? '运行中'
-              : '未连接'
+    : binding
+      ? '连接中'
+      : !running
+        ? '已关机'
+        : fault
+          ? '异常'
+          : status?.paused
+            ? '已暂停'
+            : status?.boot?.state === 'starting'
+              ? '启动中'
+              : token
+                ? '运行中'
+                : '未连接'
   return (
     <div className="status-bar">
       <button
@@ -100,7 +103,7 @@ function StatusBar({ ctl, show }: { ctl: Controller; show: (target: Destination)
         data-hint={fault || '查看设备诊断'}
         onClick={() => show({ tab: 'diagnostics' })}
       >
-        <i className={fault ? 'fault' : running ? 'lit' : ''} />
+        <i className={fault ? 'fault' : booting ? 'booting' : running ? 'lit' : ''} />
         {label}
       </button>
       {running && (
@@ -212,6 +215,11 @@ function Workspace({
   const installer = useInstaller(ctl)
   const fault = ctl.status?.fault || ctl.status?.boot?.error?.message
   const [connections, setConnections] = useState<Partial<Record<Tab, boolean>>>({})
+  useEffect(() => {
+    setMark(null)
+    setPick(null)
+    setConnections({})
+  }, [ctl.token])
   const onConnection = useCallback((id: Tab, online: boolean) => {
     setConnections((prev) => ({ ...prev, [id]: online }))
   }, [])
@@ -319,7 +327,12 @@ function App() {
   const official = !!current?.official
   const layout = official ? sdkLayout : stockLayout
   const setLayout = official ? setSdkLayout : setStockLayout
-  const [page, open] = useState<DialogName>()
+  const [page, setPage] = useState<DialogName>()
+  const [settingsSection, setSettingsSection] = useState<string>()
+  const open = useCallback((next?: DialogName, section?: string) => {
+    setSettingsSection(next === 'settings' ? section : undefined)
+    setPage(next)
+  }, [])
   const [prefs, setPrefs] = useState(readPrefs)
   const arrange = (part: Partial<Layout>) => setLayout((prev) => ({ ...prev, ...part }))
   useEffect(() => {
@@ -368,10 +381,15 @@ function App() {
   useEffect(() => {
     void invoke<{ available: boolean; latest: string }>('check_update', { force: false })
       .then((info) => {
-        if (info.available) ctl.tell(`发现新版本 VelaLab ${info.latest}，可在「设置 → 更新」查看下载链接`)
+        if (info.available) {
+          ctl.tell(`发现新版本 VelaLab ${info.latest}`, {
+            label: '查看更新',
+            onClick: () => open('settings', '更新'),
+          })
+        }
       })
       .catch(() => undefined)
-  }, [])
+  }, [open])
   useEffect(() => {
     const query = matchMedia('(prefers-color-scheme: dark)')
     const listener = () => setSystem(query.matches)
@@ -430,7 +448,7 @@ function App() {
       <div className="workspace">
         {current && ctl.model ? (
           <Workspace
-            key={ctl.key}
+            key={ctl.instance}
             layout={layout}
             arrange={arrange}
             ctl={ctl}
@@ -466,6 +484,19 @@ function App() {
           <div className={'notice' + (notice.bad ? ' bad' : '')} role="status">
             {notice.bad ? <CircleAlert /> : <CheckCircle2 />}
             <span>{notice.text}</span>
+            {notice.action && (
+              <button
+                type="button"
+                className="outline notice-action"
+                onClick={() => {
+                  const run = notice.action!.onClick
+                  ctl.setNotice(undefined)
+                  run()
+                }}
+              >
+                {notice.action.label}
+              </button>
+            )}
             <button className="icon" aria-label="关闭提示" onClick={() => ctl.setNotice(undefined)}>
               <X />
             </button>
@@ -474,9 +505,16 @@ function App() {
       </div>
       {page && (
         <Dialogs
-          key={page + ':' + ctl.key}
+          key={
+            page === 'new' || page === 'official'
+              ? 'create'
+              : page === 'settings'
+                ? 'settings'
+                : page + ':' + ctl.instance
+          }
           ctl={ctl}
           page={page}
+          initialSection={settingsSection}
           onPage={open}
           prefs={prefs}
           change={change}

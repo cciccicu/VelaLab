@@ -49,9 +49,12 @@ const keys = {
   sport: ['运动键', Activity],
 } as const
 
+// Cache loaded skins per model so switching or restarting never flashes a bare frame.
+const skinCache = new Map<string, Skin | null>()
+
 export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
-  const { model, frame, frameError, token, fail, running, busy, status, operate } = ctl
-  const [skin, setSkin] = useState<Skin | null>(null)
+  const { model, frame, frameError, token, fail, running, busy, binding, status, operate } = ctl
+  const [skin, setSkin] = useState<Skin | null>(() => (model && !model.official ? (skinCache.get(model.id) ?? null) : null))
   const [picking, setPicking] = useState(false)
   const [ready, setReady] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -68,6 +71,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
   const body = shell ?? { width: w, height: h, x: 0, y: 0 }
   const {
     scale,
+    measured,
     adjust,
     auto,
     reset,
@@ -84,9 +88,18 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
   const online = !!token && !busy && !status?.paused && (!official || status?.boot?.state === 'ready')
   useEffect(() => {
     let live = true
-    if (official) return
+    if (official) {
+      setSkin(null)
+      return
+    }
+    if (skinCache.has(model!.id)) {
+      setSkin(skinCache.get(model!.id) ?? null)
+      return
+    }
+    setSkin(null)
     invoke<Skin | null>('skin', { model: model!.id })
       .then((s) => {
+        skinCache.set(model!.id, s)
         if (live) setSkin(s)
       })
       .catch((e) => {
@@ -95,7 +108,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
     return () => {
       live = false
     }
-  }, [model!.id])
+  }, [model!.id, official])
   useEffect(() => {
     if (!picking) return
     const cancel = (e: KeyboardEvent) => {
@@ -230,6 +243,10 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
       endScroll.current = () => {}
     }
   }, [online, token, frameError, ready, picking, prefs.raw, w, h, model!.crown])
+  // Reset canvas readiness when a session ends so restarts fade in cleanly without stale frames.
+  useEffect(() => {
+    if (!token) setReady(false)
+  }, [token])
   // Keep just the newest frame. Painting stays independent of React renders.
   useLayoutEffect(() => {
     const ctx = canvas.current!.getContext('2d', { alpha: false })!
@@ -239,7 +256,8 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
       first = true
     const paint = () => {
       scheduled = 0
-      const rgb = new Uint8Array(frame.last!)
+      if (!frame.last) return
+      const rgb = new Uint8Array(frame.last)
       for (let i = 0, p = 0; i < rgb.length; i += 3, p += 4) {
         rgba[p] = rgb[i]
         rgba[p + 1] = rgb[i + 1]
@@ -260,7 +278,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
       cancelAnimationFrame(scheduled)
       delete frame.draw
     }
-  }, [w, h, frame])
+  }, [w, h, frame, token])
   function localPoint(x: number, y: number, r: DOMRect): [number, number] {
     return [
       Math.max(0, Math.min(w - 1, Math.floor((x * w) / r.width))),
@@ -300,9 +318,14 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
         <div {...viewport}>
           <div
             className="watch-body"
-            style={{ width: body.width * scale, height: body.height * scale, transform }}
+            style={{
+              width: body.width * scale,
+              height: body.height * scale,
+              transform,
+              opacity: measured ? 1 : 0,
+            }}
           >
-            {shell && <img src={shell.body} draggable={false} />}
+            {shell && <img src={shell.body} draggable={false} className="skin-img" />}
             <div
               className="glass"
               style={{
@@ -318,7 +341,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
                 width={w}
                 height={h}
                 className={picking ? 'aim' : ''}
-                style={{ opacity: token && ready && !frameError ? 1 : 0 }}
+                style={{ opacity: token && ready && !frameError && !busy ? 1 : 0 }}
                 onPointerDown={down}
                 onPointerMove={(e) => {
                   if (e.pointerId !== pointer.current) return
@@ -345,10 +368,23 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
               )}
             </div>
           </div>
-          {(!token || frameError || !ready || sleep || status?.paused) && (
+          {(!token || frameError || !ready || booting || sleep || status?.paused || !!busy || binding) && (
             <div className="screen-cta">
-              {official && ctl.busy === 'start' ? (
-                <span>正在启动官方模拟器…</span>
+              {busy === 'start' || busy === 'restart' ? (
+                <span className="cta-pill">
+                  <LoaderCircle className="spin" />
+                  {official ? '正在启动官方模拟器…' : busy === 'restart' ? '正在重启…' : '正在开机…'}
+                </span>
+              ) : busy === 'stop' || busy === 'force' ? (
+                <span className="cta-pill">
+                  <LoaderCircle className="spin" />
+                  正在关机…
+                </span>
+              ) : binding ? (
+                <span className="cta-pill">
+                  <LoaderCircle className="spin" />
+                  连接中…
+                </span>
               ) : !token ? (
                 <button disabled={!!ctl.busy} onClick={() => void ctl.power(running ? 'connect' : 'start')}>
                   <Power />
@@ -365,7 +401,10 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
                   重连画面
                 </button>
               ) : booting || !ready ? (
-                <span>{booting ? '启动中' : '连接中'}</span>
+                <span className="cta-pill">
+                  <LoaderCircle className="spin" />
+                  {booting ? '启动中…' : '连接中…'}
+                </span>
               ) : (
                 <button onClick={() => ctl.operate('wake')}>
                   <Sun />
@@ -390,7 +429,7 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
           >
             <Power />
           </button>
-          {running && !token && (
+          {running && !token && !binding && !busy && (
             <button
               className="icon"
               aria-label="连接当前会话"

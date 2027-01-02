@@ -32,15 +32,24 @@ pub enum Config {
     },
 }
 
-fn ensure_no_running_instances() -> Result<()> {
+async fn ensure_no_running_instances() -> Result<()> {
     let host = emulator::local_host()?;
-    let running: Vec<String> = host
+    let mut running: Vec<String> = host
         .devices()?
         .into_iter()
         .filter_map(|item| item.ok())
         .filter(|info| info.pid.is_some())
         .map(|info| info.instance)
         .collect();
+    if official::SUPPORTED_HOST {
+        for entry in official::list().await? {
+            if let Ok((device, status)) = entry.result
+                && status.pid.is_some()
+            {
+                running.push(device.instance());
+            }
+        }
+    }
     if !running.is_empty() {
         bail!(
             "请先停止运行中的模拟器实例再迁移数据目录：{}",
@@ -51,7 +60,7 @@ fn ensure_no_running_instances() -> Result<()> {
 }
 
 impl Config {
-    pub fn run(self) -> Result<()> {
+    pub async fn run(self) -> Result<()> {
         match self {
             Self::Show { json } => {
                 let status = velalab_paths::home_status()?;
@@ -77,7 +86,7 @@ impl Config {
             } => {
                 let migrate = !no_move;
                 if migrate {
-                    ensure_no_running_instances()?;
+                    ensure_no_running_instances().await?;
                 }
                 let report = velalab_paths::move_home(&path, migrate)?;
                 print_move_report(&report, json)
@@ -85,7 +94,7 @@ impl Config {
             Self::ResetDataDir { no_move, json } => {
                 let migrate = !no_move;
                 if migrate {
-                    ensure_no_running_instances()?;
+                    ensure_no_running_instances().await?;
                 }
                 let default = velalab_paths::default_home()?;
                 let report = velalab_paths::move_home(&default, migrate)?;
@@ -114,7 +123,7 @@ fn print_move_report(report: &velalab_paths::MoveHomeReport, json: bool) -> Resu
         if let Some(err) = &report.cleanup_error {
             println!("清理提示      {err}");
         }
-        println!("提示：已在运行的 MCP 服务或 VS Code 扩展后端请重启后生效。");
+        println!("提示：MCP 与 VS Code 扩展会在下次操作自动生效；如已打开桌面端界面，请重启桌面端。");
     }
     Ok(())
 }

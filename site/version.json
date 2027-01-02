@@ -3,5 +3,11 @@
   "vsix": "0.4.3",
   "tag": "v0.4.3",
   "download": "https://velalab.ccicc.icu/#download",
-  "release": "https://github.com/cciccicu/VelaLab/releases/tag/v0.4.3"
+  "release": "https://github.com/cciccicu/VelaLab/releases/tag/v0.4.3",
+  "notes": [
+    "新增小米手环 12（r66 / r66nfc / r66tc）全栈支持（仅本地导入原厂全量固件）",
+    "全面适配 macOS 与 Windows 触控板双指滑动、捏合缩放与惯性抬手截断",
+    "桌面端支持开机实时 UART 日志流、资源安装进度条，以及全端只读检查更新",
+    "统一全端版本号校验，并新增 macOS Apple Silicon Python SDK wheel"
+  ]
 }

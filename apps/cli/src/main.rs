@@ -139,7 +139,7 @@ impl Action {
             Self::Watchface(args) => args.run(),
             Self::Lvgl(args) => args.run(),
             Self::Toolchain(action) => action.run().await,
-            Self::Config(action) => action.run(),
+            Self::Config(action) => action.run().await,
             Self::CheckUpdate(out) => {
                 let status = emulator::update::check(true).await?;
                 if out.json {
@@ -147,12 +147,26 @@ impl Action {
                 }
                 if status.available {
                     println!("发现新版本 VelaLab {}（当前 {}）", status.latest, status.current);
+                    if !status.notes.is_empty() {
+                        println!("更新内容：");
+                        for note in &status.notes {
+                            println!("  - {note}");
+                        }
+                    }
                     println!("下载地址：{}", status.download);
                     println!("发布说明：{}", status.release);
+                    #[cfg(windows)]
+                    println!("升级命令：irm https://velalab.ccicc.icu/install.ps1 | iex");
                     #[cfg(unix)]
                     println!("升级命令：curl -fsSL https://velalab.ccicc.icu/install.sh | sh");
                 } else {
                     println!("当前已是最新版本 VelaLab {}（最新 {}）", status.current, status.latest);
+                    if !status.notes.is_empty() {
+                        println!("当前版本更新内容：");
+                        for note in &status.notes {
+                            println!("  - {note}");
+                        }
+                    }
                 }
                 Ok(())
             }

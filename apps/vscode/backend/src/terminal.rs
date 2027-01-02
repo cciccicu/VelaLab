@@ -94,7 +94,7 @@ pub async fn handle(host: &Host, method: &str, params: Value, out: crate::Sender
             // The request can be cancelled while opening, reading or writing.
             // Keep the close handshake independent of the RPC lifetime.
             tokio::spawn(async move {
-                let mut shell = session.terminal().await?;
+                let mut shell = session.terminal_as("VS Code 扩展").await?;
                 let result = nsh(&mut shell, &mut rx, output).await;
                 result.and(shell.close().await)
             })

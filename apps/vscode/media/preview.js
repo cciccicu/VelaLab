@@ -246,21 +246,53 @@ function keys() {
   find('#keys').replaceChildren(...buttons)
 }
 
-function coords(e) {
-  const r = glass.getBoundingClientRect()
+function coordsAt(x, y, r) {
   const [w, h] = display.size
   return [
-    Math.max(0, Math.min(w - 1, Math.floor(((e.clientX - r.left) * w) / r.width))),
-    Math.max(0, Math.min(h - 1, Math.floor(((e.clientY - r.top) * h) / r.height))),
+    Math.max(0, Math.min(w - 1, Math.floor((x * w) / r.width))),
+    Math.max(0, Math.min(h - 1, Math.floor((y * h) / r.height))),
   ]
 }
+function coords(e) {
+  const r = glass.getBoundingClientRect()
+  return coordsAt(e.clientX - r.left, e.clientY - r.top, r)
+}
+let scrollGesture = null
+let scrollCoast = null
+function clearScrollCoast() {
+  if (!scrollCoast) return
+  clearTimeout(scrollCoast.timer)
+  scrollCoast = null
+}
+function finishScroll(enterCoast = false, mag = 0, signX = 0, signY = 0) {
+  if (!scrollGesture) return
+  clearTimeout(scrollGesture.timer)
+  const gestureToken = scrollGesture.token
+  scrollGesture = null
+  if (token && token === gestureToken) input('up')
+  if (enterCoast) {
+    clearScrollCoast()
+    scrollCoast = {
+      prevMag: mag,
+      signX,
+      signY,
+      timer: setTimeout(clearScrollCoast, 140),
+    }
+  }
+}
+function endScroll() {
+  clearScrollCoast()
+  finishScroll(false)
+}
 function release(e) {
+  if (!e) endScroll()
   if (pointer == null || (e && pointer !== e.pointerId)) return
   pointer = undefined
   input('up')
 }
 glass.onpointerdown = (e) => {
   if (state?.paused) return
+  endScroll()
   if (e.button === 2 && !picker.disabled) {
     send('pick', { xy: coords(e) })
     pick(false)
@@ -282,12 +314,81 @@ glass.onpointermove = (e) => {
 }
 glass.onpointerup = glass.onpointercancel = glass.onlostpointercapture = release
 glass.oncontextmenu = (e) => e.preventDefault()
-glass.onwheel = (e) => {
-  if (state?.paused) return
-  if (e.ctrlKey || e.metaKey || !token || !display?.crown || !e.deltaY) return
-  e.preventDefault()
-  input('wheel', { steps: Math.sign(e.deltaY) })
-}
+glass.addEventListener(
+  'wheel',
+  (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      endScroll()
+      return
+    }
+    if (state?.paused || !e.deltaX && !e.deltaY) return
+    const precise =
+      e.deltaMode === 0 &&
+      (scrollGesture !== null ||
+        scrollCoast !== null ||
+        e.deltaX !== 0 ||
+        !Number.isInteger(e.deltaY) ||
+        Math.abs(e.deltaY) < 40)
+    if (!precise) {
+      endScroll()
+      if (token && display?.crown && e.deltaY) {
+        e.preventDefault()
+        input('wheel', { steps: Math.sign(e.deltaY) })
+      }
+      return
+    }
+    if (!token || screenImage.hidden || !display || picking || pointer != null || pan) return
+    e.preventDefault()
+    const mag = Math.hypot(e.deltaX, e.deltaY)
+    const signX = Math.sign(e.deltaX)
+    const signY = Math.sign(e.deltaY)
+    if (scrollCoast) {
+      const reversed =
+        (scrollCoast.signX !== 0 && signX !== 0 && signX !== scrollCoast.signX) ||
+        (scrollCoast.signY !== 0 && signY !== 0 && signY !== scrollCoast.signY)
+      const reaccelerated = mag > scrollCoast.prevMag * 1.5 + 4
+      if (!reversed && !reaccelerated) {
+        scrollCoast.prevMag = Math.min(scrollCoast.prevMag, mag)
+        clearTimeout(scrollCoast.timer)
+        scrollCoast.timer = setTimeout(clearScrollCoast, 140)
+        return
+      }
+      clearScrollCoast()
+    }
+    const r = glass.getBoundingClientRect()
+    if (!r.width || !r.height) return
+    const now = performance.now()
+    if (!scrollGesture) {
+      const x = e.clientX - r.left
+      const y = e.clientY - r.top
+      const p = coordsAt(x, y, r)
+      scrollGesture = { token, x, y, last: p, timer: 0, movedAt: now, peak: mag, prevMag: mag, decay: 0 }
+      input('down', { xy: p })
+    } else {
+      scrollGesture.peak = Math.max(scrollGesture.peak, mag)
+      if (mag <= scrollGesture.prevMag + 0.5) scrollGesture.decay += 1
+      else scrollGesture.decay = 0
+      scrollGesture.prevMag = mag
+    }
+    scrollGesture.x = Math.max(0, Math.min(r.width, scrollGesture.x - e.deltaX))
+    scrollGesture.y = Math.max(0, Math.min(r.height, scrollGesture.y - e.deltaY))
+    const p = coordsAt(scrollGesture.x, scrollGesture.y, r)
+    if (p[0] !== scrollGesture.last[0] || p[1] !== scrollGesture.last[1]) {
+      scrollGesture.last = p
+      scrollGesture.movedAt = now
+      input('move', { xy: p })
+    }
+    const edgeStalled = now - scrollGesture.movedAt > 60
+    const momentumTail = scrollGesture.peak >= 12 && scrollGesture.decay >= 3 && mag < scrollGesture.peak * 0.25
+    if (edgeStalled || momentumTail) {
+      finishScroll(true, mag, signX, signY)
+      return
+    }
+    clearTimeout(scrollGesture.timer)
+    scrollGesture.timer = setTimeout(() => finishScroll(false), 70)
+  },
+  { passive: false },
+)
 window.addEventListener('blur', () => {
   release()
   endPan()
@@ -309,6 +410,7 @@ function highlight(bounds) {
 window.addEventListener('message', ({ data }) => {
   switch (data.type) {
     case 'reset':
+      endScroll()
       endPan()
       panMode(false)
       pick(false)

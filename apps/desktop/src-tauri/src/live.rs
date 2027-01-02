@@ -76,6 +76,20 @@ pub fn close() {
     crate::phone::shutdown();
 }
 
+pub async fn close_and_wait() {
+    let previous = ACTIVE.lock().unwrap().take();
+    crate::terminal::shutdown();
+    crate::phone::shutdown();
+    if let Some(mut binding) = previous {
+        binding.status.abort();
+        if let Some(frames) = binding.frames.take() {
+            frames.abort();
+            let _ = frames.await;
+        }
+        let _ = (&mut binding.status).await;
+    }
+}
+
 #[tauri::command]
 pub async fn bind(
     instance: String,

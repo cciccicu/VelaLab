@@ -74,7 +74,10 @@ export function poll(read, interval) {
     async function next() {
       try {
         const more = await read(valid)
-        if (valid() && more !== false) timer = setTimeout(next, interval)
+        if (valid() && more !== false) {
+          const delay = typeof more === 'number' && more > 0 ? more : interval
+          timer = setTimeout(next, delay)
+        }
       } catch (error) {
         if (valid()) note(error.message, true)
       }

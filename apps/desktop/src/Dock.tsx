@@ -41,22 +41,23 @@ interface Props {
 // logs, power controls and the other terminal sessions remain accessible.
 function unavailable(tab: Tab, ctl: Controller) {
   if (tab === 'diagnostics') return
-  const { token, running, busy, status } = ctl
+  const { token, running, busy, binding, status } = ctl
   if (ctl.current?.official) {
     if (tab !== 'logs' && status?.fault) return { icon: MonitorOff, label: '官方模拟器不可用', detail: status.fault }
     if (tab !== 'logs' && status?.boot?.state === 'starting')
-      return { icon: LoaderCircle, label: '官方模拟器正在启动' }
+      return { icon: LoaderCircle, spin: true, label: '官方模拟器正在启动' }
     if (running && token && (tab === 'logs' || (status?.boot?.state === 'ready' && !status.paused))) return
     if (tab === 'logs' && !running && !busy)
       return { icon: Power, label: '开机后可查看实时日志', action: '开机', run: () => ctl.power('start') }
   }
   if (tab === 'logs') {
     if (busy === 'start' || busy === 'restart' || running) return
-    if (!status || busy) return { icon: LoaderCircle, label: '正在读取设备状态' }
+    if (!status || busy) return { icon: LoaderCircle, spin: true, label: '正在读取设备状态' }
     if (running || status.session) return
     return { icon: Logs, label: '设备尚未运行过', action: '开机', run: () => ctl.power('start') }
   }
-  if (busy || !status) return { icon: LoaderCircle, label: busy === 'stop' ? '正在关机' : '正在连接设备' }
+  if (busy || binding || !status)
+    return { icon: LoaderCircle, spin: true, label: busy === 'stop' ? '正在关机' : busy === 'start' ? '正在开机' : '正在连接设备' }
   if (!running && tab === 'files') return
   if (status.paused && tab !== 'gdb' && tab !== 'uart')
     return { icon: Power, label: '设备已暂停', action: '继续运行', run: () => ctl.operate('resume') }
@@ -68,7 +69,7 @@ function unavailable(tab: Tab, ctl: Controller) {
   if (terminal && !status.debug)
     return { icon: TerminalSquare, label: '本次运行未启用调试端口', detail: '在此窗口重启设备即可启用' }
   if (tab === 'hardware' || terminal) return
-  if (status.boot?.state === 'starting') return { icon: LoaderCircle, label: '设备正在启动' }
+  if (status.boot?.state === 'starting') return { icon: LoaderCircle, spin: true, label: '设备正在启动' }
   if (tab === 'files' && !status.tools)
     return { icon: Folder, label: '未启用设备端调试工具', detail: '关机后可在实例配置中启用' }
   if (tab === 'inspect') {
@@ -118,7 +119,7 @@ function Page({
       </div>
       {active && state && (
         <div className="tool-state" role="status">
-          <state.icon size={24} strokeWidth={1.5} />
+          <state.icon size={24} strokeWidth={1.5} className={'spin' in state && state.spin ? 'spin' : undefined} />
           <strong>{state.label}</strong>
           {state.detail && <span>{state.detail}</span>}
           {state.run && (
@@ -198,7 +199,7 @@ export function Dock({
         )
       case 'phone':
         return (
-          <Phone key={status?.generation} {...props} xring={xring} bluetooth={status?.bluetooth ?? null} />
+          <Phone key={status?.generation ?? 0} {...props} xring={xring} bluetooth={status?.bluetooth ?? null} />
         )
       case 'diagnostics':
         return (
@@ -214,7 +215,7 @@ export function Dock({
       case 'logs':
         return (
           <LogViewer
-            key={`${instance}/${status?.session}/${status?.generation}`}
+            key={instance}
             {...props}
             instance={instance}
             waiting={!!ctl.busy || (ctl.running && (!token || !status || status.boot?.state === 'starting'))}

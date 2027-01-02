@@ -168,6 +168,7 @@ mount(
         note('该设备尚未运行过')
         return false
       }
+      let hadNew = false
       if (!guest(s.id)) {
         const data = await call('host')
         if (!valid()) return false
@@ -181,8 +182,9 @@ mount(
         if (!valid()) return false
         const append = s.cursor != null
         s.cursor = batch.cursor
-        if (s.loaded && !batch.entries.length && !batch.gap && !batch.truncated)
-          return live && !s.paused && s.cursor != null
+        hadNew = batch.entries.length > 0
+        if (s.loaded && !hadNew && !batch.gap && !batch.truncated)
+          return live && !s.paused && s.cursor != null ? 2000 : false
         if (!append) s.rows = []
         if (batch.gap) s.warning = '续读位置已变化，部分记录可能缺失或重复'
         else if (batch.truncated) s.warning = '已截断较早记录'
@@ -191,8 +193,10 @@ mount(
       }
       s.loaded = true
       render()
-      return live && !s.paused && s.cursor != null
-    }, 500)
+      if (!live || s.paused || s.cursor == null) return false
+      // Back off guest log polling to match Desktop UI and avoid MCP lock contention.
+      return hadNew ? 1000 : 2000
+    }, 1000)
     function play(reload = false) {
       reader.stop()
       if (reload) active.warning = ''

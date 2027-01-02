@@ -156,7 +156,7 @@ export function LogViewer({ filter, ...props }: Props) {
     if (filter) choose(filter.source)
   }, [filter])
   return visited.map((id) => (
-    <div key={props.token + '/' + id} hidden={source !== id} className="log-source">
+    <div key={guest(id) ? props.token + '/' + id : id} hidden={source !== id} className="log-source">
       <LogStream
         {...props}
         active={props.active && source === id}

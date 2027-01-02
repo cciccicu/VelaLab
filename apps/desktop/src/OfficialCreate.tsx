@@ -15,10 +15,15 @@ const shapes = [
   { value: 'pill-shaped', label: '胶囊形' },
 ]
 const key = (image: Image) => image.id + '@' + image.version
+let cachedPresets: Presets | undefined
+
+function defaultImage(rows?: Presets) {
+  return rows?.images.filter((row) => !row.experimental).sort((a, b) => b.version.localeCompare(a.version))[0]
+}
 
 export function useOfficialCreate(ctl: Controller, enabled: boolean) {
-  const [presets, setPresets] = useState<Presets>()
-  const [image, setImage] = useState<Image>()
+  const [presets, setPresets] = useState<Presets | undefined>(cachedPresets)
+  const [image, setImage] = useState<Image | undefined>(() => defaultImage(cachedPresets))
   const [runtime, setRuntime] = useState('')
   const [shape, setShape] = useState('circle')
   const [width, setWidth] = useState(466)
@@ -34,9 +39,10 @@ export function useOfficialCreate(ctl: Controller, enabled: boolean) {
     let live = true
     void invoke<Presets>('official_manage', { request: { action: 'presets' }, progress: new Channel() })
       .then((rows) => {
+        cachedPresets = rows
         if (!live) return
         setPresets(rows)
-        setImage(rows.images.filter((row) => !row.experimental).sort((a, b) => b.version.localeCompare(a.version))[0])
+        setImage((prev) => (prev && rows.images.some((r) => key(r) === key(prev)) ? prev : defaultImage(rows)))
       }).catch((e) => { if (live) setError(String(e)) })
     return () => { live = false }
   }, [enabled])

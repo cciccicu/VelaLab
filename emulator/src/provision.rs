@@ -61,7 +61,11 @@ pub(super) fn publish(tmp: tempfile::TempDir, dest: &Path) -> Result<()> {
         )?;
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    crate::writing(dest, "保存实例", fs::rename(tmp.path(), dest))?;
+    crate::writing(
+        dest,
+        &format!("保存实例（源 {}）", tmp.path().display()),
+        fs::rename(tmp.path(), dest),
+    )?;
     Ok(())
 }
 

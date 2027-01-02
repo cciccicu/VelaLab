@@ -246,7 +246,10 @@ impl Server {
     /// 统计当前固件缓存，按完整包去重。remove 仅移除指定机型、版本的受管全量包，不会删除本地源文件。
     #[tool(annotations(destructive_hint = true))]
     async fn emulator_firmware(&self, Parameters(p): Parameters<Firmware>) -> CallToolResult {
-        let host = self.host.clone();
+        let host = match self.host() {
+            Ok(host) => host,
+            Err(e) => return reply(Err(e), "firmware_cache_failed"),
+        };
         let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
             Ok(match p {
                 Firmware::List { model } => {
@@ -282,7 +285,11 @@ impl Server {
     async fn emulator_instances(&self, Parameters(p): Parameters<Instances>) -> CallToolResult {
         match p {
             Instances::List(filter) => {
-                reply(list(&self.host, filter).await, "instance_list_failed")
+                let result = match self.host() {
+                    Ok(host) => list(&host, filter).await,
+                    Err(e) => Err(e),
+                };
+                reply(result, "instance_list_failed")
             }
             Instances::Create {
                 instance,
@@ -294,7 +301,7 @@ impl Server {
                 let create = async {
                     let settings = ConfigUpdate::from(config.unwrap_or_default());
                     let created = self
-                        .host
+                        .host()?
                         .create(
                             &model,
                             version.as_deref(),

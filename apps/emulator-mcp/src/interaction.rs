@@ -143,7 +143,7 @@ impl Server {
     async fn device_screenshot(&self, Parameters(p): Parameters<Screenshot>) -> CallToolResult {
         let shot = async {
             let frame = self
-                .host
+                .host()?
                 .device(&p.instance)?
                 .session()?
                 .with_raw_screen(p.raw)
@@ -238,7 +238,11 @@ impl Server {
         Parameters(p): Parameters<Inputs>,
         ctx: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> CallToolResult {
-        let outcome = match self.host.device(&p.instance).and_then(|d| d.session()) {
+        let outcome = match self
+            .host()
+            .and_then(|host| host.device(&p.instance))
+            .and_then(|d| d.session())
+        {
             Ok(session) => {
                 session
                     .with_raw_screen(p.raw)

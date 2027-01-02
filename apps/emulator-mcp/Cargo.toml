@@ -17,6 +17,7 @@ base64.workspace = true
 rmcp = { version = "3.17", default-features = false, features = ["server", "macros", "base64", "transport-io", "transport-streamable-http-server"] }
 tokio = { workspace = true, features = ["net", "time"] }
 emulator = { workspace = true, features = ["api"] }
+velalab-paths.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

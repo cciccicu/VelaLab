@@ -142,7 +142,9 @@ pub(super) async fn sdk(version: Option<&str>, snap: &'static Snapshot) -> Resul
     fs::write(dir.join(".canopus-commit"), format!("{}\n", snap.commit))?;
     super::validate_sdk(version, &dir, Some(snap.commit))?;
     ensure!(dir.join("targets").is_dir(), "下载的 SDK 缺少 targets");
-    fs::rename(&dir, &dest).with_context(|| format!("保存 SDK {}", dest.display()))
+    fs::rename(&dir, &dest).with_context(|| {
+        format!("保存 SDK {} -> {}", dir.display(), dest.display())
+    })
 }
 
 #[cfg(windows)]
@@ -243,7 +245,9 @@ async fn llvm() -> Result<()> {
     unpack_llvm(&archive, &dir, &prefix).await?;
     // Executing a binary in the staging directory can prevent Windows from
     // renaming it. Publish the verified archive first, then probe in place.
-    fs::rename(&dir, &dest).with_context(|| format!("保存工具链 {}", dest.display()))?;
+    fs::rename(&dir, &dest).with_context(|| {
+        format!("保存工具链 {} -> {}", dir.display(), dest.display())
+    })?;
     for tool in ["clang", "ld.lld", "llvm-ar"] {
         let file = dest.join("bin").join(executable(tool));
         let version = process::probe(&file, &dest, &["--version"]).await?;
@@ -385,7 +389,9 @@ async fn windows_rust() -> Result<()> {
         })
         .await??;
     }
-    fs::rename(&root, &dest).with_context(|| format!("保存 Rust {}", dest.display()))?;
+    fs::rename(&root, &dest).with_context(|| {
+        format!("保存 Rust {} -> {}", root.display(), dest.display())
+    })?;
     for tool in ["cargo", "rustc"] {
         let path = dest.join("bin").join(executable(tool));
         let version = process::probe(&path, &dest, &["--version"]).await?;

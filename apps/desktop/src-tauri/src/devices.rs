@@ -252,9 +252,12 @@ pub async fn operate(
 }
 
 #[tauri::command]
-pub async fn pick_folder(window: tauri::Window) -> Option<String> {
-    rfd::AsyncFileDialog::new()
-        .set_parent(&window)
+pub async fn pick_folder(window: tauri::Window, title: Option<String>) -> Option<String> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_parent(&window);
+    if let Some(title) = title {
+        dialog = dialog.set_title(title);
+    }
+    dialog
         .pick_folder()
         .await
         .map(|file| file.path().display().to_string())

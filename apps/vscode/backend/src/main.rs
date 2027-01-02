@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io::{BufRead, Write},
+    sync::RwLock,
 };
 use tokio::sync::{mpsc, oneshot};
 use velalab_project::SelectionError;
@@ -136,9 +137,30 @@ async fn dispatch(
     .map_err(failure)
 }
 
+struct HostCache(RwLock<emulator::Host>);
+
+impl HostCache {
+    fn new() -> Result<Self> {
+        Ok(Self(RwLock::new(emulator::local_host()?)))
+    }
+
+    fn current(&self) -> Result<emulator::Host> {
+        let expected = velalab_paths::instances()?;
+        {
+            let guard = self.0.read().unwrap();
+            if guard.instances_dir() == expected.as_path() {
+                return Ok(guard.clone());
+            }
+        }
+        let next = emulator::local_host()?;
+        *self.0.write().unwrap() = next.clone();
+        Ok(next)
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    let host = emulator::local_host()?;
+    let hosts = HostCache::new()?;
     let (out, rx) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
         if let Err(error) = write_frames(rx) {
@@ -183,9 +205,16 @@ async fn main() -> Result<()> {
         requests.retain(|_, cancel| !cancel.is_closed());
         let (cancel, cancelled) = oneshot::channel();
         requests.insert(id, cancel);
-        let host = host.clone();
+        let host = hosts.current();
         let out = out.clone();
         tokio::spawn(async move {
+            let host = match host {
+                Ok(host) => host,
+                Err(error) => {
+                    let _ = out.send(json!({"jsonrpc":"2.0","id":id,"error":failure(error)}));
+                    return;
+                }
+            };
             // Let the current gesture release before stopping an input sequence.
             let result = if msg.method == "device/actions" {
                 device::actions(&host, msg.params, cancelled)

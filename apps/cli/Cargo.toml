@@ -22,6 +22,7 @@ clap = { workspace = true, features = ["unicode"] }
 unicode-width = "0.1"
 tokio = { workspace = true, features = ["signal"] }
 emulator.workspace = true
+official.workspace = true
 artifacts.workspace = true
 velalab-paths.workspace = true
 velalab-project.workspace = true

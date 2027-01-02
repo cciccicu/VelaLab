@@ -4,7 +4,7 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { modelLabel, type Catalogue, type Device, type Status } from './api'
 
 type Update = { status?: Status; error?: string }
-export type Notice = { text: string; bad: boolean }
+export type Notice = { text: string; bad: boolean; action?: { label: string; onClick: () => void } }
 export type Binding = { device: Device; key: string }
 export type FrameSink = { last?: ArrayBuffer; draw?: (data: ArrayBuffer) => void }
 
@@ -15,6 +15,7 @@ export function useDevice(hardwareVisible: boolean) {
   const [selection, setSelection] = useState<Binding>()
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState('')
+  const [binding, setBinding] = useState(false)
   const [status, setStatus] = useState<Status>()
   const [token, setToken] = useState('')
   const [notice, setNotice] = useState<Notice>()
@@ -25,16 +26,23 @@ export function useDevice(hardwareVisible: boolean) {
   const [frameError, setFrameError] = useState('')
   const [frameAttempt, setFrameAttempt] = useState(0)
   const fail = useCallback((e: unknown) => setNotice({ bad: true, text: String(e) }), [])
-  const tell = useCallback((text: string) => setNotice({ bad: false, text }), [])
+  const tell = useCallback((text: string, action?: Notice['action']) => setNotice({ bad: false, text, action }), [])
   const current = selection?.device
   const instance = current?.instance || ''
   const running = status?.running ?? !!current?.pid
   const model = catalogue.models.find((m) => m.id === current?.model)
 
-  const select = useCallback((device?: Device) => {
+  const select = useCallback((device?: Device, sameInstance = false) => {
     setNotice(undefined)
-    setStatus(undefined)
+    if (sameInstance && device) {
+      setStatus((prev) =>
+        prev ? { ...prev, running: Boolean(device.pid), pid: device.pid } : undefined,
+      )
+    } else {
+      setStatus(undefined)
+    }
     setToken('')
+    setBinding(Boolean(device?.pid))
     sample.current++
     setReadings([])
     setHardwareError('')
@@ -53,7 +61,9 @@ export function useDevice(hardwareVisible: boolean) {
     else if (!target) list.issues.unshift(initial ? '未找到指定设备 ' + initial : '--instance 缺少实例标识')
     setCatalogue(list)
     // Reopen stopped devices on refresh. A newly created device may reuse the same key.
-    if (force || !target?.pid || target.instance !== instance || target.pid !== current?.pid) select(target)
+    if (force || !target?.pid || target.instance !== instance || target.pid !== current?.pid) {
+      select(target, target?.instance === instance)
+    }
     if (list.issues.length) fail(list.issues.join(' · '))
   }
   useEffect(() => {
@@ -88,7 +98,8 @@ export function useDevice(hardwareVisible: boolean) {
       }
       if (error) fail(error)
     }
-    if (selection || loaded)
+    if (selection || loaded) {
+      if (selection?.device.pid) setBinding(true)
       void invoke<boolean>('bind', { instance, token: key, running: !!current?.pid, updates })
         .then((connected) => {
           if (live && connected && !ended) setToken(key)
@@ -96,6 +107,12 @@ export function useDevice(hardwareVisible: boolean) {
         .catch((e) => {
           if (live) fail(e)
         })
+        .finally(() => {
+          if (live) setBinding(false)
+        })
+    } else {
+      setBinding(false)
+    }
     return () => {
       live = false
     }
@@ -162,7 +179,7 @@ export function useDevice(hardwareVisible: boolean) {
 
   useEffect(() => {
     if (!notice || notice.bad) return
-    const timer = setTimeout(() => setNotice(undefined), 4200)
+    const timer = setTimeout(() => setNotice(undefined), notice.action ? 9000 : 4200)
     return () => clearTimeout(timer)
   }, [notice])
   async function power(action: string, batteryLevel?: number) {
@@ -208,6 +225,7 @@ export function useDevice(hardwareVisible: boolean) {
     model,
     loaded,
     busy,
+    binding,
     battery: !current?.official && token && (hardwareError ? '读取失败' : batteryLabel(readings)),
     readings,
     hardwareError,

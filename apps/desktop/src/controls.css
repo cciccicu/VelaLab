@@ -14,6 +14,9 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.tooltip:popover-open {
+  animation: appear 110ms ease-out;
+}
 .picker {
   min-width: 0;
 }
@@ -94,11 +97,21 @@
 }
 .popup:popover-open,
 .file-popup:popover-open {
-  animation: appear 100ms ease-out;
+  animation: popover-in 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 @keyframes appear {
   from {
     opacity: 0;
+  }
+}
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 .picker-popup:popover-open {

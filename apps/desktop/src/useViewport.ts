@@ -19,8 +19,11 @@ export function useViewport(instance: string, width: number, height: number) {
   const x = clamp(camera.x * scale, Math.max(0, (width * scale - size.w) / 2))
   const y = clamp(camera.y * scale, Math.max(0, (height * scale - size.h) / 2))
   useLayoutEffect(() => {
+    const el = view.current!
+    const rect = el.getBoundingClientRect()
+    if (rect.width && rect.height) setSize({ w: rect.width, h: rect.height })
     const observer = new ResizeObserver(([{ contentRect: r }]) => setSize({ w: r.width, h: r.height }))
-    observer.observe(view.current!)
+    observer.observe(el)
     return () => observer.disconnect()
   }, [])
   useEffect(() => {
@@ -79,6 +82,7 @@ export function useViewport(instance: string, width: number, height: number) {
 
   return {
     scale,
+    measured: size.w > 0 && size.h > 0,
     adjust,
     auto: camera.zoom === null,
     reset: (zoom: number | null) => setCamera({ ...center, zoom }),

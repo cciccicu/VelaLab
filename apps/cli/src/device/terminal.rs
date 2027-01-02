@@ -10,7 +10,7 @@ pub async fn shell(d: &Session, command: Option<String>) -> Result<()> {
         stdout.flush()?;
         return Ok(());
     }
-    let mut term = d.terminal().await?;
+    let mut term = d.terminal_as("CLI 终端（velalab）").await?;
     let result = interact(&mut term).await;
     // A broken output pipe or unreadable stdin must not keep the firmware
     // terminal busy until its idle lease runs out.

@@ -28,6 +28,7 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::{Arc, RwLock};
 
 /// Keep the instance separate from the action-specific arguments on the wire.
 #[derive(Deserialize, JsonSchema)]
@@ -48,17 +49,31 @@ struct Options {
 
 #[derive(Clone)]
 struct Server {
-    host: Host,
+    host: Arc<RwLock<Host>>,
     router: ToolRouter<Self>,
 }
 
 impl Server {
+    /// Reload the cached Host whenever the configured user data directory changes.
+    fn host(&self) -> anyhow::Result<Host> {
+        let expected = velalab_paths::instances()?;
+        {
+            let guard = self.host.read().unwrap();
+            if guard.instances_dir() == expected.as_path() {
+                return Ok(guard.clone());
+            }
+        }
+        let next = local_host()?;
+        *self.host.write().unwrap() = next.clone();
+        Ok(next)
+    }
+
     async fn on_device<F: Future<Output = anyhow::Result<Value>>>(
         &self,
         name: &str,
         operation: impl FnOnce(Device) -> F,
     ) -> CallToolResult {
-        let result = match self.host.device(name) {
+        let result = match self.host().and_then(|host| host.device(name)) {
             Ok(device) => operation(device).await,
             Err(e) => Err(e),
         };
@@ -172,7 +187,7 @@ impl ServerHandler for Server {
 async fn main() -> anyhow::Result<()> {
     let options = Options::parse();
     let server = Server {
-        host: local_host()?,
+        host: Arc::new(RwLock::new(local_host()?)),
         router: Server::tools(),
     };
     if let Some(port) = options.http {

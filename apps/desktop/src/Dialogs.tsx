@@ -88,14 +88,18 @@ function Switch({
 type Props = {
   ctl: Controller
   page: DialogName
+  initialSection?: string
   onPage: (page?: DialogName) => void
   prefs: Preferences
   change: (p: Partial<Preferences>) => void
   resetLayout: () => void
 }
 
-export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props) {
-  const [section, setSection] = useState('外观与布局')
+export function Dialogs({ ctl, page, initialSection, onPage, prefs, change, resetLayout }: Props) {
+  const [section, setSection] = useState(initialSection ?? '外观与布局')
+  useEffect(() => {
+    if (initialSection) setSection(initialSection)
+  }, [initialSection])
   const system = page === 'system'
   const ref = useRef<HTMLDialogElement>(null)
   const [busy, setBusy] = useState(false)
@@ -116,6 +120,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
     return choices.find((m) => m.id === ctl.model?.variant?.primary) ?? choices[0]
   })
   const [showExtra, setShowExtra] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(config)
   const [version, setVersion] = useState(model.versions[0])
   const [editedName, setEditedName] = useState<string>()
   const [ota, setOta] = useState('')
@@ -147,6 +152,9 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
     setOta('')
     if (!editedName?.trim()) setEditedName(undefined)
   }
+  useEffect(() => {
+    setError('')
+  }, [page])
   useEffect(() => {
     const modal = ref.current!
     modal.showModal()
@@ -308,7 +316,8 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
             ))}
           </nav>
         )}
-        <div className={system ? 'dialog-content system-content' : 'dialog-content'} key={section}>
+        <div className={system ? 'dialog-content system-content' : 'dialog-content'}>
+          <div key={settings ? section : page} className={system ? 'system-pane-wrap' : 'dialog-pane'}>
           {sdk && !busy && (
             <p>官方模拟器仅支持快应用，不支持 Canopus 和表盘。通用 SDK 镜像的系统接口和外设行为可能与目标机型不同，日常调试建议选择真机固件模拟器。</p>
           )}
@@ -365,15 +374,17 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                 value={!!prefs.screenshotDir}
                 onChange={(v) => (v ? void chooseFolder() : change({ screenshotDir: undefined }))}
               />
-              {prefs.screenshotDir && (
-                <div className="row">
-                  <input readOnly value={prefs.screenshotDir} title={prefs.screenshotDir} />
-                  <button type="button" className="outline" onClick={chooseFolder}>
-                    <FolderOpen />
-                    更改
-                  </button>
+              <div className="collapsible" data-open={!!prefs.screenshotDir} inert={!prefs.screenshotDir}>
+                <div className="collapsible-inner">
+                  <div className="row" style={{ marginBottom: 8 }}>
+                    <input readOnly value={prefs.screenshotDir ?? ''} title={prefs.screenshotDir} />
+                    <button type="button" className="outline" onClick={chooseFolder}>
+                      <FolderOpen />
+                      更改
+                    </button>
+                  </div>
                 </div>
-              )}
+              </div>
               <small>保存 PNG 原尺寸画面，不包含表壳和调试标记。</small>
             </>
           )}
@@ -385,23 +396,25 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                 value={prefs.shortcuts}
                 onChange={(shortcuts) => change({ shortcuts })}
               />
-              {[
-                ['截取屏幕', modifier, 'Shift', 'S'],
-                ['显示或隐藏设备栏', modifier, 'B'],
-                ['打开设置', modifier, ','],
-                ['显示或隐藏底栏', modifier, 'J'],
-                ['打开对应的调试工具', modifier, '1 – 9、0'],
-                ['定位当前工具的搜索框或文件路径', modifier, 'F'],
-              ].map(([action, ...keys]) => (
-                <div className="switch-row" key={action}>
-                  {action}
-                  <span className="keycap-row">
-                    {keys.map((key) => (
-                      <kbd key={key}>{key}</kbd>
-                    ))}
-                  </span>
-                </div>
-              ))}
+              <div className="shortcut-list" data-disabled={!prefs.shortcuts}>
+                {[
+                  ['截取屏幕', modifier, 'Shift', 'S'],
+                  ['显示或隐藏设备栏', modifier, 'B'],
+                  ['打开设置', modifier, ','],
+                  ['显示或隐藏底栏', modifier, 'J'],
+                  ['打开对应的调试工具', modifier, '1 – 9、0'],
+                  ['定位当前工具的搜索框或文件路径', modifier, 'F'],
+                ].map(([action, ...keys]) => (
+                  <div className="switch-row" key={action}>
+                    {action}
+                    <span className="keycap-row">
+                      {keys.map((key) => (
+                        <kbd key={key}>{key}</kbd>
+                      ))}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </>
           )}
           {system && (
@@ -511,77 +524,98 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                   />
                 </label>
                 {create && localOnly && firmwareFile}
-                <details open={config}>
-                  <summary>
+                <div className="advanced-section">
+                  <button
+                    type="button"
+                    className="advanced-toggle"
+                    aria-expanded={advancedOpen}
+                    onClick={() => setAdvancedOpen((v) => !v)}
+                  >
+                    <span>高级选项</span>
                     <ChevronDown />
-                    高级选项
-                  </summary>
-                  {create && (
-                    <>
-                      {variants.some((m) => m.variant?.advanced) && (
-                        <Switch
-                          label="显示特殊版本"
-                          detail="在设备版本中显示更多地区版和限定版。"
-                          value={showExtra}
-                          onChange={(show) => {
-                            setShowExtra(show)
-                            if (!show && model.variant?.advanced) selectBoard(model.variant.primary)
-                          }}
-                        />
-                      )}
-                      {!localOnly && firmwareFile}
-                    </>
-                  )}
-                  <div className="field inline">
-                    <span>设备端调试工具</span>
-                    <Picker<Service>
-                      label="设备端调试工具"
-                      value={service}
-                      onChange={setService}
-                      options={[
-                        { value: 'enabled', label: '启用' },
-                        ...(!create ? [{ value: 'disabled' as const, label: '停用，保留配置' }] : []),
-                        { value: 'removed', label: create ? '不安装' : '移除工具与初始化配置' },
-                      ]}
-                    />
-                  </div>
-                  <small>设备系统设置、交互终端、文件和应用数据管理需要启用调试工具。</small>
-                  {service === 'enabled' && (
-                    <>
-                      <Switch
-                        label="自动初始化"
-                        detail="首次开机时确认虚拟配对、跳过教程并设置初始语言"
-                        value={setup}
-                        onChange={setSetup}
-                      />
-                      {setup && (
-                        <div className="field inline">
-                          <span>初始语言</span>
-                          <Picker
-                            label="初始语言"
-                            value={languages.has(language) ? language : ''}
-                            onChange={setLanguage}
-                            options={[
-                              ...Array.from(languages, ([value, label]) => ({ value, label })),
-                              { value: '', label: '其他语言' },
-                            ]}
-                          />
+                  </button>
+                  <div className="collapsible" data-open={advancedOpen} inert={!advancedOpen}>
+                    <div className="collapsible-inner">
+                      <div className="advanced-card">
+                        {create && variants.some((m) => m.variant?.advanced) && (
+                          <div className="adv-item">
+                            <Switch
+                              label="显示特殊版本"
+                              detail="在设备版本中显示更多地区版和限定版。"
+                              value={showExtra}
+                              onChange={(show) => {
+                                setShowExtra(show)
+                                if (!show && model.variant?.advanced) selectBoard(model.variant.primary)
+                              }}
+                            />
+                          </div>
+                        )}
+                        {create && !localOnly && (
+                          <div className="adv-item">{firmwareFile}</div>
+                        )}
+                        <div className="adv-item">
+                          <div className="field inline">
+                            <span>
+                              设备端调试工具
+                              <small>系统设置、终端、文件与数据管理需要启用</small>
+                            </span>
+                            <Picker<Service>
+                              label="设备端调试工具"
+                              value={service}
+                              onChange={setService}
+                              options={[
+                                { value: 'enabled', label: '启用' },
+                                ...(!create ? [{ value: 'disabled' as const, label: '停用，保留配置' }] : []),
+                                { value: 'removed', label: create ? '不安装' : '移除工具与初始化配置' },
+                              ]}
+                            />
+                          </div>
                         </div>
-                      )}
-                      {setup && !languages.has(language) && (
-                        <label className="field inline">
-                          语言代码
-                          <input
-                            value={language}
-                            placeholder="例如 es_ES"
-                            required
-                            onChange={(e) => setLanguage(e.target.value)}
-                          />
-                        </label>
-                      )}
-                    </>
-                  )}
-                </details>
+                        <div className="collapsible" data-open={service === 'enabled'} inert={service !== 'enabled'}>
+                          <div className="collapsible-inner">
+                            <div className="adv-item">
+                              <Switch
+                                label="自动初始化"
+                                detail="首次开机时确认虚拟配对、跳过教程并设置初始语言"
+                                value={setup}
+                                onChange={setSetup}
+                              />
+                            </div>
+                            <div className="collapsible" data-open={service === 'enabled' && setup} inert={!(service === 'enabled' && setup)}>
+                              <div className="collapsible-inner">
+                                <div className="adv-item">
+                                  <div className="field inline">
+                                    <span>初始语言</span>
+                                    <Picker
+                                      label="初始语言"
+                                      value={languages.has(language) ? language : ''}
+                                      onChange={setLanguage}
+                                      options={[
+                                        ...Array.from(languages, ([value, label]) => ({ value, label })),
+                                        { value: '', label: '其他语言' },
+                                      ]}
+                                    />
+                                  </div>
+                                  {!languages.has(language) && (
+                                    <label className="field inline adv-sub">
+                                      <span>语言代码</span>
+                                      <input
+                                        value={language}
+                                        placeholder="例如 es_ES"
+                                        required={service === 'enabled' && setup}
+                                        onChange={(e) => setLanguage(e.target.value)}
+                                      />
+                                    </label>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </>,
             )}
           {page === 'delete' && <p>确定删除「{name}」和它的全部存档？此操作无法撤销。</p>}
@@ -594,6 +628,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
               正在处理…
             </div>
           )}
+          </div>
         </div>
         {!(create && busy) && (
           <footer>

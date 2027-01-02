@@ -412,7 +412,7 @@ function Report({ kind, data, openTaskLogs }: Response & Pick<Props, 'openTaskLo
 
 export function Diagnostics(props: Props) {
   if (!props.instance) return <div className="diag-empty">请先选择设备</div>
-  return <DiagnosticPanel key={props.instance + '/' + props.token} {...props} />
+  return <DiagnosticPanel key={props.instance} {...props} />
 }
 
 function DiagnosticPanel({ instance, token, raw, active, status, overview, openTaskLogs }: Props) {
