@@ -14,6 +14,7 @@ import { registerResources } from './resources'
 import { registerFiles } from './files'
 import { registerPanels } from './panels'
 import { registerPreview } from './preview'
+import { checkForUpdates, verifyCoreVersion } from './update'
 
 const prefix = 'velalab.'
 const set = (key: string, value: unknown) => vscode.commands.executeCommand('setContext', prefix + key, value)
@@ -63,6 +64,7 @@ export function activate(context: vscode.ExtensionContext) {
   job.name = 'VelaLab · 构建和部署'
   job.tooltip = '查看 VelaLab 输出'
   let available = false
+  let coreVersion: string | undefined
   subscriptions.push(workspace, terminals, client, deviceList, deviceView)
   registerPreview(workspace)
   registerInspector(workspace)
@@ -113,11 +115,16 @@ export function activate(context: vscode.ExtensionContext) {
     workspace.select()
     available = await client.discover()
     if (!available) {
+      coreVersion = undefined
       project.clear()
       devices.items = []
     }
     render()
     await Promise.all([refreshProject(), refreshDevices()])
+    if (available) {
+      coreVersion = await verifyCoreVersion(context, client)
+      void checkForUpdates(context, false, coreVersion)
+    }
   }
 
   async function perform<T>(job: () => Promise<T> | T) {
@@ -277,6 +284,7 @@ export function activate(context: vscode.ExtensionContext) {
   register('activeDebugger', () => terminals.showDebugger())
   register<vscode.Uri>('install', (uri) => devices.installFile(uri instanceof vscode.Uri ? uri : undefined))
   register('output', () => client.output.show())
+  register('checkUpdate', () => checkForUpdates(context, true, coreVersion))
 
   function watchFolder() {
     const folder = project.folder

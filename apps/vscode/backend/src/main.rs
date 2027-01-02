@@ -117,6 +117,7 @@ async fn dispatch(
             .await
         }
         _ if method.starts_with("project/") => project::handle(method, msg.params).await,
+        "host/version" => Ok(json!({"version": env!("CARGO_PKG_VERSION")})),
         "device/officialPresets" => sdk::presets().await,
         _ if method.starts_with("device/")
             && msg.params["id"].as_str().is_some_and(official::is_official) =>

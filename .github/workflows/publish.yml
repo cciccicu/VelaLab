@@ -67,7 +67,8 @@ jobs:
           mv velalab-*.vsix velalab.vsix
           # pip uses the version and ABI tags in wheel filenames.
           sha256sum VelaLab-* velalab.vsix velalab-"$VERSION"-*-win_amd64.whl \
-            velalab-"$VERSION"-*manylinux*x86_64.whl > SHA256SUMS
+            velalab-"$VERSION"-*manylinux*x86_64.whl \
+            velalab-"$VERSION"-*macosx*arm64.whl > SHA256SUMS
       - name: 将标签指向构建所用的提交，上传附件并设为 Latest
         run: |
           notes="docs/releases/$VERSION.md"

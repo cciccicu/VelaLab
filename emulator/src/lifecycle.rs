@@ -65,6 +65,8 @@ pub(crate) struct Endpoints {
 #[derive(Serialize, Deserialize, Debug)]
 pub(crate) struct Run {
     pub(crate) instance_id: uuid::Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     pub session: String,
     pub pid: u32,
     pub created: f64,
@@ -796,6 +798,7 @@ mod tests {
         let pid = std::process::id();
         let run = Run {
             instance_id: d.config.instance_id,
+            version: Some(env!("CARGO_PKG_VERSION").to_owned()),
             session: session.into(),
             pid,
             created: process_time(pid)?.context("缺少测试进程")? as f64,

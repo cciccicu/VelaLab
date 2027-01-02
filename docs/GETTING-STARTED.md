@@ -16,10 +16,10 @@
 | macOS | [Apple Silicon](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-macOS-arm64.tar.gz)。含核心和桌面应用，使用前先准备[运行依赖](#macos) |
 | Linux x86_64 | Debian / Ubuntu 下载 [deb 安装包](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Linux-x86_64.deb)（`sudo apt install ./VelaLab-Linux-x86_64.deb`，含核心、桌面端与图标）；其他发行版下载 [tar.gz 压缩包](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Linux-x86_64.tar.gz)，或用下方脚本只装核心 |
 | VS Code 扩展 | [下载 VSIX 0.3.11](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab.vsix)。macOS、Linux 或 Windows 未检测到编辑器时，单独下载扩展，在 VS Code 1.106 或更新版本中打开「扩展 → … → 从 VSIX 安装」。Windows 双击文件可能打开 Visual Studio 的安装程序 |
-| Python SDK | 下载 [Windows x64](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab-0.4.2-cp310-abi3-win_amd64.whl) 或 [Linux x86_64](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab-0.4.2-cp310-abi3-manylinux_2_28_x86_64.whl) 的 wheel，按 [SDK 安装说明](../sdk/python/README.md#安装)用运行脚本的 Python 安装 |
+| Python SDK | 下载 [Windows x64](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab-0.4.3-cp310-abi3-win_amd64.whl)、[Linux x86_64](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab-0.4.3-cp310-abi3-manylinux_2_28_x86_64.whl) 或 [macOS Apple Silicon](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab-0.4.3-cp310-abi3-macosx_15_0_arm64.whl) 的 wheel，按 [SDK 安装说明](../sdk/python/README.md#安装)用运行脚本的 Python 安装 |
 | AI 助手 | [下载 Skills](https://github.com/cciccicu/VelaLab/releases/latest/download/VelaLab-Skills.zip)，解压后按[接入说明](../skills/README.md#接入)选择要用的目录，另行[配置 MCP](EMULATOR-MCP.md#连接客户端) |
 
-[VelaLab 0.4.2 Alpha](https://github.com/cciccicu/VelaLab/releases/latest) 供开发与测试使用。请在升级前备份重要数据，核心和扩展使用本页列出的配套版本。各文件的 SHA-256 见[校验清单](https://github.com/cciccicu/VelaLab/releases/latest/download/SHA256SUMS)。
+[VelaLab 0.4.3 Alpha](https://github.com/cciccicu/VelaLab/releases/latest) 供开发与测试使用。请在升级前备份重要数据，核心和扩展使用本页列出的配套版本。各文件的 SHA-256 见[校验清单](https://github.com/cciccicu/VelaLab/releases/latest/download/SHA256SUMS)。
 
 ### macOS
 

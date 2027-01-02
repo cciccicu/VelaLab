@@ -74,6 +74,12 @@ pub async fn data_dir_status() -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub async fn check_update(force: bool) -> Result<Value, String> {
+    let status = emulator::update::check(force).await.map_err(message)?;
+    serde_json::to_value(status).map_err(message)
+}
+
+#[tauri::command]
 pub async fn move_data_dir(
     destination: Option<String>,
     migrate: bool,

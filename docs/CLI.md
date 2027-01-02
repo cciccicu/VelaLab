@@ -14,6 +14,7 @@
 | 安装和切换表盘的步骤 | `velalab help device watchface` |
 | 设备日志的分类和持续读取选项 | `velalab help device logs` |
 | 仅显示版本 | `velalab --version` |
+| 检查是否有新版本 | `velalab check-update`（别名 `velalab update`） |
 
 查询多级帮助时，`velalab help device logs` 无需指定实例。已写好命令时，也可以在末尾加 `-h` 或 `--help`，例如 `velalab device lab9 logs --help`。查看帮助不会启动设备。
 
@@ -60,7 +61,7 @@ velalab device lab10 interconnect messages org.example.demo --follow --json
 
 | 范围 | 支持 `--json` 的命令 |
 |---|---|
-| 工程和工具链 | `init`、`inspect`、`build`、`targets`、`unpack`、`watchface`、`lvgl`、`toolchain` |
+| 工程和工具链 | `init`、`inspect`、`build`、`targets`、`unpack`、`watchface`、`lvgl`、`toolchain`、`config`、`check-update` |
 | 模拟器 | `emulator` 各子命令，以及 `official catalog/discover/parts/list/create` |
 | 设备控制 | `start`、`stop`、`restart`、`status`、`pause`、`resume`、`wake`、`set-time`、`enable-app-events` |
 | 观察和存储 | `commands`、`logs`、`widget-tree`、`screenshot`、`files`、`offline` |

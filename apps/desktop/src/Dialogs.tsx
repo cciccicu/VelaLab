@@ -7,7 +7,7 @@ import { Picker } from './Picker'
 import { DeviceSystem } from './DeviceSystem'
 import { useOfficialCreate } from './OfficialCreate'
 import { CreationView, useCreation } from './CreationView'
-import { DataDirectory, FirmwareCache } from './Maintenance'
+import { DataDirectory, FirmwareCache, UpdateCheck } from './Maintenance'
 import { modifier } from './platform'
 
 export type DialogName = 'new' | 'official' | 'settings' | 'config' | 'system' | 'delete' | 'force' | 'restart' | 'clone' | 'reset'
@@ -295,7 +295,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
         )}
         {settings && (
           <nav className="pref-tabs">
-            {['外观与布局', '截图', '快捷键', '数据目录', '固件缓存'].map((item) => (
+            {['外观与布局', '截图', '快捷键', '数据目录', '固件缓存', '更新'].map((item) => (
               <button
                 type="button"
                 key={item}
@@ -315,6 +315,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
           {sdk && (busy ? official.progress : form(official.fields()))}
           {settings && section === '数据目录' && <DataDirectory ctl={ctl} busy={busy} setBusy={setBusy} />}
           {settings && section === '固件缓存' && <FirmwareCache ctl={ctl} busy={busy} setBusy={setBusy} />}
+          {settings && section === '更新' && <UpdateCheck busy={busy} setBusy={setBusy} />}
           {page === 'clone' && (
             <label className="field">
               <span>从「{ctl.current?.display_name}」复制存档，新设备名称</span>

@@ -137,3 +137,53 @@ export function FirmwareCache({ ctl, busy, setBusy }: Props) {
     })}
   </>
 }
+
+export type UpdateStatus = {
+  current: string
+  latest: string
+  vsix?: string
+  tag: string
+  download: string
+  release: string
+  available: boolean
+  cached: boolean
+  checked_at: string
+}
+
+export function UpdateCheck({ busy, setBusy }: Pick<Props, 'busy' | 'setBusy'>) {
+  const [info, setInfo] = useState<UpdateStatus>()
+  const [error, setError] = useState('')
+  async function run(force: boolean) {
+    setBusy(true)
+    setError('')
+    try {
+      setInfo(await invoke<UpdateStatus>('check_update', { force }))
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => { void run(false) }, [])
+  return <>
+    <h3>版本与更新</h3>
+    <p>只读检查官网最新版本，不会自动覆盖安装。设置环境变量 VELALAB_NO_UPDATE_CHECK=1 可禁用启动时自动检查。</p>
+    {error && <p className="error-line">{error}</p>}
+    {info && <>
+      <p><small>当前版本：VelaLab {info.current}</small></p>
+      <p><small>最新版本：VelaLab {info.latest}{info.vsix ? `（VS Code 扩展 ${info.vsix}）` : ''}</small></p>
+      <p role="status">
+        {info.available
+          ? `发现新版本 VelaLab ${info.latest}，请前往官网下载升级：`
+          : '当前已是最新版本。'}
+      </p>
+      <p><small>下载页：{info.download}</small></p>
+      <p><small>发布说明：{info.release}</small></p>
+    </>}
+    <div className="row" style={{ marginTop: 10 }}>
+      <button type="button" className="primary" disabled={busy} onClick={() => void run(true)}>
+        立即检查更新
+      </button>
+    </div>
+  </>
+}

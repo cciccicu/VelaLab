@@ -87,6 +87,7 @@ export type Methods = FileMethods &
   InspectorMethods &
   ResourceMethods & {
     'device/officialPresets': [{}, import('./official').OfficialPresets]
+    'host/version': [{}, { version: string }]
     'device/officialAction': [Session & { action: string; arg?: string }, unknown]
     'device/observe': [Instance & { token: string }, void]
     'device/preview': [Session & { token: string }, void]

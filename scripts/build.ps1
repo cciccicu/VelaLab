@@ -6,10 +6,20 @@ $root = Split-Path -Parent $PSScriptRoot
 $modules = Join-Path $root '.local/upstream/astrobox'
 $astrobox = Join-Path $root 'third_party/astrobox'
 
-function Apply-CompanionPatch($path, $patch) {
+function Apply-CompanionPatches($path, $patchFiles) {
     $PSNativeCommandUseErrorActionPreference = $false
-    git -C $path apply --ignore-space-change --reverse --check $patch 2>$null
-    if ($LASTEXITCODE -ne 0) {
+    $allApplied = $true
+    foreach ($patch in $patchFiles) {
+        git -C $path apply --ignore-space-change --reverse --check $patch 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            $allApplied = $false
+            break
+        }
+    }
+    if ($allApplied) { return }
+    # If an earlier version of a patch is already in the working tree, reset before re-applying.
+    git -C $path checkout -- .
+    foreach ($patch in $patchFiles) {
         git -C $path apply --ignore-space-change $patch
         if ($LASTEXITCODE -ne 0) { throw "Cannot apply $patch to $path" }
     }
@@ -41,8 +51,8 @@ foreach ($line in Get-Content -LiteralPath "$astrobox/revisions.txt" -Encoding U
     if ($head -ne $rev) {
         throw "Expected $repo at $rev in $path"
     }
-    foreach ($file in $patches) {
-        Apply-CompanionPatch $path (Join-Path $astrobox $file)
+    if ($patches.Count -gt 0) {
+        Apply-CompanionPatches $path ($patches | ForEach-Object { Join-Path $astrobox $_ })
     }
 }
 if ($PrepareOnly) { return }

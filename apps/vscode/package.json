@@ -2,7 +2,7 @@
   "name": "velalab",
   "displayName": "VelaLab for VS Code",
   "description": "在原厂固件模拟器上开发、构建和调试 Vela 快应用、表盘与 Canopus 模块。",
-  "version": "0.3.11",
+  "version": "0.4.3",
   "license": "AGPL-3.0-only",
   "publisher": "cciccicu",
   "repository": {
@@ -76,6 +76,12 @@
         "category": "VelaLab",
         "title": "检查和安装工具链…",
         "icon": "$(tools)"
+      },
+      {
+        "command": "velalab.checkUpdate",
+        "category": "VelaLab",
+        "title": "检查更新",
+        "icon": "$(cloud-download)"
       },
       {
         "command": "velalab.build",

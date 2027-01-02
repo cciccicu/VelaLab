@@ -107,17 +107,48 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
   useEffect(() => {
     const el = canvas.current
     if (!el) return
-    let gesture: { x: number; y: number; last: [number, number]; timer: number } | null = null
-    const finish = () => {
+    type Gesture = {
+      x: number
+      y: number
+      last: [number, number]
+      timer: number
+      movedAt: number
+      peak: number
+      prevMag: number
+      decay: number
+    }
+    let gesture: Gesture | null = null
+    // After lifting early on OS momentum or edge clamp, swallow the remaining
+    // decaying inertial wheel events so they never trigger a phantom second touch.
+    let coast: { timer: number; prevMag: number; signX: number; signY: number } | null = null
+    const clearCoast = () => {
+      if (!coast) return
+      clearTimeout(coast.timer)
+      coast = null
+    }
+    const finish = (enterCoast = false, mag = 0, signX = 0, signY = 0) => {
       if (!gesture) return
       clearTimeout(gesture.timer)
       gesture = null
       if (tokenRef.current === token) send({ kind: 'up' })
+      if (enterCoast) {
+        clearCoast()
+        coast = {
+          prevMag: mag,
+          signX,
+          signY,
+          timer: window.setTimeout(clearCoast, 140),
+        }
+      }
     }
-    endScroll.current = finish
+    endScroll.current = () => {
+      clearCoast()
+      finish(false)
+    }
     const wheel = (e: WheelEvent) => {
       if (modified(e) || e.ctrlKey) {
-        finish()
+        clearCoast()
+        finish(false)
         return
       }
       if (!e.deltaX && !e.deltaY) return
@@ -126,11 +157,13 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
       const precise =
         e.deltaMode === 0 &&
         (gesture !== null ||
+          coast !== null ||
           e.deltaX !== 0 ||
           !Number.isInteger(e.deltaY) ||
           Math.abs(e.deltaY) < 40)
       if (!precise) {
-        finish()
+        clearCoast()
+        finish(false)
         if (online && model!.crown && e.deltaY) {
           e.preventDefault()
           send({ kind: 'wheel', steps: Math.sign(e.deltaY) })
@@ -139,29 +172,61 @@ export function Stage({ ctl, prefs, mark, onPick, open, installer }: Props) {
       }
       if (!online || frameError || !ready || picking || pointer.current != null) return
       e.preventDefault()
+      const mag = Math.hypot(e.deltaX, e.deltaY)
+      const signX = Math.sign(e.deltaX)
+      const signY = Math.sign(e.deltaY)
+      if (coast) {
+        const reversed =
+          (coast.signX !== 0 && signX !== 0 && signX !== coast.signX) ||
+          (coast.signY !== 0 && signY !== 0 && signY !== coast.signY)
+        const reaccelerated = mag > coast.prevMag * 1.5 + 4
+        if (!reversed && !reaccelerated) {
+          coast.prevMag = Math.min(coast.prevMag, mag)
+          clearTimeout(coast.timer)
+          coast.timer = window.setTimeout(clearCoast, 140)
+          return
+        }
+        clearCoast()
+      }
       const r = el.getBoundingClientRect()
       if (!r.width || !r.height) return
+      const now = performance.now()
       if (!gesture) {
         const x = e.clientX - r.left
         const y = e.clientY - r.top
         const p = localPoint(x, y, r)
-        gesture = { x, y, last: p, timer: 0 }
+        gesture = { x, y, last: p, timer: 0, movedAt: now, peak: mag, prevMag: mag, decay: 0 }
         send({ kind: 'down', xy: p, raw: prefs.raw })
+      } else {
+        gesture.peak = Math.max(gesture.peak, mag)
+        if (mag <= gesture.prevMag + 0.5) gesture.decay += 1
+        else gesture.decay = 0
+        gesture.prevMag = mag
       }
       gesture.x = Math.max(0, Math.min(r.width, gesture.x - e.deltaX))
       gesture.y = Math.max(0, Math.min(r.height, gesture.y - e.deltaY))
       const p = localPoint(gesture.x, gesture.y, r)
       if (p[0] !== gesture.last[0] || p[1] !== gesture.last[1]) {
         gesture.last = p
+        gesture.movedAt = now
         send({ kind: 'move', xy: p })
       }
+      // Lift early when OS momentum decays after a flick or when clamped at the edge,
+      // so the firmware's own fling/snap animation runs immediately.
+      const edgeStalled = now - gesture.movedAt > 60
+      const momentumTail = gesture.peak >= 12 && gesture.decay >= 3 && mag < gesture.peak * 0.25
+      if (edgeStalled || momentumTail) {
+        finish(true, mag, signX, signY)
+        return
+      }
       clearTimeout(gesture.timer)
-      gesture.timer = window.setTimeout(finish, 120)
+      gesture.timer = window.setTimeout(() => finish(false), 70)
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => {
       el.removeEventListener('wheel', wheel)
-      finish()
+      clearCoast()
+      finish(false)
       endScroll.current = () => {}
     }
   }, [online, token, frameError, ready, picking, prefs.raw, w, h, model!.crown])

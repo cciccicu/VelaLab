@@ -270,6 +270,8 @@ async fn inspect_lab(d: &Device) -> anyhow::Result<()> {
 | 应用日志 | `enable_app_events()` 显式请求系统 INFO，每次开机首次请求生效。返回 `false` 表示当前固件没有配置日志级别控制。见 [Guest Tools](GUEST_TOOLS.md) |
 | 备份 | `export_app_data(package, path)`、`import_app_data(package, path)`、`clear_app_data(package)`。`path` 为宿主上的 ZIP 路径 |
 | 调试 | `shell(line)`、`terminal()`、`terminal_as(owner)` 需要调试启动；并发冲突时提示占用方。同步 `gdb_script()` 返回本次启动的 GDB 命令文本 |
+| 进度与日志 | `install_resource_with_progress(...)` 在安装传输阶段回调百分比，结果仍以最终回执为准；`device.host_log_dir()` 返回当前或上次运行的会话标识与宿主日志目录 |
+| 检查更新 | `update::check(force)` 只读查询官网 `version.json`（默认 24 小时缓存，`VELALAB_NO_UPDATE_CHECK=1` 可禁用自动检查） |
 | 框架状态 | `canopus_environment()` 用 Guest Tools 读取可选的安装资源和节点状态。`canopus_info()` 仍直连 Supervisor |
 
 `GuestDiagnostics.service` 和 `GuestTask.usage` 给出任务 CPU 与栈读数。`stack_in_extension` 通过固件报告的可用栈范围核对，未给出栈地址时为 `None`。JSON 中任务的用量字段直接放在任务对象内。

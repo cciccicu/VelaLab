@@ -161,8 +161,31 @@ pub(crate) async fn open(run: &Run, req: Request) -> Result<Channel> {
     send(&mut io, (&run.session, req)).await?;
     Ok(io)
 }
+pub(crate) fn version_mismatch_hint(run: &Run) -> Option<String> {
+    let client = env!("CARGO_PKG_VERSION");
+    match run.version.as_deref() {
+        Some(worker) if worker == client => None,
+        Some(worker) => Some(format!(
+            "模拟器运行进程版本（{worker}）与当前客户端（{client}）不匹配，请重启该实例或统一升级到相同版本"
+        )),
+        None => Some(format!(
+            "模拟器运行进程由旧版本核心启动，与当前客户端（{client}）不匹配，请重启该实例"
+        )),
+    }
+}
+
 pub(crate) async fn request<T: DeserializeOwned>(run: &Run, req: Request) -> Result<T> {
-    response(&mut open(run, req).await?).await
+    let result = async { response(&mut open(run, req).await?).await }.await;
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            if let Some(hint) = version_mismatch_hint(run) {
+                Err(error.context(hint))
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 // Keep each single-response request and its wire type together. Touch and

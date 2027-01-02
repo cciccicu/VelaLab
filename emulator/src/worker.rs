@@ -504,6 +504,7 @@ pub(super) async fn start(
     }));
     let run = Run {
         instance_id: d.config.instance_id,
+        version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         session,
         pid,
         created,

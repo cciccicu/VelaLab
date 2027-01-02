@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { invoke } from '@tauri-apps/api/core'
 import {
   BatteryMedium,
   Bluetooth,
@@ -364,6 +365,13 @@ function App() {
     localStorage.setItem(official ? 'officialLayout' : 'workspaceLayout', JSON.stringify({ ...layout, full: null }))
   }, [layout, official])
   const [system, setSystem] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches)
+  useEffect(() => {
+    void invoke<{ available: boolean; latest: string }>('check_update', { force: false })
+      .then((info) => {
+        if (info.available) ctl.tell(`发现新版本 VelaLab ${info.latest}，可在「设置 → 更新」查看下载链接`)
+      })
+      .catch(() => undefined)
+  }, [])
   useEffect(() => {
     const query = matchMedia('(prefers-color-scheme: dark)')
     const listener = () => setSystem(query.matches)

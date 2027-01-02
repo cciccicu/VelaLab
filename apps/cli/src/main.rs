@@ -86,6 +86,9 @@ enum Action {
     /// 查看或修改全局配置（如用户数据目录位置）
     #[command(subcommand)]
     Config(config::Config),
+    /// 检查是否有新版本（只读检查，不自动覆盖安装）
+    #[command(alias = "update")]
+    CheckUpdate(Output),
     /// 官方模拟器（不建议使用），通用镜像与真机固件有差异
     #[command(disable_help_flag = true)]
     Official {
@@ -137,6 +140,22 @@ impl Action {
             Self::Lvgl(args) => args.run(),
             Self::Toolchain(action) => action.run().await,
             Self::Config(action) => action.run(),
+            Self::CheckUpdate(out) => {
+                let status = emulator::update::check(true).await?;
+                if out.json {
+                    return json_line(&status);
+                }
+                if status.available {
+                    println!("发现新版本 VelaLab {}（当前 {}）", status.latest, status.current);
+                    println!("下载地址：{}", status.download);
+                    println!("发布说明：{}", status.release);
+                    #[cfg(unix)]
+                    println!("升级命令：curl -fsSL https://velalab.ccicc.icu/install.sh | sh");
+                } else {
+                    println!("当前已是最新版本 VelaLab {}（最新 {}）", status.current, status.latest);
+                }
+                Ok(())
+            }
             Self::Official { args } => {
                 let executable = std::env::current_exe()?;
                 let root = executable

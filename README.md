@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://velalab.ccicc.icu/">官网</a> ·
-  <strong><a href="https://velalab.ccicc.icu/#download">下载 VelaLab 0.4.2 Alpha</a></strong> ·
+  <strong><a href="https://velalab.ccicc.icu/#download">下载 VelaLab 0.4.3 Alpha</a></strong> ·
   <a href="https://github.com/cciccicu/VelaLab/releases/latest">GitHub Release</a> ·
   <a href="docs/README.md">使用文档</a>
 </p>
@@ -26,7 +26,7 @@ VelaLab 是一套开源的小米穿戴设备开发工具，支持 **Vela 快应�
 
 ## 安装
 
-**0.4.2 Alpha** 供开发和测试使用。功能和接口可能调整，升级前请备份重要数据。
+**0.4.3 Alpha** 供开发和测试使用。功能和接口可能调整，升级前请备份重要数据。
 
 VelaLab 核心包含模拟器、命令行、MCP 服务和表盘编译器。桌面端和 [VS Code 扩展](https://github.com/cciccicu/VelaLab/releases/latest/download/velalab.vsix) 均依赖核心，可分别安装。各端共用本机的设备和存档。
 

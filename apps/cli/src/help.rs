@@ -27,6 +27,8 @@ pub(super) const HOME: &str = concat!(
 
   环境与设备
     toolchain <操作>      检查、安装和更新编译工具
+    config <操作>         查看或修改全局配置（如用户数据目录）
+    check-update          检查是否有新版本（别名 update，仅只读提示）
     emulator <操作>       查看机型和固件，创建或管理模拟器实例
     official <操作>       官方模拟器（不建议使用），通用镜像与真机固件有差异
     device <实例> <操作>  控制设备、安装应用和表盘、读取日志

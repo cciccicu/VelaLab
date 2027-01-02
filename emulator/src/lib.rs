@@ -32,6 +32,7 @@ mod screen;
 mod sensors;
 #[cfg(windows)]
 mod sparse;
+pub mod update;
 mod worker;
 mod xring;
 
