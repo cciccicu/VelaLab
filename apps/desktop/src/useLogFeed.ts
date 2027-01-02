@@ -172,7 +172,7 @@ export function useLogFeed(source: Source, token: string, instance: string, acti
         setOrigin(page.origin)
         setLoading(false)
         if (live && follow && page.cursor !== null) {
-          const delay = document.hidden ? 4000 : guest(source) ? (page.length ? 500 : 1000) : 250
+          const delay = document.hidden ? 4000 : guest(source) ? (page.length ? 1000 : 2000) : 250
           timer = window.setTimeout(read, delay)
         }
       } catch (e) {
