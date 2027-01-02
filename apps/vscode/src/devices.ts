@@ -15,7 +15,8 @@ function presetDescription(model: Preset, variants = [model]) {
   const supported = variants.some((m) => m.canopusVersions.length > 0)
   const partial = supported && variants.some((m) => m.canopusVersions.length < m.versions.length)
   const status = partial ? '部分固件支持 Canopus' : canopusLabel(supported)
-  return model.experimental ? status + ' · 实验性支持' : status
+  const tags = [model.experimental ? '实验性支持' : '', model.localFirmwareOnly ? '仅本地固件' : ''].filter(Boolean)
+  return [status, ...tags].join(' · ')
 }
 
 export class Devices {
@@ -222,17 +223,22 @@ export class Devices {
           }),
         )
       ).trim() || label(model)
-    const source = await choose(
-      vscode.window.showQuickPick(
-        [
-          { label: '使用缓存或下载固件', local: false },
-          { label: '选择本地全量 OTA…', local: true },
-        ],
-        { title: '固件来源' },
-      ),
-    )
+    const source = model.localFirmwareOnly
+      ? { local: true }
+      : await choose(
+          vscode.window.showQuickPick(
+            [
+              { label: '使用缓存或下载固件', local: false },
+              { label: '选择本地全量 OTA…', local: true },
+            ],
+            { title: '固件来源' },
+          ),
+        )
     const ota = source.local
-      ? (await choose(vscode.window.showOpenDialog({ title: '选择全量 OTA', canSelectMany: false })))[0]
+      ? (await choose(vscode.window.showOpenDialog({
+          title: model.localFirmwareOnly ? '选择全量 OTA（该机型仅支持本地导入）' : '选择全量 OTA',
+          canSelectMany: false,
+        })))[0]
           .fsPath
       : undefined
     await this.refresh()

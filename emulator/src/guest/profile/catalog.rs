@@ -26,6 +26,7 @@ mod p67;
 mod q63;
 mod q65;
 mod q66;
+mod r66;
 mod s4;
 
 const RING: Logging = Logging {
@@ -109,6 +110,7 @@ fn bindings() -> impl Iterator<Item = &'static Binding> {
         q63::IMAGES,
         q65::IMAGES,
         q66::IMAGES,
+        r66::IMAGES,
         s4::IMAGES,
     ]
     .into_iter()

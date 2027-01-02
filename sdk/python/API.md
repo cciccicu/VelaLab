@@ -25,12 +25,12 @@
 | 调用 | 结果与边界 |
 |---|---|
 | `models()`、`models(details=True)` | 默认列出每款设备的标准版，传 `details=True` 展开全部板型。|
-| `model("o66")`、`model("xmb10")` | 通过板型代号或 AstroBox 资源 ID 查找设备。共享 ID 选择标准版。`.variants` 列出同系列板型，`.primary` 是标准版代号。查看 `default_version`、`firmware` 中各版本的 `quick_app_note` 及[已知限制](../../docs/FIRMWARE_COVERAGE.md)。创建时也可传这两种标识。|
+| `model("o66")`、`model("xmb10")` | 通过板型代号或 AstroBox 资源 ID 查找设备。共享 ID 选择标准版。`.variants` 列出同系列板型，`.primary` 是标准版代号。查看 `default_version`、`firmware` 中各版本的 `quick_app_note` 及[已知限制](../../docs/FIRMWARE_COVERAGE.md)。`local_firmware_only` 为真时 `firmware` 各项的 `url` 为空，创建必须传入本地 `ota`。创建时也可传这两种标识。|
 | `Host(root=None)` | 使用指定的安装根目录。省略时沿 PATH 查找 `bin/velalab`，不会执行该程序。实例使用 [`VELALAB_HOME` 或默认用户目录](../../docs/BUILD.md#程序与数据目录)下的 `instances/` |
 | `Host.from_paths(worker=..., qemu=..., instances=...)` | 显式指定管理程序、QEMU 和实例根目录。使用 Guest Tools 时，设备端程序应与管理程序在同一目录 |
 | `h.devices()` | 每项为 `DeviceInfo` 或含 `error` 的 `DeviceIssue`，单个异常实例不会丢掉其他结果 |
 | `h.device(name)` | 按固定实例标识打开 `Device`。`identity` 是打开时的快照，当前显示名可从 `d.config().display_name` 读取 |
-| `h.create(board, name, *, version=None, ota=None, display_name=None, debug_service=None, setup=None)` | `name` 是脚本使用的实例标识，`display_name` 可含中文和空格。由本地或下载的原厂全量 OTA 创建停机的实例。设置 `setup="zh_CN"` 授权开发初始化 |
+| `h.create(board, name, *, version=None, ota=None, display_name=None, debug_service=None, setup=None)` | `name` 是脚本使用的实例标识，`display_name` 可含中文和空格。由本地或下载的原厂全量 OTA 创建停机的实例；`local_firmware_only` 机型必须提供 `ota`。设置 `setup="zh_CN"` 授权开发初始化 |
 | `d.config()`、`d.update_config(display_name=..., debug_service=..., setup=..., clear_setup=False)` | 读取或在停机时修改配置。`enabled` 启用，`disabled` 停用并保留初始化授权，`removed` 移除服务和授权。单独清除授权用 `clear_setup=True` |
 | `d.start(wait=True, timeout=None, debug=False)` | 启动并按配置等待固件和 Guest Tools。`Started.status` 为状态，`guest_preferences` 为可用时的固件设置。等待超时后应先检查状态 |
 | `d.session()`、`s.wait_ready(timeout=None)` | 连接当前运行，或显式等待已绑定运行的固件就绪。可用 `s.id`、`s.device`、`s.model`，Guest Tools 和蓝牙另查 |

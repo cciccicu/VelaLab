@@ -172,12 +172,13 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
       live = false
     }
   }, [config, instance])
+  const localOnly = create && !!model.localFirmwareOnly
   const firmwareFile = (
     <label className="field">
       本地全量固件
       <div className="row">
         <input
-          placeholder={create ? '留空使用缓存或自动下载' : '留空使用原先的全量包'}
+          placeholder={create ? (localOnly ? '必须选择本地全量固件（不支持在线下载）' : '留空使用缓存或自动下载') : '留空使用原先的全量包'}
           value={ota}
           onChange={(e) => setOta(e.target.value)}
         />
@@ -211,6 +212,10 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
       if (sdk) {
         await ctl.refresh(await official.create(), true)
         onPage()
+        return
+      }
+      if (localOnly && !ota.trim().replace(/^"|"$/g, '')) {
+        setError(model.name + ' 仅支持从本地导入原厂全量固件，请选择固件文件')
         return
       }
       const settings = {
@@ -504,6 +509,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                     required
                   />
                 </label>
+                {create && localOnly && firmwareFile}
                 <details open={config}>
                   <summary>
                     <ChevronDown />
@@ -522,7 +528,7 @@ export function Dialogs({ ctl, page, onPage, prefs, change, resetLayout }: Props
                           }}
                         />
                       )}
-                      {firmwareFile}
+                      {!localOnly && firmwareFile}
                     </>
                   )}
                   <div className="field inline">

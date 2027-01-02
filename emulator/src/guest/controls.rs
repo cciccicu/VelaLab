@@ -131,14 +131,19 @@ impl Bindings {
         );
         assert!(
             matches!(domain, Domain::Window)
-                == matches!(method, Method::Window(..) | Method::CachedWindow(..))
+                == matches!(
+                    method,
+                    Method::Window(..)
+                        | Method::CachedWindow(..)
+                        | Method::CachedWindowRange(..)
+                )
         );
         if matches!(method, Method::SwitchCache(..)) {
             assert!(key.switch_index().is_some());
         }
         if let Method::Toggle(default, _) = method {
             assert!(self.get_bool.is_some() && self.set_bool.is_some());
-            assert!(default <= 1 && matches!(domain, Domain::Boolean | Domain::SunlightMode));
+            assert!(default <= 1 && matches!(domain, Domain::Boolean | Domain::SunlightMode | Domain::FocusNotify));
         }
         *item = Accessor { method, domain };
         self
@@ -198,6 +203,7 @@ impl Bindings {
                 Method::ReadWord(data) => [15, data, 0],
                 Method::DialPreset(get, set) => [16, thumb(get), thumb(set)],
                 Method::Toggle(default, apply) => [17, default, apply.map_or(0, thumb)],
+                Method::CachedWindowRange(data, set) => [18, data, set.map_or(0, thumb)],
             };
             [method, get, set, a.domain as u32]
         }))
@@ -251,7 +257,7 @@ fn property_value(domain: Domain, text: &str) -> Result<u32> {
                 .get(bytes[1].wrapping_sub(b'0') as usize)
                 .context("返回表盘预设编号无效")?
         }
-        Domain::Boolean | Domain::SunlightMode => u32::from(text.parse::<bool>()?),
+        Domain::Boolean | Domain::SunlightMode | Domain::FocusNotify => u32::from(text.parse::<bool>()?),
         Domain::Window | Domain::CompactWindow => {
             let packed = text.parse::<u64>()?;
             let bits = if domain == Domain::Window { 16 } else { 8 };

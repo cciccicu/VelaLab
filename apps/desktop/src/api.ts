@@ -19,6 +19,7 @@ export type Model = {
   radius: number
   versions: string[]
   canopusVersions: string[]
+  localFirmwareOnly?: boolean
   quickAppNotes?: Record<string, string>
   buttons: ('home' | 'sport' | 'down')[]
   crown: boolean

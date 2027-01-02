@@ -221,13 +221,19 @@ $ota = 'D:\Firmware\miwear.watch.o66cn_v3.1.33_full_1426746f.bin'
 .\bin\velalab.exe emulator create o66nfc@3.1.33 dev10nfc --ota $ota
 ```
 
+小米手环 12（`r66`、`r66nfc`、`r66tc`）的 5.100.002、5.100.005、5.100.007 和 5.100.013 仅支持本地导入原厂全量 OTA，不提供在线下载，也不会读取或写入固件缓存。创建时必须用 `--ota` 指定本地文件，否则会直接报错：
+
+```powershell
+.\bin\velalab.exe emulator create r66@5.100.013 lab12 --ota 'D:\Firmware\df96460aa56bc957df15141dafd29376_upd_miwear.watch.r66tc.bin'
+```
+
 手环 10 普通版和 NFC 版共用该版本的固件。预设决定具体机型。VelaLab 按内容识别索引式 OTA 或 ZIP，保留原始文件。每台实例单独保存镜像和日志。
 
 | 机型 | 读取的数据 | 每个实例的可写镜像 |
 |---|---|---|
 | 手环 9、10 | ZIP 中的 `ota.json` 和 `main_res` 文件 | 8 MiB NOR、YAFFS2 NAND |
 | 手环 9 Pro | 索引式全量包的 AP 和系统文件 | 8 MiB NOR，`0x7C000` 处写入 SER_FLASH，YAFFS2 NAND |
-| 手环 10 Pro、11、REDMI Watch 6 | ZIP 中的 `vela_resource.bin`，Watch 6 还要加载 `vela_sensor.bin` | 16 MiB NOR、ROMFS 资源分区所在的 NAND |
+| 手环 10 Pro、11、12、REDMI Watch 6 | ZIP 中的 `vela_resource.bin`，Watch 6 还要加载 `vela_sensor.bin` | 16 MiB NOR、ROMFS 资源分区所在的 NAND |
 | Watch S5 41mm | AP、TEE、传感器固件及分区镜像 | 传感器 NOR、GPT eMMC |
 | Watch S3 / S4 系列的 BES 机型 | 固件内的 AP、资源和板级分区 | 按各机型配置初始化 eMMC 和数据分区 |
 | 玄戒 T1 | AP、TEE、分区布局与外设数据 | eMMC 与独立的非易失状态 |

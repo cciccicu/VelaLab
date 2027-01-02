@@ -90,6 +90,7 @@ fn presets() -> Value {
             "board":m.board, "name":m.name, "variant":m.variant(), "experimental":m.experimental,
             "quickAppNotes":m.quick_app_notes(),
             "canopusVersions":m.canopus_support().versions,
+            "localFirmwareOnly":m.requires_local_firmware(),
             "versions":m.versions.iter().map(|v| v.version).collect::<Vec<_>>()
         })
     });

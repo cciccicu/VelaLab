@@ -23,7 +23,13 @@ pub(crate) fn factory_flash(model: &Model) -> Result<(&'static str, usize)> {
     })
 }
 
-pub(super) fn create(dir: &Path, model: &Model, binding: &Binding) -> Result<String> {
+pub(super) fn create(
+    dir: &Path,
+    model: &Model,
+    binding: &Binding,
+    version: &str,
+) -> Result<String> {
+    let board_id = model.board_id_for(version);
     let id = Uuid::new_v4();
     // Locally administered unicast, distinct from the HCI bridge. Use 46
     // random bits rather than sharing a 24-bit prefix across all instances.
@@ -54,7 +60,7 @@ pub(super) fn create(dir: &Path, model: &Model, binding: &Binding) -> Result<Str
             put(rec, 0, &0x9a55u16.to_le_bytes());
             // n66 and o66 ReadBoardId prefer the factory byte at +0xe2
             // over the ADC strap. 0 is EVB, 1 is NFC and 2 is CN.
-            if let Some(id) = model.board_id {
+            if let Some(id) = board_id {
                 rec[0xe2] = id;
             }
             put(rec, 0x8a, &addr);
@@ -94,7 +100,7 @@ pub(super) fn create(dir: &Path, model: &Model, binding: &Binding) -> Result<Str
         } => {
             let mut props =
                 format!("ro.factory.did={did}\nro.factory.psn={psn}\nro.factory.mac_bt={mac}\n");
-            if let Some(id) = model.board_id {
+            if let Some(id) = board_id {
                 props.push_str(&format!("ro.factory.board_id={id}\n"));
                 if persist_board_id {
                     props.push_str(&format!("persist.boardid={id}\n"));
@@ -373,7 +379,7 @@ mod tests {
         let second = Model::find("o66glp")?;
         let (name, size) = factory_flash(first)?;
         let tmp = tempfile::tempdir()?;
-        let mac = create(tmp.path(), first, &Binding::generate()?)?;
+        let mac = create(tmp.path(), first, &Binding::generate()?, first.versions[0].version)?;
         let old = fs::read(tmp.path().join(name))?;
         let mut new = vec![0xff; size];
         let rec = &old[16368 * 512..];
@@ -393,7 +399,7 @@ mod tests {
             let model = Model::find(board)?;
             let (name, size) = factory_flash(model)?;
             let temp = tempfile::tempdir()?;
-            let mac = create(temp.path(), model, &Binding::generate()?)?;
+            let mac = create(temp.path(), model, &Binding::generate()?, model.versions[0].version)?;
             let mut source = fs::read(temp.path().join(name))?;
             let mut dest = vec![0xff; size];
             assert!(retain_record(model, "00:00:00:00:00:00", &source, &mut dest).is_err());

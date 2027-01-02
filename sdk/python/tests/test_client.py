@@ -49,7 +49,10 @@ def test_model_catalog() -> None:
     for m in presets:
         assert m.default_version == m.versions[0]
         assert m.versions == tuple(f.version for f in m.firmware)
-        assert all(f.url.startswith("https://") for f in m.firmware)
+        assert all(
+            (f.url == "") if m.local_firmware_only else f.url.startswith("https://")
+            for f in m.firmware
+        )
         width, height = m.screen
         assert m.visible_span(height // 2) == range(width)
         assert not m.visible_span(height)
@@ -57,6 +60,8 @@ def test_model_catalog() -> None:
         assert m.supports("power")
         for capability in m.hardware:
             assert m.capability(capability.kind) is capability
+    assert all(m.local_firmware_only for m in vela.model("r66").variants)
+    assert not vela.model("q66").local_firmware_only
     assert vela.model("n66").screen == (192, 490)
     assert vela.model("o62m").supports("gnss")
     assert all(

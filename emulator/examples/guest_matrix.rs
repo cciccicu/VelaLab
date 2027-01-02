@@ -531,6 +531,9 @@ struct Options {
     /// 临时设备亮屏设为 30 秒，检查 PulsePad 输入、二级页面和原厂表盘切换
     #[arg(long, requires = "rpk")]
     interact: bool,
+    /// 本地原厂全量 OTA，用于仅支持本地导入的机型
+    #[arg(long, value_name = "文件")]
+    ota: Option<PathBuf>,
     #[arg(required_unless_present = "all", value_name = "型号@版本")]
     targets: Vec<String>,
 }

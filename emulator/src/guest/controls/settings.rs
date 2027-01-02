@@ -191,7 +191,7 @@ pub(super) fn values(key: Key, domain: Domain) -> Values {
     match domain {
         Domain::Unsupported => unreachable!(),
         Domain::Switch if key == Key::VibrationMode => Values::Mode { max: 1 },
-        Domain::Boolean | Domain::SunlightMode | Domain::Switch => Values::Switch,
+        Domain::Boolean | Domain::SunlightMode | Domain::FocusNotify | Domain::Switch => Values::Switch,
         Domain::Mode | Domain::WristPolicy => Values::Mode { max: 2 },
         Domain::Brightness31 => Values::Brightness { min: 31, max: 255 },
         Domain::Window | Domain::CompactWindow => Values::LocalTimeWindow,
@@ -334,7 +334,13 @@ fn publication(
     let cause = match result {
         Ok(Ok(())) => return Ok(last),
         Ok(Err(error)) => OperationError::classify(&error),
-        Err(_) => ErrorCode::Timeout.with_message("等待属性发布超时"),
+        Err(_) => {
+            if let Err(cause) = &last.published {
+                let cause = cause.clone();
+                return Err(PublicationError { last, cause });
+            }
+            ErrorCode::Timeout.with_message("等待属性发布超时")
+        }
     };
     Err(PublicationError { last, cause })
 }
@@ -346,7 +352,6 @@ impl Client {
         last: &mut SettingReading,
     ) -> Result<()> {
         while !last.matches(requested) {
-            last.published.as_ref().map_err(Clone::clone)?;
             let live = last.live.as_ref().map_err(Clone::clone)?;
             ensure!(
                 *live == Some(requested),

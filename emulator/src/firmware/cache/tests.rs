@@ -44,8 +44,9 @@ fn inventory_is_read_only_and_counts_shared_downloads_once() -> Result<()> {
             .map(|e| e.versions.len())
             .sum::<usize>(),
         crate::model::registered()
-            .map(|m| m.versions.len())
-            .sum::<usize>()
+            .flat_map(|m| m.versions)
+            .filter(|fw| !fw.local_only)
+            .count()
     );
     for selection in &item.versions {
         let s = Model::select(selection.board, Some(selection.version))?;
