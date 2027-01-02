@@ -417,6 +417,13 @@ impl Device {
         }
         Ok(report)
     }
+    /// Current or last run's log directory, independent of guest readiness.
+    pub fn host_log_dir(&self) -> Result<Option<(String, PathBuf)>> {
+        Ok(self
+            .current()?
+            .map(|(run, _)| (run.session.clone(), self.logs_dir(&run.session))))
+    }
+
     pub fn logs(&self, lines: usize) -> Result<Logs> {
         crate::console::validate_lines(lines)?;
         let (run, live) = self.current()?.context("实例尚未启动过")?;

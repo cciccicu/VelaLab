@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 import type { Controller } from './useDevice'
 import { useFileDrop } from './useFileDrop'
 
@@ -21,6 +21,7 @@ export function useInstaller(ctl: Controller) {
   const official = !!ctl.current?.official
   const [pending, setPending] = useState<File>()
   const [busy, setBusy] = useState(false)
+  const [percent, setPercent] = useState<number>()
   const [compare, setCompare] = useState(false)
   const [receipt, setReceipt] = useState<Receipt & { revision: number }>()
   const available = !!token && !ctl.busy && !status?.paused && status?.boot?.state === 'ready' && !status.fault
@@ -40,6 +41,7 @@ export function useInstaller(ctl: Controller) {
   }
 
   async function install(file?: File) {
+    let progress: Channel<number> | undefined
     setPending(undefined)
     setBusy(true)
     try {
@@ -58,8 +60,11 @@ export function useInstaller(ctl: Controller) {
         localStorage.setItem('last-sdk-app/' + ctl.instance, target)
         result = { kind, target, label: '已安装快应用 ' + target }
       } else {
+        progress = new Channel<number>()
+        setPercent(0)
+        progress.onmessage = (n) => setPercent(prev => Math.max(prev ?? 0, n))
         const details = await invoke<Installation>('resource_action', {
-          token, request: { op: 'install', kind, path, compare: kind !== 'module' && compare },
+          token, request: { op: 'install', kind, path, progress, compare: kind !== 'module' && compare },
         })
         const reboot = details.details.Canopus?.reboot_required ? '，需要重启' : ''
         result = { kind, details, label: groups[kind] + ' · ' + states[details.status] + reboot }
@@ -71,12 +76,14 @@ export function useInstaller(ctl: Controller) {
     } catch (e) {
       if (live.current) fail(e)
     } finally {
+      if (progress) progress.onmessage = () => {}
+      setPercent(undefined)
       setBusy(false)
     }
   }
 
   return {
-    enabled, busy, pending, available, compare, setCompare, receipt, fail,
+    enabled, busy, percent, pending, available, compare, setCompare, receipt, fail,
     pick: () => void install(),
     drop: (path: string) => setPending(identify(path)),
     cancel: () => setPending(undefined),

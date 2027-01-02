@@ -67,6 +67,7 @@ pub(crate) enum Request {
         follow: bool,
     },
     Radio(Operation, Option<u64>),
+    Transfer(Operation, Option<u64>),
     BootGeneration,
     Button(crate::Button, u32, Option<u64>),
     Crown(i16, Option<u64>),
@@ -83,6 +84,7 @@ impl Request {
             Self::Execution { generation, .. } => Some(*generation),
             Self::Guest(generation)
             | Self::Radio(_, generation)
+            | Self::Transfer(_, generation)
             | Self::Button(_, _, generation)
             | Self::Crown(_, generation)
             | Self::Down(_, generation) => *generation,
@@ -177,11 +179,33 @@ pub(crate) async fn wait_boot(run: &Run) -> Result<()> {
 pub(crate) async fn inspect(run: &Run) -> Result<crate::inspection::Page> {
     request(run, Request::Inspect).await
 }
+#[derive(Serialize, Deserialize)]
+pub(crate) enum TransferFrame {
+    Percent(u8),
+    Done(Box<companion::Outcome>),
+}
+
 pub(crate) async fn radio(
     run: &Run,
     op: Operation,
     generation: Option<u64>,
 ) -> Result<companion::Outcome> {
+    if let Ok(report) = companion::TRANSFER.try_with(Clone::clone)
+        && matches!(
+            op,
+            Operation::DeployApp { .. }
+                | Operation::InstallWatchface { .. }
+                | Operation::InstallModule { .. }
+        )
+    {
+        let mut io = open(run, Request::Transfer(op, generation)).await?;
+        loop {
+            match response(&mut io).await? {
+                TransferFrame::Percent(n) => report(n),
+                TransferFrame::Done(result) => return Ok(*result),
+            }
+        }
+    }
     request(run, Request::Radio(op, generation)).await
 }
 pub(crate) async fn boot_generation(run: &Run) -> Result<u64> {

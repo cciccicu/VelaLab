@@ -722,3 +722,19 @@ i.fault {
   background: var(--selected);
   color: var(--fg);
 }
+.install-progress {
+  position: fixed;
+  z-index: 50;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 6px;
+  padding: 12px 18px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 4px 20px #0003;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.install-progress progress { width: 220px; }

@@ -89,6 +89,8 @@ curl -fsSL https://velalab.ccicc.icu/install.sh | sh
 2. 创建设备后，点击设备旁的电源按钮。默认设置下，首次开机会自动配对并将系统语言设为简体中文。
 3. 看到表盘后，将安装包拖到设备画面上并确认安装。快应用可从「应用与资源」启动，表盘安装后通常会自动切换。
 
+桌面端的安装百分比表示传输进度，达到 100% 后仍需等待设备回执。日志面板默认跟随 UART，开机过程中也可以切换到模拟器或蓝牙伴侣日志。Shell 来源记录当前窗口的 NSH 终端输出；固件内的系统、快应用和导航日志需要等调试服务就绪。
+
 关闭窗口后设备仍会运行。需要关机时，点击设备旁的电源按钮。
 
 [![VelaLab Emulator UI 运行小米手环 10 Pro 原厂表盘，右侧打开电量模拟面板](docs/screens/desktop-band10pro.png)](docs/screens/desktop-band10pro.png?raw=true)

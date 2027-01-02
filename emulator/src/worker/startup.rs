@@ -168,7 +168,8 @@ impl Service {
         request: &Request,
     ) -> Result<u64> {
         let starting = matches!(request, Request::WaitBoot);
-        let radio_action = matches!(request, Request::Radio(op, _) if op.needs_boot());
+        let radio_action =
+            matches!(request, Request::Radio(op, _) | Request::Transfer(op, _) if op.needs_boot());
         if !starting && !radio_action {
             return request.generation(self.startup.borrow().generation);
         }

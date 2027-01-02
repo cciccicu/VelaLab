@@ -175,10 +175,12 @@
 .log-meta b {
   font-weight: 500;
 }
+.log-line[data-level='error'],
 .log-entry[data-level='error'] b,
 .vl-logs footer .log-errors {
   color: var(--danger);
 }
+.log-line[data-level='WARN'],
 .log-entry[data-level='WARN'] b {
   color: var(--warning);
 }

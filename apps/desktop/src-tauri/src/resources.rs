@@ -81,6 +81,7 @@ pub enum ResourceRequest {
         id: String,
     },
     Install {
+        progress: tauri::ipc::JavaScriptChannelId,
         kind: Artifact,
         path: PathBuf,
         compare: bool,
@@ -88,9 +89,13 @@ pub enum ResourceRequest {
 }
 
 #[tauri::command]
-pub async fn resource_action(token: String, request: ResourceRequest) -> Result<Value, String> {
+pub async fn resource_action(
+    webview: tauri::Webview,
+    token: String,
+    request: ResourceRequest,
+) -> Result<Value, String> {
     let session = crate::session(&token)?;
-    request.run(&session).await.map_err(|error| {
+    request.run(&session, webview).await.map_err(|error| {
         let mut message = format!("{error:#}");
         if let Some(failure) = error.downcast_ref::<Failure>()
             && let Some(receipt) = &failure.receipt
@@ -102,7 +107,7 @@ pub async fn resource_action(token: String, request: ResourceRequest) -> Result<
 }
 
 impl ResourceRequest {
-    async fn run(self, s: &Session) -> anyhow::Result<Value> {
+    async fn run(self, s: &Session, webview: tauri::Webview) -> anyhow::Result<Value> {
         use ResourceRequest::*;
         Ok(match self {
             Apps { id } => to_value(s.quickapps(id.as_deref()).await?)?,
@@ -135,6 +140,7 @@ impl ResourceRequest {
             Cancel { id } => to_value(s.cancel_pending_module(&id).await?)?,
             RemoveModule { id } => to_value(s.remove_module(&id).await?)?,
             Install {
+                progress,
                 kind,
                 path,
                 compare,
@@ -144,7 +150,13 @@ impl ResourceRequest {
                     Artifact::Face => ResourceKind::Watchface,
                     Artifact::Module => ResourceKind::Canopus,
                 };
-                to_value(s.install_resource(kind, &path, compare).await?)?
+                let progress = progress.channel_on(webview);
+                to_value(
+                    s.install_resource_with_progress(kind, &path, compare, move |n| {
+                        let _ = progress.send(n);
+                    })
+                    .await?,
+                )?
             }
         })
     }

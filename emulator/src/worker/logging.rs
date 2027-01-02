@@ -11,7 +11,14 @@ impl log::Log for RunLog {
 
     fn log(&self, record: &log::Record) {
         if self.enabled(record.metadata()) {
-            let _ = writeln!(self.0.lock().unwrap(), "{}", record.args());
+            let _ = writeln!(
+                self.0.lock().unwrap(),
+                "{} [{}] {}: {}",
+                chrono::Local::now().format("%H:%M:%S%.3f"),
+                record.level(),
+                record.target(),
+                record.args()
+            );
         }
     }
 
