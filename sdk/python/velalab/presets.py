@@ -108,6 +108,7 @@ class Model:
     advanced: bool
     product: str
     experimental: bool
+    local_firmware_only: bool
     platform: Literal["bes", "xring"]
     chip: str
     firmware: tuple[Firmware, ...]

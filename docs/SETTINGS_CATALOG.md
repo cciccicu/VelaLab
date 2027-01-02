@@ -32,6 +32,7 @@
 | n62car | 5.3.0 |
 | n62cg | 5.4.0 |
 | o62gl | 5.4.2 |
+| r66、r66nfc、r66tc | 5.100.002、5.100.005、5.100.007、5.100.013 |
 
 ## 已接入原厂设置路径
 
@@ -45,17 +46,18 @@
 |---|---|---|---|---|
 | `AlwaysOn` | 0、1、2 | 读写 | `screen.aod_mode` | 全部 |
 | `AlwaysOnHours` | 时段 | 只读 | `screen.aod_duration` | n62、n62car、n62cg、n62lte、n62s、n66、n66nfc、n67、n67gl、o62、o62lte、o62m、o63、o65、o66、o66nfc、p62、p62lte |
-| `AlwaysOnHours` | 时段 | 读写 | `screen.aod_duration` | n62w、o62gl、o65m、p65、p65gl、p67、q63、q66、q66nfc |
+| `AlwaysOnHours` | 时段 | 读写 | `screen.aod_duration` | n62w、o62gl、o65m、p65、p65gl、p67、q63、q66、q66nfc、r66、r66nfc、r66tc |
 | `AutoBrightness` | 0、1 | 读写 | `screen.auto_brightness` | 全部 |
 | `Brightness` | 31–255 | 读写 | `screen.brightness_value` | 全部 |
 | `ControlLabels` | 布尔 | 读写 | `ctrl_center_show_text` | p62、p62lte、q63 |
 | `CrownSide` | 布尔 | 读写 | `crown.switch` | p62、p62lte |
 | `ScreenTimeout` | 4.8、10、20、30、60 秒 | 读写 | `screen.dimmer_timeout` | o65、o65m、p65、p65gl |
 | `ScreenTimeout` | 5、10、20、30 秒 | 读写 | `screen.dimmer_timeout` | n62、n62car、n62cg、n62lte、n62s、n62w、n66、n66nfc、n67、n67gl、o62、o62gl、o62lte、o62m、o63、o66、o66nfc、p67 |
-| `ScreenTimeout` | 自动或 5、10、20、30 秒 | 读写 | `screen.dimmer_timeout` | p62、p62lte、q63、q66、q66nfc |
+| `ScreenTimeout` | 自动或 5、10、20、30 秒 | 读写 | `screen.dimmer_timeout` | p62、p62lte、q63、q66、q66nfc、r66、r66nfc、r66tc |
 | `DoubleTap` | 0、1 | 读写 | `screen.touch_double_click` | 全部 |
 | `GnssMode` | 0、1、2 | 读写 | `gnss_mode` | n62、n62car、n62cg、n62lte、n62s、o62、o62gl、o62lte、o62m、o63、p62、p62lte、p67、q63 |
-| `ManualDnd` | 0、1 | 读写 | `dnd_rule.manual.active` | n62s、n66、n66nfc、o62、o62lte、o62m、o63、o65、o65m@3.110.075、o65m@3.110.078、o66、o66nfc、p62、p62lte、p65、p67、q63、q66、q66nfc |
+| `ManualDnd` | 0、1 | 读写 | `dnd_rule.manual.active` | n62s、n66、n66nfc、o62、o62lte、o62m、o63、o65、o65m@3.110.075、o65m@3.110.078、o66、o66nfc、p62、p62lte、p65、p67、q63、q66、q66nfc、r66、r66nfc、r66tc |
+| `NotifyCenter` | 布尔 | 读写 | `focus_notify` | r66、r66nfc、r66tc |
 | `NotifyCenter` | 布尔 | 读写 | `notify_center_state` | q66、q66nfc |
 | `NotifyHangWrist` | 布尔 | 读写 | `hang_wrist_notify_status` | q63 |
 | `NotifyLockedPhone` | 布尔 | 读写 | `notifications_only_lock` | n62、n62car、n62cg、n62lte、n62s、n66、n66nfc、n67、n67gl、o62、o62lte、o63、o65、o65m@3.110.078、o66、o66nfc、p65、p65gl、q63 |
@@ -65,39 +67,39 @@
 | `NotifyWristDrop` | 布尔 | 读写 | `notifications_wrist_drop` | n66、n66nfc、o62、o62lte、o66、o66nfc |
 | `OffBody` | 0、1 | 读写 | `reminder_manager.offbody_mode` | n62、n62car、n62cg、n62lte、n62s、n62w、n66、n66nfc、o62、o62gl、o62lte、o63、o66、o66nfc、q63 |
 | `Palm` | 0、1 | 读写 | `screen.touch_palm` | 全部 |
-| `QuickGesture` | 布尔 | 只读 | `switch_guestre_state` | o66、o66nfc、q66、q66nfc |
-| `QuickGesture` | 布尔 | 读写 | `switch_guestre_state` | 除 o66、o66nfc、q66、q66nfc 外 |
+| `QuickGesture` | 布尔 | 只读 | `switch_guestre_state` | o66、o66nfc、q66、q66nfc、r66、r66nfc、r66tc |
+| `QuickGesture` | 布尔 | 读写 | `switch_guestre_state` | 除 o66、o66nfc、q66、q66nfc、r66、r66nfc、r66tc 外 |
 | `QuietAllDay` | 布尔 | 只读 | `quiet_mode.all_day_on` | n62、n62car、n62cg、n62lte、n62w、n67、n67gl、o62gl、o65m@3.110.029、p65gl |
 | `QuietEnabled` | 布尔 | 读写 | `quiet_mode.on` | n62、n62car、n62cg、n62lte、n62w、n67、n67gl、o62gl、o65m@3.110.029、p65gl |
 | `QuietHours` | 时段 | 只读 | `quiet_mode.begin_end_time` | n62w、o62gl、o65m@3.110.029、p65gl |
 | `QuietHours` | 时段 | 读写 | `quiet_mode.begin_end_time` | n62、n62car、n62cg、n62lte、n67、n67gl |
-| `RedDot` | 布尔 | 读写 | `red_dot.switch` | p62、p62lte、q66、q66nfc |
-| `ReturnHome` | 10、120、600 秒 | 只读 | `screen.back_home_time` | q66、q66nfc |
+| `RedDot` | 布尔 | 读写 | `red_dot.switch` | p62、p62lte、q66、q66nfc、r66、r66nfc、r66tc |
+| `ReturnHome` | 10、120、600 秒 | 只读 | `screen.back_home_time` | q66、q66nfc、r66、r66nfc、r66tc |
 | `ReturnHome` | 10、120、600 秒 | 读写 | `back_dial_id` | p67、q63 |
 | `ReturnHome` | 10、120、600 秒 | 读写 | `screen.back_home_time` | p62、p62lte |
 | `Screenshot` | 0、1 | 读写 | `preferrence_screenshot` | p65、p65gl |
 | `Screenshot` | 布尔 | 读写 | `screenshot.switch` | q63 |
-| `SingleTap` | 0、1 | 只读 | `screen.touch_single_click` | p62、p62lte、q63、q66、q66nfc |
-| `SlideUp` | 0、1 | 读写 | `screen.touch_slide_up` | n66、n66nfc、n67、n67gl、o66、o66nfc、p62、p62lte、p67、q66、q66nfc |
-| `Sunlight` | 布尔 | 读写 | `brightness_sunshine_state` | n62s、o62、o62gl、o62lte、o62m、o63、q66、q66nfc |
+| `SingleTap` | 0、1 | 只读 | `screen.touch_single_click` | p62、p62lte、q63、q66、q66nfc、r66、r66nfc、r66tc |
+| `SlideUp` | 0、1 | 读写 | `screen.touch_slide_up` | n66、n66nfc、n67、n67gl、o66、o66nfc、p62、p62lte、p67、q66、q66nfc、r66、r66nfc、r66tc |
+| `Sunlight` | 布尔 | 读写 | `brightness_sunshine_state` | n62s、o62、o62gl、o62lte、o62m、o63、q66、q66nfc、r66、r66nfc、r66tc |
 | `Sunlight` | 布尔 | 读写 | `sunshine_mode` | p65、p65gl |
 | `SyncDnd` | 布尔 | 读写 | `is_sync_dnd` | n67gl、o65、o65m@3.110.078、p65、p65gl |
-| `VibrateBack` | 布尔 | 读写 | `vibrate_back_state` | q66、q66nfc |
-| `VibrateLauncher` | 布尔 | 读写 | `vibrate_launcher_state` | q66、q66nfc |
+| `VibrateBack` | 布尔 | 读写 | `vibrate_back_state` | q66、q66nfc、r66、r66nfc、r66tc |
+| `VibrateLauncher` | 布尔 | 读写 | `vibrate_launcher_state` | q66、q66nfc、r66、r66nfc、r66tc |
 | `VibrationDisabled` | 布尔 | 读写 | `vibration_disable` | n62、n62car、n62cg、n62lte、n62s、n62w、n66、n66nfc、o62、o62gl、o62lte、o63、o65m@3.110.078、o66、o66nfc、p65、p65gl |
 | `VibrationMode` | 0、1 | 读写 | `vibration.mode` | n62、n62car、n62cg、n62lte、n62s、n62w、n66、n66nfc、o62、o62gl、o62lte、o63、o65、o65m@3.110.078、p65、p65gl |
 | `VibrationMode` | 0、1、2 | 读写 | `vibration.mode` | n67、n67gl、o66、o66nfc |
 | `WatchfaceEdit` | 0、1 | 只读 | `watchface_edit_enable` | n67gl |
 | `WatchfaceEdit` | 布尔 | 读写 | `watchface_edit_enable` | 除 n67gl 外 |
 | `WristHours` | 时段 | 只读 | `screen.wrist_tilt_duration` | n62、n62car、n62cg、n62lte、n62s、n66、n66nfc、n67、n67gl、o65、o66、o66nfc |
-| `WristHours` | 时段 | 读写 | `screen.wrist_tilt_duration` | n62w、o62、o62gl、o62lte、o62m、o63、o65m、p62、p62lte、p65、p65gl、p67、q63、q66、q66nfc |
+| `WristHours` | 时段 | 读写 | `screen.wrist_tilt_duration` | n62w、o62、o62gl、o62lte、o62m、o63、o65m、p62、p62lte、p65、p65gl、p67、q63、q66、q66nfc、r66、r66nfc、r66tc |
 | `WristSide` | 布尔 | 读写 | `wrist.switch` | p62、p62lte |
 | `WristTilt` | 0、1、2 | 读写 | `car_cover_screen_off` | p65、p65gl |
 | `WristTilt` | 0、1、2 | 读写 | `screen.wrist_tilt_mode` | 除 p65、p65gl 外 |
 
 ## 只有静态线索的候选项
 
-从这 28 份 AP 的完整属性名筛选，并按可能的用途归类。只证明固件含有该字面量。部分名称可能指运行状态、首次提示、历史策略或未启用的功能，取值、可否修改、设置页含义及需要发送的事件均待确认。即使同名设置已在其他板型接入，也不能套用另一份 AP 的写法。这里不枚举账号、配对凭据或受保护数据。动态构造的属性、应用私有文件、数据库和只在其他核出现的设置可能没有列出。
+从已接入 AP 的完整属性名筛选，并按可能的用途归类。只证明固件含有该字面量。部分名称可能指运行状态、首次提示、历史策略或未启用的功能，取值、可否修改、设置页含义及需要发送的事件均待确认。即使同名设置已在其他板型接入，也不能套用另一份 AP 的写法。这里不枚举账号、配对凭据或受保护数据。动态构造的属性、应用私有文件、数据库和只在其他核出现的设置可能没有列出。
 
 ### 显示、手势与佩戴
 

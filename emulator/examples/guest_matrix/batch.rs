@@ -34,7 +34,7 @@ pub(super) async fn run(
         board,
         Some(version),
         &name,
-        None,
+        options.ota.as_deref(),
         ConfigUpdate {
             debug_service: Some(DebugService::Enabled),
             development_setup: setup,
@@ -122,6 +122,7 @@ fn preserve_failed_interactive_devices_and_optional_diagnostics() {
         unpaired: false,
         rpk: Some("sample.rpk".into()),
         interact: true,
+        ota: None,
     };
     let mut row = json!({
         "errors":{}, "completed":true, "stopped":true,

@@ -14,17 +14,27 @@ pub(crate) mod cache;
 pub(crate) mod catalog;
 pub(crate) mod layout;
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug)]
 pub struct Firmware {
     pub version: &'static str,
     pub url: &'static str,
     pub quick_app_note: Option<QuickAppNote>,
-    #[serde(skip)]
     pub(crate) bytes: u64,
-    #[serde(skip)]
     pub(crate) sha256: &'static str,
-    #[serde(skip)]
     pub(crate) layout: &'static layout::Layout,
+    /// Local-only releases are never fetched or reused from the download cache.
+    pub(crate) local_only: bool,
+}
+
+impl serde::Serialize for Firmware {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("Firmware", 3)?;
+        state.serialize_field("version", &self.version)?;
+        state.serialize_field("url", if self.local_only { "" } else { self.url })?;
+        state.serialize_field("quick_app_note", &self.quick_app_note)?;
+        state.end()
+    }
 }
 
 /// Only a verified firmware revision can disable a quick-app operation.
@@ -60,6 +70,10 @@ impl Firmware {
     pub(crate) fn filename(&self) -> &'static str {
         self.url.rsplit('/').next().expect("static release URL")
     }
+
+    pub fn local_only(&self) -> bool {
+        self.local_only
+    }
 }
 
 // An existing cache entry is read in place. New downloads stay private
@@ -69,6 +83,11 @@ pub(super) async fn fetch(
     firmware: &Firmware,
     report: &mut (dyn FnMut(CreateProgress) + Send),
 ) -> Result<(PathBuf, Option<NamedTempFile>)> {
+    ensure!(
+        !firmware.local_only,
+        "固件 {} 仅支持从本地导入原厂全量 OTA，不支持下载或使用缓存",
+        firmware.version
+    );
     let name = firmware.filename();
     let path = cache.join(name);
     if path.try_exists()? {
@@ -176,7 +195,11 @@ mod tests {
                 }
                 let json = serde_json::to_value(fw).unwrap();
                 assert_eq!(json.as_object().unwrap().len(), 3);
-                assert_eq!(json["url"], fw.url);
+                assert_eq!(
+                    json["url"],
+                    if fw.local_only { "" } else { fw.url },
+                    "local-only firmware must not expose a download URL"
+                );
                 assert_eq!(json["version"], fw.version);
                 assert!(json.get("quick_app_note").is_some());
             }

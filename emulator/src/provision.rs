@@ -299,7 +299,7 @@ fn archive(
     fs::write(dir.join(AP), &ap)?;
     if let Storage::Yaffs { magic, .. } = model.storage {
         let layout = nand::layout(&ap, model.storage)?;
-        let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
+        let mut config = selected.config(firmware, nor::create(dir, model, binding, selected.firmware.version)?);
         let (count, used) = manifest::yaffs(
             &mut zip,
             magic,
@@ -319,7 +319,7 @@ fn archive(
     if let Storage::DualNorEmmc { gib, .. } | Storage::Emmc { gib, .. } = model.storage {
         emmc::build(dir, &mut zip, &images, gib, selected, &data, report)?;
     }
-    let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
+    let mut config = selected.config(firmware, nor::create(dir, model, binding, selected.firmware.version)?);
     install_auxiliary(dir, &mut zip, &images, selected)?;
     for &name in model.firmware_files {
         if name != AP {
@@ -454,7 +454,7 @@ fn indexed(
         );
     }
     report(CreateProgress::WritingData);
-    let mut config = selected.config(firmware, nor::create(dir, model, binding)?);
+    let mut config = selected.config(firmware, nor::create(dir, model, binding, selected.firmware.version)?);
     config.system_pages = Some(nand::yaffs(dir, &system, layout.system.end)?);
     nand::data(dir, &data, layout.data)?;
     config.system_files = Some(system.len());

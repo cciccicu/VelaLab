@@ -502,7 +502,9 @@ fn only_debug_installs_complete_per_image_abis() -> Result<()> {
                     Method::SplitSwitch(a, z) => {
                         assert!(a != 0 && code(z) && b.enable_all_day.is_some_and(code));
                     }
-                    Method::CachedWindow(a, z) | Method::PackedWindow(a, z) => {
+                    Method::CachedWindow(a, z)
+                    | Method::CachedWindowRange(a, z)
+                    | Method::PackedWindow(a, z) => {
                         assert!(a.is_multiple_of(4) && a != 0 && z.is_none_or(code));
                         assert_eq!(item.method.writable(), z.is_some());
                     }
@@ -511,7 +513,7 @@ fn only_debug_installs_complete_per_image_abis() -> Result<()> {
                         assert!(b.get_bool.is_some_and(code) && b.set_bool.is_some_and(code));
                         assert!(matches!(
                             item.domain,
-                            Domain::Boolean | Domain::SunlightMode
+                            Domain::Boolean | Domain::SunlightMode | Domain::FocusNotify
                         ));
                     }
                     Method::Property(a, z) => {

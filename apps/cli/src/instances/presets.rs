@@ -29,6 +29,7 @@ pub(super) fn show(id: Option<&str>, details: bool, as_json: bool) -> Result<()>
                 "canopus": m.canopus_support(),
                 "screen": m.screen, "variant_count": m.variants().count(),
                 "experimental": m.experimental, "astrobox_id": (!m.astrobox_id.is_empty()).then_some(m.astrobox_id),
+                "local_firmware_only": m.requires_local_firmware(),
             });
             if expand {
                 row["primary"] = json!(m.variant().primary);
@@ -45,8 +46,12 @@ pub(super) fn show(id: Option<&str>, details: bool, as_json: bool) -> Result<()>
                 })).collect::<Vec<_>>());
             }
             if details {
-                row["downloads"] = json!(m.versions.iter().map(|f| (f.version, f.url))
-                    .collect::<std::collections::BTreeMap<_, _>>());
+                row["downloads"] = json!(if m.requires_local_firmware() {
+                    std::collections::BTreeMap::new()
+                } else {
+                    m.versions.iter().map(|f| (f.version, f.url))
+                        .collect::<std::collections::BTreeMap<_, _>>()
+                });
             }
             row
         }).collect();
@@ -109,8 +114,14 @@ pub(super) fn show(id: Option<&str>, details: bool, as_json: bool) -> Result<()>
             }
         }
         if details {
-            for f in m.versions {
-                println!("{}@{}  {}", m.board, f.version, f.url);
+            if m.requires_local_firmware() {
+                for f in m.versions {
+                    println!("{}@{}  仅支持本地导入全量固件", m.board, f.version);
+                }
+            } else {
+                for f in m.versions {
+                    println!("{}@{}  {}", m.board, f.version, f.url);
+                }
             }
         }
     }

@@ -13,6 +13,7 @@ struct Preset {
     alias: Option<&'static str>,
     variant: emulator::Variant,
     firmware: &'static [emulator::Firmware],
+    local_firmware_only: bool,
     hardware: Vec<emulator::HardwareCapability>,
 }
 
@@ -25,6 +26,7 @@ pub(crate) fn models(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
             alias: model.alias(),
             variant: model.variant(),
             firmware: model.versions,
+            local_firmware_only: model.requires_local_firmware(),
             hardware: model.hardware(),
         })
         .collect();

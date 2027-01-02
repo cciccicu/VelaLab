@@ -12,6 +12,8 @@ pub enum Domain {
     Boolean,
     /// A Boolean stored under the display service’s own property.
     SunlightMode,
+    /// A Boolean stored under the notification focus property.
+    FocusNotify,
     HomeDelay,
     DialDelay,
     Dimmer4800,
@@ -36,7 +38,7 @@ impl Domain {
     pub fn accepts(self, value: u32) -> bool {
         match self {
             Self::Unsupported => false,
-            Self::Switch | Self::Boolean | Self::SunlightMode => value <= 1,
+            Self::Switch | Self::Boolean | Self::SunlightMode | Self::FocusNotify => value <= 1,
             Self::HomeDelay | Self::DialDelay => HOME_DELAYS.contains(&value),
             Self::Dimmer4800 => DIMMER_4800.contains(&value),
             Self::AdaptiveDimmer => value == 0 || DIMMER_5000.contains(&value),
@@ -154,6 +156,7 @@ impl Key {
             Self::RedDot => c"persist.red_dot.switch",
             Self::Sunlight if domain == Domain::SunlightMode => c"persist.sunshine_mode",
             Self::Sunlight => c"persist.brightness_sunshine_state",
+            Self::NotifyCenter if domain == Domain::FocusNotify => c"persist.focus_notify",
             Self::NotifyCenter => c"persist.notify_center_state",
             Self::Screenshot if domain == Domain::Switch => c"persist.preferrence_screenshot",
             Self::Screenshot => c"persist.screenshot.switch",
@@ -179,6 +182,7 @@ addresses! {
     Get = unsafe extern "C" fn() -> u32;
     Set = unsafe extern "C" fn(u32);
     Times = unsafe extern "C" fn(*mut i32, *mut i32);
+    TimesRange = unsafe extern "C" fn(u32, *mut i32);
     Word = *const u32;
     Byte = *const u8;
     AccessSwitch = unsafe extern "C" fn(u32, u32, u32) -> u32;
@@ -228,6 +232,8 @@ pub enum Method {
     // Boolean properties share a client, but the factory default and
     // optional notification of the live service depend on the setting.
     Toggle(u32, Option<Set>) = 17,
+    // Two adjacent struct tm values passed through one contiguous range.
+    CachedWindowRange(Word, Option<TimesRange>) = 18,
 }
 
 impl Method {
@@ -240,6 +246,7 @@ impl Method {
                 | Self::ReadWord(_)
                 | Self::ReadByte(_)
                 | Self::PackedWindow(_, None)
+                | Self::CachedWindowRange(_, None)
         )
     }
 }

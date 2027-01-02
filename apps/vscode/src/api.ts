@@ -36,6 +36,7 @@ export type Preset = {
   versions: string[]
   canopusVersions: string[]
   experimental: boolean
+  localFirmwareOnly: boolean
   quickAppNotes: Record<string, string>
 }
 type Instance = { id: string }

@@ -247,6 +247,7 @@ mod tests {
             bytes: 3,
             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
             layout: &crate::firmware::layout::CLASSIC_V8,
+            local_only: false,
             quick_app_note: None,
         }
     }

@@ -42,10 +42,15 @@ impl Host {
         if let Some(s) = &guest {
             s.validate(selected)?;
         }
+        let explicit = ota.is_some();
+        ensure!(
+            explicit || !selected.model.requires_local_firmware(),
+            "{} 仅支持从本地导入原厂全量 OTA 固件，不支持在线下载或使用缓存",
+            selected.model.name
+        );
         let host = self.clone();
         let instance = name.to_owned();
         let staging = provision::prepare(&dest)?;
-        let explicit = ota.is_some();
         let (path, download) = match ota {
             Some(path) => {
                 report(CreateProgress::Local);
